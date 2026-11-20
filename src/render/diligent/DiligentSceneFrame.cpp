@@ -56,8 +56,9 @@ void DiligentSceneFrame::beginScene(Diligent::IDeviceContext& context, const Mot
         frame.height != static_cast<int>(targets_.height()) || frame.width <= 0 ||
         frame.height <= 0 || !std::isfinite(frame.timestampSeconds) ||
         !std::isfinite(frame.deltaSeconds) || frame.deltaSeconds < 0.0 ||
-        (hasCompletedFrame_ && (frame.frameId <= lastCompletedFrameId_ ||
-                                frame.timestampSeconds < lastCompletedTimestamp_))) {
+        (hasCompletedFrame_ &&
+         (frame.frameId <= lastCompletedFrameId_ ||
+          (!invalidateNextHistory_ && frame.timestampSeconds < lastCompletedTimestamp_)))) {
         throw std::invalid_argument("Diligent scene frame metadata is invalid or out of order");
     }
     MotionDataFrame nextFrame = frame;

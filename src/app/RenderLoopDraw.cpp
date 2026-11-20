@@ -1,6 +1,7 @@
 #include "app/RenderLoopInternal.h"
 
 #include "app/DiligentFrameRenderer.h"
+#include "app/TrafficDebugDirection.h"
 #include "map/MapTrafficRuntime.h"
 #include "core/PerfTrace.h"
 #include "render/MatrixMath.h"
@@ -13,10 +14,12 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <iomanip>
 #include <limits>
 #include <numbers>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -190,6 +193,94 @@ void drawDebugOverlayArrow(ImDrawList& drawList, const ImVec2& start, const ImVe
     drawList.AddLine(end, ImVec2(base.x - perpendicular.x, base.y - perpendicular.y), color, 1.5F);
 }
 
+std::array<float, 3> trafficPriorityDebugColor(double priority) {
+    const double boundedPriority = std::clamp(priority, 0.0, 255.0);
+    constexpr std::array<double, 5> stops = {0.0, 64.0, 128.0, 192.0, 255.0};
+    constexpr std::array<std::array<float, 3>, 5> colors = {
+        std::array<float, 3>{0.55F, 0.12F, 1.0F},
+        {0.05F, 0.38F, 1.0F},
+        {0.12F, 1.0F, 0.12F},
+        {1.0F, 0.82F, 0.05F},
+        {1.0F, 0.08F, 0.05F},
+    };
+    for (std::size_t index = 1; index < stops.size(); ++index) {
+        if (boundedPriority <= stops[index]) {
+            const double amount =
+                (boundedPriority - stops[index - 1]) / (stops[index] - stops[index - 1]);
+            return {
+                static_cast<float>(colors[index - 1][0] +
+                                   amount * (colors[index][0] - colors[index - 1][0])),
+                static_cast<float>(colors[index - 1][1] +
+                                   amount * (colors[index][1] - colors[index - 1][1])),
+                static_cast<float>(colors[index - 1][2] +
+                                   amount * (colors[index][2] - colors[index - 1][2])),
+            };
+        }
+    }
+    return colors.back();
+}
+
+double trafficPriorityDebugValue(const openbus::map::MapTrafficPathRules& rules) {
+    const openbus::map::MapTrafficGroupRules* selectedGroup = nullptr;
+    for (const openbus::map::MapTrafficGroupRules& group : rules.groups) {
+        if (!group.priority.has_value()) {
+            continue;
+        }
+        if (selectedGroup == nullptr || group.groupIndex < selectedGroup->groupIndex) {
+            selectedGroup = &group;
+        }
+    }
+    return selectedGroup != nullptr && selectedGroup->priority.has_value()
+               ? *selectedGroup->priority
+               : rules.priority;
+}
+
+std::string trafficPriorityGroupOverrides(const openbus::map::MapTrafficPathRules& rules) {
+    constexpr std::array<const char*, 4> groupNames = {"CAR", "TRK", "COM", "AMB"};
+    std::ostringstream overrides;
+    for (const openbus::map::MapTrafficGroupRules& group : rules.groups) {
+        if (!group.priority.has_value()) {
+            continue;
+        }
+        if (overrides.tellp() > 0) {
+            overrides << ' ';
+        }
+        if (group.groupIndex < groupNames.size()) {
+            overrides << groupNames[group.groupIndex];
+        } else {
+            overrides << "GROUP" << group.groupIndex;
+        }
+        overrides << '=' << std::fixed << std::setprecision(0) << *group.priority;
+    }
+    return overrides.str();
+}
+
+const char* trafficSignalPhaseName(std::optional<int> phase) {
+    if (!phase.has_value() || *phase < 0 || *phase > 12) {
+        return "UNKNOWN";
+    }
+    if (*phase <= 5) {
+        return "STOP";
+    }
+    if (*phase <= 8) {
+        return "GO";
+    }
+    if (*phase <= 11) {
+        return "CLEARANCE";
+    }
+    return "DARK";
+}
+
+ImU32 trafficSignalPhaseColor(std::optional<int> phase) {
+    if (phase && *phase >= 6 && *phase <= 8) {
+        return IM_COL32(70, 255, 100, 255);
+    }
+    if (phase && *phase >= 9 && *phase <= 11) {
+        return IM_COL32(255, 195, 50, 255);
+    }
+    return IM_COL32(255, 80, 65, 255);
+}
+
 } // namespace
 
 std::optional<openbus::map::MapTrafficPose>
@@ -230,8 +321,19 @@ void RenderLoop::draw(const BusSimulation& simulation, const World& world) {
     drawDiligentScene(simulation, world);
 }
 
-void RenderLoop::drawDiligentDebugOverlays(const World& world,
+void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, const World& world,
                                            const openbus::rendering::Matrix4& viewProjection) {
+    if (previousTrafficSplineDebugOverlayState_ && !trafficSplineDebugOverlay_) {
+        trafficDebugHotVehicle_ = nullptr;
+        trafficDebugHotHoldSeconds_ = 0.0;
+        for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+            state.debugDisplayedBlockReason = openbus::map::MapTrafficBlockReason::None;
+            state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
+            state.debugCandidateBlockSeconds = 0.0;
+            state.debugBlockReasonHoldSeconds = 0.0;
+        }
+    }
+    previousTrafficSplineDebugOverlayState_ = trafficSplineDebugOverlay_;
     if (!imguiEnabled_ ||
         (!collisionDebugOverlay_ && !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_)) {
         return;
@@ -360,18 +462,22 @@ void RenderLoop::drawDiligentDebugOverlays(const World& world,
     if (trafficSplineDebugOverlay_ && mapRenderer_ != nullptr) {
         constexpr ImU32 humanColor = IM_COL32(255, 80, 220, 235);
         constexpr std::array<float, 3> humanRgb = {1.0F, 0.31F, 0.86F};
-        constexpr std::size_t maximumTrafficSegments = 20000;
-        constexpr std::size_t maximumTrafficLabels = 256;
         const auto& activeTiles = mapRenderer_->activeTileCoordinates();
         const std::uint64_t mapRevision = mapRenderer_->trafficDebugGeometryRevision();
+        const std::set<std::pair<int, int>> activeTileSet(activeTiles.begin(), activeTiles.end());
+        std::vector<const openbus::rendering::TrafficPathDebugSegment*> activeScenerySegments;
+        const auto& scenerySegments = mapRenderer_->sceneryTrafficPathSegments();
+        activeScenerySegments.reserve(scenerySegments.size());
+        for (const auto& segment : scenerySegments) {
+            if (activeTileSet.contains({segment.tileX, segment.tileY})) {
+                activeScenerySegments.push_back(&segment);
+            }
+        }
         if (!trafficSplineDebugBuilt_ || trafficSplineDebugMapRevision_ != mapRevision ||
             trafficSplineDebugTiles_ != activeTiles) {
             trafficSplineDebugVertices_.clear();
             trafficSplineDebugLabels_.clear();
-            const std::set<std::pair<int, int>> activeTileSet(activeTiles.begin(),
-                                                              activeTiles.end());
-            std::set<std::tuple<int, int, std::size_t, int, int, double>> visitedSplines;
-            std::size_t segmentCount = 0;
+            std::set<std::tuple<int, int, std::size_t, int, int>> visitedSplines;
             for (const int pathType : {openbus::map::MAP_SPLINE_PATH_TYPE_ROAD,
                                        openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN}) {
                 const auto splineIds = mapRenderer_->trafficSplineIdsInTiles(pathType, activeTiles);
@@ -388,73 +494,85 @@ void RenderLoop::drawDiligentDebugOverlays(const World& world,
                         const auto& segment = route->segments[segmentIndex];
                         const double segmentEnd = route->cumulativeEndDistances[segmentIndex];
                         const double segmentLength = segmentEnd - segmentStart;
-                        const double currentStart = segmentStart;
                         segmentStart = segmentEnd;
                         if (segmentLength <= 0.0 ||
                             !activeTileSet.contains({segment.spline.tileX, segment.spline.tileY})) {
                             continue;
                         }
-                        const std::size_t pathIndex = segment.sceneryPathIndex.value_or(
-                            std::numeric_limits<std::size_t>::max());
-                        const auto splineKey = std::make_tuple(
-                            pathType, segment.spline.placement.splineId, pathIndex,
-                            segment.spline.tileX, segment.spline.tileY,
-                            segment.splineDistanceAtRouteStartMeters.value_or(currentStart));
-                        if (!visitedSplines.insert(splineKey).second) {
-                            continue;
+                        const int splineId = segment.spline.placement.splineId;
+                        auto pathOffsets =
+                            mapRenderer_->trafficSplinePathOffsets(splineId, pathType);
+                        if (pathOffsets.empty()) {
+                            pathOffsets.push_back({});
                         }
-
-                        const std::array<float, 3> color =
-                            pathType == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
-                                ? humanRgb
-                                : std::array<float, 3>{
-                                      static_cast<float>(
-                                          std::clamp(segment.pathRules.priority / 255.0, 0.0, 1.0)),
-                                      static_cast<float>(std::clamp(
-                                          1.0 - segment.pathRules.priority / 255.0, 0.0, 1.0)),
-                                      0.16F};
-                        const std::size_t sampleCount = static_cast<std::size_t>(
-                            std::clamp(std::ceil(segmentLength / 5.0), 1.0, 256.0));
-                        std::optional<openbus::map::MapTrafficPose> previousPose;
-                        std::optional<std::array<double, 3>> labelPosition;
-                        for (std::size_t sample = 0; sample <= sampleCount; ++sample) {
-                            const double fraction =
-                                static_cast<double>(sample) / static_cast<double>(sampleCount);
-                            const auto pose = openbus::map::sampleMapTrafficRoute(
-                                *route, currentStart + fraction * segmentLength, 0.0);
-                            if (!pose) {
-                                previousPose.reset();
+                        for (const auto& pathOffset : pathOffsets) {
+                            if (!visitedSplines
+                                     .insert({pathType, splineId, pathOffset.pathIndex,
+                                              segment.spline.tileX, segment.spline.tileY})
+                                     .second) {
                                 continue;
                             }
-                            if (previousPose) {
-                                appendDebugOverlayLine(trafficSplineDebugVertices_,
-                                                       previousPose->position, pose->position,
-                                                       color);
-                                ++segmentCount;
+                            const double splineLength = segment.spline.placement.length;
+                            if (!std::isfinite(splineLength) || splineLength <= 0.0) {
+                                continue;
                             }
-                            if (sample == sampleCount / 2) {
-                                labelPosition = pose->position;
+                            const auto pathRoute =
+                                openbus::app::trafficDebugSplineRoute(segment, pathOffset);
+                            const auto pathRules = openbus::map::mapTrafficRulesForPath(
+                                segment.spline.placement.rules, pathOffset.pathIndex);
+                            const double priority = trafficPriorityDebugValue(pathRules);
+                            const auto color = pathType == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
+                                                   ? humanRgb
+                                                   : trafficPriorityDebugColor(priority);
+                            const std::size_t sampleCount = static_cast<std::size_t>(
+                                std::clamp(std::ceil(splineLength / 2.0), 1.0, 2048.0));
+                            std::optional<openbus::map::MapTrafficPose> previousPose =
+                                openbus::map::sampleMapTrafficRoute(pathRoute, 0.0, 0.0);
+                            std::optional<std::array<double, 3>> labelPosition;
+                            for (std::size_t sample = 1; sample <= sampleCount; ++sample) {
+                                const double distance = splineLength * static_cast<double>(sample) /
+                                                        static_cast<double>(sampleCount);
+                                const auto pose =
+                                    openbus::map::sampleMapTrafficRoute(pathRoute, distance, 0.0);
+                                if (previousPose && pose) {
+                                    auto start = previousPose->position;
+                                    auto end = pose->position;
+                                    start[2] += 0.08;
+                                    end[2] += 0.08;
+                                    appendDebugOverlayLine(trafficSplineDebugVertices_, start, end,
+                                                           color);
+                                }
+                                if (sample == sampleCount / 2 && pose) {
+                                    labelPosition = pose->position;
+                                    (*labelPosition)[2] += 2.2;
+                                }
+                                previousPose = pose;
                             }
-                            previousPose = pose;
-                            if (segmentCount >= maximumTrafficSegments) {
-                                break;
+                            if (labelPosition) {
+                                trafficSplineDebugLabels_.push_back(
+                                    {splineId, pathType, *labelPosition, pathOffset.bidirectional,
+                                     pathOffset.pathIndex, priority,
+                                     trafficPriorityGroupOverrides(pathRules)});
                             }
                         }
-                        if (labelPosition &&
-                            trafficSplineDebugLabels_.size() < maximumTrafficLabels) {
-                            trafficSplineDebugLabels_.push_back({segment.spline.placement.splineId,
-                                                                 pathType, *labelPosition, false});
-                        }
-                        if (segmentCount >= maximumTrafficSegments) {
-                            break;
-                        }
-                    }
-                    if (segmentCount >= maximumTrafficSegments) {
-                        break;
                     }
                 }
-                if (segmentCount >= maximumTrafficSegments) {
-                    break;
+            }
+            for (const auto* segment : activeScenerySegments) {
+                const bool roadPath =
+                    segment->pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_ROAD;
+                const std::array<float, 3> color =
+                    roadPath
+                        ? trafficPriorityDebugColor(trafficPriorityDebugValue(segment->pathRules))
+                    : segment->pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
+                        ? humanRgb
+                        : std::array<float, 3>{0.15F, 0.9F, 1.0F};
+                for (std::size_t point = 1; point < segment->points.size(); ++point) {
+                    auto start = segment->points[point - 1];
+                    auto end = segment->points[point];
+                    start[2] += 0.08;
+                    end[2] += 0.08;
+                    appendDebugOverlayLine(trafficSplineDebugVertices_, start, end, color);
                 }
             }
             trafficSplineDebugTiles_ = activeTiles;
@@ -463,24 +581,572 @@ void RenderLoop::drawDiligentDebugOverlays(const World& world,
             ++trafficSplineDebugRevision_;
         }
         drawCachedLines(trafficSplineDebugVertices_, true);
+
+        const double signalClockSeconds = openbus::app::mapTrafficSignalClockSeconds(
+            mapTrafficElapsedSeconds(simulation.simulationTime()),
+            trafficFleet_.mapTrafficStartHour);
+        const auto signalHeads = mapRenderer_->trafficSignalHeadDebugInfo(signalClockSeconds);
+        const auto drawWorldLabel = [&](const std::array<double, 3>& worldPosition,
+                                        const std::string& label, ImU32 textColor,
+                                        ImU32 backgroundColor) {
+            const auto screenPosition =
+                projectDebugOverlayPoint(viewProjection, worldPosition, displaySize);
+            if (!screenPosition) {
+                return;
+            }
+            const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
+            const ImVec2 topLeft(screenPosition->x - textSize.x * 0.5F - 4.0F,
+                                 screenPosition->y - textSize.y - 4.0F);
+            const ImVec2 bottomRight(screenPosition->x + textSize.x * 0.5F + 4.0F,
+                                     screenPosition->y + 2.0F);
+            drawList.AddRectFilled(topLeft, bottomRight, backgroundColor, 3.0F);
+            drawList.AddText(ImVec2(screenPosition->x - textSize.x * 0.5F,
+                                    screenPosition->y - textSize.y - 2.0F),
+                             textColor, label.c_str());
+        };
         for (const TrafficSplineDebugLabel& label : trafficSplineDebugLabels_) {
-            const auto position =
-                projectDebugOverlayPoint(viewProjection, label.position, displaySize);
-            if (!position) {
+            const std::string text =
+                (label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN ? "H" : "S") +
+                std::to_string(label.splineId) + " P" + std::to_string(label.pathIndex) + " " +
+                std::to_string(static_cast<int>(std::lround(label.priority))) +
+                (label.groupOverrides.empty() ? "" : " " + label.groupOverrides) +
+                (label.hasBidirectionalPath ? " [BIDIR]" : "");
+            const auto color =
+                label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
+                    ? humanColor
+                    : IM_COL32(
+                          static_cast<int>(trafficPriorityDebugColor(label.priority)[0] * 255.0F),
+                          static_cast<int>(trafficPriorityDebugColor(label.priority)[1] * 255.0F),
+                          static_cast<int>(trafficPriorityDebugColor(label.priority)[2] * 255.0F),
+                          255);
+            drawWorldLabel(label.position, text, color, IM_COL32(15, 30, 38, 210));
+        }
+        for (const auto* segment : activeScenerySegments) {
+            if (!segment->trafficSignal.has_value() ||
+                segment->pathTypeCode != openbus::map::MAP_SPLINE_PATH_TYPE_ROAD ||
+                segment->points.size() < 2) {
                 continue;
             }
-            const std::string text =
-                (label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN ? "H " : "R ") +
-                std::to_string(label.splineId);
-            const ImU32 color = label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
-                                    ? humanColor
-                                    : IM_COL32(90, 255, 90, 235);
-            drawList.AddText(*position, color, text.c_str());
+            const auto& start = segment->points.front();
+            const auto& next = segment->points[1];
+            const double dx = next[0] - start[0];
+            const double dy = next[1] - start[1];
+            const double tangentLength = std::hypot(dx, dy);
+            if (!std::isfinite(tangentLength) || tangentLength <= 1.0e-6 ||
+                !std::isfinite(segment->widthMeters) || segment->widthMeters <= 0.0) {
+                continue;
+            }
+            const double forwardX = dx / tangentLength;
+            const double forwardY = dy / tangentLength;
+            const double lateralX = forwardY;
+            const double lateralY = -forwardX;
+            const std::array<double, 3> stopCenter = {start[0] - forwardX * 0.75,
+                                                      start[1] - forwardY * 0.75, start[2] + 0.16};
+            const auto phase = openbus::map::mapTrafficSignalStateAtTime(*segment->trafficSignal,
+                                                                         signalClockSeconds);
+            const bool permissive = phase && openbus::map::mapTrafficSignalPhasePermissive(*phase);
+            const bool clearance = phase && openbus::map::mapTrafficSignalPhaseClearance(*phase);
+            const ImU32 stopColor = !permissive && !clearance ? IM_COL32(255, 31, 20, 255)
+                                    : clearance               ? IM_COL32(255, 184, 13, 255)
+                                                              : IM_COL32(20, 255, 46, 255);
+            auto lineStart = stopCenter;
+            auto lineEnd = stopCenter;
+            lineStart[0] -= lateralX * segment->widthMeters * 0.5;
+            lineStart[1] -= lateralY * segment->widthMeters * 0.5;
+            lineEnd[0] += lateralX * segment->widthMeters * 0.5;
+            lineEnd[1] += lateralY * segment->widthMeters * 0.5;
+            drawDebugOverlayLine(drawList, viewProjection, displaySize, lineStart, lineEnd,
+                                 stopColor, 2.5F);
+            auto labelPosition = segment->points[segment->points.size() / 2];
+            labelPosition[2] += 2.2;
+            const std::string signalLabel = "J" + std::to_string(segment->mapObjectId.value_or(0)) +
+                                            " P" + std::to_string(segment->pathIndex) + " L" +
+                                            std::to_string(segment->trafficSignal->lightIndex) +
+                                            " " + trafficSignalPhaseName(phase);
+            drawWorldLabel(labelPosition, signalLabel, trafficSignalPhaseColor(phase),
+                           IM_COL32(32, 24, 16, 220));
         }
-        addOverlayLabel("AI / human traffic splines (F2)", humanColor);
-        if (trafficSplineDebugVertices_.size() / 2 >= maximumTrafficSegments) {
-            addOverlayLabel("Traffic overlay truncated at 20,000 segments", humanColor);
+        for (const auto& head : signalHeads) {
+            auto labelPosition = head.position;
+            labelPosition[2] += 2.2;
+            const std::string label =
+                "TL" + (head.objectId ? std::to_string(*head.objectId) : std::string("?")) +
+                " -> J" +
+                (head.linkedJunctionObjectId ? std::to_string(*head.linkedJunctionObjectId)
+                                             : std::string("?")) +
+                " L" + (head.lightIndex ? std::to_string(*head.lightIndex) : std::string("?")) +
+                " PH" + (head.phase ? std::to_string(*head.phase) : std::string("?")) + " " +
+                trafficSignalPhaseName(head.phase);
+            drawWorldLabel(labelPosition, label, trafficSignalPhaseColor(head.phase),
+                           IM_COL32(20, 24, 28, 230));
         }
+
+        std::size_t clearCount = 0;
+        std::size_t followingCount = 0;
+        std::size_t yieldCount = 0;
+        std::size_t reservationCount = 0;
+        std::size_t signalCount = 0;
+        std::size_t blockedCount = 0;
+        std::size_t junctionCount = 0;
+        std::size_t claimCount = 0;
+        std::size_t deadlockedCount = 0;
+        TrafficVehicleState* hottestBlock = nullptr;
+        TrafficVehicleState* heldHotBlock = nullptr;
+        int hottestRank = 0;
+        const double debugDeltaSeconds = std::clamp(frameTimeStep_, 0.0, 0.25);
+        for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+            if (!state.populationEnabled || state.vehicle == nullptr ||
+                !state.vehicle->mapTrafficTileActive) {
+                state.debugDisplayedBlockReason = openbus::map::MapTrafficBlockReason::None;
+                state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
+                state.debugCandidateBlockSeconds = 0.0;
+                state.debugBlockReasonHoldSeconds = 0.0;
+                continue;
+            }
+            const auto currentReason = state.actor.blockReason;
+            if (currentReason == state.debugDisplayedBlockReason) {
+                state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
+                state.debugCandidateBlockSeconds = 0.0;
+                if (currentReason != openbus::map::MapTrafficBlockReason::None) {
+                    state.debugBlockReasonHoldSeconds = 0.6;
+                }
+            } else if (currentReason == openbus::map::MapTrafficBlockReason::None) {
+                state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
+                state.debugCandidateBlockSeconds = 0.0;
+                state.debugBlockReasonHoldSeconds =
+                    std::max(0.0, state.debugBlockReasonHoldSeconds - debugDeltaSeconds);
+                if (state.debugBlockReasonHoldSeconds == 0.0) {
+                    state.debugDisplayedBlockReason = openbus::map::MapTrafficBlockReason::None;
+                }
+            } else {
+                if (state.debugCandidateBlockReason == currentReason) {
+                    state.debugCandidateBlockSeconds += debugDeltaSeconds;
+                } else {
+                    state.debugCandidateBlockReason = currentReason;
+                    state.debugCandidateBlockSeconds = 0.0;
+                }
+                if (state.debugCandidateBlockSeconds >= 0.15) {
+                    state.debugDisplayedBlockReason = currentReason;
+                    state.debugBlockReasonHoldSeconds = 0.6;
+                    state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
+                    state.debugCandidateBlockSeconds = 0.0;
+                }
+            }
+            switch (currentReason) {
+            case openbus::map::MapTrafficBlockReason::None:
+                ++clearCount;
+                break;
+            case openbus::map::MapTrafficBlockReason::Leader:
+                ++followingCount;
+                break;
+            case openbus::map::MapTrafficBlockReason::JunctionTraffic:
+                ++yieldCount;
+                break;
+            case openbus::map::MapTrafficBlockReason::CrossingReservation:
+                ++reservationCount;
+                break;
+            case openbus::map::MapTrafficBlockReason::Signal:
+                ++signalCount;
+                break;
+            case openbus::map::MapTrafficBlockReason::Vehicle:
+            case openbus::map::MapTrafficBlockReason::Obstacle:
+            case openbus::map::MapTrafficBlockReason::Collision:
+                ++blockedCount;
+                break;
+            }
+            junctionCount +=
+                openbus::map::mapTrafficActorOnJunctionPath(state.actor, state.actor.distanceMeters)
+                    ? 1U
+                    : 0U;
+            claimCount += state.actor.junctionClaimEndMeters.has_value() ? 1U : 0U;
+            deadlockedCount += state.deadlocked ? 1U : 0U;
+            const bool stoppedWithoutConstraint = state.actor.speedMetersPerSecond <= 0.1 &&
+                                                  state.actor.targetSpeedMetersPerSecond <= 0.1;
+            const int diagnosticRank =
+                state.deadlocked                                                               ? 3
+                : state.debugDisplayedBlockReason != openbus::map::MapTrafficBlockReason::None ? 2
+                : stoppedWithoutConstraint                                                     ? 1
+                                                                                               : 0;
+            if (state.vehicle == trafficDebugHotVehicle_ && diagnosticRank > 0) {
+                heldHotBlock = &state;
+            }
+            if (diagnosticRank > hottestRank ||
+                (diagnosticRank > 0 && diagnosticRank == hottestRank &&
+                 (hottestBlock == nullptr ||
+                  state.actor.speedMetersPerSecond < hottestBlock->actor.speedMetersPerSecond))) {
+                hottestBlock = &state;
+                hottestRank = diagnosticRank;
+            }
+        }
+        if (heldHotBlock != nullptr && trafficDebugHotHoldSeconds_ > 0.0) {
+            hottestBlock = heldHotBlock;
+            trafficDebugHotHoldSeconds_ =
+                std::max(0.0, trafficDebugHotHoldSeconds_ - debugDeltaSeconds);
+        } else if (hottestBlock != nullptr) {
+            trafficDebugHotVehicle_ = hottestBlock->vehicle;
+            trafficDebugHotHoldSeconds_ = 1.5;
+        } else {
+            trafficDebugHotVehicle_ = nullptr;
+            trafficDebugHotHoldSeconds_ = 0.0;
+        }
+        std::string hotStatus = "HOT=NONE";
+        if (hottestBlock != nullptr) {
+            const auto pose = openbus::map::sampleMapTrafficActorPose(
+                hottestBlock->actor, hottestBlock->actor.distanceMeters);
+            const char* reason = hottestBlock->deadlocked ? "DEAD" : "HOLD";
+            if (!hottestBlock->deadlocked) {
+                switch (hottestBlock->debugDisplayedBlockReason) {
+                case openbus::map::MapTrafficBlockReason::None:
+                    break;
+                case openbus::map::MapTrafficBlockReason::Leader:
+                    reason = "FOLLOW";
+                    break;
+                case openbus::map::MapTrafficBlockReason::JunctionTraffic:
+                    reason = "YIELD";
+                    break;
+                case openbus::map::MapTrafficBlockReason::CrossingReservation:
+                    reason = "RESV";
+                    break;
+                case openbus::map::MapTrafficBlockReason::Signal:
+                    reason = "SIGNAL";
+                    break;
+                case openbus::map::MapTrafficBlockReason::Vehicle:
+                case openbus::map::MapTrafficBlockReason::Obstacle:
+                case openbus::map::MapTrafficBlockReason::Collision:
+                    reason = "BLOCK";
+                    break;
+                }
+            }
+            std::ostringstream hotText;
+            hotText << "HOT=S" << (pose ? pose->splineId : 0) << ' ' << reason << ' ' << std::fixed
+                    << std::setprecision(0) << hottestBlock->actor.speedMetersPerSecond * 3.6
+                    << "->" << hottestBlock->actor.targetSpeedMetersPerSecond * 3.6 << " km/h";
+            hotStatus = hotText.str();
+        }
+
+        for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+            if (!state.populationEnabled || state.vehicle == nullptr ||
+                !state.vehicle->mapTrafficTileActive) {
+                continue;
+            }
+            const auto pose =
+                openbus::map::sampleMapTrafficActorPose(state.actor, state.actor.distanceMeters);
+            if (!pose) {
+                continue;
+            }
+            const char* status = "GO";
+            if (state.deadlocked) {
+                status = "DEAD";
+            } else {
+                switch (state.actor.blockReason) {
+                case openbus::map::MapTrafficBlockReason::None:
+                    if (state.actor.speedMetersPerSecond <= 0.1 &&
+                        state.actor.targetSpeedMetersPerSecond <= 0.1) {
+                        status = "HOLD";
+                    }
+                    break;
+                case openbus::map::MapTrafficBlockReason::Leader:
+                    status = "FOLLOW";
+                    break;
+                case openbus::map::MapTrafficBlockReason::Vehicle:
+                case openbus::map::MapTrafficBlockReason::Obstacle:
+                case openbus::map::MapTrafficBlockReason::Collision:
+                    status = "BLOCK";
+                    break;
+                case openbus::map::MapTrafficBlockReason::CrossingReservation:
+                    status = "RESV";
+                    break;
+                case openbus::map::MapTrafficBlockReason::JunctionTraffic:
+                    status = "YIELD";
+                    break;
+                case openbus::map::MapTrafficBlockReason::Signal:
+                    status = "SIGNAL";
+                    break;
+                }
+            }
+            std::ostringstream vehicleLabel;
+            vehicleLabel << status << " S" << pose->splineId << ' ' << std::fixed
+                         << std::setprecision(0) << state.actor.speedMetersPerSecond * 3.6
+                         << " km/h T" << state.actor.targetSpeedMetersPerSecond * 3.6;
+            if (state.actor.blockingActor != nullptr) {
+                bool blockerPoseWritten = false;
+                if (state.blockingActorStateIndex.has_value() &&
+                    state.blockingActorGeneration.has_value() &&
+                    *state.blockingActorStateIndex < trafficFleet_.vehicles.size()) {
+                    const TrafficVehicleState& blocker =
+                        trafficFleet_.vehicles[*state.blockingActorStateIndex];
+                    if (blocker.workerGeneration == *state.blockingActorGeneration &&
+                        blocker.vehicle != nullptr) {
+                        const auto blockerPose = openbus::map::sampleMapTrafficActorPose(
+                            blocker.actor, blocker.actor.distanceMeters);
+                        if (blockerPose) {
+                            vehicleLabel << " BY S" << blockerPose->splineId;
+                            blockerPoseWritten = true;
+                        }
+                    }
+                }
+                if (!blockerPoseWritten) {
+                    vehicleLabel << " BY ACTOR";
+                }
+            } else if (state.actor.blockingObstacleIndex.has_value()) {
+                vehicleLabel << " BY OBS#" << *state.actor.blockingObstacleIndex;
+            }
+            const bool isHot = state.vehicle == trafficDebugHotVehicle_;
+            if (isHot) {
+                vehicleLabel << " HOT";
+            }
+            const bool onJunction = openbus::map::mapTrafficActorOnJunctionPath(
+                state.actor, state.actor.distanceMeters);
+            ImU32 vehicleColor = state.deadlocked ? IM_COL32(255, 13, 13, 235)
+                                 : onJunction     ? IM_COL32(45, 115, 255, 235)
+                                                  : IM_COL32(65, 245, 90, 235);
+            if (!state.deadlocked) {
+                switch (state.actor.blockReason) {
+                case openbus::map::MapTrafficBlockReason::None:
+                    break;
+                case openbus::map::MapTrafficBlockReason::Leader:
+                    vehicleColor = IM_COL32(255, 217, 13, 235);
+                    break;
+                case openbus::map::MapTrafficBlockReason::JunctionTraffic:
+                    vehicleColor = IM_COL32(230, 38, 255, 235);
+                    break;
+                case openbus::map::MapTrafficBlockReason::CrossingReservation:
+                    vehicleColor = IM_COL32(255, 128, 13, 235);
+                    break;
+                case openbus::map::MapTrafficBlockReason::Signal:
+                case openbus::map::MapTrafficBlockReason::Vehicle:
+                case openbus::map::MapTrafficBlockReason::Obstacle:
+                case openbus::map::MapTrafficBlockReason::Collision:
+                    vehicleColor = IM_COL32(255, 31, 20, 235);
+                    break;
+                }
+            }
+            const double rightX = std::cos(pose->headingRadians);
+            const double rightY = -std::sin(pose->headingRadians);
+            const double forwardX = std::sin(pose->headingRadians);
+            const double forwardY = std::cos(pose->headingRadians);
+            const double halfLength = std::max(state.actor.lengthMeters, 1.0) * 0.5;
+            const double halfWidth = std::max(state.actor.widthMeters, 0.8) * 0.5;
+            std::array<std::array<double, 3>, 4> footprint = {};
+            for (std::size_t corner = 0; corner < footprint.size(); ++corner) {
+                const double longitudinal = corner < 2 ? halfLength : -halfLength;
+                const double lateral = corner == 0 || corner == 3 ? halfWidth : -halfWidth;
+                footprint[corner] = {pose->position[0] + forwardX * longitudinal + rightX * lateral,
+                                     pose->position[1] + forwardY * longitudinal + rightY * lateral,
+                                     pose->position[2] + 0.12};
+            }
+            for (std::size_t corner = 0; corner < footprint.size(); ++corner) {
+                drawDebugOverlayLine(drawList, viewProjection, displaySize, footprint[corner],
+                                     footprint[(corner + 1) % footprint.size()], vehicleColor,
+                                     1.7F);
+            }
+
+            const double routeStart = state.actor.distanceMeters;
+            const double routeEnd =
+                std::min(state.actor.route.totalLength,
+                         routeStart + std::max(state.actor.speedMetersPerSecond, 1.0) * 3.0);
+            std::optional<openbus::map::MapTrafficPose> previousRoutePose;
+            for (std::size_t sample = 0; sample <= 12 && routeEnd > routeStart; ++sample) {
+                const double distance =
+                    routeStart + (routeEnd - routeStart) * static_cast<double>(sample) / 12.0;
+                const auto routePose = openbus::map::sampleMapTrafficRoute(
+                    state.actor.route, distance, state.actor.lateralOffsetMeters);
+                if (previousRoutePose && routePose) {
+                    drawDebugOverlayLine(drawList, viewProjection, displaySize,
+                                         previousRoutePose->position, routePose->position,
+                                         IM_COL32(20, 220, 255, 220), 2.0F);
+                }
+                previousRoutePose = routePose;
+            }
+            if (state.actor.junctionClaimEndMeters.has_value()) {
+                const double claimEnd =
+                    std::min(*state.actor.junctionClaimEndMeters, state.actor.route.totalLength);
+                std::optional<openbus::map::MapTrafficPose> previousClaimPose;
+                for (std::size_t sample = 0; sample <= 8 && claimEnd > routeStart; ++sample) {
+                    const double distance =
+                        routeStart + (claimEnd - routeStart) * static_cast<double>(sample) / 8.0;
+                    const auto claimPose = openbus::map::sampleMapTrafficRoute(
+                        state.actor.route, distance, state.actor.lateralOffsetMeters);
+                    if (previousClaimPose && claimPose) {
+                        drawDebugOverlayLine(drawList, viewProjection, displaySize,
+                                             previousClaimPose->position, claimPose->position,
+                                             IM_COL32(20, 220, 190, 225), 2.0F);
+                    }
+                    previousClaimPose = claimPose;
+                }
+            }
+
+            const auto nextSignalStop =
+                openbus::map::mapTrafficNextSignalStopDebugInfo(state.actor, signalClockSeconds);
+            if (nextSignalStop && nextSignalStop->distanceAheadMeters <= 50.0 &&
+                openbus::map::mapTrafficPoseOnActiveTile(nextSignalStop->pose, activeTiles,
+                                                         mapRenderer_->tileSize())) {
+                const double signalRightX = std::cos(nextSignalStop->pose.headingRadians);
+                const double signalRightY = -std::sin(nextSignalStop->pose.headingRadians);
+                const double signalHalfWidth = std::max(state.actor.widthMeters + 1.0, 2.5) * 0.5;
+                auto stopStart = nextSignalStop->pose.position;
+                auto stopEnd = nextSignalStop->pose.position;
+                stopStart[2] += 0.16;
+                stopEnd[2] += 0.16;
+                stopStart[0] -= signalRightX * signalHalfWidth;
+                stopStart[1] -= signalRightY * signalHalfWidth;
+                stopEnd[0] += signalRightX * signalHalfWidth;
+                stopEnd[1] += signalRightY * signalHalfWidth;
+                drawDebugOverlayLine(drawList, viewProjection, displaySize, stopStart, stopEnd,
+                                     nextSignalStop->blocked ? IM_COL32(255, 31, 20, 255)
+                                                             : IM_COL32(26, 255, 51, 255),
+                                     2.5F);
+            }
+            auto labelPosition = pose->position;
+            labelPosition[2] += std::max(state.vehicle->trafficHeightMeters, 2.0) + 0.5;
+            drawWorldLabel(labelPosition, vehicleLabel.str(), IM_COL32(255, 255, 255, 255),
+                           isHot ? IM_COL32(185, 72, 8, 235) : IM_COL32(20, 24, 30, 220));
+            const auto direction =
+                openbus::app::trafficDirectionArrow(pose->position, pose->headingRadians, 3.0);
+            if (direction) {
+                const auto first =
+                    projectDebugOverlayPoint(viewProjection, (*direction)[0], displaySize);
+                const auto second =
+                    projectDebugOverlayPoint(viewProjection, (*direction)[1], displaySize);
+                if (first && second) {
+                    drawDebugOverlayArrow(drawList, *first, *second, IM_COL32(255, 255, 255, 235));
+                }
+            }
+            if (state.blockingActorStateIndex.has_value() &&
+                state.blockingActorGeneration.has_value() &&
+                *state.blockingActorStateIndex < trafficFleet_.vehicles.size()) {
+                const TrafficVehicleState& blocker =
+                    trafficFleet_.vehicles[*state.blockingActorStateIndex];
+                if (blocker.workerGeneration == *state.blockingActorGeneration &&
+                    blocker.vehicle != nullptr) {
+                    const auto blockerPose = openbus::map::sampleMapTrafficActorPose(
+                        blocker.actor, blocker.actor.distanceMeters);
+                    if (blockerPose) {
+                        drawDebugOverlayLine(drawList, viewProjection, displaySize, pose->position,
+                                             blockerPose->position, IM_COL32(40, 220, 235, 220),
+                                             1.5F);
+                    }
+                }
+            }
+        }
+
+        ImGui::SetNextWindowPos(ImVec2(12.0F, 12.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.72F);
+        constexpr ImGuiWindowFlags trafficStatusFlags =
+            ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+            ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize;
+        ImGui::Begin("OpenBus traffic debug", nullptr, trafficStatusFlags);
+        ImGui::Text("F2 C%zu F%zu Y%zu R%zu S%zu B%zu J%zu L%zu D%zu", clearCount, followingCount,
+                    yieldCount, reservationCount, signalCount, blockedCount, junctionCount,
+                    claimCount, deadlockedCount);
+        ImGui::TextUnformatted(hotStatus.c_str());
+        ImGui::Text("Splines: road=%zu human=%zu; scenery paths=%zu; signal heads=%zu",
+                    static_cast<std::size_t>(std::count_if(
+                        trafficSplineDebugLabels_.begin(), trafficSplineDebugLabels_.end(),
+                        [](const TrafficSplineDebugLabel& label) {
+                            return label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_ROAD;
+                        })),
+                    static_cast<std::size_t>(std::count_if(
+                        trafficSplineDebugLabels_.begin(), trafficSplineDebugLabels_.end(),
+                        [](const TrafficSplineDebugLabel& label) {
+                            return label.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN;
+                        })),
+                    activeScenerySegments.size(), signalHeads.size());
+        ImGui::TextUnformatted("ROAD PRIORITY");
+        ImGui::SameLine();
+        constexpr std::array<double, 5> priorityLegendValues = {0.0, 64.0, 128.0, 192.0, 255.0};
+        for (const double priority : priorityLegendValues) {
+            const auto color = trafficPriorityDebugColor(priority);
+            ImGui::TextColored(ImVec4(color[0], color[1], color[2], 1.0F), "%.0f", priority);
+            ImGui::SameLine();
+        }
+        ImGui::NewLine();
+        ImGui::TextUnformatted("Path arrows = travel direction; white arrows = AI facing");
+        ImGui::TextUnformatted("HOT = slowest blocked vehicle; labels show spline, reason, speed");
+        ImGui::End();
+
+        const auto signalStats = mapRenderer_->trafficSignalDebugStats();
+        ImGui::SetNextWindowPos(ImVec2(displaySize.x - 12.0F, 12.0F), ImGuiCond_Always,
+                                ImVec2(1.0F, 0.0F));
+        ImGui::SetNextWindowSize(ImVec2(440.0F, 360.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.82F);
+        constexpr ImGuiWindowFlags signalWindowFlags =
+            ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
+            ImGuiWindowFlags_NoSavedSettings;
+        ImGui::Begin("F2 traffic signs / lights", nullptr, signalWindowFlags);
+        ImGui::Text("Signal models: %zu active, %zu controller-driven, %zu without phase",
+                    signalStats.activeSignalModels, signalStats.controllerDrivenModels,
+                    signalStats.modelsWithoutPhase);
+        ImGui::Text("Signal heads (including unresolved links): %zu", signalHeads.size());
+        if (ImGui::BeginChild("F2 signal head details", ImVec2(0.0F, 0.0F), false)) {
+            for (std::size_t index = 0; index < signalHeads.size(); ++index) {
+                const auto& head = signalHeads[index];
+                ImGui::PushID(static_cast<int>(index));
+                const std::string objectId =
+                    head.objectId ? std::to_string(*head.objectId) : std::string("?");
+                const std::string parentId = head.linkedJunctionObjectId
+                                                 ? std::to_string(*head.linkedJunctionObjectId)
+                                                 : std::string("?");
+                const std::string lightIndex =
+                    head.lightIndex ? std::to_string(*head.lightIndex) : std::string("?");
+                ImGui::Text("TL #%s -> J #%s, light %s", objectId.c_str(), parentId.c_str(),
+                            lightIndex.c_str());
+                ImGui::SameLine();
+                ImGui::TextColored(
+                    ImGui::ColorConvertU32ToFloat4(trafficSignalPhaseColor(head.phase)),
+                    "Phase %s (%s)", head.phase ? std::to_string(*head.phase).c_str() : "?",
+                    trafficSignalPhaseName(head.phase));
+                ImGui::PopID();
+            }
+            ImGui::Separator();
+            ImGui::TextUnformatted("Signalized paths");
+            for (const auto* segment : activeScenerySegments) {
+                if (!segment->trafficSignal.has_value() ||
+                    segment->pathTypeCode != openbus::map::MAP_SPLINE_PATH_TYPE_ROAD) {
+                    continue;
+                }
+                const auto& schedule = *segment->trafficSignal;
+                const auto phase =
+                    openbus::map::mapTrafficSignalStateAtTime(schedule, signalClockSeconds);
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(trafficSignalPhaseColor(phase)),
+                                   "J%d P%zu L%zu PH%s (%s)", segment->mapObjectId.value_or(0),
+                                   segment->pathIndex, schedule.lightIndex,
+                                   phase ? std::to_string(*phase).c_str() : "?",
+                                   trafficSignalPhaseName(phase));
+                const auto* phases = &schedule.phases;
+                if (schedule.program != nullptr &&
+                    schedule.lightIndex < schedule.program->lights.size()) {
+                    phases = &schedule.program->lights[schedule.lightIndex];
+                }
+                std::ostringstream phaseSchedule;
+                phaseSchedule << "S C" << std::fixed << std::setprecision(2)
+                              << schedule.cycleDurationSeconds << ':';
+                for (std::size_t phaseIndex = 0; phaseIndex < phases->size(); ++phaseIndex) {
+                    if (phaseIndex > 0) {
+                        phaseSchedule << ' ';
+                    }
+                    phaseSchedule << (*phases)[phaseIndex].state << '/' << std::fixed
+                                  << std::setprecision(2) << (*phases)[phaseIndex].durationSeconds;
+                }
+                ImGui::TextDisabled("%s", phaseSchedule.str().c_str());
+                if (schedule.hasConditionalOverrides && schedule.program != nullptr) {
+                    for (const auto& point : schedule.program->controlPoints) {
+                        if (point.lightIndex != schedule.lightIndex) {
+                            continue;
+                        }
+                        ImGui::TextDisabled("CP %.2f%s%s if_request=%d", point.timeSeconds,
+                                            point.jumpToSeconds.has_value() ? " J->" : " S",
+                                            point.jumpToSeconds.has_value()
+                                                ? std::to_string(*point.jumpToSeconds).c_str()
+                                                : "",
+                                            point.ifRequest ? 1 : 0);
+                    }
+                }
+                ImGui::Separator();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::End();
     }
 }
 

@@ -160,6 +160,16 @@ void verifyDiligentImGuiRendering(Diligent::IRenderDevice& device,
         context.UnmapTextureSubresource(staging, 0, 0);
         require(clipping && blending && reset && multipleLists && textVisible,
                 "ImGui clipping, blending, draw lists, callbacks, or font rendering failed");
+        drawData.FramebufferScale = {1.0F, 1.0F};
+        clear();
+        renderer.render(context, drawData, *rtv);
+        auto resizedScaleMapped = readback();
+        const bool resizedScaleApplied =
+            channel(resizedScaleMapped, 18, 18, 0) == 255 &&
+            channel(resizedScaleMapped, 5, 5, 0) == 0;
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(resizedScaleApplied,
+                "ImGui did not scale framebuffer clips to the current render target");
         renderer.unregisterTexture(greenId);
         bool unregisteredRejected = false;
         try {

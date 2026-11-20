@@ -105,6 +105,22 @@ int main() {
         std::cerr << "Static vehicle root or shadow was not aligned with its ground plane\n";
         return 1;
     }
+    openbus::rendering::Matrix4 rotatedModelToWorld =
+        openbus::rendering::translationMatrix({4.0, -7.0, 2.0});
+    rotatedModelToWorld = openbus::rendering::multiplyMatrix4(
+        rotatedModelToWorld, openbus::rendering::rotationMatrix(31.0, 0.0, 1.0, 0.0));
+    const openbus::rendering::Matrix4 projectedShadowTransform =
+        openbus::rendering::makeGroundShadowTransform(rotatedModelToWorld, groundPlaneZ);
+    const openbus::rendering::Matrix4 projectedShadowWorld = openbus::rendering::multiplyMatrix4(
+        rotatedModelToWorld, projectedShadowTransform);
+    const auto projectedShadowOrigin =
+        openbus::rendering::transformPoint(projectedShadowWorld, {0.0, 0.0, 0.0, 1.0});
+    if (std::abs(projectedShadowOrigin[0] - rotatedModelToWorld[12]) > 1.0e-12 ||
+        std::abs(projectedShadowOrigin[1] - rotatedModelToWorld[13]) > 1.0e-12 ||
+        std::abs(projectedShadowOrigin[2] - groundPlaneZ) > 1.0e-12) {
+        std::cerr << "Diligent vehicle fake shadow was not projected onto the ground plane\n";
+        return 1;
+    }
 
     const std::array<std::array<double, 9>, 4> chassisRotations = {{
         {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0},

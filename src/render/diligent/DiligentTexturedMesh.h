@@ -137,6 +137,7 @@ struct DiligentMaterialState {
     std::array<float, DILIGENT_MAX_INTERIOR_LIGHTS> interiorLightStrengths = {};
     // Cull back faces unless the caller has disabled culling for a mirrored view.
     bool cullBackFaces = false;
+    bool twoSidedLighting = false;
     // Scenery model vertices carry source colors that the production model shader ignores.
     bool useVertexColor = true;
     bool flipTextureY = false;

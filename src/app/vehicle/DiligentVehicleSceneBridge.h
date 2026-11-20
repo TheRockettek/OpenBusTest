@@ -17,6 +17,7 @@ struct DiligentVehicleSceneDrawState {
     std::uint64_t assetGeneration = 0;
     openbus::rendering::Matrix4 modelViewProjection = {};
     openbus::rendering::Matrix4 modelView = {};
+    openbus::rendering::Matrix4 groundShadowTransform = {};
     openbus::rendering::DiligentLightingParameters lighting{};
     DiligentVehicleMaterialOverrideSet materialOverrides;
     std::vector<openbus::rendering::DiligentVehicleGroupTransform> groupTransforms;
@@ -47,7 +48,8 @@ struct DiligentVehicleShadowPassResult {
     const openbus::rendering::Matrix4& modelView, const openbus::rendering::Matrix4& projection,
     openbus::rendering::ViewpointContext context,
     const openbus::rendering::DiligentLightingParameters& lighting = {},
-    bool geometryHistoryValid = true);
+    bool geometryHistoryValid = true,
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
 
 // Draw a scene-wide vehicle pass. Transparent vehicles are submitted back-to-front by view-space
 // origin; each asset further orders its own blended material batches.

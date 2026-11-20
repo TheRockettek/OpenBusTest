@@ -1003,6 +1003,121 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
     return TileLoadStatus::Updated;
 }
 
+void MapSceneLoader::evictInactiveTileContent(
+    const std::vector<std::pair<int, int>>& activeTileCoordinates) {
+    std::unordered_set<std::uint64_t> activeTileKeys;
+    activeTileKeys.reserve(activeTileCoordinates.size());
+    std::unordered_set<std::uint64_t> terrainTileKeys;
+    terrainTileKeys.reserve(activeTileCoordinates.size() * 9);
+    for (const auto& [tileX, tileY] : activeTileCoordinates) {
+        activeTileKeys.insert(tileKey(tileX, tileY));
+        for (int offsetY = -1; offsetY <= 1; ++offsetY) {
+            for (int offsetX = -1; offsetX <= 1; ++offsetX) {
+                terrainTileKeys.insert(tileKey(tileX + offsetX, tileY + offsetY));
+            }
+        }
+    }
+
+    const auto releaseBuffer = [this](GLuint buffer) {
+        if (impl_->openGLResourcesEnabled && buffer != 0 && pglDeleteBuffers != nullptr) {
+            deleteRendererBuffers(1, &buffer);
+        }
+    };
+    const auto releaseBatch = [&releaseBuffer](const auto& batch) {
+        releaseBuffer(batch.buffer);
+        releaseBuffer(batch.indexBuffer);
+    };
+    std::erase_if(impl_->terrainBuffers, [&](const Impl::TileBuffer& tile) {
+        if (terrainTileKeys.contains(tileKey(tile.tileX, tile.tileY))) {
+            return false;
+        }
+        releaseBatch(tile);
+        return true;
+    });
+    std::erase_if(impl_->waterBatches, [&](const Impl::WaterBatch& batch) {
+        if (activeTileKeys.contains(tileKey(batch.tileX, batch.tileY))) {
+            return false;
+        }
+        releaseBatch(batch);
+        return true;
+    });
+    std::erase_if(impl_->roadBatches, [&](const Impl::ModelBatch& batch) {
+        if (activeTileKeys.contains(tileKey(batch.tileX, batch.tileY))) {
+            return false;
+        }
+        releaseBatch(batch);
+        return true;
+    });
+    std::erase_if(loadedContentTileKeys,
+                  [&activeTileKeys](std::uint64_t key) { return !activeTileKeys.contains(key); });
+    std::erase_if(loadedTerrainTileKeys,
+                  [&terrainTileKeys](std::uint64_t key) { return !terrainTileKeys.contains(key); });
+    std::erase_if(terrainByCoordinate, [&terrainTileKeys](const auto& entry) {
+        return !terrainTileKeys.contains(entry.first);
+    });
+    std::erase_if(sceneryPlacementTerrain_, [&terrainTileKeys](const auto& entry) {
+        return !terrainTileKeys.contains(entry.first);
+    });
+    std::erase_if(unavailableSceneryPlacementTerrain_,
+                  [&terrainTileKeys](std::uint64_t key) { return !terrainTileKeys.contains(key); });
+
+    for (auto chunk = impl_->sceneryChunks.begin(); chunk != impl_->sceneryChunks.end();) {
+        Impl::SceneryChunk& sceneryChunk = chunk->second;
+        std::erase_if(sceneryChunk.instances, [&activeTileKeys](
+                                                  const Impl::SceneryInstance& instance) {
+            return !activeTileKeys.contains(tileKey(instance.sourceTileX, instance.sourceTileY));
+        });
+        if (sceneryChunk.instances.empty()) {
+            chunk = impl_->sceneryChunks.erase(chunk);
+            continue;
+        }
+        sceneryChunk.minX = sceneryChunk.minY = sceneryChunk.minZ =
+            std::numeric_limits<double>::infinity();
+        sceneryChunk.maxX = sceneryChunk.maxY = sceneryChunk.maxZ =
+            -std::numeric_limits<double>::infinity();
+        for (const Impl::SceneryInstance& instance : sceneryChunk.instances) {
+            sceneryChunk.minX = std::min(sceneryChunk.minX, instance.x - instance.boundingRadius);
+            sceneryChunk.minY = std::min(sceneryChunk.minY, instance.y - instance.boundingRadius);
+            sceneryChunk.minZ = std::min(sceneryChunk.minZ, instance.z - instance.boundingRadius);
+            sceneryChunk.maxX = std::max(sceneryChunk.maxX, instance.x + instance.boundingRadius);
+            sceneryChunk.maxY = std::max(sceneryChunk.maxY, instance.y + instance.boundingRadius);
+            sceneryChunk.maxZ = std::max(sceneryChunk.maxZ, instance.z + instance.boundingRadius);
+        }
+        ++chunk;
+    }
+
+    impl_->sceneryInstancesBySourceTile.clear();
+    impl_->sceneryObjectsByTile.clear();
+    impl_->sceneryInstanceCount = 0;
+    impl_->sceneryObjectCount = 0;
+    std::unordered_set<std::uint64_t> countedPlacements;
+    for (const auto& [chunkKey, sceneryChunk] : impl_->sceneryChunks) {
+        for (std::size_t instanceIndex = 0; instanceIndex < sceneryChunk.instances.size();
+             ++instanceIndex) {
+            const Impl::SceneryInstance& instance = sceneryChunk.instances[instanceIndex];
+            impl_->sceneryInstancesBySourceTile[tileKey(instance.sourceTileX, instance.sourceTileY)]
+                .push_back({chunkKey, instanceIndex});
+            ++impl_->sceneryInstanceCount;
+            if (countedPlacements.insert(instance.motionObjectId).second) {
+                ++impl_->sceneryObjectCount;
+                ++impl_->sceneryObjectsByTile[tileKey(instance.sourceTileX, instance.sourceTileY)];
+            }
+        }
+    }
+
+    impl_->terrainTilesByTile.clear();
+    for (const Impl::TileBuffer& tile : impl_->terrainBuffers) {
+        ++impl_->terrainTilesByTile[tileKey(tile.tileX, tile.tileY)];
+    }
+    impl_->roadBatchesByTile.clear();
+    for (const Impl::ModelBatch& batch : impl_->roadBatches) {
+        ++impl_->roadBatchesByTile[tileKey(batch.tileX, batch.tileY)];
+    }
+    std::erase_if(impl_->editorPassengerDebugObjects, [&activeTileKeys](const auto& object) {
+        return !activeTileKeys.contains(tileKey(object.tileX, object.tileY));
+    });
+}
+
 void MapSceneLoader::resolveTrafficLightVariableParents() {
     std::unordered_map<int, const Impl::SceneryScriptState*> statesByObjectId;
     std::unordered_set<int> ambiguousStateObjectIds = ambiguousMapObjectIds;
@@ -2123,7 +2238,7 @@ std::optional<double> MapSceneLoader::sampleTerrainHeight(int tileX, int tileY, 
                                                           double localY) const {
     const auto found = terrainByCoordinate.find(tileKey(tileX, tileY));
     const auto* grid =
-        found != terrainByCoordinate.end() ? &found->second : sceneryLightTerrain(tileX, tileY);
+        found != terrainByCoordinate.end() ? &found->second : sceneryPlacementTerrain(tileX, tileY);
     if (grid == nullptr) {
         return std::nullopt;
     }
@@ -2136,7 +2251,7 @@ std::optional<std::array<double, 3>> MapSceneLoader::sampleTerrainNormal(double 
     const int tileY = static_cast<int>(std::floor(worldY / map.coordinates.tileSize));
     const auto found = terrainByCoordinate.find(tileKey(tileX, tileY));
     const auto* grid =
-        found != terrainByCoordinate.end() ? &found->second : sceneryLightTerrain(tileX, tileY);
+        found != terrainByCoordinate.end() ? &found->second : sceneryPlacementTerrain(tileX, tileY);
     if (grid == nullptr) {
         return std::nullopt;
     }
@@ -2145,29 +2260,27 @@ std::optional<std::array<double, 3>> MapSceneLoader::sampleTerrainNormal(double 
     return openbus::map::sampleMapTerrainNormal(*grid, localX, localY, map.coordinates.tileSize);
 }
 
-const openbus::map::TerrainGrid* MapSceneLoader::sceneryLightTerrain(int tileX, int tileY) const {
-    if (!indexingSceneryLights_) {
-        return nullptr;
-    }
+const openbus::map::TerrainGrid* MapSceneLoader::sceneryPlacementTerrain(int tileX,
+                                                                         int tileY) const {
     const auto key = tileKey(tileX, tileY);
-    const auto existing = sceneryLightTerrain_.find(key);
-    if (existing != sceneryLightTerrain_.end()) {
+    const auto existing = sceneryPlacementTerrain_.find(key);
+    if (existing != sceneryPlacementTerrain_.end()) {
         return &existing->second;
     }
-    const auto reference = sceneryLightTerrainReferences_.find(key);
-    if (reference == sceneryLightTerrainReferences_.end() || !reference->second->hasTerrainFile ||
-        unavailableSceneryLightTerrain_.contains(key)) {
+    const auto reference = terrainTileReferences_.find(key);
+    if (reference == terrainTileReferences_.end() || !reference->second->hasTerrainFile ||
+        unavailableSceneryPlacementTerrain_.contains(key)) {
         return nullptr;
     }
     try {
-        auto [it, inserted] = sceneryLightTerrain_.emplace(
+        auto [it, inserted] = sceneryPlacementTerrain_.emplace(
             key, openbus::map::loadTerrainGrid(reference->second->terrainPath));
         (void)inserted;
         return &it->second;
     } catch (const std::exception& error) {
-        unavailableSceneryLightTerrain_.insert(key);
-        gameLog.Warning("Could not load terrain for map-wide scenery lights: " +
-                        std::string(error.what()));
+        unavailableSceneryPlacementTerrain_.insert(key);
+        gameLog.Warning("Could not load terrain for scenery placement in " +
+                        tileLabel(tileX, tileY) + ": " + error.what());
         return nullptr;
     }
 }

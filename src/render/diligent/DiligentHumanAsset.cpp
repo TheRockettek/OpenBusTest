@@ -1,6 +1,7 @@
 #include "render/diligent/DiligentHumanAsset.h"
 
 #include "render/diligent/DiligentTexture2D.h"
+#include "render/diligent/DiligentSceneLighting.h"
 
 #include <algorithm>
 #include <cmath>
@@ -344,6 +345,8 @@ std::size_t DiligentHumanAsset::drawPass(
     if (!isValidHumanPass(pass)) {
         throw std::invalid_argument("Diligent human render pass is invalid");
     }
+    const DiligentLightingParameters objectLighting =
+        diligentLightingForObject(lighting, modelView);
 
     std::vector<std::size_t> opaqueOrder;
     std::vector<std::size_t> transparentOrder;
@@ -377,7 +380,7 @@ std::size_t DiligentHumanAsset::drawPass(
 
     const auto drawSubmesh = [&](std::size_t index) {
         submeshes_[index].draw(renderer, context, fallbackTexture, modelViewProjection, currentPose,
-                               previousPose, seated, lighting, motion);
+                               previousPose, seated, objectLighting, motion);
     };
     for (const std::size_t index : opaqueOrder) {
         drawSubmesh(index);

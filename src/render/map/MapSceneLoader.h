@@ -1,7 +1,7 @@
 #pragma once
 
-// Builds static map content into a MapRenderer::Impl, loading render assets as
-// their tiles enter the active window.
+// Builds static map content into a MapRenderer::Impl, loading tile content as
+// it enters the active window and evicting inactive tile-local resources afterward.
 
 #include "render/map/MapRendererInternal.h"
 #include "render/map/PreparedMapTextures.h"
@@ -52,6 +52,9 @@ class MapSceneLoader {
                                    const openbus::map::MapTileCoordinate& priorityCenter,
                                    bool waitForCompletion = false,
                                    bool failOnExhaustedRetries = false);
+    // Call after the replacement active window is ready; shared scenery assets and script state
+    // remain cached while tile-local geometry and placements are released.
+    void evictInactiveTileContent(const std::vector<std::pair<int, int>>& activeTileCoordinates);
     // Logs totals and skip summaries; call after the initial streaming update.
     void logSummary() const;
     std::optional<GLuint> requestSeasonalSceneryTexture(const std::filesystem::path& path);
@@ -179,7 +182,8 @@ class MapSceneLoader {
                                                             double localY) const;
     [[nodiscard]] std::optional<std::array<double, 3>> sampleTerrainNormal(double worldX,
                                                                            double worldY) const;
-    [[nodiscard]] const openbus::map::TerrainGrid* sceneryLightTerrain(int tileX, int tileY) const;
+    [[nodiscard]] const openbus::map::TerrainGrid* sceneryPlacementTerrain(int tileX,
+                                                                           int tileY) const;
     [[nodiscard]] std::filesystem::path
     resolveSceneryConfigPath(const std::string& assetPath) const;
     static std::string sceneryConfigIdentityKey(const std::filesystem::path& configPath);
@@ -199,11 +203,9 @@ class MapSceneLoader {
     Impl* impl_;
     AssetRequestManager* assetRequests_;
     std::unordered_map<std::uint64_t, openbus::map::TerrainGrid>& terrainByCoordinate;
-    mutable std::unordered_map<std::uint64_t, openbus::map::TerrainGrid> sceneryLightTerrain_;
-    mutable std::unordered_set<std::uint64_t> unavailableSceneryLightTerrain_;
-    std::unordered_map<std::uint64_t, const openbus::map::MapTileReference*>
-        sceneryLightTerrainReferences_;
-    bool indexingSceneryLights_ = false;
+    mutable std::unordered_map<std::uint64_t, openbus::map::TerrainGrid> sceneryPlacementTerrain_;
+    mutable std::unordered_set<std::uint64_t> unavailableSceneryPlacementTerrain_;
+    std::unordered_map<std::uint64_t, const openbus::map::MapTileReference*> terrainTileReferences_;
     std::unordered_map<std::uint64_t, std::future<PreparedTerrainTile>> pendingTerrainRequests;
     std::unordered_map<std::uint64_t, std::future<openbus::map::MapTileData>>
         pendingTileDataRequests;

@@ -1,0 +1,72 @@
+#include "render/diligent/DiligentSceneLighting.h"
+
+#include <array>
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+
+namespace {
+
+void require(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+double dot(const std::array<float, 3>& lhs, const std::array<float, 3>& rhs) {
+    return static_cast<double>(lhs[0]) * rhs[0] + static_cast<double>(lhs[1]) * rhs[1] +
+           static_cast<double>(lhs[2]) * rhs[2];
+}
+
+std::array<float, 3> normalized(const std::array<float, 3>& vector) {
+    const float length = std::hypot(vector[0], vector[1], vector[2]);
+    return {vector[0] / length, vector[1] / length, vector[2] / length};
+}
+
+std::array<float, 3> transformedUp(const openbus::rendering::Matrix4& transform) {
+    return {static_cast<float>(transform[8]), static_cast<float>(transform[9]),
+            static_cast<float>(transform[10])};
+}
+
+} // namespace
+
+int main() {
+    using namespace openbus::rendering;
+    try {
+        const std::array<double, 3> eye = {0.0, 0.0, 0.0};
+        const std::array<double, 3> up = {0.0, 0.0, 1.0};
+        const std::array<double, 3> sun = {-0.3, 0.5, 0.8};
+        const Matrix4 firstView = makeLookDirectionMatrix(eye, {0.0, 1.0, 0.0}, up);
+        const Matrix4 secondView = makeLookDirectionMatrix(eye, {1.0, 0.0, 0.0}, up);
+        const DiligentLightingParameters first =
+            buildDiligentSceneLighting(firstView, sun, 1.0, false);
+        const DiligentLightingParameters second =
+            buildDiligentSceneLighting(secondView, sun, 1.0, false);
+
+        const double firstDiffuse =
+            dot(transformedUp(first.normalTransform), normalized(first.lightDirectionView));
+        const double secondDiffuse =
+            dot(transformedUp(second.normalTransform), normalized(second.lightDirectionView));
+        const double expected =
+            sun[2] / std::hypot(sun[0], sun[1], sun[2]);
+        require(std::abs(firstDiffuse - expected) < 1.0e-5 &&
+                    std::abs(secondDiffuse - expected) < 1.0e-5,
+                "directional lighting changed when the camera rotated");
+        require(first.objectToView == firstView && second.objectToView == secondView,
+                "scene lighting did not retain the view transform for world-space geometry");
+
+        const Matrix4 singular = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
+                                  0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
+        bool rejectedSingular = false;
+        try {
+            static_cast<void>(diligentLightingForObject(first, singular));
+        } catch (const std::invalid_argument&) {
+            rejectedSingular = true;
+        }
+        require(rejectedSingular, "singular object-to-view transform was accepted");
+    } catch (const std::exception& error) {
+        std::cerr << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

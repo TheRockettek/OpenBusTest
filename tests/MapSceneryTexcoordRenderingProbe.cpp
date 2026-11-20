@@ -43,6 +43,21 @@ void writeText(const std::filesystem::path& path, const std::string& text) {
     check(static_cast<bool>(output), "Could not write scenery UV fixture");
 }
 
+void writeFlatTerrainGrid(const std::filesystem::path& path, float height) {
+    std::array<std::uint8_t, 20> terrain = {1};
+    const std::uint32_t encodedHeight = std::bit_cast<std::uint32_t>(height);
+    for (std::size_t sample = 0; sample < 4; ++sample) {
+        for (unsigned int byte = 0; byte < 4; ++byte) {
+            terrain[4 + sample * 4 + byte] =
+                static_cast<std::uint8_t>((encodedHeight >> (byte * 8)) & 0xffU);
+        }
+    }
+    std::ofstream output(path, std::ios::binary);
+    output.write(reinterpret_cast<const char*>(terrain.data()),
+                 static_cast<std::streamsize>(terrain.size()));
+    check(static_cast<bool>(output), "Could not write scenery terrain fixture");
+}
+
 void writeTexture(const std::filesystem::path& path) {
     std::array<std::uint8_t, 30> image = {};
     image[2] = 2;
@@ -2203,6 +2218,86 @@ void runProbe(const std::filesystem::path& root) {
     check(draw(0, 0) == base, "UV translation did not reset");
 }
 
+void runStreamingResidencyProbe(const std::filesystem::path& root) {
+    std::filesystem::create_directories(root / "model");
+    writeSolidTexture(root / "base.tga", {255, 255, 255});
+    writeText(root / "model" / "surface.x",
+              "xof 0303txt 0032\n"
+              "Mesh { 3; -2;0;-2;, 2;0;-2;, 0;0;2;; 2; 3;0,1,2;, 3;2,1,0;;\n"
+              "MeshTextureCoords { 3; 0.5;0.5;, 0.5;0.5;, 0.5;0.5;; }\n"
+              "MeshMaterialList { 1; 2; 0,0;; Material { "
+              "1;1;1;1;; 0; 0;0;0;; 0;0;0;; TextureFilename { \"base.tga\"; } } } }\n");
+    writeText(root / "Parent.sco",
+              "[mesh]\nsurface.x\n[new_attachment]\nmount\nattach_trans\n0\n0\n7\n");
+    writeText(root / "Child.sco", "[mesh]\nsurface.x\n");
+
+    openbus::map::MapDefinition map;
+    map.rootPath = root;
+    map.groundTextures.push_back({"base.tga", "", {}});
+    const auto addTile = [&](int tileX) {
+        openbus::map::MapTileReference tile;
+        tile.x = tileX;
+        const std::string prefix = "tile" + std::to_string(tileX);
+        tile.textPath = root / (prefix + ".map");
+        tile.terrainPath = root / (prefix + ".terrain");
+        tile.hasTerrainFile = true;
+        if (tileX == 0) {
+            writeText(tile.textPath,
+                      "[version]\n14\n[terrain]\n[attachObj]\n0\nChild.sco\n"
+                      "201\n200\n0\n0\n0\n0\n0\n0\n0\n");
+        } else {
+            writeText(tile.textPath,
+                      "[version]\n14\n[terrain]\n[object]\n0\nParent.sco\n"
+                      "200\n50\n50\n2\n0\n0\n0\n0\n0\n");
+        }
+        writeFlatTerrainGrid(tile.terrainPath, tileX == 5 ? 20.0F : 0.0F);
+        map.tiles.push_back(std::move(tile));
+    };
+    addTile(0);
+    addTile(5);
+
+    SimulationState simulation;
+    AssetRequestManager assets;
+    MapRenderer renderer(map, 0, 0, 0, 0, root, simulation, assets);
+    const auto activateTile = [&](double worldX, int expectedTileX) {
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+        do {
+            renderer.updateStreaming(worldX, 0.0);
+            const auto& active = renderer.activeTileCoordinates();
+            const MapRenderStats& stats = renderer.renderStats();
+            if (active.size() == 1 && active.front().first == expectedTileX &&
+                active.front().second == 0 && stats.activeSceneryObjects == 1 &&
+                stats.totalSceneryObjects == 1 && stats.totalTerrainTiles == 1) {
+                return;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        } while (std::chrono::steady_clock::now() < deadline);
+        const auto& active = renderer.activeTileCoordinates();
+        const MapRenderStats& stats = renderer.renderStats();
+        throw std::runtime_error(
+            "Map streaming did not evict and reload inactive tile content: active tiles=" +
+            std::to_string(active.size()) + ", active scenery=" +
+            std::to_string(stats.activeSceneryObjects) + ", total scenery=" +
+            std::to_string(stats.totalSceneryObjects) + ", terrain tiles=" +
+            std::to_string(stats.totalTerrainTiles));
+    };
+    const auto checkAttachedHeight = [&] {
+        const auto& placements = renderer.activeSceneryPlacements();
+        const auto child = std::find_if(
+            placements.begin(), placements.end(), [](const MapSceneryPlacementSnapshot& placement) {
+                return placement.configPath.filename() == "Child.sco";
+            });
+        check(child != placements.end() && child->sourceTileX == 0 &&
+                  std::abs(child->worldPosition[2] - 29.0) < 1.0e-6,
+              "Cross-tile attached scenery did not use its parent's terrain height");
+    };
+    activateTile(0.0, 0);
+    checkAttachedHeight();
+    activateTile(1500.0, 5);
+    activateTile(0.0, 0);
+    checkAttachedHeight();
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2226,10 +2321,12 @@ int main(int argc, char** argv) {
         argc == 2 && std::string_view(argv[1]) == "--spline-dependencies";
     const bool splineHumanDependencies =
         argc == 2 && std::string_view(argv[1]) == "--spline-human-dependencies";
+    const bool streamingResidency =
+        argc == 2 && std::string_view(argv[1]) == "--streaming-residency";
     if (argc != 1 && !lightmap && !bumpmap && !environment && !nightmap && !itemLightmap &&
         !normals && !cutout && !treeSeason && !meshSeason && !waterCorners && !human && !splineLabels && !roadWeather && !terrainWeather &&
         !splineText && !splineOwnership &&
-        !splineDependencies && !splineHumanDependencies) {
+        !splineDependencies && !splineHumanDependencies && !streamingResidency) {
         return 2;
     }
     if (!glfwInit()) {
@@ -2295,6 +2392,8 @@ int main(int argc, char** argv) {
                 runSplineHumanDependencyProbe(root / "unreferenced", false, false, false);
                 runSplineHumanDependencyProbe(root / "duplicate", true, true, false);
                 runSplineHumanDependencyProbe(root / "repeater-first", true, true, true);
+            } else if (streamingResidency) {
+                runStreamingResidencyProbe(root);
             } else {
                 runProbe(root);
             }

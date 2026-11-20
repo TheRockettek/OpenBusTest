@@ -1,5 +1,6 @@
 #include "map/MapCollisionBuilder.h"
 #include "map/MapRoadGeometry.h"
+#include "map/MapSceneryPlacement.h"
 #include "map/MapSplineProfile.h"
 #include "physics/World.h"
 #include "ProbeTempDirectory.h"
@@ -890,6 +891,139 @@ void runSceneryGeometryFallbackProbe() {
     openbus::probe::removeProbeDirectory(root);
 }
 
+void runSceneryPlacementCollisionParityProbe() {
+    using namespace openbus::map;
+    const auto root = openbus::probe::makeProbeDirectory("OpenBusSceneryPlacementCollisionProbe");
+    const auto mapRoot = root / "map";
+    const auto omsiRoot = root / "omsi";
+    const auto sceneryRoot = omsiRoot / "Sceneryobjects" / "Test";
+    writeJunctionO3D(sceneryRoot / "junction.o3d");
+    writeText(sceneryRoot / "Parent.sco",
+              "[collision_mesh]\njunction.o3d\n"
+              "[new_attachment]\nmount\nattach_trans\n5\n6\n7\n");
+    writeText(sceneryRoot / "Child.sco", "[collision_mesh]\njunction.o3d\n");
+    writeText(sceneryRoot / "Spline.sco", "[collision_mesh]\njunction.o3d\n");
+
+    MapTileReference tile;
+    tile.textPath = mapRoot / "tile_0_0.map";
+    tile.terrainPath = mapRoot / "tile_0_0.terrain";
+    tile.hasTerrainFile = true;
+    writeText(tile.textPath,
+              "[version]\n14\n[terrain]\n"
+              "[object]\n0\nSceneryobjects\\Test\\Parent.sco\n"
+              "100\n50\n50\n2\n0\n0\n0\n0\n0\n"
+              "[spline_terrain_align]\n"
+              "[attachObj]\n0\nSceneryobjects\\Test\\Child.sco\n"
+              "101\n100\n0\n0\n0\n0\n0\n0\n0\n"
+              "[spline_terrain_align]\n"
+              "[attachObj]\n0\nSceneryobjects\\Test\\Child.sco\n"
+              "201\n200\n0\n0\n0\n0\n0\n0\n0\n"
+              "[spline]\n0\nSplines\\Test.sli\n10\n0\n0\n"
+              "0\n0\n0\n0\n100\n0\n0\n0\n0\n0\n0\n0\n0\n"
+              "[splineAttachement]\n0\nSceneryobjects\\Test\\Spline.sco\n"
+              "102\n0\n0\n4\n5\n0\n0\n0\n10\n20\n0\n0\n"
+              "[spline_terrain_align]\n");
+    {
+        std::ofstream terrain(tile.terrainPath, std::ios::binary);
+        writeU32(terrain, 1);
+        for (const float height : {0.0F, 0.0F, 10.0F, 10.0F}) {
+            writeF32(terrain, height);
+        }
+        require(static_cast<bool>(terrain), "failed to write sloped terrain fixture");
+    }
+    MapTileReference remoteTile;
+    remoteTile.x = 5;
+    remoteTile.textPath = mapRoot / "tile_5_0.map";
+    remoteTile.terrainPath = mapRoot / "tile_5_0.terrain";
+    remoteTile.hasTerrainFile = true;
+    writeText(remoteTile.textPath,
+              "[version]\n14\n[terrain]\n"
+              "[object]\n0\nSceneryobjects\\Test\\Parent.sco\n"
+              "200\n50\n50\n2\n0\n0\n0\n0\n0\n");
+    {
+        std::ofstream terrain(remoteTile.terrainPath, std::ios::binary);
+        writeU32(terrain, 1);
+        for (int sample = 0; sample < 4; ++sample) {
+            writeF32(terrain, 20.0F);
+        }
+        require(static_cast<bool>(terrain), "failed to write remote terrain fixture");
+    }
+
+    MapDefinition map;
+    map.rootPath = mapRoot;
+    map.tiles.push_back(tile);
+    map.tiles.push_back(remoteTile);
+    const auto index = buildMapSceneryCollisionIndex(map, omsiRoot);
+    require(index->objects.size() == 7,
+            "collision indexing includes local, cross-tile, and repeated spline scenery");
+    const auto parent = std::find_if(index->objects.begin(), index->objects.end(),
+                                     [](const auto& object) { return object.mapObjectId == 100; });
+    const auto child = std::find_if(index->objects.begin(), index->objects.end(),
+                                    [](const auto& object) { return object.mapObjectId == 101; });
+    const auto remoteParent =
+        std::find_if(index->objects.begin(), index->objects.end(),
+                     [](const auto& object) { return object.mapObjectId == 200; });
+    const auto remoteChild =
+        std::find_if(index->objects.begin(), index->objects.end(),
+                     [](const auto& object) { return object.mapObjectId == 201; });
+    require(parent != index->objects.end() && child != index->objects.end(),
+            "ordinary and attached scenery collision objects are indexed");
+    require(remoteParent != index->objects.end() && remoteChild != index->objects.end(),
+            "cross-tile parent and attached scenery collision objects are indexed");
+    const TerrainGrid terrain = loadTerrainGrid(tile.terrainPath);
+    const double ground = *sampleMapTerrainHeight(terrain, 50.0, 50.0);
+    require(std::abs(parent->worldZ - (2.0 + ground)) < 1.0e-8 &&
+                parent->pose.hasOrientationMatrix,
+            "ordinary aligned scenery collision uses terrain-relative height and orientation");
+    const auto alignedUp = transformMapSceneryVector(parent->pose, {0.0, 0.0, 1.0});
+    require(std::abs(alignedUp[1]) > 0.01,
+            "terrain alignment tilts the ordinary scenery collision pose");
+    const MapSceneryPose expectedChild = composeMapAttachedObjectPose(
+        parent->pose, {5.0, 6.0, 7.0}, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0});
+    require(std::abs(child->pose.x - expectedChild.x) < 1.0e-8 &&
+                std::abs(child->pose.y - expectedChild.y) < 1.0e-8 &&
+                std::abs(child->pose.z - expectedChild.z) < 1.0e-8 &&
+                std::abs(child->worldZ - expectedChild.z) < 1.0e-8 &&
+                child->pose.hasOrientationMatrix,
+            "attached scenery collision inherits the rendered anchor transform and alignment");
+    require(std::abs(remoteParent->worldZ - 22.0) < 1.0e-8 &&
+                std::abs(remoteChild->worldZ - 29.0) < 1.0e-8,
+            "cross-tile attached collision inherits the parent's sampled terrain height");
+    const auto splineObjects = std::count_if(
+        index->objects.begin(), index->objects.end(),
+        [](const auto& object) { return object.mapObjectId == 102; });
+    require(splineObjects == 3,
+            "spline attachment collision includes every repeated placement with its authored ID");
+
+    const auto collision =
+        buildMapRoadCollisionTile(map, omsiRoot, 0, 0, nullptr, index.get());
+    require(collision.sceneryCollisionObjectsAdded == 5 && collision.meshes.size() == 1,
+            "local resolved scenery placements contribute collision geometry");
+    const auto remoteCollision =
+        buildMapRoadCollisionTile(map, omsiRoot, 5, 0, nullptr, index.get());
+    require(remoteCollision.sceneryCollisionObjectsAdded == 2 &&
+                remoteCollision.meshes.size() == 1,
+            "cross-tile parent and attached scenery collide in their resolved world tile");
+    const auto& sourceVertex = parent->meshes.front()->positions.front();
+    const auto offset = transformMapSceneryVector(parent->pose,
+                                                  {sourceVertex.x, sourceVertex.y, sourceVertex.z});
+    const std::array<double, 3> expectedVertex = {
+        parent->pose.x + offset[0], parent->pose.y + offset[1], parent->worldZ + offset[2]};
+    const auto& vertices = collision.meshes.front().vertices;
+    bool foundAlignedVertex = false;
+    for (std::size_t offsetIndex = 0; offsetIndex + 2 < vertices.size(); offsetIndex += 3) {
+        if (std::abs(vertices[offsetIndex] - expectedVertex[0]) < 1.0e-8 &&
+            std::abs(vertices[offsetIndex + 1] - expectedVertex[1]) < 1.0e-8 &&
+            std::abs(vertices[offsetIndex + 2] - expectedVertex[2]) < 1.0e-8) {
+            foundAlignedVertex = true;
+            break;
+        }
+    }
+    require(foundAlignedVertex,
+            "collision mesh vertices use the same terrain-aligned pose as rendered scenery");
+    openbus::probe::removeProbeDirectory(root);
+}
+
 } // namespace
 
 int main() {
@@ -900,6 +1034,7 @@ int main() {
         runSurfaceHeightMapProbe();
         runDenseTileCapacityProbe();
         runSceneryGeometryFallbackProbe();
+        runSceneryPlacementCollisionParityProbe();
     } catch (const std::exception& error) {
         std::cerr << "map collision builder probe failed: " << error.what() << '\n';
         return 1;

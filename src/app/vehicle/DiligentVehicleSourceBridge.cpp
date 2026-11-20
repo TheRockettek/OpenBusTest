@@ -132,6 +132,7 @@ buildDiligentVehicleViewGroupTransforms(std::span<const DiligentVehicleViewGroup
         transform.animationGroupIndex = group.animationGroupIndex;
         transform.modelView = groupModelView;
         transform.modelViewProjection = modelViewProjection;
+        transform.isGroundShadow = group.isGroundShadow;
         transform.visible = group.variableVisible &&
                             viewpointMatches(group.viewpointMask, context) &&
                             (activeLod < 0 || group.lodIndex < 0 || group.lodIndex == activeLod) &&
@@ -165,9 +166,9 @@ makeDiligentVehicleMaterialState(const Vehicle::Batch& batch, const Variables& v
         material.specularColor[channel] =
             toDiligentFloat(batch.specularColor[channel], "specular color");
         material.emissionColor[channel] =
-            toDiligentFloat(batch.emissionColor[channel], "emission color");
+            toDiligentFloat(std::clamp(batch.emissionColor[channel], 0.0, 1.0), "emission color");
     }
-    material.specularPower = toDiligentFloat(batch.specularPower, "specular power");
+    material.specularPower = toDiligentFloat(std::max(batch.specularPower, 1.0), "specular power");
     material.textureAlphaOnly = batch.textureAlphaOnly;
     material.normalMapStrength =
         toDiligentFloat(std::clamp(batch.bumpmapStrength, 0.0, 1.0), "normal strength");

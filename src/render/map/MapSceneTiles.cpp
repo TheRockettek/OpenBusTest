@@ -153,18 +153,15 @@ void MapSceneLoader::registerSceneryMapLights(const SceneryObjectConfig& metadat
 
 void MapSceneLoader::indexSceneryLightsMapWide() {
     TraceScope trace("lighting", "MapSceneLoader.indexSceneryLightsMapWide");
-    indexingSceneryLights_ = true;
-    struct TerrainGuard {
+    struct TerrainCacheGuard {
         MapSceneLoader& loader;
-        ~TerrainGuard() {
-            loader.indexingSceneryLights_ = false;
-            loader.sceneryLightTerrain_.clear();
-            loader.unavailableSceneryLightTerrain_.clear();
-            loader.sceneryLightTerrainReferences_.clear();
+        ~TerrainCacheGuard() {
+            loader.sceneryPlacementTerrain_.clear();
+            loader.unavailableSceneryPlacementTerrain_.clear();
         }
-    } guard{*this};
+    } terrainCacheGuard{*this};
     for (const auto& tile : map.tiles) {
-        sceneryLightTerrainReferences_.emplace(tileKey(tile.x, tile.y), &tile);
+        terrainTileReferences_.emplace(tileKey(tile.x, tile.y), &tile);
     }
 
     std::size_t unresolvedPlacements = 0;
@@ -616,6 +613,15 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
     const auto tileStart = std::chrono::steady_clock::now();
     const int tileX = tileReference.x;
     const int tileY = tileReference.y;
+    const std::uint64_t contentTileKey = tileKey(tileX, tileY);
+    const bool registerSceneryTrafficForTile =
+        !impl_->sceneryTrafficPathTileKeys.contains(contentTileKey);
+    const auto existingScriptStates = impl_->sceneryScriptStatesByTile.find(contentTileKey);
+    const std::vector<std::size_t> reusableScriptStateIndexes =
+        existingScriptStates == impl_->sceneryScriptStatesByTile.end()
+            ? std::vector<std::size_t>{}
+            : existingScriptStates->second;
+    std::unordered_set<std::size_t> reusedScriptStateIndexes;
     gameLog.Trace("Map content tile " + tileLabel(tileX, tileY) + ": " +
                   openbus::pathToUtf8(tileReference.textPath));
     TraceScope tileTrace("map", "MapRenderer.processTile");
@@ -835,7 +841,8 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             }
             impl_->editorPassengerDebugObjects.push_back(std::move(debug));
         }
-        const auto trafficPaths = sceneryTrafficPaths.find(assetKey);
+        const auto trafficPaths = registerSceneryTrafficForTile ? sceneryTrafficPaths.find(assetKey)
+                                                                : sceneryTrafficPaths.end();
         const bool trafficLightModel = sceneryTrafficLightAssets.contains(assetKey);
         std::optional<openbus::map::MapTrafficSignalSchedule> sceneryTrafficSignal;
         std::map<std::size_t, openbus::map::MapTrafficSignalSchedule>
@@ -851,7 +858,9 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             }
             return schedule;
         };
-        const auto configuredSignals = sceneryTrafficLightSchedules.find(assetKey);
+        const auto configuredSignals = registerSceneryTrafficForTile
+                                           ? sceneryTrafficLightSchedules.find(assetKey)
+                                           : sceneryTrafficLightSchedules.end();
         if (configuredSignals != sceneryTrafficLightSchedules.end()) {
             for (const auto& configuredSignal : configuredSignals->second) {
                 if (!configuredSignal.has_value()) {
@@ -999,16 +1008,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
         std::size_t scriptStateIndex = std::numeric_limits<std::size_t>::max();
         if (sceneryAssetsNeedingVariables.contains(assetKey) || trafficLightModel ||
             sceneryTrafficSignal.has_value()) {
-            auto scriptState = std::make_unique<Impl::SceneryScriptState>();
-            scriptState->ownerTileX = tileX;
-            scriptState->ownerTileY = tileY;
-            scriptState->placementLabels = std::move(placementLabels);
-            for (const std::string& variable : sceneryModelFloatVariables[assetKey]) {
-                scriptState->variables.declare(variable);
-            }
-            for (const std::string& variable : sceneryModelStringVariables[assetKey]) {
-                scriptState->variables.declareString(variable);
-            }
             const auto scriptConfiguration = sceneryScriptConfigurations.find(assetKey);
             auto definition = sceneryRuntimeDefinitions.find(assetKey);
             if (definition == sceneryRuntimeDefinitions.end()) {
@@ -1029,18 +1028,50 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                 definition =
                     sceneryRuntimeDefinitions.emplace(assetKey, std::move(sharedDefinition)).first;
             }
-            scriptState->definition = definition->second;
-            scriptState->trafficSignal = std::move(sceneryTrafficSignal);
-            scriptState->trafficSignalsByLightIndex = std::move(sceneryTrafficSignalsByLightIndex);
-            scriptState->mapObjectId = mapObjectId;
-            scriptState->variableParentId =
+            const std::optional<int> resolvedVariableParent =
                 variableParentId.has_value() ? variableParentId : attachedParentId;
-            scriptState->resolvedSignalParentObjectId = scriptState->variableParentId;
-            scriptState->worldPosition = {worldX, worldY, worldZ};
-            scriptState->trafficLightModel = trafficLightModel;
-            scriptStateIndex = impl_->sceneryScriptStates.size();
-            impl_->sceneryScriptStates.push_back(std::move(scriptState));
-            impl_->sceneryScriptStatesByTile[tileKey(tileX, tileY)].push_back(scriptStateIndex);
+            const std::array<double, 3> worldPosition = {worldX, worldY, worldZ};
+            for (const std::size_t existingIndex : reusableScriptStateIndexes) {
+                if (reusedScriptStateIndexes.contains(existingIndex) ||
+                    existingIndex >= impl_->sceneryScriptStates.size()) {
+                    continue;
+                }
+                const Impl::SceneryScriptState& existing =
+                    *impl_->sceneryScriptStates[existingIndex];
+                if (existing.definition == definition->second &&
+                    existing.mapObjectId == mapObjectId &&
+                    existing.variableParentId == resolvedVariableParent &&
+                    existing.worldPosition == worldPosition &&
+                    existing.placementLabels == placementLabels) {
+                    scriptStateIndex = existingIndex;
+                    reusedScriptStateIndexes.insert(existingIndex);
+                    break;
+                }
+            }
+            if (scriptStateIndex == std::numeric_limits<std::size_t>::max()) {
+                auto scriptState = std::make_unique<Impl::SceneryScriptState>();
+                scriptState->ownerTileX = tileX;
+                scriptState->ownerTileY = tileY;
+                scriptState->placementLabels = std::move(placementLabels);
+                for (const std::string& variable : sceneryModelFloatVariables[assetKey]) {
+                    scriptState->variables.declare(variable);
+                }
+                for (const std::string& variable : sceneryModelStringVariables[assetKey]) {
+                    scriptState->variables.declareString(variable);
+                }
+                scriptState->definition = definition->second;
+                scriptState->trafficSignal = std::move(sceneryTrafficSignal);
+                scriptState->trafficSignalsByLightIndex =
+                    std::move(sceneryTrafficSignalsByLightIndex);
+                scriptState->mapObjectId = mapObjectId;
+                scriptState->variableParentId = resolvedVariableParent;
+                scriptState->resolvedSignalParentObjectId = scriptState->variableParentId;
+                scriptState->worldPosition = worldPosition;
+                scriptState->trafficLightModel = trafficLightModel;
+                scriptStateIndex = impl_->sceneryScriptStates.size();
+                impl_->sceneryScriptStates.push_back(std::move(scriptState));
+                impl_->sceneryScriptStatesByTile[contentTileKey].push_back(scriptStateIndex);
+            }
         }
         // Editor-only junctions still own the schedules referenced by visible heads.
         if (editorOnlySceneryAssets.contains(assetKey)) {
@@ -1204,6 +1235,9 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
     }
     for (auto& [batchKey, geometry] : preparedRoads.geometryByBatch) {
         roadVertices.emplace(batchKey, std::move(geometry));
+    }
+    if (registerSceneryTrafficForTile) {
+        impl_->sceneryTrafficPathTileKeys.insert(contentTileKey);
     }
     gameLog.Trace("Map content tile loaded: " + tileName +
                   "; loaded tiles=" + std::to_string(tilesProcessed) +

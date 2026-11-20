@@ -1345,6 +1345,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 preparedBatch.batch.material.addressU == TextureAddressMode::Clamp &&
                 preparedBatch.batch.material.addressV == TextureAddressMode::Clamp,
             "CPU scenery preparation lost authored alpha or texture addressing");
+    require(!preparedBatch.batch.cullBackFaces,
+            "CPU scenery preparation ignored the mesh's two-sided rendering metadata");
     const auto preparedMesh = preparedScenery.meshes.find(preparedBatch.meshKey);
     require(preparedMesh != preparedScenery.meshes.end(),
             "CPU scenery preparation did not retain its source mesh");
@@ -3003,6 +3005,17 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 whiteAmbientColor[1] >= 126 && whiteAmbientColor[1] <= 129 &&
                 whiteAmbientColor[2] >= 126 && whiteAmbientColor[2] <= 129,
             "Diligent scenery did not preserve white ambient reflectance");
+    DiligentLightingParameters backFaceLighting;
+    backFaceLighting.directionalEnabled = true;
+    backFaceLighting.lightDirectionView = {0.0F, 0.0F, -1.0F};
+    backFaceLighting.ambientIntensity = 0.0F;
+    backFaceLighting.diffuseIntensity = 1.0F;
+    DiligentMaterialState twoSidedMaterial;
+    twoSidedMaterial.twoSidedLighting = true;
+    const auto litBackFaceColor = readLitCenter(backFaceLighting, twoSidedMaterial);
+    require(litBackFaceColor[0] >= 250 && litBackFaceColor[1] >= 250 &&
+                litBackFaceColor[2] >= 250,
+            "Diligent two-sided scenery did not light its back face");
     ambientMaterial.whiteAmbient = false;
     const auto tintedAmbientColor = readLitCenter(halfAmbient, ambientMaterial);
     require(tintedAmbientColor[0] >= 24 && tintedAmbientColor[0] <= 27 &&
@@ -3907,14 +3920,34 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     sceneFrame.finishScene(context, *targetView);
     sceneFrame.completeFrame();
 
-    sceneFrame.resize(context, size / 2, size / 2);
     sceneMetadata.frameId = 3;
+    sceneMetadata.timestampSeconds = 1.0;
+    bool uninvalidatedTimestampResetRejected = false;
+    try {
+        sceneFrame.beginScene(context, sceneMetadata);
+    } catch (const std::invalid_argument&) {
+        uninvalidatedTimestampResetRejected = true;
+    }
+    require(uninvalidatedTimestampResetRejected,
+            "Diligent scene frame accepted a clock reset without history invalidation");
+
+    sceneFrame.resize(context, size / 2, size / 2);
+    sceneMetadata.frameId = 4;
     sceneMetadata.timestampSeconds = 1.032;
     sceneMetadata.width = static_cast<int>(size / 2);
     sceneMetadata.height = static_cast<int>(size / 2);
     sceneFrame.beginScene(context, sceneMetadata);
     require(!sceneFrame.frameData().historyValid,
             "Diligent scene frame retained temporal history after resize");
+    sceneFrame.finishScene(context, *targetView);
+    sceneFrame.completeFrame();
+
+    sceneFrame.invalidateHistory();
+    sceneMetadata.frameId = 5;
+    sceneMetadata.timestampSeconds = 0.0;
+    sceneFrame.beginScene(context, sceneMetadata);
+    require(!sceneFrame.frameData().historyValid,
+            "Diligent scene frame rejected a clock reset after history invalidation");
     sceneFrame.finishScene(context, *targetView);
     sceneFrame.completeFrame();
 

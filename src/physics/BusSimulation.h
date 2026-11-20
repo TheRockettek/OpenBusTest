@@ -93,6 +93,7 @@ class BusSimulation {
     std::array<double, 3> centerOfGravity() const;
     std::array<double, 3> outsideCameraCenter() const;
     BodyPose chassisPose() const;
+    std::optional<double> groundHeightAtChassisOrigin() const;
     std::optional<BusCollisionEvent> consumeCollisionEvent();
     std::optional<double> heightAbovePoint(double x, double y, double z,
                                            double modelOffsetZ = 0.0) const;

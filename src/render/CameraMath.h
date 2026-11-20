@@ -32,6 +32,9 @@ VehiclePlacement makeModelRootPlacement(const VehiclePlacement& groundPlacement,
 // modelOffsetZ has been applied.
 Matrix4 makeGroundShadowTransform(const VehiclePlacement& modelRootPlacement, double modelOffsetZ,
                                   double groundPlaneZ);
+// Returns a model-local transform that moves a vehicle's fake shadow vertically in world space
+// until its origin lies on the ground plane, without changing its orientation.
+Matrix4 makeGroundShadowTransform(const Matrix4& modelToWorld, double groundPlaneZ);
 void pushMatrix();
 void popMatrix();
 void translate(double x, double y, double z);

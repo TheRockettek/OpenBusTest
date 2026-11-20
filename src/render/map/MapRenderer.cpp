@@ -419,6 +419,15 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
             impl_->activeTileKeys.insert(tileKey(tileX, tileY));
         }
         impl_->activeCenterTile = impl_->requestedCenterTile;
+        for (auto& activeChunks : impl_->activeSceneryChunks) {
+            activeChunks.clear();
+        }
+        std::vector<std::pair<int, int>> activeTileCoordinates;
+        activeTileCoordinates.reserve(impl_->activeTileCoordinates.size());
+        for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
+            activeTileCoordinates.emplace_back(tileX, tileY);
+        }
+        sceneLoader_->evictInactiveTileContent(activeTileCoordinates);
     }
     MapRenderStats stats;
     stats.activeTiles = impl_->activeTileCoordinates.size();

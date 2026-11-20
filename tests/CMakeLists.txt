@@ -307,6 +307,11 @@ openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbu
 target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/MetarStationUi.cpp")
 target_include_directories(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp LIBS openbus_render_legacy_gl)
+if(OPENBUS_BUILD_DILIGENT_RENDERER)
+    openbus_add_probe(OpenBusDiligentSceneLightingProbe DiligentSceneLightingProbe.cpp
+        LIBS openbus_diligent_render openbus_render)
+    target_include_directories(OpenBusDiligentSceneLightingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)
 openbus_add_probe(OpenBusMotionDataGpuProbe MotionDataGpuProbe.cpp LIBS openbus_render_legacy_gl)
@@ -383,6 +388,8 @@ foreach(backend IN ITEMS cpu compute-indirect)
         COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-dependencies)
     add_test(NAME OpenBusMapSplineHumanDependencyProbe.${backend}
         COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-human-dependencies)
+    add_test(NAME OpenBusMapStreamingResidencyProbe.${backend}
+        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --streaming-residency)
     set_tests_properties(OpenBusMapSceneryTexcoordRenderingProbe.${backend}
         OpenBusMapSceneryLightmapRenderingProbe.${backend}
         OpenBusMapSceneryBumpmapRenderingProbe.${backend}
@@ -401,6 +408,7 @@ foreach(backend IN ITEMS cpu compute-indirect)
         OpenBusMapSplineOwnershipRenderingProbe.${backend}
         OpenBusMapSplineDependencyProbe.${backend}
         OpenBusMapSplineHumanDependencyProbe.${backend}
+        OpenBusMapStreamingResidencyProbe.${backend}
         PROPERTIES SKIP_RETURN_CODE 77
         ENVIRONMENT "OPENBUS_SCRIPT_BACKEND=native;OPENBUS_CULLING_BACKEND=${backend};OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT=0;OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT=0")
 endforeach()

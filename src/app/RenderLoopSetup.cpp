@@ -1881,8 +1881,15 @@ void RenderLoop::drawPauseMenuUi() {
                 ImGui::TextWrapped("Display preview: %s", displayPreviewError_.c_str());
             }
             bool overridden = beginOverride("OPENBUS_VSYNC");
-            ImGui::Checkbox("VSync", &preferences.vsync);
+            bool displayedVsync = overridden ? vsyncEnabled_ : preferences.vsync;
+            if (ImGui::Checkbox("VSync", &displayedVsync) && !overridden) {
+                preferences.vsync = displayedVsync;
+            }
             endOverride(overridden, "OPENBUS_VSYNC");
+            if (overridden) {
+                ImGui::SameLine();
+                ImGui::TextDisabled("Effective: %s", vsyncEnabled_ ? "On" : "Off");
+            }
             ImGui::SameLine();
             ImGui::TextDisabled("Live");
             overridden = beginOverride("OPENBUS_FPS_CAP");

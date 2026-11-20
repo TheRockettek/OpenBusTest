@@ -31,6 +31,7 @@ struct DiligentVehicleViewGroupInput {
     int viewpointMask = 0;
     int lodIndex = -1;
     bool variableVisible = true;
+    bool isGroundShadow = false;
 };
 
 // Builds auxiliary-view transforms without touching temporal history. The caller supplies
@@ -130,7 +131,8 @@ prepareDiligentVehicleAssets(std::span<Vehicle* const> vehicles,
     Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelViewProjection,
     const openbus::rendering::Matrix4& modelView, openbus::rendering::ViewpointContext context,
     const openbus::rendering::DiligentLightingParameters& lighting = {},
-    bool geometryHistoryValid = true);
+    bool geometryHistoryValid = true,
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
 
 // Submit a selected material pass using transforms/material overrides prepared once for this
 // vehicle. Reuse the same spans for opaque and transparent passes to avoid recording motion twice.
@@ -151,7 +153,8 @@ prepareDiligentVehicleAssets(std::span<Vehicle* const> vehicles,
     openbus::rendering::DiligentTexturedMeshRenderer& meshRenderer,
     Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelView,
     const openbus::rendering::Matrix4& projection, openbus::rendering::ViewpointContext context,
-    const openbus::rendering::DiligentLightingParameters& lighting = {});
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
 
 [[nodiscard]] std::size_t drawDiligentVehicleShadowLayer(
     openbus::rendering::DiligentFrameRenderer& frameRenderer,
@@ -185,6 +188,7 @@ void prepareDiligentVehicleGroupTransforms(
     const Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
     const openbus::rendering::Matrix4& vehicleModelView,
     std::vector<openbus::rendering::DiligentVehicleGroupTransform>& transforms,
-    openbus::rendering::ViewpointContext context, bool geometryHistoryValid = true);
+    openbus::rendering::ViewpointContext context, bool geometryHistoryValid = true,
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
 
 } // namespace openbus::app::vehicle

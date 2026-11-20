@@ -8,6 +8,7 @@
 #include "map/MapRoadRenderGeometry.h"
 #include "render/MaterialConstants.h"
 #include "render/MatrixMath.h"
+#include "render/diligent/DiligentSceneLighting.h"
 
 #include <algorithm>
 #include <array>
@@ -708,6 +709,9 @@ std::size_t DiligentMapTileSet::drawTerrain(
     for (const DiligentMapTileAsset* tile : activeTiles_) {
         const Matrix4 modelViewProjection =
             tile->modelViewProjection(viewProjection, coordinates_.tileSize);
+        const DiligentLightingParameters tileLighting = diligentLightingForObject(
+            lighting,
+            multiplyMatrix4(lighting.objectToView, tile->worldTransform(coordinates_.tileSize)));
         const std::optional<DiligentMotionParameters> tileMotion =
             motionFrame != nullptr ? std::optional<DiligentMotionParameters>(tile->motionParameters(
                                          *motionFrame, *motionHistory, coordinates_.tileSize))
@@ -723,7 +727,7 @@ std::size_t DiligentMapTileSet::drawTerrain(
                 selectedMaterial = &weatherMaterial;
             }
             if (layer.draw(renderer, context, fallbackTexture, modelViewProjection,
-                           selectedMaterial, nullptr, lighting, selectedMotion)) {
+                           selectedMaterial, nullptr, tileLighting, selectedMotion)) {
                 ++submitted;
             }
         }
@@ -768,6 +772,9 @@ std::size_t DiligentMapTileSet::drawWater(
     for (const WaterTile& water : visibleWater) {
         const Matrix4 modelViewProjection =
             water.tile->modelViewProjection(viewProjection, coordinates_.tileSize);
+        const DiligentLightingParameters tileLighting = diligentLightingForObject(
+            lighting, multiplyMatrix4(lighting.objectToView,
+                                      water.tile->worldTransform(coordinates_.tileSize)));
         const std::optional<DiligentMotionParameters> tileMotion =
             motionFrame != nullptr
                 ? std::optional<DiligentMotionParameters>(water.tile->motionParameters(
@@ -776,7 +783,7 @@ std::size_t DiligentMapTileSet::drawWater(
         const DiligentMotionParameters* selectedMotion =
             tileMotion.has_value() ? &*tileMotion : motion;
         if (water.tile->water()->draw(renderer, context, fallbackTexture, modelViewProjection,
-                                      materialOverride, nullptr, lighting, selectedMotion)) {
+                                      materialOverride, nullptr, tileLighting, selectedMotion)) {
             ++submitted;
         }
     }
@@ -855,6 +862,9 @@ std::size_t DiligentMapTileSet::drawRoads(
         }
         const Matrix4 modelViewProjection =
             road.tile->modelViewProjection(viewProjection, coordinates_.tileSize);
+        const DiligentLightingParameters tileLighting = diligentLightingForObject(
+            lighting, multiplyMatrix4(lighting.objectToView,
+                                      road.tile->worldTransform(coordinates_.tileSize)));
         const std::optional<DiligentMotionParameters> tileMotion =
             motionFrame != nullptr
                 ? std::optional<DiligentMotionParameters>(road.tile->motionParameters(
@@ -863,7 +873,7 @@ std::size_t DiligentMapTileSet::drawRoads(
         const DiligentMotionParameters* selectedMotion =
             tileMotion.has_value() ? &*tileMotion : motion;
         if (road.batch->draw(renderer, context, fallbackTexture, modelViewProjection, material,
-                             nullptr, lighting, selectedMotion)) {
+                             nullptr, tileLighting, selectedMotion)) {
             ++submitted;
         }
     }

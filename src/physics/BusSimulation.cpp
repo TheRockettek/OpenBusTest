@@ -1465,6 +1465,13 @@ BodyPose BusSimulation::chassisPose() const {
              rotation[8], rotation[9], rotation[10]}};
 }
 
+std::optional<double> BusSimulation::groundHeightAtChassisOrigin() const {
+    const BodyPose pose = chassisPose();
+    const std::optional<double> distance =
+        impl_->world.raycastStatic(pose.position, {0.0, 0.0, -1.0}, 1000.0);
+    return distance ? std::optional<double>(pose.position[2] - *distance) : std::nullopt;
+}
+
 std::optional<BusCollisionEvent> BusSimulation::consumeCollisionEvent() {
     std::optional<BusCollisionEvent> event = std::move(impl_->pendingCollisionEvent);
     impl_->pendingCollisionEvent.reset();

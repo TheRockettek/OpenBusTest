@@ -376,6 +376,7 @@ struct MapRenderer::Impl {
     openbus::map::MapTrafficRouteNetwork humanTrafficRouteNetwork;
     openbus::map::MapTrafficLaneNetwork humanTrafficLaneNetwork;
     std::vector<TrafficPathDebugSegment> sceneryTrafficPathSegments;
+    std::unordered_set<std::uint64_t> sceneryTrafficPathTileKeys;
     std::vector<EditorPassengerDebugObject> editorPassengerDebugObjects;
     std::vector<std::shared_ptr<openbus::map::MapTrafficSignalController>> trafficSignalControllers;
     std::unordered_map<int, std::vector<openbus::map::MapSplinePathOffset>>

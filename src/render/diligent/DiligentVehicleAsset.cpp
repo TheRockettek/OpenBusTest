@@ -3,6 +3,7 @@
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentRuntimeTexture2D.h"
+#include "render/diligent/DiligentSceneLighting.h"
 #include "render/MatrixMath.h"
 #include "config/ModelConfigTypes.h"
 
@@ -386,7 +387,7 @@ std::vector<DiligentShadowCaster> DiligentVehicleAsset::shadowCasters(
                     "Diligent vehicle submesh has no animation group transform");
             }
             transform = group->second;
-            if (!transform->visible) {
+            if (!transform->visible || transform->isGroundShadow) {
                 continue;
             }
         }
@@ -635,9 +636,12 @@ std::size_t DiligentVehicleAsset::drawPass(
         }
         const Matrix4& selectedModelViewProjection =
             transform != nullptr ? transform->modelViewProjection : modelViewProjection;
-        const DiligentLightingParameters& selectedLighting =
+        const Matrix4& selectedModelView = transform != nullptr ? transform->modelView : modelView;
+        const DiligentLightingParameters& sourceLighting =
             transform != nullptr && transform->lighting.has_value() ? *transform->lighting
                                                                     : lighting;
+        const DiligentLightingParameters selectedLighting =
+            diligentLightingForObject(sourceLighting, selectedModelView);
         const DiligentMotionParameters* selectedMotion =
             transform != nullptr && transform->motion.has_value() ? &*transform->motion : motion;
         submesh.draw(renderer, context, fallbackTexture, selectedModelViewProjection,

@@ -305,7 +305,7 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             openbus::map::MapSceneryBatch& batch = preparedBatch.batch;
             batch.material.weatherLitDynamicTexture = true;
             batch.material.whiteAmbient = !part.isShadow;
-            batch.cullBackFaces = true;
+            batch.cullBackFaces = parsed.backFaceCulling;
             batch.vertexCount = vertices.size();
             batch.boundingRadius = vertexBoundingRadius(vertices);
             batch.sceneryLodIndex =

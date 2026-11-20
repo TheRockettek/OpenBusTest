@@ -12,6 +12,7 @@
 #include "map/MapConfigLoader.h"
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/diligent/DiligentMapTileSet.h"
+#include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentWeatherClouds.h"
@@ -955,9 +956,24 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
          treeDraws.size() != trees.size())) {
         throw std::invalid_argument("Diligent scenery draw state count does not match the asset");
     }
+    const DiligentLightingParameters objectLighting =
+        diligentLightingForObject(lighting, modelView);
+    const char* prepareTraceName =
+        pass == DiligentSceneryPass::Opaque
+            ? "DiligentFrameRenderer::drawSceneryAsset.opaque.prepareSubmissions"
+        : pass == DiligentSceneryPass::Transparent
+            ? "DiligentFrameRenderer::drawSceneryAsset.transparent.prepareSubmissions"
+            : "DiligentFrameRenderer::drawSceneryAsset.transmapDepth.prepareSubmissions";
+    const char* submitTraceName =
+        pass == DiligentSceneryPass::Opaque
+            ? "DiligentFrameRenderer::drawSceneryAsset.opaque.submitBatchesAndTrees"
+        : pass == DiligentSceneryPass::Transparent
+            ? "DiligentFrameRenderer::drawSceneryAsset.transparent.submitBatchesAndTrees"
+            : "DiligentFrameRenderer::drawSceneryAsset.transmapDepth.submitBatchesAndTrees";
 
     DiligentSceneryDrawResult result;
     try {
+        openbus::rendering::TraceScope preparationTrace("render", prepareTraceName);
         std::vector<std::size_t> order;
         order.reserve(batches.size());
         for (std::size_t index = 0; index < batches.size(); ++index) {
@@ -1038,7 +1054,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             }
             result.batchesDrawn +=
                 drawSceneryBatch(batches[index], pass, fallbackTexture, modelViewProjection, draw,
-                                 lighting, motion ? &*motion : nullptr)
+                                 objectLighting, motion ? &*motion : nullptr)
                     ? 1U
                     : 0U;
         };
@@ -1049,10 +1065,12 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             }
             result.treesDrawn +=
                 drawSceneryTreeBatch(trees[index], fallbackTexture, modelViewProjection, draw,
-                                     lighting, motion ? &*motion : nullptr)
+                                     objectLighting, motion ? &*motion : nullptr)
                     ? 1U
                     : 0U;
         };
+        preparationTrace.finish();
+        openbus::rendering::TraceScope submissionTrace("render", submitTraceName);
         if (pass == DiligentSceneryPass::Transparent) {
             for (const DiligentScenerySubmission& submission : transparentOrder) {
                 if (submission.kind == DiligentScenerySubmissionKind::Batch) {
@@ -1074,6 +1092,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                 drawTree(index);
             }
         }
+        submissionTrace.finish();
     } catch (...) {
         if (impl_->activeMotionHistory != nullptr) {
             impl_->activeMotionHistory->invalidate();

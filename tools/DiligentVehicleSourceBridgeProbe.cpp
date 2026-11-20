@@ -50,14 +50,20 @@ void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTextu
     DiligentVehicleViewGroupInput wrongLodGroup = visibleViewGroup;
     wrongLodGroup.animationGroupIndex = 3;
     wrongLodGroup.lodIndex = 1;
-    const std::array<DiligentVehicleViewGroupInput, 4> viewGroups = {
-        visibleViewGroup, offscreenViewGroup, wrongViewpointGroup, wrongLodGroup};
+    DiligentVehicleViewGroupInput groundShadowGroup = visibleViewGroup;
+    groundShadowGroup.animationGroupIndex = 4;
+    groundShadowGroup.localAnimationTransform = translationMatrix({0.0, 0.0, -0.5});
+    groundShadowGroup.isGroundShadow = true;
+    const std::array<DiligentVehicleViewGroupInput, 5> viewGroups = {
+        visibleViewGroup, offscreenViewGroup, wrongViewpointGroup, wrongLodGroup,
+        groundShadowGroup};
     const auto viewTransforms = buildDiligentVehicleViewGroupTransforms(
         viewGroups, identity, identity, openbus::rendering::ViewpointContext::PlayerExterior, 2);
-    require(viewTransforms.size() == 4 && viewTransforms[0].visible &&
+    require(viewTransforms.size() == 5 && viewTransforms[0].visible &&
                 !viewTransforms[0].motion.has_value() && !viewTransforms[1].visible &&
                 !viewTransforms[2].visible && !viewTransforms[3].visible &&
-                viewTransforms[1].modelView[12] == 4.0,
+                viewTransforms[1].modelView[12] == 4.0 &&
+                viewTransforms[4].isGroundShadow && viewTransforms[4].modelView[14] == -0.5,
             "Diligent auxiliary vehicle transforms did not apply view, visibility, or LOD state");
 
     Vehicle::DisplayPart part{};
@@ -85,6 +91,16 @@ void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTextu
                     std::array<float, 4>{0.25F, 0.5F, 0.75F, 1.0F} &&
                 source.material.cullBackFaces,
             "Production vehicle batch bridge lost geometry or material state");
+
+    Vehicle::Batch clampedMaterialBatch;
+    clampedMaterialBatch.specularPower = 0.0;
+    clampedMaterialBatch.emissionColor = {-0.25, 0.5, 1.5};
+    const Variables defaultVehicleVariables;
+    const DiligentMaterialState clampedMaterial =
+        makeDiligentVehicleMaterialState(clampedMaterialBatch, defaultVehicleVariables, 1.0);
+    require(clampedMaterial.specularPower == 1.0F &&
+                clampedMaterial.emissionColor == std::array<float, 3>{0.0F, 0.5F, 1.0F},
+            "Vehicle material bridge did not preserve legacy specular and emission clamping");
 
     Vehicle::Batch runtimeMaterialBatch;
     runtimeMaterialBatch.alphaMode = 0;

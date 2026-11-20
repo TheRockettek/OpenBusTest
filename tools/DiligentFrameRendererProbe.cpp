@@ -1356,9 +1356,16 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(invalidSceneryViewRejected,
             "Diligent map scenery accepted a non-finite transparent view depth");
+    const auto resolvedTransparentAssets =
+        openbus::app::resolveDiligentMapSceneryAssets(renderer, transparentPlacements);
+    require(resolvedTransparentAssets.size() == transparentPlacements.size() &&
+                std::all_of(resolvedTransparentAssets.begin(), resolvedTransparentAssets.end(),
+                            [](const auto* asset) { return asset == nullptr; }),
+            "Diligent map scenery did not preserve unresolved assets in its resolved list");
     const auto transparentSubmissions = openbus::app::drawDiligentMapSceneryPlacements(
         renderer, transparentPlacements, DiligentSceneryPass::Transparent,
-        vehicleFallback.shaderResourceView(), identity);
+        vehicleFallback.shaderResourceView(), identity, {}, 0, true, {}, std::nullopt, 0.0,
+        resolvedTransparentAssets);
     require(transparentSubmissions.size() == 3 &&
                 transparentSubmissions[0].motionObjectId == 502 &&
                 transparentSubmissions[1].motionObjectId == 503 &&
@@ -1398,6 +1405,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(incompleteSceneryRuntimeStatesRejected,
             "Diligent map scenery orchestration accepted misaligned runtime texture state");
+    const std::array<const DiligentSceneryAsset*, 1> incompleteResolvedAssets = {};
+    bool incompleteResolvedAssetsRejected = false;
+    try {
+        (void)openbus::app::drawDiligentMapSceneryPlacements(
+            renderer, transparentPlacements, DiligentSceneryPass::Opaque,
+            vehicleFallback.shaderResourceView(), identity, {}, 0, true, {}, std::nullopt, 0.0,
+            incompleteResolvedAssets);
+    } catch (const std::invalid_argument&) {
+        incompleteResolvedAssetsRejected = true;
+    }
+    require(incompleteResolvedAssetsRejected,
+            "Diligent map scenery orchestration accepted misaligned resolved assets");
     require(!openbus::app::drawCachedDiligentMapSceneryPlacement(
                  renderer, placedSceneryUpdate.placements.front(), DiligentSceneryPass::Opaque,
                  vehicleFallback.shaderResourceView())
@@ -2515,8 +2534,8 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 "Diligent map renderer did not publish its real road-bearing tile");
 
         renderer.invalidateHistory();
-        require(beginHistoryFrame(4, 1.032, 320, 240),
-                "Diligent frame host rejected a frame after explicit history invalidation");
+        require(beginHistoryFrame(4, 0.0, 320, 240),
+                "Diligent frame host rejected a frame after simulation clock reset");
         require(!history.frame().historyValid && !renderer.frameData().historyValid,
                 "Diligent frame host did not apply explicit history invalidation");
         const auto noGlMapTiles = renderer.mapTiles().activeTiles();
@@ -2854,6 +2873,11 @@ void runDiligentScriptTextureProbe(GLFWwindow& window) {
                 vehicleShadowCasters[1].alphaCutoff == 0.0F &&
                 vehicleShadowCasters[1].alphaTexture == nullptr,
             "Diligent vehicle shadow policy lost animation, cutout, or production blend behavior");
+    visibleVehicleGroup.isGroundShadow = true;
+    const std::array<DiligentVehicleGroupTransform, 2> groundShadowTransforms = {
+        visibleVehicleGroup, hiddenVehicleGroup};
+    require(vehicleShadowAsset.shadowCasters(identity, identity, groundShadowTransforms).empty(),
+            "Diligent ground-shadow geometry was incorrectly submitted as a spotlight caster");
     DiligentMaterialState fadedCutoutMaterial = vehicleCutoutBatch.material;
     fadedCutoutMaterial.alphaMode = DiligentAlphaMode::Blend;
     fadedCutoutMaterial.baseColor[3] = 0.8F;

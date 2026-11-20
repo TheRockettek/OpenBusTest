@@ -15,6 +15,10 @@ buildDiligentSceneLighting(const Matrix4& view, std::optional<std::array<double,
                            std::optional<double> weatherBrightness, bool reflectionPass,
                            double reflectionAmbientFloor = 0.25);
 
+// Returns lighting inputs whose object-space positions and normals use this draw's view transform.
+[[nodiscard]] DiligentLightingParameters
+diligentLightingForObject(const DiligentLightingParameters& lighting, const Matrix4& objectToView);
+
 // Builds the production exponential weather fog parameters for one view.
 [[nodiscard]] DiligentWeatherFog buildDiligentWeatherFog(const Matrix4& view,
                                                          double cameraHeightAboveGround,

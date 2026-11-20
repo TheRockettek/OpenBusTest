@@ -1,11 +1,39 @@
 #include "render/diligent/DiligentSceneLighting.h"
 
+#include "render/MatrixMath.h"
+
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <stdexcept>
 
 namespace openbus::rendering {
+
+DiligentLightingParameters diligentLightingForObject(const DiligentLightingParameters& lighting,
+                                                     const Matrix4& objectToView) {
+    const auto isFinite = [](double value) { return std::isfinite(value); };
+    if (!std::all_of(objectToView.begin(), objectToView.end(), isFinite) ||
+        std::abs(objectToView[3]) > 1.0e-10 || std::abs(objectToView[7]) > 1.0e-10 ||
+        std::abs(objectToView[11]) > 1.0e-10 || std::abs(objectToView[15] - 1.0) > 1.0e-10) {
+        throw std::invalid_argument("Diligent object-to-view transform must be finite and affine");
+    }
+
+    Matrix4 inverse;
+    if (!invertAffineMatrix(objectToView, inverse) ||
+        !std::all_of(inverse.begin(), inverse.end(), isFinite)) {
+        throw std::invalid_argument("Diligent object-to-view transform must be invertible");
+    }
+
+    DiligentLightingParameters result = lighting;
+    result.objectToView = objectToView;
+    result.normalTransform = identityMatrix();
+    for (std::size_t column = 0; column < 3; ++column) {
+        for (std::size_t row = 0; row < 3; ++row) {
+            result.normalTransform[column * 4 + row] = inverse[row * 4 + column];
+        }
+    }
+    return result;
+}
 
 DiligentLightingParameters
 buildDiligentSceneLighting(const Matrix4& view, std::optional<std::array<double, 3>> sunDirection,
@@ -35,6 +63,7 @@ buildDiligentSceneLighting(const Matrix4& view, std::optional<std::array<double,
     const double brightness = weatherBrightness.value_or(1.0);
     DiligentLightingParameters lighting;
     lighting.directionalEnabled = true;
+    lighting = diligentLightingForObject(lighting, view);
     lighting.ambientIntensity = static_cast<float>(
         std::max(0.58 * brightness, reflectionPass ? reflectionAmbientFloor : 0.0));
     lighting.diffuseIntensity = static_cast<float>(0.42 * brightness);

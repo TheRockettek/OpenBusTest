@@ -464,8 +464,8 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
             gameLog.Log(
                 std::string("AI and human traffic spline overlay ") +
                 (trafficSplineDebugOverlay_
-                     ? "enabled (road color=default priority: green=0/high right-of-way, "
-                       "yellow=128, red=255/low right-of-way; labels show spline/path priority and "
+                     ? "enabled (road priority colors: purple=0, blue=64, green=128, yellow=192, "
+                       "red=255; labels show spline/path priority and "
                        "CAR/TRK/COM/AMB group overrides; "
                        "magenta=human, white=other vehicle; "
                        "path arrows=travel direction, white arrows=AI facing; AI "

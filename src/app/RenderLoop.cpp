@@ -435,10 +435,31 @@ void RenderLoop::initializeDiligentBackend() {
         openbus::app::createDiligentFrameRenderer(*window_, graphicsPreferences_.values);
     glfwGetFramebufferSize(window_, &framebufferWidth_, &framebufferHeight_);
     const char* vsyncSetting = openbus::getEnvironment("OPENBUS_VSYNC");
+    std::string normalizedVsyncSetting =
+        vsyncSetting == nullptr ? std::string{} : std::string(vsyncSetting);
+    const auto isWhitespace = [](unsigned char character) { return std::isspace(character) != 0; };
+    while (!normalizedVsyncSetting.empty() &&
+           isWhitespace(static_cast<unsigned char>(normalizedVsyncSetting.front()))) {
+        normalizedVsyncSetting.erase(normalizedVsyncSetting.begin());
+    }
+    while (!normalizedVsyncSetting.empty() &&
+           isWhitespace(static_cast<unsigned char>(normalizedVsyncSetting.back()))) {
+        normalizedVsyncSetting.pop_back();
+    }
+    if (normalizedVsyncSetting.size() >= 2 &&
+        ((normalizedVsyncSetting.front() == '"' && normalizedVsyncSetting.back() == '"') ||
+         (normalizedVsyncSetting.front() == '\'' && normalizedVsyncSetting.back() == '\''))) {
+        normalizedVsyncSetting =
+            normalizedVsyncSetting.substr(1, normalizedVsyncSetting.size() - 2);
+    }
+    std::transform(normalizedVsyncSetting.begin(), normalizedVsyncSetting.end(),
+                   normalizedVsyncSetting.begin(), [](unsigned char character) {
+                       return static_cast<char>(std::tolower(character));
+                   });
     vsyncEnabled_ = vsyncSetting == nullptr
                         ? graphicsPreferences_.values.vsync
-                        : (std::string(vsyncSetting) != "0" && std::string(vsyncSetting) != "off" &&
-                           std::string(vsyncSetting) != "false");
+                        : (normalizedVsyncSetting != "0" && normalizedVsyncSetting != "off" &&
+                           normalizedVsyncSetting != "false");
     framePresenter_->setVerticalSync(vsyncEnabled_);
     auto* diligentRenderer =
         dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
@@ -1820,6 +1841,34 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             openbus::rendering::rotationMatrix(placement.rollDegrees, 1.0, 0.0, 0.0));
         return openbus::rendering::multiplyMatrix4(worldTransform, localModelOffset);
     };
+    const auto vehicleGroundShadowTransform = [&](const Vehicle& vehicle,
+                                                  const Matrix4& modelToWorld) {
+        const bool hasGroundShadow =
+            std::any_of(vehicle.displayLists.begin(), vehicle.displayLists.end(),
+                        [](const Vehicle::DisplayPart& part) { return part.isShadow; });
+        if (!hasGroundShadow) {
+            return openbus::rendering::identityMatrix();
+        }
+
+        const BusSimulation* physics =
+            &vehicle == playerVehicle_ ? &simulation : vehicle.odeSimulation;
+        std::optional<double> groundPlaneZ;
+        if (physics != nullptr) {
+            groundPlaneZ = physics->groundHeightAtChassisOrigin();
+        }
+        if (!groundPlaneZ && mapRenderer_ != nullptr) {
+            groundPlaneZ = mapRenderer_->terrainHeightAt(modelToWorld[12], modelToWorld[13]);
+        }
+        if (!groundPlaneZ && physics == nullptr) {
+            const VehiclePlacement placement =
+                vehicle.trafficRenderPlacement.value_or(vehicle.placement);
+            groundPlaneZ = placement.position[2];
+        }
+        if (!groundPlaneZ) {
+            groundPlaneZ = modelToWorld[14];
+        }
+        return openbus::rendering::makeGroundShadowTransform(modelToWorld, *groundPlaneZ);
+    };
     std::optional<openbus::rendering::ViewFrustum> vehicleVisibilityFrustum =
         openbus::rendering::buildViewFrustum(projection);
     for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
@@ -1876,14 +1925,23 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         cameraPosition[2] - groundHeight, sharedVariables.effectiveWeatherVisibilityMeters(),
         sharedVariables.weatherFogTopAboveGroundMeters());
     openbus::app::DiligentMapSceneryUpdate sceneryUpdate;
+    std::vector<const openbus::rendering::DiligentSceneryAsset*> mapSceneryAssets;
     if (mapRenderer_ != nullptr) {
         sceneryUpdate = openbus::app::updateDiligentMapScenery(*diligentRenderer, *mapRenderer_);
+        mapSceneryAssets = openbus::app::resolveDiligentMapSceneryAssets(*diligentRenderer,
+                                                                         sceneryUpdate.placements);
     }
     mapResourceTrace.finish();
     int displayWidth = 0;
     int displayHeight = 0;
     glfwGetWindowSize(window_, &displayWidth, &displayHeight);
     const std::uint64_t frameId = ++diligentFrameId_;
+    const double simulationTimestamp = simulation.simulationTime();
+    if (frameId > 1 && simulationTimestamp < diligentMotionHistory_.frame().timestampSeconds) {
+        gameLog.Log("Simulation clock moved backwards; invalidating Diligent temporal history");
+        diligentMotionHistory_.invalidate();
+        diligentRenderer->invalidateHistory();
+    }
     ++lightingFrameIndex_;
     if (lightingFrameIndex_ % 10 == 0) {
         spotlightShadowUpdateBudget_ = openbus::app::vehicle::adaptSpotlightShadowUpdateBudget(
@@ -1893,12 +1951,16 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     std::vector<std::pair<std::pair<int, std::size_t>, openbus::map::MapTrafficPose>>
         diligentWaitingPassengerRenderedPoses;
     setupTrace.finish();
+    openbus::rendering::TraceScope renderFrameCallerTrace(
+        "render", "RenderLoop::drawDiligentScene.renderFrameCaller");
     const bool rendered = diligentRenderer->renderFrame(
-        diligentMotionHistory_, frameId, simulation.simulationTime(), camera, displayWidth,
-        displayHeight, environment,
+        diligentMotionHistory_, frameId, simulationTimestamp, camera, displayWidth, displayHeight,
+        environment,
         [&](openbus::rendering::DiligentFrameRenderer& renderer) {
             openbus::rendering::TraceScope drawStateTrace(
                 "render", "RenderLoop::drawDiligentScene.prepareDrawStates");
+            openbus::rendering::TraceScope environmentTrace(
+                "render", "RenderLoop::drawDiligentScene.prepareWeatherAndMapLighting");
             static_cast<void>(renderer.drawWeatherClouds(
                 sharedVariables.weatherCloudType(),
                 sharedVariables.weatherCloudBaseAboveGroundMeters(),
@@ -1910,6 +1972,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     renderer, *mapRenderer_, view, cameraPosition, weatherBrightness,
                     static_cast<std::size_t>(graphicsPreferences_.values.sceneryLightLimit));
             }
+            environmentTrace.finish();
             Diligent::ITextureView& fallbackTexture = renderer.fallbackTexture();
             std::vector<openbus::app::vehicle::DiligentVehicleSceneDrawState> vehicleDrawStates;
             vehicleDrawStates.reserve(vehicles_.size());
@@ -1924,6 +1987,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             };
             std::unordered_map<std::uint64_t, DiligentSpotlightSource> diligentSpotlightSources;
             diligentSpotlightSources.reserve(vehicles_.size());
+            openbus::rendering::TraceScope vehiclePreparationTrace(
+                "render", "RenderLoop::drawDiligentScene.prepareVehicleDrawStates");
             for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
                 if (vehicle->mapTrafficRouteFinished ||
                     (vehicle->followsMapTrafficRoute && !vehicle->mapTrafficTileActive) ||
@@ -1932,8 +1997,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 }
                 const RenderViewContext context =
                     vehicle.get() == playerVehicle_ ? playerContext : RenderViewContext::NonPlayer;
-                const Matrix4 modelView =
-                    openbus::rendering::multiplyMatrix4(view, vehicleWorldTransform(*vehicle));
+                const Matrix4 worldTransform = vehicleWorldTransform(*vehicle);
+                const Matrix4 modelView = openbus::rendering::multiplyMatrix4(view, worldTransform);
+                const Matrix4 groundShadowTransform =
+                    vehicleGroundShadowTransform(*vehicle, worldTransform);
                 if (!vehicle->spotlights.empty()) {
                     const double spotlightSelection = vehicle->variables.get("spot_select");
                     const auto spotlightStatus = openbus::app::vehicle::spotlightSelectionStatus(
@@ -1978,13 +2045,15 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     }
                 }
                 auto preparation = openbus::app::vehicle::prepareDiligentVehicleSceneDraw(
-                    *vehicle, renderer, modelView, projection, context, environment.lighting);
+                    *vehicle, renderer, modelView, projection, context, environment.lighting, true,
+                    &groundShadowTransform);
                 if (preparation.drawState.has_value()) {
                     vehicleDrawStates.push_back(std::move(*preparation.drawState));
                 }
             }
             const auto vehicleSpotlights = openbus::app::vehicle::selectSpotlights(
                 vehicleSpotlightCandidates, openbus::rendering::vehicleSpotlightSelectionLimit());
+            vehiclePreparationTrace.finish();
             struct PendingDiligentShadowUpdate {
                 std::size_t slot = 0;
                 openbus::rendering::SpotlightShadowCamera camera;
@@ -2073,6 +2142,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 pendingShadowUpdates.push_back({due.slot, *shadowCamera, *clipFromView});
                 --shadowUpdatesRemaining;
             }
+            openbus::rendering::TraceScope humanPreparationTrace(
+                "render", "RenderLoop::drawDiligentScene.prepareHumanDrawStates");
             std::vector<openbus::rendering::DiligentHumanPlacementSceneDrawState> humanDrawStates;
             humanDrawStates.reserve(humanTrafficActors_.size() + alightedPassengers_.size());
             const auto appendHumanPlacement = [&](const std::filesystem::path& modelPath,
@@ -2628,6 +2699,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     }
                 }
             }
+            humanPreparationTrace.finish();
             drawStateTrace.finish();
             openbus::rendering::TraceScope shadowTrace(
                 "render", "RenderLoop::drawDiligentScene.shadowUpdates");
@@ -2639,9 +2711,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         view, update.clipFromView);
                     shadowCasters.insert(shadowCasters.end(), mapCasters.begin(), mapCasters.end());
                 }
-                for (const auto& placement : sceneryUpdate.placements) {
-                    const auto* asset =
-                        renderer.sceneryAsset(placement.configPath, placement.assetRoot);
+                for (std::size_t placementIndex = 0;
+                     placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
+                    const auto& placement = sceneryUpdate.placements[placementIndex];
+                    const auto* asset = mapSceneryAssets[placementIndex];
                     if (asset == nullptr) {
                         continue;
                     }
@@ -2678,6 +2751,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                          sceneryCasters.end());
                 }
                 for (const auto& vehicleState : vehicleDrawStates) {
+                    if (vehicleState.vehicleObjectId ==
+                        diligentSpotlightShadowSlots_[update.slot].vehicleId) {
+                        continue;
+                    }
                     const auto* asset = renderer.vehicleAsset(vehicleState.vehicleObjectId);
                     if (asset == nullptr) {
                         throw std::logic_error(
@@ -2867,25 +2944,40 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         reflectionMeshes, reflectionContext, fallbackTexture,
                                         reflectionView, reflectionProjection, {},
                                         reflectionEnvironment.lighting,
-                                        reflectionMinimumObjectViewportFraction_));
+                                        reflectionMinimumObjectViewportFraction_,
+                                        mapSceneryAssets));
                                 for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
                                     if (vehicle->mapTrafficRouteFinished ||
                                         (vehicle->followsMapTrafficRoute &&
                                          !vehicle->mapTrafficTileActive) ||
-                                        !vehicle->loaded || vehicle->displayLists.empty()) {
+                                        !vehicle->loaded || vehicle->displayLists.empty() ||
+                                        !renderer.vehicleAssetCurrent(
+                                            vehicle->motionObjectId,
+                                            vehicle->diligentAssetGeneration)) {
                                         continue;
                                     }
                                     const auto viewpoint =
                                         vehicle.get() == playerVehicle_
                                             ? openbus::rendering::ViewpointContext::PlayerExterior
                                             : openbus::rendering::ViewpointContext::NonPlayer;
+                                    const auto groundShadowState = std::find_if(
+                                        vehicleDrawStates.begin(), vehicleDrawStates.end(),
+                                        [&vehicle](const auto& state) {
+                                            return state.vehicleObjectId == vehicle->motionObjectId;
+                                        });
+                                    const Matrix4 groundShadowTransform =
+                                        groundShadowState != vehicleDrawStates.end()
+                                            ? groundShadowState->groundShadowTransform
+                                            : vehicleGroundShadowTransform(
+                                                  *vehicle, vehicleWorldTransform(*vehicle));
                                     static_cast<void>(
                                         openbus::app::vehicle::drawDiligentVehicleInView(
                                             *vehicle, renderer, reflectionMeshes, fallbackTexture,
                                             openbus::rendering::multiplyMatrix4(
                                                 reflectionView, vehicleWorldTransform(*vehicle)),
                                             reflectionProjection, viewpoint,
-                                            reflectionEnvironment.lighting));
+                                            reflectionEnvironment.lighting,
+                                            &groundShadowTransform));
                                 }
                                 for (const auto& actor : humanDrawStates) {
                                     if (!actor.visible || actor.asset == nullptr) {
@@ -2909,7 +3001,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                     reflectionMeshes, reflectionContext, fallbackTexture,
                                     reflectionView, reflectionProjection, {},
                                     reflectionEnvironment.lighting,
-                                    reflectionMinimumObjectViewportFraction_));
+                                    reflectionMinimumObjectViewportFraction_, mapSceneryAssets));
                                 static_cast<void>(
                                     openbus::app::drawDiligentMapSceneryPlacementsInView(
                                         renderer, sceneryUpdate.placements,
@@ -2975,7 +3067,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             static_cast<void>(openbus::app::drawDiligentMapSceneryPlacements(
                 renderer, sceneryUpdate.placements, openbus::rendering::DiligentSceneryPass::Opaque,
                 fallbackTexture, view, {}, 0, true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_));
+                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
             opaqueMapSceneryTrace.finish();
             openbus::rendering::TraceScope opaqueVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.vehicles");
@@ -2995,7 +3087,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 renderer, sceneryUpdate.placements,
                 openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass, fallbackTexture,
                 view, {}, 0, true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_));
+                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
             transmapDepthTrace.finish();
             opaquePassTrace.finish();
             openbus::rendering::TraceScope transparentPassTrace(
@@ -3012,7 +3104,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 renderer, sceneryUpdate.placements,
                 openbus::rendering::DiligentSceneryPass::Transparent, fallbackTexture, view, {}, 0,
                 true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_));
+                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
             transparentMapSceneryTrace.finish();
             openbus::rendering::TraceScope transparentVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.transparent.vehicles");
@@ -3078,7 +3170,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     simulation.simulationTime(), sharedVariables.weatherWindDirectionDegrees(),
                     sharedVariables.weatherWindSpeedMetersPerSecond(), weatherBrightness));
             }
-            drawDiligentDebugOverlays(world, openbus::rendering::multiplyMatrix4(projection, view));
+            drawDiligentDebugOverlays(simulation, world,
+                                      openbus::rendering::multiplyMatrix4(projection, view));
             if (imguiEnabled_) {
                 drawOnFootUi();
                 drawPlayerTimetableUi();
@@ -3089,6 +3182,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             compositionTrace.finish();
         },
         diligentRenderer->defaultColorFilter(), diligentDebugView_);
+    renderFrameCallerTrace.finish();
     if (rendered && mapRenderer_ != nullptr) {
         passengerRenderedQueuePositions_.clear();
         for (const auto& [key, pose] : diligentWaitingPassengerRenderedPoses) {

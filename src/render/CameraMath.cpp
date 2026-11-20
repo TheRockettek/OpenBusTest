@@ -1,4 +1,5 @@
 #include "render/CameraMath.h"
+#include "render/MatrixMath.h"
 
 #include <algorithm>
 #include <cmath>
@@ -192,6 +193,27 @@ Matrix4 makeGroundShadowTransform(const VehiclePlacement& modelRootPlacement, do
                          0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
     transform[14] = groundPlaneZ - modelRootPlacement.position[2] - modelOffsetZ;
     return transform;
+}
+
+Matrix4 makeGroundShadowTransform(const Matrix4& modelToWorld, double groundPlaneZ) {
+    const auto isFinite = [](double value) { return std::isfinite(value); };
+    if (!std::all_of(modelToWorld.begin(), modelToWorld.end(), isFinite) ||
+        !std::isfinite(groundPlaneZ) || std::abs(modelToWorld[3]) > 1.0e-10 ||
+        std::abs(modelToWorld[7]) > 1.0e-10 || std::abs(modelToWorld[11]) > 1.0e-10 ||
+        std::abs(modelToWorld[15] - 1.0) > 1.0e-10) {
+        throw std::invalid_argument("Ground-shadow model transform must be finite and affine");
+    }
+
+    Matrix4 worldToModel;
+    if (!invertAffineMatrix(modelToWorld, worldToModel)) {
+        throw std::invalid_argument("Ground-shadow model transform must be invertible");
+    }
+
+    Matrix4 worldTranslation = {1.0, 0.0, 0.0, 0.0, 0.0,
+                                1.0, 0.0, 0.0, 0.0, 0.0,
+                                1.0, 0.0, 0.0, 0.0, groundPlaneZ - modelToWorld[14],
+                                1.0};
+    return multiply(multiply(worldToModel, worldTranslation), modelToWorld);
 }
 
 void pushMatrix() {

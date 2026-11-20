@@ -103,6 +103,7 @@ struct DiligentVehicleGroupTransform {
     Matrix4 modelViewProjection = {};
     Matrix4 modelView = {};
     bool visible = true;
+    bool isGroundShadow = false;
     // Omitted values inherit the draw call's lighting and motion state.
     std::optional<DiligentLightingParameters> lighting;
     std::optional<DiligentMotionParameters> motion;

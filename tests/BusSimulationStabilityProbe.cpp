@@ -71,6 +71,12 @@ int main(int argc, char** argv) {
         std::cerr << "Bus did not settle on the nonzero map terrain collision surface\n";
         return 1;
     }
+    const std::optional<double> chassisGroundHeight =
+        terrainSimulation.groundHeightAtChassisOrigin();
+    if (!chassisGroundHeight || std::abs(*chassisGroundHeight - 3.5) > 0.25) {
+        std::cerr << "Chassis ground-height query did not locate the active terrain surface\n";
+        return 1;
+    }
 
     StaticCollisionMesh raisedRoad;
     raisedRoad.vertices = {-162.0, 735.0, 4.0, -138.0, 735.0, 4.0,

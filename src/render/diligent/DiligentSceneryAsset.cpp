@@ -213,6 +213,7 @@ bool DiligentSceneryBatch::drawPass(
     material.dynamicTextureBrightness = material.environmentBrightness;
     material.whiteAmbient = batch.material.whiteAmbient;
     material.cullBackFaces = batch.cullBackFaces && !draw.reverseWinding;
+    material.twoSidedLighting = !material.cullBackFaces;
     material.useVertexColor = false;
     material.flipTextureY = batch.material.flipTextureY;
     material.addressU = batch.material.addressU;
@@ -275,6 +276,7 @@ bool DiligentSceneryTreeBatch::draw(DiligentTexturedMeshRenderer& renderer,
                           static_cast<float>(source.color[2]), static_cast<float>(source.alpha)};
     material.whiteAmbient = source.material.whiteAmbient;
     material.cullBackFaces = source.cullBackFaces && !draw.reverseWinding;
+    material.twoSidedLighting = !material.cullBackFaces;
     material.useVertexColor = false;
     material.flipTextureY = source.material.flipTextureY;
     material.addressU = source.material.addressU;

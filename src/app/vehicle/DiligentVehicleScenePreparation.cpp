@@ -22,7 +22,8 @@ DiligentVehicleSceneDrawPreparation prepareDiligentVehicleSceneDraw(
     Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
     const openbus::rendering::Matrix4& modelView, const openbus::rendering::Matrix4& projection,
     openbus::rendering::ViewpointContext context,
-    const openbus::rendering::DiligentLightingParameters& lighting, bool geometryHistoryValid) {
+    const openbus::rendering::DiligentLightingParameters& lighting, bool geometryHistoryValid,
+    const openbus::rendering::Matrix4* groundShadowTransform) {
     if (vehicle.motionObjectId == 0) {
         throw std::invalid_argument("Diligent vehicle scene draws require a stable object ID");
     }
@@ -40,12 +41,15 @@ DiligentVehicleSceneDrawPreparation prepareDiligentVehicleSceneDraw(
     state.assetGeneration = vehicle.diligentAssetGeneration;
     state.modelView = modelView;
     state.modelViewProjection = openbus::rendering::multiplyMatrix4(projection, modelView);
+    state.groundShadowTransform = groundShadowTransform != nullptr
+                                      ? *groundShadowTransform
+                                      : openbus::rendering::identityMatrix();
     state.lighting = lighting;
     if (!frameRenderer.buildVehicleMaterialOverrides(vehicle, modelView, state.materialOverrides)) {
         return {DiligentVehicleSceneDrawPreparation::Status::MaterialPending, std::nullopt};
     }
     prepareDiligentVehicleGroupTransforms(vehicle, frameRenderer, modelView, state.groupTransforms,
-                                          context, geometryHistoryValid);
+                                          context, geometryHistoryValid, groundShadowTransform);
     return {DiligentVehicleSceneDrawPreparation::Status::Ready, std::move(state)};
 }
 

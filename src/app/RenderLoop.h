@@ -138,6 +138,9 @@ struct TrafficSplineDebugLabel {
     int pathTypeCode = 0;
     std::array<double, 3> position = {};
     bool hasBidirectionalPath = false;
+    std::size_t pathIndex = 0;
+    double priority = 128.0;
+    std::string groupOverrides;
 };
 
 class RenderLoop {
@@ -332,7 +335,7 @@ class RenderLoop {
     void drawDebugMenuUi();
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     void initializeDiligentBackend();
-    void drawDiligentDebugOverlays(const World& world,
+    void drawDiligentDebugOverlays(const BusSimulation& simulation, const World& world,
                                    const openbus::rendering::Matrix4& viewProjection);
 #endif
     void shutdownRendererBackend();
@@ -537,6 +540,7 @@ class RenderLoop {
     std::vector<std::pair<int, int>> tileBoundaryDebugTiles_;
     bool previousTrafficSplineDebugKeyState_ = false;
     bool trafficSplineDebugOverlay_ = false;
+    bool previousTrafficSplineDebugOverlayState_ = false;
     Vehicle* trafficDebugHotVehicle_ = nullptr;
     double trafficDebugHotHoldSeconds_ = 0.0;
     bool trafficSplineDebugBuilt_ = false;

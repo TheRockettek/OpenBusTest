@@ -270,11 +270,13 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
     const auto& target = destination.GetTexture()->GetDesc();
     const Uint32 mip = std::min(view.MostDetailedMip, Uint32{31});
     if (view.ViewType != TEXTURE_VIEW_RENDER_TARGET || view.TextureDim != RESOURCE_DIM_TEX_2D ||
-        target.SampleCount != 1 || view.Format != impl_->targetFormat ||
-        std::max(Uint32{1}, target.Width >> mip) != fbWidth ||
-        std::max(Uint32{1}, target.Height >> mip) != fbHeight) {
-        throw std::invalid_argument("ImGui target format or framebuffer dimensions do not match");
+        target.SampleCount != 1 || view.Format != impl_->targetFormat) {
+        throw std::invalid_argument("ImGui render target format or type does not match");
     }
+    const Uint32 targetWidth = std::max(Uint32{1}, target.Width >> mip);
+    const Uint32 targetHeight = std::max(Uint32{1}, target.Height >> mip);
+    const float framebufferScaleX = static_cast<float>(targetWidth) / drawData.DisplaySize.x;
+    const float framebufferScaleY = static_cast<float>(targetHeight) / drawData.DisplaySize.y;
     std::size_t vertexCount = 0, indexCount = 0;
     for (const ImDrawList* list : drawData.CmdLists) {
         if (list == nullptr || list->VtxBuffer.Size < 0 || list->IdxBuffer.Size < 0) {
@@ -330,8 +332,9 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
         context.SetRenderTargets(1, &targetView, nullptr,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         const Viewport viewport{
-            0.0F, 0.0F, static_cast<float>(fbWidth), static_cast<float>(fbHeight), 0.0F, 1.0F};
-        context.SetViewports(1, &viewport, fbWidth, fbHeight);
+            0.0F, 0.0F, static_cast<float>(targetWidth), static_cast<float>(targetHeight),
+            0.0F, 1.0F};
+        context.SetViewports(1, &viewport, targetWidth, targetHeight);
         IBuffer* buffer = impl_->vertices;
         context.SetVertexBuffers(0, 1, &buffer, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                  SET_VERTEX_BUFFERS_FLAG_RESET);
@@ -359,10 +362,10 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
                 throw std::invalid_argument("ImGui draw command exceeds its buffers");
             }
             const float coordinates[] = {
-                (cmd.ClipRect.x - drawData.DisplayPos.x) * drawData.FramebufferScale.x,
-                (cmd.ClipRect.y - drawData.DisplayPos.y) * drawData.FramebufferScale.y,
-                (cmd.ClipRect.z - drawData.DisplayPos.x) * drawData.FramebufferScale.x,
-                (cmd.ClipRect.w - drawData.DisplayPos.y) * drawData.FramebufferScale.y};
+                (cmd.ClipRect.x - drawData.DisplayPos.x) * framebufferScaleX,
+                (cmd.ClipRect.y - drawData.DisplayPos.y) * framebufferScaleY,
+                (cmd.ClipRect.z - drawData.DisplayPos.x) * framebufferScaleX,
+                (cmd.ClipRect.w - drawData.DisplayPos.y) * framebufferScaleY};
             if (!std::all_of(std::begin(coordinates), std::end(coordinates),
                              [](float value) { return std::isfinite(value); })) {
                 throw std::invalid_argument("ImGui clip rectangle is not finite");
@@ -371,9 +374,10 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
                 return static_cast<Int32>(
                     std::clamp(static_cast<double>(value), 0.0, static_cast<double>(limit)));
             };
-            const Rect clip{
-                clipCoordinate(coordinates[0], fbWidth), clipCoordinate(coordinates[1], fbHeight),
-                clipCoordinate(coordinates[2], fbWidth), clipCoordinate(coordinates[3], fbHeight)};
+            const Rect clip{clipCoordinate(coordinates[0], targetWidth),
+                            clipCoordinate(coordinates[1], targetHeight),
+                            clipCoordinate(coordinates[2], targetWidth),
+                            clipCoordinate(coordinates[3], targetHeight)};
             if (!clip.IsValid() || cmd.ElemCount == 0) {
                 continue;
             }

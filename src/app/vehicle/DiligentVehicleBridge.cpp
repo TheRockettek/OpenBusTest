@@ -100,7 +100,8 @@ bool drawDiligentVehicle(Vehicle& vehicle, openbus::rendering::DiligentFrameRend
                          const openbus::rendering::Matrix4& modelView,
                          openbus::rendering::ViewpointContext context,
                          const openbus::rendering::DiligentLightingParameters& lighting,
-                         bool geometryHistoryValid) {
+                         bool geometryHistoryValid,
+                         const openbus::rendering::Matrix4* groundShadowTransform) {
     const openbus::rendering::DiligentVehicleAsset* asset =
         frameRenderer.vehicleAsset(vehicle.motionObjectId);
     if (asset == nullptr || !frameRenderer.vehicleAssetCurrent(vehicle.motionObjectId,
@@ -114,7 +115,7 @@ bool drawDiligentVehicle(Vehicle& vehicle, openbus::rendering::DiligentFrameRend
     }
     std::vector<openbus::rendering::DiligentVehicleGroupTransform> groupTransforms;
     prepareDiligentVehicleGroupTransforms(vehicle, frameRenderer, modelView, groupTransforms,
-                                          context, geometryHistoryValid);
+                                          context, geometryHistoryValid, groundShadowTransform);
     (void)drawDiligentVehiclePass(vehicle, frameRenderer, fallbackTexture, modelViewProjection,
                                   modelView, openbus::rendering::DiligentVehicleRenderPass::All,
                                   groupTransforms, materialOverrides.overrides, lighting);
@@ -128,7 +129,8 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
                                const openbus::rendering::Matrix4& modelView,
                                const openbus::rendering::Matrix4& projection,
                                openbus::rendering::ViewpointContext context,
-                               const openbus::rendering::DiligentLightingParameters& lighting) {
+                               const openbus::rendering::DiligentLightingParameters& lighting,
+                               const openbus::rendering::Matrix4* groundShadowTransform) {
     using namespace openbus::rendering;
     const DiligentVehicleAsset* asset = frameRenderer.vehicleAsset(vehicle.motionObjectId);
     if (asset == nullptr || !frameRenderer.vehicleAssetCurrent(vehicle.motionObjectId,
@@ -148,11 +150,17 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
     viewGroups.reserve(vehicle.displayLists.size());
     for (std::size_t groupIndex = 0; groupIndex < vehicle.displayLists.size(); ++groupIndex) {
         const Vehicle::DisplayPart& part = vehicle.displayLists[groupIndex];
+        Matrix4 localAnimationTransform = vehicle.animationTransformForPart(part);
+        if (part.isShadow && groundShadowTransform != nullptr) {
+            localAnimationTransform =
+                multiplyMatrix4(*groundShadowTransform, localAnimationTransform);
+        }
         viewGroups.push_back(
-            {groupIndex, vehicle.animationTransformForPart(part), part.center, part.radius,
-             part.viewpoint, part.lodIndex,
+            {groupIndex, localAnimationTransform, part.center, part.radius, part.viewpoint,
+             part.lodIndex,
              part.visibleVariable.empty() || vehicle.variables.get(part.visibleVariable) ==
-                                                 static_cast<double>(part.visibleValue)});
+                                                 static_cast<double>(part.visibleValue),
+             part.isShadow});
     }
 
     std::vector<DiligentVehicleGroupTransform> groupTransforms =
@@ -217,9 +225,11 @@ void prepareDiligentVehicleGroupTransforms(
         const Vehicle::DisplayPart& part = vehicle.displayLists[groupIndex];
         const openbus::rendering::Matrix4 modelView = openbus::rendering::multiplyMatrix4(
             vehicleModelView, vehicle.animationTransformForPart(part));
-        transforms.push_back(openbus::rendering::DiligentVehicleGroupTransform::fromMotionHistory(
+        auto transform = openbus::rendering::DiligentVehicleGroupTransform::fromMotionHistory(
             groupIndex, frame, history, {vehicle.motionObjectId, groupIndex}, modelView,
-            geometryHistoryValid, maximumVehicleMotionDeltaMeters(frame)));
+            geometryHistoryValid, maximumVehicleMotionDeltaMeters(frame));
+        transform.isGroundShadow = part.isShadow;
+        transforms.push_back(std::move(transform));
     }
 }
 
@@ -239,13 +249,20 @@ void prepareDiligentVehicleGroupTransforms(
     const Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
     const openbus::rendering::Matrix4& vehicleModelView,
     std::vector<openbus::rendering::DiligentVehicleGroupTransform>& transforms,
-    openbus::rendering::ViewpointContext context, bool geometryHistoryValid) {
+    openbus::rendering::ViewpointContext context, bool geometryHistoryValid,
+    const openbus::rendering::Matrix4* groundShadowTransform) {
     transforms.clear();
     transforms.reserve(vehicle.displayLists.size());
     for (std::size_t groupIndex = 0; groupIndex < vehicle.displayLists.size(); ++groupIndex) {
         const Vehicle::DisplayPart& part = vehicle.displayLists[groupIndex];
-        const openbus::rendering::Matrix4 modelView = openbus::rendering::multiplyMatrix4(
-            vehicleModelView, vehicle.animationTransformForPart(part));
+        openbus::rendering::Matrix4 localAnimationTransform =
+            vehicle.animationTransformForPart(part);
+        if (part.isShadow && groundShadowTransform != nullptr) {
+            localAnimationTransform = openbus::rendering::multiplyMatrix4(*groundShadowTransform,
+                                                                          localAnimationTransform);
+        }
+        const openbus::rendering::Matrix4 modelView =
+            openbus::rendering::multiplyMatrix4(vehicleModelView, localAnimationTransform);
         const bool variableAndViewVisible =
             (part.visibleVariable.empty() || vehicle.variables.get(part.visibleVariable) ==
                                                  static_cast<double>(part.visibleValue)) &&
@@ -253,9 +270,11 @@ void prepareDiligentVehicleGroupTransforms(
             (vehicle.activeLod < 0 || part.lodIndex < 0 || part.lodIndex == vehicle.activeLod);
         const bool visible = variableAndViewVisible && frameRenderer.isSphereVisibleInView(
                                                            modelView, part.center, part.radius);
-        transforms.push_back(frameRenderer.makeVehicleGroupTransform(
+        auto transform = frameRenderer.makeVehicleGroupTransform(
             groupIndex, vehicle.motionObjectId, modelView, geometryHistoryValid, visible,
-            maximumVehicleMotionDeltaMeters(frameRenderer.frameData())));
+            maximumVehicleMotionDeltaMeters(frameRenderer.frameData()));
+        transform.isGroundShadow = part.isShadow;
+        transforms.push_back(std::move(transform));
     }
 }
 

@@ -592,6 +592,10 @@ float4 shade(PixelInput input)
     {
         clip(surface.a * AlphaParameters.y - AlphaParameters.x);
     }
+    if (WeatherParameters.z < -0.5 && !input.FrontFace)
+    {
+        surfaceNormal = -surfaceNormal;
+    }
     float diffuse = max(dot(surfaceNormal, normalize(LightDirectionAmbient.xyz)), 0.0);
     float3 lighting = LightDirectionAmbient.w.xxx +
                       LightDiffuseParameters.rgb * (LightDiffuseParameters.w * diffuse);
@@ -2292,7 +2296,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         0.0F,
         material.snowCoverage,
         material.whiteAmbient ? 1.0F : 0.0F,
-        material.cullBackFaces ? 1.0F : 0.0F,
+        material.cullBackFaces ? 1.0F : (material.twoSidedLighting ? -1.0F : 0.0F),
         lighting.weatherBrightness,
         material.environmentMap != nullptr ? 1.0F : 0.0F,
         material.environmentStrength,
