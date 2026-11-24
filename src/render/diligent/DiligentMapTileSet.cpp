@@ -161,15 +161,20 @@ void validateMotionHistoryPair(const MotionDataFrame* frame, const MotionHistory
 } // namespace
 
 DiligentMapTileSet::DiligentMapTileSet(Diligent::IRenderDevice& device, double tileSize,
-                                       bool generateMipmaps)
-    : DiligentMapTileSet(device, openbus::map::MapCoordinates{tileSize, false}, generateMipmaps) {}
+                                       bool generateMipmaps, double textureScale)
+    : DiligentMapTileSet(device, openbus::map::MapCoordinates{tileSize, false}, generateMipmaps,
+                         textureScale) {}
 
 DiligentMapTileSet::DiligentMapTileSet(Diligent::IRenderDevice& device,
                                        openbus::map::MapCoordinates coordinates,
-                                       bool generateMipmaps)
-    : device_(device), coordinates_(coordinates), generateMipmaps_(generateMipmaps) {
+                                       bool generateMipmaps, double textureScale)
+    : device_(device), coordinates_(coordinates), generateMipmaps_(generateMipmaps),
+      textureScale_(textureScale) {
     if (!std::isfinite(coordinates_.tileSize) || coordinates_.tileSize <= 0.0) {
         throw std::invalid_argument("Map tile set size must be finite and positive");
+    }
+    if (!std::isfinite(textureScale_) || textureScale_ < 0.25 || textureScale_ > 1.0) {
+        throw std::invalid_argument("Map texture scale must be between 0.25 and 1.0");
     }
 }
 
@@ -191,9 +196,9 @@ void DiligentMapTileSet::addTile(int tileX, int tileY, const openbus::map::MapTe
     if (tiles_.contains(coordinate)) {
         throw std::invalid_argument("Map tile is already present in the Diligent tile set");
     }
-    auto asset =
-        std::make_unique<DiligentMapTileAsset>(device_, tileX, tileY, terrain, terrainLayers, water,
-                                               std::move(waterSource), roads, generateMipmaps_);
+    auto asset = std::make_unique<DiligentMapTileAsset>(
+        device_, tileX, tileY, terrain, terrainLayers, water, std::move(waterSource), roads,
+        generateMipmaps_, textureScale_);
     tiles_.emplace(coordinate, std::move(asset));
 }
 
@@ -640,6 +645,21 @@ std::size_t DiligentMapTileSet::publishReadyTerrainTiles() {
         updateActiveTiles(terrainWindow_->worldX, terrainWindow_->worldY, terrainWindow_->radius);
     }
     return published;
+}
+
+bool DiligentMapTileSet::terrainWindowReady() const noexcept {
+    if (!terrainWindow_) {
+        return false;
+    }
+    for (const auto& [coordinate, signature] : terrainWindow_->sourceSignatures) {
+        const auto tile = tiles_.find(coordinate);
+        const auto loadedSignature = terrainSourceSignatures_.find(coordinate);
+        if (tile == tiles_.end() || loadedSignature == terrainSourceSignatures_.end() ||
+            loadedSignature->second != signature) {
+            return false;
+        }
+    }
+    return true;
 }
 
 void DiligentMapTileSet::removeTile(int tileX, int tileY) {

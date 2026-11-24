@@ -138,7 +138,7 @@ orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
 class DiligentSceneryAsset final {
   public:
     DiligentSceneryAsset(Diligent::IRenderDevice& device, const PreparedSceneryAsset& prepared,
-                         bool generateMipmaps = false);
+                         bool generateMipmaps = false, double textureScale = 1.0);
 
     [[nodiscard]] std::span<const DiligentSceneryBatch> batches() const noexcept;
     [[nodiscard]] std::span<const DiligentSceneryTreeBatch> trees() const noexcept;

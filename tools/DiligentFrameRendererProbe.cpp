@@ -773,6 +773,51 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 renderer.targets().width() == static_cast<Uint32>(expectedDrawableWidth) &&
                 renderer.targets().height() == static_cast<Uint32>(expectedDrawableHeight),
             "Diligent frame-renderer factory did not use the GLFW drawable size");
+    auto runtimeGraphicsOptions = openbus::app::makeDiligentGraphicsOptions(framePreferences);
+    runtimeGraphicsOptions.renderScale = 1.5;
+    renderer.applyGraphicsOptions(runtimeGraphicsOptions);
+    require(renderer.targets().width() ==
+                    static_cast<Uint32>(std::lround(expectedDrawableWidth * 1.5)) &&
+                renderer.targets().height() ==
+                    static_cast<Uint32>(std::lround(expectedDrawableHeight * 1.5)),
+            "Diligent renderer did not apply a render scale above 100% at runtime");
+    runtimeGraphicsOptions.renderScale = 1.0;
+    renderer.applyGraphicsOptions(runtimeGraphicsOptions);
+    require(renderer.targets().width() == static_cast<Uint32>(expectedDrawableWidth) &&
+                renderer.targets().height() == static_cast<Uint32>(expectedDrawableHeight),
+            "Diligent renderer did not restore native render dimensions at runtime");
+    Image scaledTextureSource;
+    scaledTextureSource.width = 4;
+    scaledTextureSource.height = 4;
+    scaledTextureSource.rgba.resize(4U * 4U * 4U, 255);
+    DiligentTexture2D scaledTexture(renderer.device(), scaledTextureSource, true, 0.5);
+    const auto& scaledTextureDesc = scaledTexture.shaderResourceView().GetTexture()->GetDesc();
+    require(scaledTextureDesc.Width == 2 && scaledTextureDesc.Height == 2 &&
+                scaledTextureDesc.MipLevels == 2,
+            "Diligent decoded texture upload did not apply scale and mipmap settings");
+    {
+        std::array<Image, 64> mipmappedArraySources = {};
+        for (Image& layer : mipmappedArraySources) {
+            layer.width = 256;
+            layer.height = 256;
+            layer.rgba.resize(256U * 256U * 4U);
+        }
+        DiligentTexture2DArray mipmappedArray(renderer.device(), mipmappedArraySources, 1.0,
+                                             true);
+        const auto& mipmappedArrayDesc =
+            mipmappedArray.shaderResourceView().GetTexture()->GetDesc();
+        require(mipmappedArrayDesc.ArraySize == mipmappedArraySources.size() &&
+                    mipmappedArrayDesc.MipLevels == 9,
+                "Diligent rejected a mipmapped texture array within the upload limit");
+    }
+    std::array<Image, 2> scaledTextureArraySources = {scaledTextureSource, scaledTextureSource};
+    DiligentTexture2DArray scaledTextureArray(renderer.device(), scaledTextureArraySources, 0.5,
+                                               true);
+    const auto& scaledTextureArrayDesc =
+        scaledTextureArray.shaderResourceView().GetTexture()->GetDesc();
+    require(scaledTextureArrayDesc.Width == 2 && scaledTextureArrayDesc.Height == 2 &&
+                scaledTextureArrayDesc.ArraySize == 2 && scaledTextureArrayDesc.MipLevels == 2,
+            "Diligent decoded texture-array upload did not apply scale and mipmap settings");
     const std::array<Uint32, 2> reflectionSizes = {64, 96};
     renderer.configureReflectionTargets(reflectionSizes, 2);
     require(renderer.reflectionTarget(0).size() == 64 &&
@@ -2583,12 +2628,16 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(!roadFixtureCleanupError,
             "Diligent bridge probe could not remove its road fixture directory");
 
+    renderer.setRenderingScale(1.5);
     renderer.resize(0, 240);
     require(renderer.isSuspended(), "Diligent frame host did not suspend before resize");
     renderer.resize(160, 120);
     require(!renderer.isSuspended(), "Diligent frame host did not resume after resize");
+    require(renderer.targets().width() == 240 && renderer.targets().height() == 180,
+            "Diligent frame host did not preserve render scaling across a swap-chain resize");
+    renderer.setRenderingScale(1.0);
     require(renderer.targets().width() == 160 && renderer.targets().height() == 120,
-            "Diligent frame host did not resize scene attachments with the swap chain");
+            "Diligent frame host did not restore native scene dimensions after resize");
 
     require(beginHistoryFrame(5, 1.048, 160, 120),
             "Diligent frame host rejected a frame after resize");

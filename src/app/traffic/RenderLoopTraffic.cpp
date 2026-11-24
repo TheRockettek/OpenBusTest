@@ -2,6 +2,7 @@
 #include "app/MapTrafficWorker.h"
 #include "app/traffic/ArticulatedTrafficPlacement.h"
 #include "app/traffic/ScheduledBusTiming.h"
+#include "core/Environment.h"
 #include "render/map/MapRenderer.h"
 
 #include <algorithm>
@@ -71,6 +72,18 @@ void RenderLoop::publishTrafficTimetableData(Vehicle& vehicle, const TrafficVehi
 void RenderLoop::finishPendingTrafficVehicleLoads() {
     TraceScope trace("traffic", "RenderLoop::finishPendingTrafficVehicleLoads");
     using DeferredStep = Vehicle::DeferredTrafficInitializationStep;
+    const bool textureScaleOverridden = openbus::getEnvironment("OPENBUS_TEXTURE_SCALE") != nullptr;
+    const bool frustumCullingOverridden =
+        openbus::getEnvironment("OPENBUS_FRUSTUM_CULLING") != nullptr;
+    const auto applyGraphicsPreferences = [this, textureScaleOverridden,
+                                           frustumCullingOverridden](Vehicle& vehicle) {
+        if (!textureScaleOverridden) {
+            vehicle.textureScale = activeGraphicsPreferences_.vehicleTextureScale;
+        }
+        if (!frustumCullingOverridden) {
+            vehicle.frustumCulling = activeGraphicsPreferences_.vehicleFrustumCulling;
+        }
+    };
     for (TrafficVehicleState& state : trafficFleet_.vehicles) {
         if (state.vehicle != nullptr || state.vehicleLoadFailed) {
             continue;
@@ -94,6 +107,7 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                 if (!state.pendingInitializationVehicle) {
                     throw std::runtime_error("Traffic vehicle loader returned no vehicle");
                 }
+                applyGraphicsPreferences(*state.pendingInitializationVehicle);
                 {
                     TraceScope metadataTrace("traffic",
                                              "finishPendingTrafficVehicleLoads.metadata");
@@ -116,6 +130,7 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                                                 bus.nextScheduledDepartureIndex);
                 }
             }
+            applyGraphicsPreferences(*state.pendingInitializationVehicle);
             state.pendingInitializationVehicle->variables.updateEnvironment(
                 simulationState_.sharedVariables());
             DeferredStep step;
@@ -159,6 +174,8 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                                     throw std::runtime_error(
                                         "Coupled traffic vehicle loader returned no vehicle");
                                 }
+                                applyGraphicsPreferences(
+                                    *state.pendingCoupledInitializationVehicle);
                                 if (state.bus) {
                                     state.pendingCoupledInitializationVehicle->variables.setString(
                                         "tt_line_string", state.bus->timetableLineName);
@@ -182,6 +199,7 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                                         state.bus->nextScheduledDepartureIndex);
                                 }
                             }
+                            applyGraphicsPreferences(*state.pendingCoupledInitializationVehicle);
                             state.pendingCoupledInitializationVehicle->variables.updateEnvironment(
                                 simulationState_.sharedVariables());
                             const DeferredStep step = state.pendingCoupledInitializationVehicle

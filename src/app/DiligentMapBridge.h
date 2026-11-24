@@ -335,7 +335,7 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     publishTrace.finish();
     for (const auto& [configPath, omsiRoot] : sources.assets) {
         const auto assetEntry = activeAssets.find(configPath);
-        if (assetEntry != activeAssets.end() && assetEntry->second.asset == nullptr) {
+        if (assetEntry != activeAssets.end()) {
             assetEntry->second.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
         }
     }

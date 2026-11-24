@@ -15,8 +15,10 @@
 namespace openbus::rendering {
 
 DiligentSceneryAssetCache::DiligentSceneryAssetCache(Diligent::IRenderDevice& device,
-                                                     bool generateMipmaps)
-    : device_(device), generateMipmaps_(generateMipmaps) {}
+                                                     bool generateMipmaps, double textureScale)
+    : device_(device), generateMipmaps_(generateMipmaps), textureScale_(textureScale) {
+    diligent_detail::validateTextureScale(textureScale_);
+}
 
 DiligentSceneryAssetCache::~DiligentSceneryAssetCache() = default;
 
@@ -53,7 +55,8 @@ bool DiligentSceneryAssetCache::request(const std::filesystem::path& configPath,
     if (retentionEnabled_ && !retainedAssetKeys_.contains(key)) {
         throw std::logic_error("Diligent scenery asset was not included in the retained set");
     }
-    if (assets_.contains(key) || pending_.contains(key) || queuedKeys_.contains(key)) {
+    if ((assets_.contains(key) && !staleAssetKeys_.contains(key)) || pending_.contains(key) ||
+        queuedKeys_.contains(key)) {
         return false;
     }
     queued_.push_back({key, configPath, omsiRoot});
@@ -68,8 +71,8 @@ bool DiligentSceneryAssetCache::requestSeasonalTexture(const std::filesystem::pa
     if (retentionEnabled_ && !retainedSeasonalTextureKeys_.contains(key)) {
         throw std::logic_error("Diligent seasonal texture was not included in the retained set");
     }
-    if (seasonalTextures_.contains(key) || pendingSeasonalTextures_.contains(key) ||
-        queuedSeasonalTextureKeys_.contains(key)) {
+    if ((seasonalTextures_.contains(key) && !staleSeasonalTextureKeys_.contains(key)) ||
+        pendingSeasonalTextures_.contains(key) || queuedSeasonalTextureKeys_.contains(key)) {
         return false;
     }
     queuedSeasonalTextures_.push_back({key, texturePath});
@@ -144,9 +147,10 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
         pending = pending_.erase(pending);
         PreparedSceneryAsset prepared = preparation.get();
         if (!retentionEnabled_ || retainedAssetKeys_.contains(key)) {
-            auto asset =
-                std::make_unique<DiligentSceneryAsset>(device_, prepared, generateMipmaps_);
-            assets_.emplace(key, std::move(asset));
+            auto asset = std::make_unique<DiligentSceneryAsset>(device_, prepared, generateMipmaps_,
+                                                                textureScale_);
+            assets_.insert_or_assign(key, std::move(asset));
+            staleAssetKeys_.erase(key);
             ++published;
         }
     }
@@ -161,14 +165,33 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
         pending = pendingSeasonalTextures_.erase(pending);
         std::shared_ptr<Image> image = decoded.get();
         if (!retentionEnabled_ || retainedSeasonalTextureKeys_.contains(key)) {
-            seasonalTextures_.emplace(
-                key, std::make_shared<DiligentTexture2D>(device_, *image, generateMipmaps_));
+            seasonalTextures_.insert_or_assign(
+                key, std::make_shared<DiligentTexture2D>(device_, *image, generateMipmaps_,
+                                                         textureScale_));
+            staleSeasonalTextureKeys_.erase(key);
             ++published;
         }
     }
     scheduleQueued();
     scheduleSeasonalTextures();
     return published;
+}
+
+void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double textureScale) {
+    diligent_detail::validateTextureScale(textureScale);
+    if (generateMipmaps_ == generateMipmaps && textureScale_ == textureScale) {
+        return;
+    }
+    generateMipmaps_ = generateMipmaps;
+    textureScale_ = textureScale;
+    for (const auto& [key, asset] : assets_) {
+        (void)asset;
+        staleAssetKeys_.insert(key);
+    }
+    for (const auto& [key, texture] : seasonalTextures_) {
+        (void)texture;
+        staleSeasonalTextureKeys_.insert(key);
+    }
 }
 
 std::size_t DiligentSceneryAssetCache::retain(
@@ -193,6 +216,7 @@ std::size_t DiligentSceneryAssetCache::retain(
         if (retainedAssetKeys_.contains(asset->first)) {
             ++asset;
         } else {
+            staleAssetKeys_.erase(asset->first);
             asset = assets_.erase(asset);
             ++removed;
         }
@@ -201,6 +225,7 @@ std::size_t DiligentSceneryAssetCache::retain(
         if (retainedSeasonalTextureKeys_.contains(texture->first)) {
             ++texture;
         } else {
+            staleSeasonalTextureKeys_.erase(texture->first);
             texture = seasonalTextures_.erase(texture);
             ++removed;
         }

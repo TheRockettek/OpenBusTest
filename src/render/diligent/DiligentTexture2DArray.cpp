@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentTextureCompression.h"
+#include "render/diligent/DiligentTexture2D.h"
 
 #include <gli/texture2d_array.hpp>
 
@@ -11,6 +12,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace openbus::rendering {
@@ -21,9 +23,10 @@ struct DiligentTexture2DArray::Impl {
     Diligent::RefCntAutoPtr<Diligent::ITextureView> shaderResource;
     std::uint32_t layerCount = 0;
 
-    Impl(Diligent::IRenderDevice& renderDevice, const gli::texture& source)
+    Impl(Diligent::IRenderDevice& renderDevice, const gli::texture& source, double textureScale)
         : device(&renderDevice) {
         using namespace Diligent;
+        diligent_detail::validateTextureScale(textureScale);
         if (source.empty() || source.target() != gli::TARGET_2D_ARRAY || source.layers() == 0 ||
             source.layers() > std::numeric_limits<Uint32>::max() || source.faces() != 1 ||
             source.levels() == 0 || source.levels() > std::numeric_limits<Uint32>::max()) {
@@ -39,7 +42,6 @@ struct DiligentTexture2DArray::Impl {
         const Uint32 width = static_cast<Uint32>(dimensions.x);
         const Uint32 height = static_cast<Uint32>(dimensions.y);
         const Uint32 arraySize = static_cast<Uint32>(source.layers());
-        const Uint32 mipLevels = static_cast<Uint32>(source.levels());
         if (source.layers() > std::numeric_limits<std::size_t>::max() / source.levels() ||
             source.layers() * source.levels() > std::numeric_limits<Uint32>::max()) {
             throw std::length_error("Diligent GLI texture array has too many subresources");
@@ -144,6 +146,11 @@ struct DiligentTexture2DArray::Impl {
         if (source.levels() > maximumMipLevels) {
             throw std::invalid_argument("Diligent compressed texture array has too many mips");
         }
+        const std::size_t baseMip = preferredMipLevelForScale(textureScale, source.levels());
+        const std::size_t mipCount = source.levels() - baseMip;
+        const auto baseDimensions = source.extent(baseMip);
+        const Uint32 baseWidth = static_cast<Uint32>(baseDimensions.x);
+        const Uint32 baseHeight = static_cast<Uint32>(baseDimensions.y);
 
         std::size_t totalBytes = 0;
         std::size_t totalDecodedBytes = 0;
@@ -197,9 +204,9 @@ struct DiligentTexture2DArray::Impl {
         }
 
         std::vector<TextureSubResData> subresources;
-        subresources.reserve(source.layers() * source.levels());
+        subresources.reserve(source.layers() * mipCount);
         for (std::size_t layer = 0; layer < source.layers(); ++layer) {
-            for (std::size_t mip = 0; mip < source.levels(); ++mip) {
+            for (std::size_t mip = baseMip; mip < source.levels(); ++mip) {
                 Uint32 rowStride = 0;
                 const void* layerData = nullptr;
                 if (expandDxt1Alpha) {
@@ -238,10 +245,10 @@ struct DiligentTexture2DArray::Impl {
         TextureDesc desc;
         desc.Name = formatName;
         desc.Type = RESOURCE_DIM_TEX_2D_ARRAY;
-        desc.Width = width;
-        desc.Height = height;
+        desc.Width = baseWidth;
+        desc.Height = baseHeight;
         desc.ArraySize = arraySize;
-        desc.MipLevels = mipLevels;
+        desc.MipLevels = static_cast<Uint32>(mipCount);
         desc.Format = expandDxt1Alpha
                           ? (dxt1Srgb ? TEX_FORMAT_RGBA8_UNORM_SRGB : TEX_FORMAT_RGBA8_UNORM)
                           : format;
@@ -284,17 +291,42 @@ struct DiligentTexture2DArray::Impl {
         return pointers;
     }
 
-    Impl(Diligent::IRenderDevice& renderDevice, std::span<const Image> layers)
-        : Impl(renderDevice, imagePointers(layers)) {}
+    Impl(Diligent::IRenderDevice& renderDevice, std::span<const Image> layers, double textureScale,
+         bool generateMipmaps)
+        : Impl(renderDevice, imagePointers(layers), textureScale, generateMipmaps) {}
 
     Impl(Diligent::IRenderDevice& renderDevice,
-         std::span<const std::shared_ptr<const Image>> layers)
-        : Impl(renderDevice, imagePointers(layers)) {}
+         std::span<const std::shared_ptr<const Image>> layers, double textureScale,
+         bool generateMipmaps)
+        : Impl(renderDevice, imagePointers(layers), textureScale, generateMipmaps) {}
 
-    Impl(Diligent::IRenderDevice& renderDevice, std::vector<const Image*> layers)
+    Impl(Diligent::IRenderDevice& renderDevice, std::vector<const Image*> layers,
+         double textureScale, bool generateMipmaps)
         : device(&renderDevice) {
+        diligent_detail::validateTextureScale(textureScale);
         if (layers.empty() || layers.size() > std::numeric_limits<Diligent::Uint32>::max()) {
             throw std::invalid_argument("Diligent texture array has an invalid layer count");
+        }
+        for (const Image* image : layers) {
+            if (image == nullptr) {
+                throw std::invalid_argument("Diligent texture array contains a null layer");
+            }
+        }
+        std::vector<Image> scaledLayers;
+        if (textureScale != 1.0) {
+            scaledLayers.reserve(layers.size());
+            for (const Image* image : layers) {
+                Image scaledImage;
+                if (!TextureLoader::scaleImage(*image, textureScale, scaledImage)) {
+                    throw std::runtime_error("Failed to scale decoded Diligent texture array");
+                }
+                scaledLayers.push_back(std::move(scaledImage));
+            }
+            layers.clear();
+            layers.reserve(scaledLayers.size());
+            for (const Image& image : scaledLayers) {
+                layers.push_back(&image);
+            }
         }
         layerCount = static_cast<std::uint32_t>(layers.size());
         const Image& first = *layers.front();
@@ -307,13 +339,12 @@ struct DiligentTexture2DArray::Impl {
             layerBytes > MAX_TEXTURE_BUFFER_BYTES / layers.size()) {
             throw std::length_error("Diligent texture array exceeds the decoded texture limit");
         }
-        const std::size_t layerCount = layers.size();
-        std::vector<Diligent::TextureSubResData> subresources;
-        subresources.reserve(layerCount);
+        const std::size_t layerCountValue = layers.size();
+        if (static_cast<std::size_t>(first.width) >
+            std::numeric_limits<Diligent::Uint32>::max() / 4U) {
+            throw std::length_error("Diligent texture array row stride exceeds the upload limit");
+        }
         for (const Image* imagePointer : layers) {
-            if (imagePointer == nullptr) {
-                throw std::invalid_argument("Diligent texture array contains a null layer");
-            }
             const Image& image = *imagePointer;
             std::size_t imageBytes = 0;
             if (image.width != first.width || image.height != first.height ||
@@ -323,10 +354,43 @@ struct DiligentTexture2DArray::Impl {
                 throw std::invalid_argument(
                     "Diligent texture array layers must be equally sized RGBA images");
             }
+        }
+
+        std::vector<std::vector<Image>> generatedMipImages(layerCountValue);
+        std::size_t totalBytes = layerBytes * layerCountValue;
+        if (generateMipmaps) {
+            for (std::size_t layer = 0; layer < layerCountValue; ++layer) {
+                const Image* previous = layers[layer];
+                std::vector<Image>& mipChain = generatedMipImages[layer];
+                while (previous->width > 1 || previous->height > 1) {
+                    Image mip = diligent_detail::downsampleTextureMip(*previous);
+                    if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
+                        throw std::length_error(
+                            "Diligent generated texture array exceeds the upload limit");
+                    }
+                    totalBytes += mip.rgba.size();
+                    mipChain.push_back(std::move(mip));
+                    previous = &mipChain.back();
+                }
+            }
+        }
+        const std::size_t mipCount = generatedMipImages.front().size() + 1U;
+        if (layerCountValue > std::numeric_limits<Diligent::Uint32>::max() / mipCount) {
+            throw std::length_error("Diligent texture array has too many subresources");
+        }
+        std::vector<Diligent::TextureSubResData> subresources;
+        subresources.reserve(layerCountValue * mipCount);
+        const auto appendSubresource = [&subresources](const Image& image) {
             Diligent::TextureSubResData subresource;
             subresource.pData = image.rgba.data();
-            subresource.Stride = static_cast<Diligent::Uint32>(first.width) * 4;
+            subresource.Stride = static_cast<Diligent::Uint32>(image.width) * 4U;
             subresources.push_back(subresource);
+        };
+        for (std::size_t layer = 0; layer < layerCountValue; ++layer) {
+            appendSubresource(*layers[layer]);
+            for (const Image& mip : generatedMipImages[layer]) {
+                appendSubresource(mip);
+            }
         }
 
         Diligent::TextureDesc desc;
@@ -334,14 +398,14 @@ struct DiligentTexture2DArray::Impl {
         desc.Type = Diligent::RESOURCE_DIM_TEX_2D_ARRAY;
         desc.Width = static_cast<Diligent::Uint32>(first.width);
         desc.Height = static_cast<Diligent::Uint32>(first.height);
-        desc.ArraySize = static_cast<Diligent::Uint32>(layerCount);
-        desc.MipLevels = 1;
+        desc.ArraySize = static_cast<Diligent::Uint32>(layerCountValue);
+        desc.MipLevels = static_cast<Diligent::Uint32>(mipCount);
         desc.Format = Diligent::TEX_FORMAT_RGBA8_UNORM;
         desc.Usage = Diligent::USAGE_IMMUTABLE;
         desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
         Diligent::TextureData data;
         data.pSubResources = subresources.data();
-        data.NumSubresources = static_cast<Diligent::Uint32>(layerCount);
+        data.NumSubresources = static_cast<Diligent::Uint32>(subresources.size());
         renderDevice.CreateTexture(desc, &data, &texture);
         if (!texture) {
             throw std::runtime_error("Failed to create Diligent RGBA texture array");
@@ -354,16 +418,18 @@ struct DiligentTexture2DArray::Impl {
 };
 
 DiligentTexture2DArray::DiligentTexture2DArray(Diligent::IRenderDevice& device,
-                                               const gli::texture& texture)
-    : impl_(std::make_unique<Impl>(device, texture)) {}
+                                               const gli::texture& texture, double textureScale)
+    : impl_(std::make_unique<Impl>(device, texture, textureScale)) {}
 
 DiligentTexture2DArray::DiligentTexture2DArray(Diligent::IRenderDevice& device,
-                                               std::span<const Image> layers)
-    : impl_(std::make_unique<Impl>(device, layers)) {}
+                                               std::span<const Image> layers, double textureScale,
+                                               bool generateMipmaps)
+    : impl_(std::make_unique<Impl>(device, layers, textureScale, generateMipmaps)) {}
 
 DiligentTexture2DArray::DiligentTexture2DArray(Diligent::IRenderDevice& device,
-                                               std::span<const std::shared_ptr<const Image>> layers)
-    : impl_(std::make_unique<Impl>(device, layers)) {}
+                                               std::span<const std::shared_ptr<const Image>> layers,
+                                               double textureScale, bool generateMipmaps)
+    : impl_(std::make_unique<Impl>(device, layers, textureScale, generateMipmaps)) {}
 
 DiligentTexture2DArray::~DiligentTexture2DArray() = default;
 

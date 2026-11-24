@@ -265,7 +265,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void prepareVehicleAsset(std::uint64_t vehicleObjectId, std::uint64_t assetGeneration,
                              std::uint64_t auxiliaryTextureGeneration,
                              std::uint64_t materialSelectionGeneration,
-                             std::span<const DiligentVehicleBatchSource> batches);
+                             std::span<const DiligentVehicleBatchSource> batches,
+                             double textureScale = 1.0);
     [[nodiscard]] bool vehicleAssetCurrent(std::uint64_t vehicleObjectId,
                                            std::uint64_t assetGeneration) const noexcept;
     [[nodiscard]] bool

@@ -32,24 +32,25 @@ bool prepareDiligentVehicleAsset(Vehicle& vehicle,
                                           vehicle.diligentAssetGeneration)) {
         if (frameRenderer.vehicleAssetAuxiliaryTexturesCurrent(
                 vehicle.motionObjectId, vehicle.diligentAuxiliaryTextureGeneration)) {
-            frameRenderer.prepareVehicleAsset(vehicle.motionObjectId,
-                                              vehicle.diligentAssetGeneration,
-                                              vehicle.diligentAuxiliaryTextureGeneration,
-                                              vehicle.materialSelectionGeneration, {});
+            frameRenderer.prepareVehicleAsset(
+                vehicle.motionObjectId, vehicle.diligentAssetGeneration,
+                vehicle.diligentAuxiliaryTextureGeneration, vehicle.materialSelectionGeneration, {},
+                vehicle.textureScale);
             return true;
         }
 
         DiligentVehicleBatchSourceSet sources;
         if (!makeDiligentVehicleBatchSources(vehicle.displayLists, sources)) {
-            frameRenderer.prepareVehicleAsset(vehicle.motionObjectId,
-                                              vehicle.diligentAssetGeneration,
-                                              vehicle.diligentAuxiliaryTextureGeneration,
-                                              vehicle.materialSelectionGeneration, {});
+            frameRenderer.prepareVehicleAsset(
+                vehicle.motionObjectId, vehicle.diligentAssetGeneration,
+                vehicle.diligentAuxiliaryTextureGeneration, vehicle.materialSelectionGeneration, {},
+                vehicle.textureScale);
             return true;
         }
         frameRenderer.prepareVehicleAsset(vehicle.motionObjectId, vehicle.diligentAssetGeneration,
                                           vehicle.diligentAuxiliaryTextureGeneration,
-                                          vehicle.materialSelectionGeneration, sources.batches);
+                                          vehicle.materialSelectionGeneration, sources.batches,
+                                          vehicle.textureScale);
         return true;
     }
 
@@ -59,7 +60,8 @@ bool prepareDiligentVehicleAsset(Vehicle& vehicle,
     }
     frameRenderer.prepareVehicleAsset(vehicle.motionObjectId, vehicle.diligentAssetGeneration,
                                       vehicle.diligentAuxiliaryTextureGeneration,
-                                      vehicle.materialSelectionGeneration, sources.batches);
+                                      vehicle.materialSelectionGeneration, sources.batches,
+                                      vehicle.textureScale);
     return true;
 }
 

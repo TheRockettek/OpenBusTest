@@ -195,6 +195,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(missingTextureRejected, "Diligent texture loader accepted a missing asset");
     const std::array<std::uint8_t, 4> magenta = {255, 0, 255, 255};
     const std::array<std::uint8_t, 4> cyan = {0, 255, 255, 255};
+    const std::array<std::uint8_t, 4> textBaseBlack = {0, 0, 0, 255};
     const std::array<std::uint8_t, 4> transparentGreen = {0, 255, 0, 0};
     const std::array<std::uint8_t, 4> translucentGreen = {0, 255, 0, 128};
     const std::array<std::uint8_t, 16> scalePattern = {
@@ -404,19 +405,23 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     auto* patternView = &patternTexture->shaderResourceView();
     auto magentaTexture = makeTexture("Magenta", 1, 1, magenta.data());
     auto cyanTexture = makeTexture("Cyan", 1, 1, cyan.data());
+    auto textBaseBlackTexture = makeTexture("Black text base", 1, 1, textBaseBlack.data());
     auto transparentTexture = makeTexture("Transparent green", 1, 1, transparentGreen.data());
     auto translucentTexture = makeTexture("Translucent green", 1, 1, translucentGreen.data());
     auto scaleTexture = makeTexture("UV scale pattern", 4, 1, scalePattern.data());
     auto* magentaView = magentaTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* cyanView = cyanTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    auto* textBaseBlackView =
+        textBaseBlackTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* scaleView = scaleTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* transparentView = transparentTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* translucentView = translucentTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* targetView = target->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
     auto* depthView = depth->GetDefaultView(TEXTURE_VIEW_DEPTH_STENCIL);
     auto* linearDepthView = linearDepthTarget->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
-    require(patternView && magentaView && cyanView && scaleView && transparentView &&
-                translucentView && targetView && depthView && linearDepthView,
+    require(patternView && magentaView && cyanView && textBaseBlackView && scaleView &&
+                transparentView && translucentView && targetView && depthView &&
+                linearDepthView,
             "Textured mesh test view is missing");
 
     const auto quad = [](float halfSize, float z) {
@@ -1283,12 +1288,12 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     DiligentMaterialState textTextureMaterial;
     textTextureMaterial.alphaMode = DiligentAlphaMode::Blend;
     textTextureMaterial.textMap = cyanView;
-    noDepth.draw(context, full, *magentaView, identity, textTextureMaterial);
+    noDepth.draw(context, full, *textBaseBlackView, identity, textTextureMaterial);
     mapped = readback();
-    const bool textTextureOverlayCorrect = pixelIs(mapped, 32, 32, {0, 0, 255});
+    const bool textTextureOverlayCorrect = pixelIs(mapped, 32, 32, {0, 255, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
     require(textTextureOverlayCorrect,
-            "Diligent text texture did not multiply the base texture using raw mesh UVs");
+            "Diligent text texture inherited the black base-texture color");
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
@@ -1415,6 +1420,41 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             "CPU scenery preparation lost authored alpha or texture addressing");
     require(!preparedBatch.batch.cullBackFaces,
             "CPU scenery preparation ignored the mesh's two-sided rendering metadata");
+    std::filesystem::copy_file(
+        textureDirectory / "decoded-pattern.tga",
+        textureDirectory / "decoded-pattern-text.tga",
+        std::filesystem::copy_options::overwrite_existing);
+    {
+        std::ofstream meshFile(textureDirectory / "model" / "prepared-text.x",
+                               std::ios::binary);
+        meshFile << "xof 0303txt 0032\n"
+                    "Mesh { 6; "
+                    "-0.8;-0.5;-0.8;, 0;-0.5;-0.8;, -0.8;-0.5;0.8;, "
+                    "0;-0.5;-0.8;, 0.8;-0.5;-0.8;, 0;-0.5;0.8;; "
+                    "2; 3;0,1,2;, 3;3,4,5;;\n"
+                    "MeshTextureCoords { 6; "
+                    "0;0;, 1;0;, 0;1;, 0;0;, 1;0;, 0;1;; }\n"
+                    "MeshMaterialList { 2; 2; 0,1;; "
+                    "Material { 1;1;1;1;; 8; 0;0;0;; 0;0;0;; "
+                    "TextureFilename { \"decoded-pattern.tga\"; } } "
+                    "Material { 1;1;1;1;; 8; 0;0;0;; 0;0;0;; "
+                    "TextureFilename { \"decoded-pattern-text.tga\"; } } } }\n";
+        require(static_cast<bool>(meshFile), "Failed to write text-textured scenery mesh");
+        std::ofstream configFile(textureDirectory / "prepared-text.sco", std::ios::binary);
+        configFile << "[texttexture]\n0\nlabel\n128\n128\n0\n255\n255\n255\n"
+                      "[mesh]\nprepared-text.x\n"
+                      "[matl]\ndecoded-pattern.tga\n0\n[matl_alpha]\n1\n"
+                      "[matl]\ndecoded-pattern-text.tga\n0\n[useTextTexture]\n0\n"
+                      "[matl_alpha]\n1\n";
+        require(static_cast<bool>(configFile),
+                "Failed to write text-textured scenery configuration");
+    }
+    PreparedSceneryAsset preparedTextScenery = prepareSceneryAsset(
+        textureDirectory / "prepared-text.sco", textureDirectory, sharedSceneryTextures);
+    require(preparedTextScenery.batches.size() == 2 &&
+                preparedTextScenery.batches[0].batch.cullBackFaces &&
+                preparedTextScenery.batches[1].batch.cullBackFaces,
+            "Text-textured scenery did not cull backfaces across all materials in its mesh part");
     const auto preparedMesh = preparedScenery.meshes.find(preparedBatch.meshKey);
     require(preparedMesh != preparedScenery.meshes.end(),
             "CPU scenery preparation did not retain its source mesh");

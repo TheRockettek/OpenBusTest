@@ -1238,9 +1238,46 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
 }
 
 void RenderLoop::endFrame() {
-    if (framePresenter_ == nullptr || dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(
-                                          framePresenter_.get()) == nullptr) {
+    auto* diligentRenderer =
+        framePresenter_ == nullptr
+            ? nullptr
+            : dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
         throw std::logic_error("Frame pacing requires the Diligent frame presenter");
+    }
+    if (pendingGraphicsPreferencesApply_) {
+        const openbus::core::GraphicsPreferences& preferences = graphicsPreferences_.values;
+        auto graphicsOptions = openbus::app::makeDiligentGraphicsOptions(preferences);
+        graphicsOptions.verticalSync = vsyncEnabled_;
+        diligentRenderer->applyGraphicsOptions(graphicsOptions);
+
+        const bool mipmapsChanged =
+            activeGraphicsPreferences_.generateTextureMipmaps != preferences.generateTextureMipmaps;
+        const bool textureScaleOverridden =
+            openbus::getEnvironment("OPENBUS_TEXTURE_SCALE") != nullptr;
+        const bool cullingOverridden =
+            openbus::getEnvironment("OPENBUS_FRUSTUM_CULLING") != nullptr;
+        for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
+            if (!vehicle) {
+                continue;
+            }
+            bool rebuildDiligentAsset = mipmapsChanged;
+            if (!textureScaleOverridden &&
+                vehicle->textureScale != preferences.vehicleTextureScale) {
+                vehicle->textureScale = preferences.vehicleTextureScale;
+                rebuildDiligentAsset = true;
+            }
+            if (!cullingOverridden) {
+                vehicle->frustumCulling = preferences.vehicleFrustumCulling;
+            }
+            if (rebuildDiligentAsset) {
+                vehicle->invalidateDiligentAsset();
+            }
+        }
+        activeGraphicsPreferences_ = preferences;
+        appliedTextureAnisotropy_ = (std::min)(static_cast<float>(preferences.anisotropicFiltering),
+                                               maximumTextureAnisotropy_);
+        pendingGraphicsPreferencesApply_ = false;
     }
     if (const auto deadline = frameTiming_.deadlineAfterFrame(std::chrono::steady_clock::now())) {
         std::this_thread::sleep_until(*deadline);

@@ -239,6 +239,10 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
         const PreparedSceneryMesh& mesh = preparedMesh->second;
         const ParsedObj& parsed = *mesh.parsed;
         const auto statesByMaterial = openbus::map::resolveSceneryMaterialStates(parsed, part);
+        const bool partUsesTextTexture =
+            std::any_of(statesByMaterial.begin(), statesByMaterial.end(), [](const auto& entry) {
+                return entry.second != nullptr && entry.second->textTextureIndex >= 0;
+            });
         for (const auto& [materialIndex, vertices] : mesh.verticesByMaterial) {
             if (vertices.empty()) {
                 continue;
@@ -305,7 +309,8 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             openbus::map::MapSceneryBatch& batch = preparedBatch.batch;
             batch.material.weatherLitDynamicTexture = true;
             batch.material.whiteAmbient = !part.isShadow;
-            batch.cullBackFaces = parsed.backFaceCulling;
+            // Textured signs can split their face and lettering across materials.
+            batch.cullBackFaces = parsed.backFaceCulling || partUsesTextTexture;
             batch.vertexCount = vertices.size();
             batch.boundingRadius = vertexBoundingRadius(vertices);
             batch.sceneryLodIndex =

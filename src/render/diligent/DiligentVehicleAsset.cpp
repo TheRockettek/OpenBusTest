@@ -249,7 +249,8 @@ struct TextureArrayKeyHash {
 
 DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
                                            std::span<const DiligentVehicleBatchSource> batches,
-                                           bool generateMipmaps) {
+                                           bool generateMipmaps, double textureScale) {
+    diligent_detail::validateTextureScale(textureScale);
     if (batches.empty()) {
         throw std::invalid_argument("Diligent vehicle asset requires at least one batch");
     }
@@ -277,8 +278,8 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             }
             auto [texture, inserted] = uploadedTextures.try_emplace(image->get());
             if (inserted) {
-                texture->second =
-                    std::make_shared<DiligentTexture2D>(device, **image, generateMipmaps);
+                texture->second = std::make_shared<DiligentTexture2D>(
+                    device, **image, generateMipmaps, textureScale);
             }
             return texture->second;
         }
@@ -288,7 +289,8 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             }
             auto [texture, inserted] = uploadedCompressedDds.try_emplace(image->get());
             if (inserted) {
-                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+                texture->second =
+                    std::make_shared<DiligentTexture2D>(device, **image, textureScale);
             }
             return texture->second;
         }
@@ -298,7 +300,8 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             }
             auto [texture, inserted] = uploadedCompressedTextures.try_emplace(image->get());
             if (inserted) {
-                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+                texture->second =
+                    std::make_shared<DiligentTexture2D>(device, **image, textureScale);
             }
             return texture->second;
         }
@@ -356,16 +359,16 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             }
             auto [textureArray, inserted] = uploadedTextureArrays.try_emplace(key);
             if (inserted) {
-                textureArray->second =
-                    std::make_shared<DiligentTexture2DArray>(device, batch.textureArrayLayers);
+                textureArray->second = std::make_shared<DiligentTexture2DArray>(
+                    device, batch.textureArrayLayers, textureScale, generateMipmaps);
             }
             submesh.textureArray = textureArray->second;
         } else if (batch.compressedTextureArray) {
             auto [textureArray, inserted] =
                 uploadedCompressedTextureArrays.try_emplace(batch.compressedTextureArray.get());
             if (inserted) {
-                textureArray->second =
-                    std::make_shared<DiligentTexture2DArray>(device, *batch.compressedTextureArray);
+                textureArray->second = std::make_shared<DiligentTexture2DArray>(
+                    device, *batch.compressedTextureArray, textureScale);
             }
             submesh.textureArray = textureArray->second;
         }
@@ -375,7 +378,8 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
 
 void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
     Diligent::IRenderDevice& device, std::span<const DiligentVehicleBatchSource> batches,
-    bool generateMipmaps) {
+    bool generateMipmaps, double textureScale) {
+    diligent_detail::validateTextureScale(textureScale);
     if (batches.size() != submeshes_.size()) {
         throw std::invalid_argument(
             "Diligent vehicle auxiliary texture update changed the batch count");
@@ -393,8 +397,8 @@ void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
             }
             auto [texture, inserted] = uploadedImages.try_emplace(image->get());
             if (inserted) {
-                texture->second =
-                    std::make_shared<DiligentTexture2D>(device, **image, generateMipmaps);
+                texture->second = std::make_shared<DiligentTexture2D>(
+                    device, **image, generateMipmaps, textureScale);
             }
             return texture->second;
         }
@@ -404,7 +408,8 @@ void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
             }
             auto [texture, inserted] = uploadedCompressedDds.try_emplace(image->get());
             if (inserted) {
-                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+                texture->second =
+                    std::make_shared<DiligentTexture2D>(device, **image, textureScale);
             }
             return texture->second;
         }
@@ -414,7 +419,8 @@ void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
             }
             auto [texture, inserted] = uploadedCompressedTextures.try_emplace(image->get());
             if (inserted) {
-                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+                texture->second =
+                    std::make_shared<DiligentTexture2D>(device, **image, textureScale);
             }
             return texture->second;
         }

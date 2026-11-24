@@ -20,7 +20,8 @@ using TexturePathCache =
 
 std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device,
                                                  const std::shared_ptr<const Image>& image,
-                                                 TextureCache& textureCache, bool generateMipmaps) {
+                                                 TextureCache& textureCache, bool generateMipmaps,
+                                                 double textureScale) {
     if (!image) {
         return {};
     }
@@ -28,7 +29,8 @@ std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device
     if (found != textureCache.end()) {
         return found->second;
     }
-    auto texture = std::make_shared<DiligentTexture2D>(device, *image, generateMipmaps);
+    auto texture =
+        std::make_shared<DiligentTexture2D>(device, *image, generateMipmaps, textureScale);
     textureCache.emplace(image.get(), texture);
     return texture;
 }
@@ -36,7 +38,7 @@ std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device
 std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device,
                                                  const std::filesystem::path& path,
                                                  TexturePathCache& textureCache,
-                                                 bool generateMipmaps) {
+                                                 bool generateMipmaps, double textureScale) {
     if (path.empty()) {
         return {};
     }
@@ -45,7 +47,7 @@ std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device
     if (found != textureCache.end()) {
         return found->second;
     }
-    auto texture = DiligentTexture2D::load(device, normalizedPath, generateMipmaps);
+    auto texture = DiligentTexture2D::load(device, normalizedPath, generateMipmaps, textureScale);
     std::shared_ptr<DiligentTexture2D> sharedTexture(std::move(texture));
     textureCache.emplace(normalizedPath, sharedTexture);
     return sharedTexture;
@@ -54,13 +56,13 @@ std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device
 std::shared_ptr<DiligentTexture2D>
 uploadTexture(Diligent::IRenderDevice& device, const std::shared_ptr<const Image>& image,
               const std::filesystem::path& path, TextureCache& imageCache,
-              TexturePathCache& pathCache, bool generateMipmaps) {
+              TexturePathCache& pathCache, bool generateMipmaps, double textureScale) {
     if (image && !path.empty()) {
         throw std::invalid_argument(
             "Diligent map texture source cannot be both decoded and file-backed");
     }
-    return image ? uploadTexture(device, image, imageCache, generateMipmaps)
-                 : uploadTexture(device, path, pathCache, generateMipmaps);
+    return image ? uploadTexture(device, image, imageCache, generateMipmaps, textureScale)
+                 : uploadTexture(device, path, pathCache, generateMipmaps, textureScale);
 }
 
 std::shared_ptr<DiligentTexturedMesh> uploadMesh(Diligent::IRenderDevice& device,
@@ -97,7 +99,8 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
                          std::span<const DiligentMapRoadSource> roads, TextureCache& textureCache,
                          TexturePathCache& pathTextureCache,
                          std::unique_ptr<DiligentMapMeshBatch>& waterBatch,
-                         std::vector<DiligentMapMeshBatch>& roadBatches, bool generateMipmaps) {
+                         std::vector<DiligentMapMeshBatch>& roadBatches, bool generateMipmaps,
+                         double textureScale) {
     if (water != nullptr) {
         waterBatch = std::make_unique<DiligentMapMeshBatch>();
         waterBatch->tileX = tileX;
@@ -106,14 +109,15 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
         waterBatch->maximumHeight = water->maximumHeight;
         waterBatch->meanHeight = water->meanHeight;
         waterBatch->mesh = uploadMesh(device, water->vertices, water->indices);
-        waterBatch->texture = uploadTexture(device, waterSource.texture, waterSource.texturePath,
-                                            textureCache, pathTextureCache, generateMipmaps);
+        waterBatch->texture =
+            uploadTexture(device, waterSource.texture, waterSource.texturePath, textureCache,
+                          pathTextureCache, generateMipmaps, textureScale);
         waterBatch->normalMapTexture =
             uploadTexture(device, waterSource.normalMap, waterSource.normalMapPath, textureCache,
-                          pathTextureCache, generateMipmaps);
+                          pathTextureCache, generateMipmaps, textureScale);
         waterBatch->environmentMapTexture =
             uploadTexture(device, waterSource.environmentMap, waterSource.environmentMapPath,
-                          textureCache, pathTextureCache, generateMipmaps);
+                          textureCache, pathTextureCache, generateMipmaps, textureScale);
         waterBatch->material = waterSource.material;
         if (waterBatch->environmentMapTexture && waterBatch->material.environmentMap == nullptr) {
             waterBatch->material.environmentMap =
@@ -163,7 +167,7 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
             texturePath = geometry.texturePath;
         }
         batch.texture = uploadTexture(device, source.texture, texturePath, textureCache,
-                                      pathTextureCache, generateMipmaps);
+                                      pathTextureCache, generateMipmaps, textureScale);
         if (geometry.textured && !batch.texture) {
             throw std::invalid_argument("Textured Diligent map road has no usable texture source");
         }
@@ -243,7 +247,7 @@ DiligentMapTileAsset::DiligentMapTileAsset(Diligent::IRenderDevice& device, int 
                                            const openbus::map::MapWaterMesh* water,
                                            DiligentMapWaterSource waterSource,
                                            std::span<const DiligentMapRoadSource> roads,
-                                           bool generateMipmaps)
+                                           bool generateMipmaps, double textureScale)
     : tileX_(tileX), tileY_(tileY) {
     TextureCache textureCache;
     TexturePathCache pathTextureCache;
@@ -254,14 +258,15 @@ DiligentMapTileAsset::DiligentMapTileAsset(Diligent::IRenderDevice& device, int 
         batch.minimumHeight = terrain->minimumHeight;
         batch.maximumHeight = terrain->maximumHeight;
         batch.mesh = uploadMesh(device, terrain->vertices, terrain->indices);
-        batch.texture = uploadTexture(device, terrainTexture, textureCache, generateMipmaps);
+        batch.texture =
+            uploadTexture(device, terrainTexture, textureCache, generateMipmaps, textureScale);
         batch.textured = static_cast<bool>(batch.texture);
         terrainLayers_.push_back(std::move(batch));
     } else if (terrainTexture) {
         throw std::invalid_argument("Diligent map terrain texture has no terrain geometry");
     }
     uploadWaterAndRoads(device, tileX_, tileY_, water, waterSource, roads, textureCache,
-                        pathTextureCache, water_, roads_, generateMipmaps);
+                        pathTextureCache, water_, roads_, generateMipmaps, textureScale);
 }
 
 DiligentMapTileAsset::DiligentMapTileAsset(
@@ -269,7 +274,7 @@ DiligentMapTileAsset::DiligentMapTileAsset(
     const openbus::map::MapTerrainMesh* terrain,
     std::span<const DiligentMapTerrainLayerSource> terrainLayers,
     const openbus::map::MapWaterMesh* water, DiligentMapWaterSource waterSource,
-    std::span<const DiligentMapRoadSource> roads, bool generateMipmaps)
+    std::span<const DiligentMapRoadSource> roads, bool generateMipmaps, double textureScale)
     : tileX_(tileX), tileY_(tileY) {
     TextureCache textureCache;
     TexturePathCache pathTextureCache;
@@ -291,14 +296,15 @@ DiligentMapTileAsset::DiligentMapTileAsset(
             batch.maximumHeight = terrain->maximumHeight;
             batch.mesh = mesh;
             if (source != nullptr) {
-                batch.texture = uploadTexture(device, source->texture, source->texturePath,
-                                              textureCache, pathTextureCache, generateMipmaps);
+                batch.texture =
+                    uploadTexture(device, source->texture, source->texturePath, textureCache,
+                                  pathTextureCache, generateMipmaps, textureScale);
                 batch.transMapTexture =
                     uploadTexture(device, source->transMap, source->transMapPath, textureCache,
-                                  pathTextureCache, generateMipmaps);
+                                  pathTextureCache, generateMipmaps, textureScale);
                 batch.detailMapTexture =
                     uploadTexture(device, source->detailMap, source->detailMapPath, textureCache,
-                                  pathTextureCache, generateMipmaps);
+                                  pathTextureCache, generateMipmaps, textureScale);
                 batch.material = source->material;
                 if (batch.transMapTexture) {
                     batch.material.transMap = &batch.transMapTexture->shaderResourceView();
@@ -312,7 +318,7 @@ DiligentMapTileAsset::DiligentMapTileAsset(
         }
     }
     uploadWaterAndRoads(device, tileX_, tileY_, water, waterSource, roads, textureCache,
-                        pathTextureCache, water_, roads_, generateMipmaps);
+                        pathTextureCache, water_, roads_, generateMipmaps, textureScale);
 }
 
 DiligentMapTileAsset::~DiligentMapTileAsset() = default;

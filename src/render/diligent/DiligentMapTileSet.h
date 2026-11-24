@@ -26,9 +26,9 @@ namespace openbus::rendering {
 class DiligentMapTileSet final {
   public:
     DiligentMapTileSet(Diligent::IRenderDevice& device, double tileSize,
-                       bool generateMipmaps = false);
+                       bool generateMipmaps = false, double textureScale = 1.0);
     DiligentMapTileSet(Diligent::IRenderDevice& device, openbus::map::MapCoordinates coordinates,
-                       bool generateMipmaps = false);
+                       bool generateMipmaps = false, double textureScale = 1.0);
     ~DiligentMapTileSet();
     DiligentMapTileSet(const DiligentMapTileSet&) = delete;
     DiligentMapTileSet& operator=(const DiligentMapTileSet&) = delete;
@@ -53,6 +53,7 @@ class DiligentMapTileSet final {
     // four-job worker limit. Call regularly to keep the requested window moving. Uploads therefore
     // stay on the renderer thread, and preparation failures are rethrown to the caller.
     std::size_t publishReadyTerrainTiles();
+    [[nodiscard]] bool terrainWindowReady() const noexcept;
     void removeTile(int tileX, int tileY);
     void updateActiveTiles(double worldX, double worldY, int radius);
     std::size_t removeInactiveTiles();
@@ -147,6 +148,7 @@ class DiligentMapTileSet final {
     Diligent::IRenderDevice& device_;
     openbus::map::MapCoordinates coordinates_;
     bool generateMipmaps_;
+    double textureScale_;
     std::unordered_map<openbus::map::MapTileCoordinate, std::unique_ptr<DiligentMapTileAsset>,
                        TileKeyHash>
         tiles_;

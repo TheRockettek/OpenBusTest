@@ -1938,8 +1938,8 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped(
                 "The 3D world renders at this scale and is resolved to the "
-                "native-resolution interface. Below 100% it is upscaled; above "
-                "100% it is downsampled. Higher values increase GPU and memory use.");
+                "native-resolution interface. Below 100%% it is upscaled; above "
+                "100%% it is downsampled. Higher values increase GPU and memory use.");
 
             ImGui::Separator();
             ImGui::TextUnformatted("Reflections");

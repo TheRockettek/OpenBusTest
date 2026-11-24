@@ -298,7 +298,8 @@ bool DiligentSceneryTreeBatch::draw(DiligentTexturedMeshRenderer& renderer,
 
 DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
                                            const PreparedSceneryAsset& prepared,
-                                           bool generateMipmaps) {
+                                           bool generateMipmaps, double textureScale) {
+    diligent_detail::validateTextureScale(textureScale);
     lodThresholds_ = prepared.modelConfiguration.lodThresholds;
     if (prepared.preparationError) {
         std::rethrow_exception(prepared.preparationError);
@@ -335,7 +336,8 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         if (image == prepared.decodedTextures.end() || !image->second) {
             throw std::invalid_argument("Prepared scenery texture has no decoded image: " + key);
         }
-        auto texture = std::make_shared<DiligentTexture2D>(device, *image->second, generateMipmaps);
+        auto texture = std::make_shared<DiligentTexture2D>(device, *image->second, generateMipmaps,
+                                                           textureScale);
         textures.emplace(key, texture);
         return texture;
     };

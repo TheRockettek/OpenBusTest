@@ -25,7 +25,7 @@ class DiligentTexture2D;
 class DiligentSceneryAssetCache final {
   public:
     explicit DiligentSceneryAssetCache(Diligent::IRenderDevice& device,
-                                       bool generateMipmaps = false);
+                                       bool generateMipmaps = false, double textureScale = 1.0);
     ~DiligentSceneryAssetCache();
     DiligentSceneryAssetCache(const DiligentSceneryAssetCache&) = delete;
     DiligentSceneryAssetCache& operator=(const DiligentSceneryAssetCache&) = delete;
@@ -36,6 +36,7 @@ class DiligentSceneryAssetCache final {
     bool requestSeasonalTexture(const std::filesystem::path& texturePath);
     // Publishes prepared scenery assets and decoded seasonal textures on the caller's thread.
     std::size_t publishReady();
+    void setTextureQuality(bool generateMipmaps, double textureScale);
     // Sets the exact retained asset/texture set. Call between scene frames before requesting its
     // members; pending stale work completes on its worker but is discarded instead of uploaded.
     std::size_t
@@ -68,6 +69,7 @@ class DiligentSceneryAssetCache final {
 
     Diligent::IRenderDevice& device_;
     bool generateMipmaps_;
+    double textureScale_;
     SharedMapTextureImages textureImages_;
     std::unordered_map<std::string, std::unique_ptr<DiligentSceneryAsset>> assets_;
     std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> seasonalTextures_;
@@ -80,6 +82,8 @@ class DiligentSceneryAssetCache final {
     bool retentionEnabled_ = false;
     std::unordered_set<std::string> retainedAssetKeys_;
     std::unordered_set<std::string> retainedSeasonalTextureKeys_;
+    std::unordered_set<std::string> staleAssetKeys_;
+    std::unordered_set<std::string> staleSeasonalTextureKeys_;
 };
 
 } // namespace openbus::rendering

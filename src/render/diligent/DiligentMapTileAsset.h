@@ -113,15 +113,15 @@ class DiligentMapTileAsset final {
                          std::shared_ptr<const Image> terrainTexture,
                          const openbus::map::MapWaterMesh* water,
                          DiligentMapWaterSource waterSource,
-                         std::span<const DiligentMapRoadSource> roads,
-                         bool generateMipmaps = false);
+                         std::span<const DiligentMapRoadSource> roads, bool generateMipmaps = false,
+                         double textureScale = 1.0);
     DiligentMapTileAsset(Diligent::IRenderDevice& device, int tileX, int tileY,
                          const openbus::map::MapTerrainMesh* terrain,
                          std::span<const DiligentMapTerrainLayerSource> terrainLayers,
                          const openbus::map::MapWaterMesh* water,
                          DiligentMapWaterSource waterSource,
-                         std::span<const DiligentMapRoadSource> roads,
-                         bool generateMipmaps = false);
+                         std::span<const DiligentMapRoadSource> roads, bool generateMipmaps = false,
+                         double textureScale = 1.0);
     ~DiligentMapTileAsset();
     DiligentMapTileAsset(const DiligentMapTileAsset&) = delete;
     DiligentMapTileAsset& operator=(const DiligentMapTileAsset&) = delete;

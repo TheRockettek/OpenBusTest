@@ -308,9 +308,9 @@ DiligentFrameRenderer::DiligentFrameRenderer(
     GLFWwindow& window, const Diligent::NativeWindow& nativeWindow,
     const Diligent::SwapChainDesc& swapChainDesc,
     const openbus::app::DiligentGraphicsOptions& graphicsOptions, bool includeLinearDepth)
-: DiligentFrameRenderer(window, nativeWindow, swapChainDesc, includeLinearDepth,
-                        graphicsOptions.multisampling, graphicsOptions.generateTextureMipmaps) {
-applyGraphicsOptions(graphicsOptions);
+    : DiligentFrameRenderer(window, nativeWindow, swapChainDesc, includeLinearDepth,
+                            graphicsOptions.multisampling, graphicsOptions.generateTextureMipmaps) {
+    applyGraphicsOptions(graphicsOptions);
 }
 
 DiligentFrameRenderer::~DiligentFrameRenderer() {
@@ -847,32 +847,57 @@ std::size_t DiligentFrameRenderer::requestMapTileWindow(
         impl_->mapRoot != mapRoot || impl_->omsiRoot != normalizedOmsiRoot;
     if (sourceChanged) {
         auto replacement = std::make_unique<DiligentMapTileSet>(
-            impl_->frame.device(), map.coordinates, impl_->generateMipmaps);
+            impl_->frame.device(), map.coordinates, impl_->generateMipmaps, impl_->mapTextureScale);
         const std::size_t scheduled =
             replacement->requestTerrainWindow(map, worldX, worldY, radius, omsiRoot,
                                               baseGroundTextureIndex, std::move(roadConnections));
         impl_->mapTiles = std::move(replacement);
+        impl_->pendingMapTiles.reset();
+        impl_->mapTileQualityRefreshPending = false;
         impl_->mapCoordinates = map.coordinates;
         impl_->mapRoot = mapRoot;
         impl_->omsiRoot = normalizedOmsiRoot;
         return scheduled;
     }
-    return impl_->mapTiles->requestTerrainWindow(
+    std::size_t scheduled = 0;
+    if (impl_->mapTileQualityRefreshPending) {
+        if (!impl_->pendingMapTiles) {
+            impl_->pendingMapTiles = std::make_unique<DiligentMapTileSet>(
+                impl_->frame.device(), map.coordinates, impl_->generateMipmaps,
+                impl_->mapTextureScale);
+        }
+        scheduled += impl_->pendingMapTiles->requestTerrainWindow(
+            map, worldX, worldY, radius, omsiRoot, baseGroundTextureIndex, roadConnections);
+    }
+    scheduled += impl_->mapTiles->requestTerrainWindow(
         map, worldX, worldY, radius, omsiRoot, baseGroundTextureIndex, std::move(roadConnections));
+    return scheduled;
 }
 
 std::size_t DiligentFrameRenderer::publishReadyMapTiles() {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot upload Diligent map tiles during scene drawing");
     }
-    return impl_->mapTiles ? impl_->mapTiles->publishReadyTerrainTiles() : 0;
+    std::size_t published = impl_->mapTiles ? impl_->mapTiles->publishReadyTerrainTiles() : 0;
+    if (impl_->pendingMapTiles) {
+        published += impl_->pendingMapTiles->publishReadyTerrainTiles();
+        if (impl_->pendingMapTiles->terrainWindowReady()) {
+            impl_->mapTiles = std::move(impl_->pendingMapTiles);
+            impl_->mapTileQualityRefreshPending = false;
+        }
+    }
+    return published;
 }
 
 std::size_t DiligentFrameRenderer::removeInactiveMapTiles() {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot evict Diligent map tiles during scene drawing");
     }
-    return impl_->mapTiles ? impl_->mapTiles->removeInactiveTiles() : 0;
+    std::size_t removed = impl_->mapTiles ? impl_->mapTiles->removeInactiveTiles() : 0;
+    if (impl_->pendingMapTiles) {
+        removed += impl_->pendingMapTiles->removeInactiveTiles();
+    }
+    return removed;
 }
 
 const DiligentMapTileSet& DiligentFrameRenderer::mapTiles() const {
@@ -1196,10 +1221,12 @@ bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
                                  viewRadius);
 }
 
-void DiligentFrameRenderer::prepareVehicleAsset(
-    std::uint64_t vehicleObjectId, std::uint64_t assetGeneration,
-    std::uint64_t auxiliaryTextureGeneration, std::uint64_t materialSelectionGeneration,
-    std::span<const DiligentVehicleBatchSource> batches) {
+void DiligentFrameRenderer::prepareVehicleAsset(std::uint64_t vehicleObjectId,
+                                                std::uint64_t assetGeneration,
+                                                std::uint64_t auxiliaryTextureGeneration,
+                                                std::uint64_t materialSelectionGeneration,
+                                                std::span<const DiligentVehicleBatchSource> batches,
+                                                double textureScale) {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot prepare a Diligent vehicle asset during scene drawing");
     }
@@ -1207,23 +1234,27 @@ void DiligentFrameRenderer::prepareVehicleAsset(
         throw std::invalid_argument("Diligent vehicle assets require a stable object identifier");
     }
 
+    validateTextureScale(textureScale, "Diligent vehicle texture scale");
     auto cached = impl_->vehicleAssets.find(vehicleObjectId);
+    const bool qualityChanged = cached != impl_->vehicleAssets.end() && cached->second.asset &&
+                                (cached->second.textureScale != textureScale ||
+                                 cached->second.generateMipmaps != impl_->generateMipmaps);
     if (cached != impl_->vehicleAssets.end() && cached->second.asset &&
-        cached->second.assetGeneration == assetGeneration) {
+        cached->second.assetGeneration == assetGeneration && !qualityChanged) {
         if (cached->second.auxiliaryTextureGeneration != auxiliaryTextureGeneration &&
             !batches.empty()) {
-            cached->second.asset->synchronizeAuxiliaryTextures(impl_->frame.device(), batches,
-                                                               impl_->generateMipmaps);
+            cached->second.asset->synchronizeAuxiliaryTextures(
+                impl_->frame.device(), batches, impl_->generateMipmaps, textureScale);
             cached->second.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
         }
         cached->second.materialSelectionGeneration = materialSelectionGeneration;
         return;
     }
     if (batches.empty()) {
-        throw std::invalid_argument("Diligent vehicle asset preparation requires batch sources");
+        throw std::invalid_argument("Diligent vehicle asset refresh requires batch sources");
     }
     auto asset = std::make_unique<DiligentVehicleAsset>(impl_->frame.device(), batches,
-                                                        impl_->generateMipmaps);
+                                                        impl_->generateMipmaps, textureScale);
 
     if (cached == impl_->vehicleAssets.end()) {
         Impl::VehicleAssetRecord record;
@@ -1234,12 +1265,16 @@ void DiligentFrameRenderer::prepareVehicleAsset(
         record.assetGeneration = assetGeneration;
         record.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
         record.materialSelectionGeneration = materialSelectionGeneration;
+        record.textureScale = textureScale;
+        record.generateMipmaps = impl_->generateMipmaps;
         impl_->vehicleAssets.emplace(vehicleObjectId, std::move(record));
     } else {
         cached->second.asset = std::move(asset);
         cached->second.assetGeneration = assetGeneration;
         cached->second.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
         cached->second.materialSelectionGeneration = materialSelectionGeneration;
+        cached->second.textureScale = textureScale;
+        cached->second.generateMipmaps = impl_->generateMipmaps;
         if (!cached->second.runtimeTextures) {
             cached->second.runtimeTextures =
                 std::make_unique<openbus::app::vehicle::DiligentVehicleRuntimeTextures>(
@@ -1629,12 +1664,11 @@ void DiligentFrameRenderer::setTextureQuality(bool generateMipmaps, double mapTe
         throw std::logic_error("Cannot change Diligent texture quality during scene drawing");
     }
     validateTextureScale(mapTextureScale, "Diligent map texture scale");
-    if (impl_->generateMipmaps == generateMipmaps &&
-        impl_->mapTextureScale == mapTextureScale) {
+    if (impl_->generateMipmaps == generateMipmaps && impl_->mapTextureScale == mapTextureScale) {
         return;
     }
-    const bool mapQualityChanged = impl_->mapTextureScale != mapTextureScale ||
-                                  impl_->generateMipmaps != generateMipmaps;
+    const bool mapQualityChanged =
+        impl_->mapTextureScale != mapTextureScale || impl_->generateMipmaps != generateMipmaps;
     impl_->sceneryAssets.setTextureQuality(generateMipmaps, mapTextureScale);
     impl_->generateMipmaps = generateMipmaps;
     impl_->mapTextureScale = mapTextureScale;
@@ -1722,9 +1756,8 @@ void DiligentFrameRenderer::resize(Diligent::Uint32 width, Diligent::Uint32 heig
     if (width > 0 && height > 0) {
         const Diligent::Uint32 renderWidth = scaledRenderDimension(width, impl_->renderScale);
         const Diligent::Uint32 renderHeight = scaledRenderDimension(height, impl_->renderScale);
-        renderDimensionsChanged =
-            renderWidth != impl_->scene.targets().width() ||
-            renderHeight != impl_->scene.targets().height();
+        renderDimensionsChanged = renderWidth != impl_->scene.targets().width() ||
+                                  renderHeight != impl_->scene.targets().height();
         if (renderDimensionsChanged) {
             impl_->scene.resize(impl_->frame.immediateContext(), renderWidth, renderHeight);
         }

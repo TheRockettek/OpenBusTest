@@ -150,13 +150,13 @@ class DiligentVehicleAsset final {
   public:
     DiligentVehicleAsset(Diligent::IRenderDevice& device,
                          std::span<const DiligentVehicleBatchSource> batches,
-                         bool generateMipmaps = false);
+                         bool generateMipmaps = false, double textureScale = 1.0);
 
     // Replace changed auxiliary texture bindings while retaining the existing meshes.
     // Batch identity and vertex counts must remain stable.
     void synchronizeAuxiliaryTextures(Diligent::IRenderDevice& device,
                                       std::span<const DiligentVehicleBatchSource> batches,
-                                      bool generateMipmaps = false);
+                                      bool generateMipmaps = false, double textureScale = 1.0);
 
     [[nodiscard]] std::span<const DiligentVehicleSubmesh> submeshes() const noexcept;
 

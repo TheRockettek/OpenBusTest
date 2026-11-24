@@ -522,14 +522,19 @@ float4 shade(PixelInput input)
     }
     materialUv += TextureTransform.zw;
     float2 uv = materialUv * TextureTransform.xy;
-    float4 sampled;
-    if (AlphaParameters.z > 0.5)
+    bool useFreeTexture = DynamicTextureParameters.x > 0.5;
+    bool useTextTexture = DynamicTextureParameters.y > 0.5;
+    float4 sampled = float4(1.0, 1.0, 1.0, 1.0);
+    if (!useTextTexture)
     {
-        sampled = sampleBaseTextureArray(uv, input.TexCoord);
-    }
-    else
-    {
-        sampled = BaseTexture.Sample(BaseTexture_sampler, uv);
+        if (AlphaParameters.z > 0.5)
+        {
+            sampled = sampleBaseTextureArray(uv, input.TexCoord);
+        }
+        else
+        {
+            sampled = BaseTexture.Sample(BaseTexture_sampler, uv);
+        }
     }
     if (NormalMapParameters.w > 0.5)
     {
@@ -538,19 +543,19 @@ float4 shade(PixelInput input)
     float4 vertexColor = NormalMapParameters.z > 0.5 ? input.Color : float4(1.0, 1.0, 1.0, 1.0);
     float3 ambientReflectance = sampled.rgb * vertexColor.rgb;
     float4 surface = sampled * vertexColor * BaseColor;
-    bool useFreeTexture = DynamicTextureParameters.x > 0.5;
-    bool useTextTexture = DynamicTextureParameters.y > 0.5;
     float4 dynamicTextureSample = float4(1.0, 1.0, 1.0, 1.0);
     if (useTextTexture)
     {
         dynamicTextureSample = TextTexture.Sample(TextTexture_sampler, input.TexCoord.xy);
+        surface = dynamicTextureSample * vertexColor * BaseColor;
+        ambientReflectance = dynamicTextureSample.rgb * vertexColor.rgb;
     }
     else if (useFreeTexture)
     {
         dynamicTextureSample = FreeTexture.Sample(FreeTexture_sampler, uv);
+        surface *= dynamicTextureSample;
+        ambientReflectance *= dynamicTextureSample.rgb;
     }
-    surface *= dynamicTextureSample;
-    ambientReflectance *= dynamicTextureSample.rgb;
     bool dynamicTexture = useFreeTexture || useTextTexture;
     if (useTextTexture && surface.a <= 0.01)
     {
