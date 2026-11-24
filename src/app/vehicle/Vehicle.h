@@ -134,10 +134,17 @@ using openbus::rendering::ViewFrustum;
 struct Vehicle {
     std::uint64_t motionObjectId = openbus::rendering::allocateMotionObjectId();
     std::uint64_t diligentAssetGeneration = 1;
+    std::uint64_t diligentAuxiliaryTextureGeneration = 1;
 
     void invalidateDiligentAsset() noexcept {
         if (++diligentAssetGeneration == 0) {
             diligentAssetGeneration = 1;
+        }
+    }
+
+    void invalidateDiligentAuxiliaryTextures() noexcept {
+        if (++diligentAuxiliaryTextureGeneration == 0) {
+            diligentAuxiliaryTextureGeneration = 1;
         }
     }
 
@@ -563,6 +570,8 @@ struct Vehicle {
 
     void cacheReflectionTextureIndices(DisplayPart& part) const;
 
+    void prepareVisiblePartLists(RenderViewContext context);
+
     void prepareFrameVisibility(RenderViewContext context, int viewportWidth, int viewportHeight,
                                 double minimumObjectViewportFraction,
                                 std::optional<ViewFrustum>* sharedFrustum = nullptr);
@@ -593,6 +602,13 @@ struct Vehicle {
                                      const Batch** hitBatch = nullptr,
                                      std::size_t* hitTriangle = nullptr) const;
 
+    const DisplayPart* pickClickable(double cursorX, double cursorY, int viewportWidth,
+                                     int viewportHeight, RenderViewContext context,
+                                     const openbus::rendering::Matrix4& modelView,
+                                     const openbus::rendering::Matrix4& projection,
+                                     const Batch** hitBatch = nullptr,
+                                     std::size_t* hitTriangle = nullptr) const;
+
     bool hasClickableAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                         RenderViewContext context) const;
 
@@ -606,6 +622,10 @@ struct Vehicle {
 
     std::string mouseEventAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                              RenderViewContext context) const;
+    std::string mouseEventAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
+                             RenderViewContext context,
+                             const openbus::rendering::Matrix4& modelView,
+                             const openbus::rendering::Matrix4& projection) const;
 
     bool handleMouseClick(const std::string& eventName);
 

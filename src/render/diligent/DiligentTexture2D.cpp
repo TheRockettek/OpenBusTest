@@ -19,9 +19,14 @@
 #include <vector>
 
 namespace openbus::rendering {
-namespace {
 
-Image downsampleMip(const Image& source) {
+void diligent_detail::validateTextureScale(double scale) {
+    if (!std::isfinite(scale) || scale < 0.25 || scale > 1.0) {
+        throw std::invalid_argument("Diligent texture scale must be between 0.25 and 1.0");
+    }
+}
+
+Image diligent_detail::downsampleTextureMip(const Image& source) {
     Image mip;
     mip.width = std::max(1, source.width / 2);
     mip.height = std::max(1, source.height / 2);
@@ -91,15 +96,15 @@ Image downsampleMip(const Image& source) {
     return mip;
 }
 
-} // namespace
-
 struct DiligentTexture2D::Impl {
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> shaderResource;
 
-    Impl(Diligent::IRenderDevice& renderDevice, const Image& image, bool generateMipmaps)
+    Impl(Diligent::IRenderDevice& renderDevice, const Image& image, bool generateMipmaps,
+         double textureScale)
         : device(&renderDevice) {
+        diligent_detail::validateTextureScale(textureScale);
         std::size_t expectedBytes = 0;
         if (image.width <= 0 || image.height <= 0 ||
             !checkedTextureBufferSize(static_cast<std::size_t>(image.width),
@@ -107,23 +112,31 @@ struct DiligentTexture2D::Impl {
             image.rgba.size() != expectedBytes) {
             throw std::invalid_argument("Diligent texture requires a valid decoded RGBA image");
         }
+        Image scaledImage;
+        const Image* baseImage = &image;
+        if (textureScale != 1.0) {
+            if (!TextureLoader::scaleImage(image, textureScale, scaledImage)) {
+                throw std::runtime_error("Failed to scale decoded Diligent texture");
+            }
+            baseImage = &scaledImage;
+        }
         Diligent::TextureDesc desc;
         desc.Name = "OpenBus decoded RGBA texture";
         desc.Type = Diligent::RESOURCE_DIM_TEX_2D;
-        desc.Width = static_cast<Diligent::Uint32>(image.width);
-        desc.Height = static_cast<Diligent::Uint32>(image.height);
+        desc.Width = static_cast<Diligent::Uint32>(baseImage->width);
+        desc.Height = static_cast<Diligent::Uint32>(baseImage->height);
         std::vector<Image> mipImages;
         if (generateMipmaps) {
             std::size_t maximumMipLevels = 1;
-            for (int dimension = std::max(image.width, image.height); dimension > 1;
+            for (int dimension = std::max(baseImage->width, baseImage->height); dimension > 1;
                  dimension >>= 1) {
                 ++maximumMipLevels;
             }
             mipImages.reserve(maximumMipLevels - 1);
-            std::size_t totalBytes = image.rgba.size();
-            const Image* previous = &image;
+            std::size_t totalBytes = baseImage->rgba.size();
+            const Image* previous = baseImage;
             while (previous->width > 1 || previous->height > 1) {
-                Image mip = downsampleMip(*previous);
+                Image mip = diligent_detail::downsampleTextureMip(*previous);
                 if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
                     throw std::length_error(
                         "Diligent generated mip chain exceeds the upload limit");
@@ -146,7 +159,7 @@ struct DiligentTexture2D::Impl {
             subresource.Stride = static_cast<Diligent::Uint32>(mip.width) * 4;
             subresources.push_back(subresource);
         };
-        appendSubresource(image);
+        appendSubresource(*baseImage);
         for (const Image& mip : mipImages) {
             appendSubresource(mip);
         }
@@ -163,9 +176,10 @@ struct DiligentTexture2D::Impl {
         }
     }
 
-    Impl(Diligent::IRenderDevice& renderDevice, const CompressedDds& image)
+    Impl(Diligent::IRenderDevice& renderDevice, const CompressedDds& image, double textureScale)
         : device(&renderDevice) {
         using namespace Diligent;
+        diligent_detail::validateTextureScale(textureScale);
         if (image.width <= 0 || image.height <= 0 || image.levels.empty() ||
             image.levels.size() > std::numeric_limits<Uint32>::max()) {
             throw std::invalid_argument(
@@ -180,11 +194,14 @@ struct DiligentTexture2D::Impl {
         if (image.levels.size() > maximumMipLevels) {
             throw std::invalid_argument("Diligent compressed texture has too many mip levels");
         }
+        const std::size_t baseMip =
+            preferredMipLevelForScale(textureScale, image.levels.size());
+        const std::size_t mipCount = image.levels.size() - baseMip;
 
         std::vector<TextureSubResData> subresources;
-        subresources.reserve(image.levels.size());
+        subresources.reserve(mipCount);
         std::size_t totalBytes = 0;
-        for (std::size_t mip = 0; mip < image.levels.size(); ++mip) {
+        for (std::size_t mip = baseMip; mip < image.levels.size(); ++mip) {
             const Uint32 width =
                 std::max(1U, static_cast<Uint32>(image.width) >> static_cast<Uint32>(mip));
             const Uint32 height =
@@ -218,9 +235,11 @@ struct DiligentTexture2D::Impl {
         TextureDesc desc;
         desc.Name = "OpenBus BC3 compressed DDS texture";
         desc.Type = RESOURCE_DIM_TEX_2D;
-        desc.Width = static_cast<Uint32>(image.width);
-        desc.Height = static_cast<Uint32>(image.height);
-        desc.MipLevels = static_cast<Uint32>(image.levels.size());
+        desc.Width =
+            std::max(1U, static_cast<Uint32>(image.width) >> static_cast<Uint32>(baseMip));
+        desc.Height =
+            std::max(1U, static_cast<Uint32>(image.height) >> static_cast<Uint32>(baseMip));
+        desc.MipLevels = static_cast<Uint32>(mipCount);
         desc.Format = TEX_FORMAT_BC3_UNORM;
         desc.Usage = USAGE_IMMUTABLE;
         desc.BindFlags = BIND_SHADER_RESOURCE;

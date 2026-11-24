@@ -60,19 +60,19 @@ vehicle_frustum_culling = true
 | `display.monitor` | Zero-based monitor index | Live preview, 15-second confirmation |
 | `display.vsync` | `true` or `false` | Live |
 | `display.fps_cap` | Frames per second; `0` disables the cap, otherwise `0.01`–`1000` | Live |
-| `reflections.size` | Maximum mirror target size: `256`, `512`, or `1024` | Restart |
-| `reflections.interval` | Render reflections every N frames, from `1` to `10000` | Restart |
-| `reflections.max_fps` | Reflection update rate; `0` disables the cap, otherwise `1`–`1000` | Restart |
+| `reflections.size` | Maximum mirror target size: `256`, `512`, or `1024` | Live after saving |
+| `reflections.interval` | Render reflections every N frames, from `1` to `10000` | Live after saving |
+| `reflections.max_fps` | Reflection update rate; `0` disables the cap, otherwise `1`–`1000` | Live after saving |
 | `visibility.main_minimum_object_percent` | Minimum projected object size in the main view, `0`–`100` percent | Live |
 | `visibility.mirrors_minimum_object_percent` | Minimum projected object size in mirror views, `0`–`100` percent | Live |
-| `textures.anisotropic_filtering` | `1` (off), `2`, `4`, `8`, or `16` | Restart |
-| `textures.generate_mipmaps` | Generate mipmaps for decoded static vehicle and map textures | Restart |
-| `textures.map_texture_scale` | Map texture resolution factor, `0.25`–`1.0` | Restart |
-| `textures.vehicle_texture_scale` | Vehicle texture resolution factor, `0.25`–`1.0` | Restart |
+| `textures.anisotropic_filtering` | `1` (off), `2`, `4`, `8`, or `16` | Live after saving |
+| `textures.generate_mipmaps` | Generate mipmaps for decoded static vehicle and map textures | Live after saving |
+| `textures.map_texture_scale` | Map texture resolution factor, `0.25`–`1.0` | Live after saving |
+| `textures.vehicle_texture_scale` | Vehicle texture resolution factor, `0.25`–`1.0` | Live after saving |
 | `lighting.scenery_light_limit` | Maximum scenery lights affecting active map tiles; `0` is unlimited, otherwise `1`–`16384` nearest lights | Live after saving |
 | `antialiasing.mode` | `off`, `fxaa`, `msaa` or `smaa` | Live after saving |
-| `rendering.scale` | World render resolution scale, `0.5`–`1.0` | Live after saving |
-| `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Restart |
+| `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
+| `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
 
 Existing environment variables override the corresponding INI setting:
 `OPENBUS_VSYNC`, `OPENBUS_FPS_CAP`, `OPENBUS_REFLECTION_SIZE`,
@@ -83,6 +83,13 @@ Existing environment variables override the corresponding INI setting:
 identifies the variable in the menu; its INI value remains unchanged. Remove the environment
 variable and restart to use the INI value. For compatibility, `OPENBUS_MAP_LIGHT_LIMIT=0`
 disables all scenery lights; in the INI, `scenery_light_limit = 0` means unlimited.
+
+Script update rates are independent runtime controls, not graphics INI overrides.
+`OPENBUS_SCRIPT_HZ` controls player scripts (`0` follows the render rate).
+`OPENBUS_SCENERY_HZ` separately limits active scenery-object `frame` updates and defaults to
+`10` Hz; invalid or non-positive values use that default. The one-time `init` callback and initial
+text rendering still occur on activation. Scenery geometry still renders every frame; recurring
+scenery script processing and text-texture refresh requests use this rate.
 
 Display controls are marked **Preview** in both menus. Preview changes the mode immediately
 and opens a 15-second confirmation dialog; if not confirmed, the previous display mode and window
@@ -105,8 +112,7 @@ reflection, visibility, texture-resolution, and scenery-light controls:
 Presets do not change display settings, VSync, the main frame-rate cap, anti-aliasing, anisotropic
 filtering, mipmap generation, or advanced vehicle frustum culling. They skip values controlled by
 environment-variable overrides. Any individual edits that no longer match a preset are shown as
-**Custom**. Reflection, anisotropic filtering, mipmap generation, vehicle
-texture resolution, and advanced vehicle culling changes require restarting OpenBus.
+**Custom**. All graphics quality settings apply after saving without restarting OpenBus.
 
 The scenery-light limit applies immediately after saving and controls the maximum number of
 scenery lights affecting the currently active map-tile window in each view. Capped views prioritize
@@ -118,7 +124,7 @@ vehicle spotlights or perform per-light view-frustum culling. An `OPENBUS_MAP_LI
 environment override takes precedence.
 
 Anisotropic filtering applies to static vehicle and map material textures. When enabled on a
-device that supports the OpenGL anisotropy extension, mipmaps are generated for eligible decoded
+Diligent device that supports the requested sampler level, mipmaps are generated for eligible decoded
 static textures and the requested level is clamped to the device maximum. The separate
 `textures.generate_mipmaps` setting enables mip generation without anisotropic filtering; active
 anisotropic filtering enables mipmaps automatically. Precompressed textures keep their authored
@@ -131,13 +137,14 @@ aliasing compared with selecting a single source texel. For precompressed DDS/GL
 textures, it selects the closest authored mip level when a mip chain is available; it does not
 decode compressed textures or generate missing mips. Precompressed textures without a mip chain
 remain at their authored dimensions, so this setting does not guarantee a uniform texture-memory
-reduction across all vehicle assets. It takes effect after a restart because existing vehicle
-assets are already loaded.
+reduction across all vehicle assets. Existing vehicle assets are replaced when their updated
+textures are ready, without removing the current asset while the replacement is being built.
 
 Map texture scaling downsamples decoded map images with area averaging before GPU upload.
 `textures.map_texture_scale` affects map textures only; unlike vehicle DDS/GLI paths, map textures
 are decoded before upload. It reduces GPU texture storage but not the CPU-side decoded-image cache,
-and may increase map load time due to the extra resampling work. It also requires a restart.
+and may increase map load time due to the extra resampling work. Updated map assets are uploaded in
+the background while the existing textures remain in use.
 
 The renderer environment-variable inventory also contains developer and experimental controls,
 including occlusion-query experiments, benchmark/capture settings, and verbose asset diagnostics.
@@ -165,13 +172,14 @@ that MSAA preserves the nearest surface's motion and depth during resolve. Its t
 synthetic and are not representative of a full game scene.
 
 World render scaling allocates the main-view color, motion, validity, and depth targets at the
-selected fraction of the display dimensions, then linearly upscales color before the native-
-resolution interface is drawn. It applies to the main world view; reflection views remain at their
-existing resolutions. Motion and depth resources remain at render resolution, and a scale or
-display-size change invalidates temporal history. The `rendering.scale` value is clamped by
-validation to `0.5`–`1.0`; `1.0` is native resolution. At 50%, the MRT target pixel count and
-associated target memory are approximately one quarter of native, excluding the full-resolution
-upscale destination. One synthetic OpenGL probe run at 1280x720 on an NVIDIA GeForce RTX 3080 Ti
+selected fraction of the display dimensions, then resolves color to the native-resolution
+interface. It applies to the main world view; reflection views remain at their existing
+resolutions. Motion and depth resources remain at render resolution, and a scale or display-size
+change invalidates temporal history. The `rendering.scale` value is clamped by validation to
+`0.5`–`2.0`; `1.0` is native resolution. At 50%, the MRT target pixel count and associated target
+memory are approximately one quarter of native; at 200%, they are approximately four times
+native. These estimates exclude the full-resolution output target. One synthetic OpenGL probe run
+at 1280x720 on an NVIDIA GeForce RTX 3080 Ti
 reported 0.0587 ms/frame GPU time at native resolution and 0.0362 ms/frame at 50% scale; the
 estimated MRT storage changed from 11.43 MiB to 2.86 MiB. The probe uses one triangle, so these
 timings do not predict full-scene performance; real workloads and other GPUs still need testing.
@@ -604,7 +612,10 @@ An optional linear-depth output is enabled by supplying a linear-depth render-ta
 renderer constructor. It stores positive axial view-space depth (`max(-viewZ, 0)`), not
 device-normalized depth. The depth is relative to `DiligentLightingParameters::objectToView`, so
 callers needing camera-relative values must supply the view transform even when lighting is
-disabled. Bind the color target followed by the depth target for regular draws; when combined with
+disabled. Production scene and asset draw paths now keep that object-to-view transform aligned
+with their mesh and tile transforms, and use its inverse-transpose for normals. Reusable mesh draws
+remain responsible for supplying their own matching transform. Bind the color target followed by
+the depth target for regular draws; when combined with
 motion, bind color, motion vectors, validity, then linear depth. The caller owns target creation,
 clearing (including the background depth value), and synchronization. The GPU probe checks the
 linear-depth value and constructs the combined motion/depth pipeline.

@@ -28,50 +28,49 @@ void Vehicle::cacheReflectionTextureIndices(DisplayPart& part) const {
                                          uniqueReflectionIndices.end());
 }
 
+void Vehicle::prepareVisiblePartLists(RenderViewContext context) {
+    TraceScope trace("render", "Vehicle::prepareVisiblePartLists");
+    variableVisibleParts.resize(displayLists.size());
+    visibleClickablePartIndices.clear();
+    visibleOpaquePickPartIndices.clear();
+    indirectCandidatePartIndices.clear();
+    indirectCandidatePartIndices.reserve(displayLists.size());
+
+    for (std::size_t partIndex = 0; partIndex < displayLists.size(); ++partIndex) {
+        const DisplayPart& part = displayLists[partIndex];
+        const bool visible =
+            part.visibleVariable.empty() ||
+            variables.get(part.visibleVariable) == static_cast<double>(part.visibleValue);
+        variableVisibleParts[partIndex] = visible;
+        if (!visible) {
+            continue;
+        }
+        if (!part.batches.empty()) {
+            indirectCandidatePartIndices.push_back(partIndex);
+        }
+        if (!openbus::rendering::viewpointMatches(part.viewpoint, context)) {
+            continue;
+        }
+        const bool lodMatches = activeLod < 0 || part.lodIndex < 0 || part.lodIndex == activeLod;
+        if (lodMatches && !part.mouseEvent.empty()) {
+            visibleClickablePartIndices.push_back(partIndex);
+        }
+        if (lodMatches && part.pickOccluder) {
+            visibleOpaquePickPartIndices.push_back(partIndex);
+        }
+    }
+}
+
 void Vehicle::prepareFrameVisibility(RenderViewContext context, int viewportWidth,
                                      int viewportHeight, double minimumObjectViewportFraction,
                                      std::optional<ViewFrustum>* sharedFrustum) {
     TraceScope trace("render", "Vehicle::prepareFrameVisibility");
     ++materialSelectionGeneration;
-    {
-        TraceScope phase("render", "Vehicle::prepareFrameVisibility.reset");
-        variableVisibleParts.resize(displayLists.size());
-        visibleClickablePartIndices.clear();
-        visibleOpaquePickPartIndices.clear();
-        indirectCandidatePartIndices.clear();
-        indirectCandidatePartIndices.reserve(displayLists.size());
-    }
+    prepareVisiblePartLists(context);
     const auto& modelView = openbus::rendering::modelViewMatrix();
     const auto& projection = openbus::rendering::projectionMatrix();
     std::optional<ViewFrustum> localFrustum;
     auto& frustum = sharedFrustum != nullptr ? *sharedFrustum : localFrustum;
-    {
-        TraceScope phase("render", "Vehicle::prepareFrameVisibility.scanParts");
-        for (std::size_t partIndex = 0; partIndex < displayLists.size(); ++partIndex) {
-            const DisplayPart& part = displayLists[partIndex];
-            const bool visible =
-                part.visibleVariable.empty() ||
-                variables.get(part.visibleVariable) == static_cast<double>(part.visibleValue);
-            variableVisibleParts[partIndex] = visible;
-            if (!visible) {
-                continue;
-            }
-            if (!part.batches.empty()) {
-                indirectCandidatePartIndices.push_back(partIndex);
-            }
-            if (!openbus::rendering::viewpointMatches(part.viewpoint, context)) {
-                continue;
-            }
-            const bool lodMatches =
-                activeLod < 0 || part.lodIndex < 0 || part.lodIndex == activeLod;
-            if (lodMatches && !part.mouseEvent.empty()) {
-                visibleClickablePartIndices.push_back(partIndex);
-            }
-            if (lodMatches && part.pickOccluder) {
-                visibleOpaquePickPartIndices.push_back(partIndex);
-            }
-        }
-    }
     prepareReflectionVisibility(context, viewportWidth, viewportHeight,
                                 minimumObjectViewportFraction, modelView, projection, &frustum);
 }

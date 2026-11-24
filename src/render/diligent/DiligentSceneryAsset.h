@@ -142,6 +142,7 @@ class DiligentSceneryAsset final {
 
     [[nodiscard]] std::span<const DiligentSceneryBatch> batches() const noexcept;
     [[nodiscard]] std::span<const DiligentSceneryTreeBatch> trees() const noexcept;
+    [[nodiscard]] std::span<const std::size_t> freeTextureBatchIndexes() const noexcept;
     [[nodiscard]] std::size_t selectLod(double distance) const noexcept;
     [[nodiscard]] bool mayRenderPass(DiligentSceneryPass pass, float visibilityFade) const noexcept;
     // Missing optional or authored textures remain visible to callers rather than failing silently.
@@ -151,6 +152,7 @@ class DiligentSceneryAsset final {
     std::vector<double> lodThresholds_;
     std::vector<DiligentSceneryBatch> batches_;
     std::vector<DiligentSceneryTreeBatch> trees_;
+    std::vector<std::size_t> freeTextureBatchIndexes_;
     std::vector<std::string> diagnostics_;
     bool hasOpaqueBatches_ = false;
     bool hasTransparentBatches_ = false;

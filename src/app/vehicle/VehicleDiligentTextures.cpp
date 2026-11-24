@@ -76,7 +76,7 @@ bool Vehicle::prepareDiligentTextureRequests() {
                 const std::string textureName =
                     selectedName.empty() ? batch.freeTextureName : selectedName;
                 if (batch.freeTextureAsset.name != textureName) {
-                    invalidateDiligentAsset();
+                    invalidateDiligentAuxiliaryTextures();
                     batch.freeTextureAsset = {};
                     batch.freeTextureAsset.name = textureName;
                 }

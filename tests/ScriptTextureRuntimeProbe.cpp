@@ -829,7 +829,8 @@ int main() {
         std::ofstream sceneryScript(sceneryScriptPath);
         sceneryScript << "{init}\n0 (S.L.frame_count)\n{end}\n"
                          "{frame}\n(L.L.frame_count) 1 + (S.L.frame_count)\n"
-                         "(L.L.frame_count) (S.L.lamp_visible)\n{end}\n";
+                         "(L.L.frame_count) (S.L.lamp_visible)\n"
+                         "1 (S.L.refresh_strings)\n{end}\n";
     }
     VehicleConfig sceneryConfiguration;
     sceneryConfiguration.sourcePath = root / "object.sco";
@@ -864,13 +865,28 @@ int main() {
             return 1;
         }
         firstRuntime.update(false);
+        ScriptRuntime::ScriptTextureSnapshot unchangedSign;
+        if (!firstRuntime.copyTextTexture(0, unchangedSign) ||
+            unchangedSign.revision != firstSign.revision ||
+            unchangedSign.pixels != firstSign.pixels) {
+            std::cerr << "unchanged custom text texture was rerendered on refresh\n";
+            return 1;
+        }
         if (firstObject.get("frame_count") != 1.0 || secondObject.get("frame_count") != 0.0 ||
             firstObject.get("lamp_visible") != 1.0 || secondObject.get("lamp_visible") != 0.0) {
             std::cerr << "scenery script state was not isolated per placed object\n";
             return 1;
         }
         secondRuntime.update(false);
+        firstObject.setString("sign_text", "B");
         firstRuntime.update(false);
+        ScriptRuntime::ScriptTextureSnapshot changedSign;
+        if (!firstRuntime.copyTextTexture(0, changedSign) ||
+            changedSign.revision <= unchangedSign.revision ||
+            changedSign.pixels == unchangedSign.pixels) {
+            std::cerr << "custom text texture did not rerender after its source string changed\n";
+            return 1;
+        }
         if (firstObject.get("frame_count") != 2.0 || secondObject.get("frame_count") != 1.0 ||
             firstObject.get("lamp_visible") != 2.0 || secondObject.get("lamp_visible") != 1.0) {
             std::cerr << "scenery frame scripts did not tick independently\n";

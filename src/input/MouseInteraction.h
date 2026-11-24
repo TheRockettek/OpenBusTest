@@ -9,6 +9,10 @@ namespace openbus::input {
 // The host calls update once per input frame, not once per rendered view.
 class MouseInteraction {
   public:
+    [[nodiscard]] bool active() const noexcept {
+        return !event_.empty();
+    }
+
     template <class Press, class Release>
     void press(std::string event, double cursorX, double cursorY, Press&& onPress,
                Release&& onRelease) {

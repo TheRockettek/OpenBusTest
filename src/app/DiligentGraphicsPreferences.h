@@ -47,6 +47,8 @@ struct DiligentGraphicsOptions {
         openbus::rendering::DiligentColorFilter::None;
     Diligent::Uint32 anisotropy = 1;
     bool generateTextureMipmaps = false;
+    double mapTextureScale = 1.0;
+    double renderScale = 1.0;
     bool verticalSync = true;
 };
 
@@ -54,6 +56,8 @@ struct DiligentGraphicsOptions {
 makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preferences) {
     DiligentGraphicsOptions options;
     options.generateTextureMipmaps = preferences.generateTextureMipmaps;
+    options.mapTextureScale = preferences.mapTextureScale;
+    options.renderScale = preferences.renderScale;
     options.verticalSync = preferences.vsync;
 
     if (preferences.antiAliasingMode == "off") {

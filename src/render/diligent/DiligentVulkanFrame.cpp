@@ -43,6 +43,8 @@ struct DiligentVulkanFrame::Impl {
         EngineVkCreateInfo engineInfo;
         engineInfo.pImmediateContextInfo = &contextInfo;
         engineInfo.NumImmediateContexts = 1;
+        // Scenery and ImGui dynamic buffers share this heap across in-flight frames.
+        engineInfo.DynamicHeapSize = 32U << 20;
 
         IRenderDevice* rawDevice = nullptr;
         IDeviceContext* rawContexts[] = {nullptr};

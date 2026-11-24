@@ -1276,8 +1276,6 @@ void ScriptRuntime::Impl::updateTextTextures(bool force) {
     std::unordered_map<std::string, std::shared_ptr<FontAsset>> refreshFonts;
     for (auto& entry : textTextureDefinitions) {
         const int index = entry.first;
-        const std::string entryTraceName = "updateTextTextures: index " + std::to_string(index);
-        openbus::rendering::TraceScope entryTrace("script", entryTraceName.c_str());
         TextTextureDefinition& definition = entry.second;
         const std::size_t byteSize =
             openbus::scripting::scriptTextureByteSize(definition.width, definition.height);
@@ -1291,18 +1289,33 @@ void ScriptRuntime::Impl::updateTextTextures(bool force) {
             continue;
         }
         const std::string value = localState.getString(definition.variable);
-        const auto [fontEntry, inserted] = refreshFonts.try_emplace(lower(definition.font));
-        if (inserted) {
-            openbus::rendering::TraceScope fontTrace("script", "updateTextTextures.loadFont");
-            fontEntry->second = loadFont(definition.font);
-        }
-        const std::shared_ptr<FontAsset>& font = fontEntry->second;
-        const bool fontChanged = definition.renderedFont != font;
-        if (definition.hasRenderedValue && value == definition.lastValue && !fontChanged) {
+        const bool fontNameChanged =
+            !definition.hasRenderedValue || definition.font != definition.renderedFontName;
+        if (definition.hasRenderedValue && value == definition.lastValue && !fontNameChanged &&
+            definition.renderedFont != nullptr) {
             continue;
         }
+        std::shared_ptr<FontAsset> font;
+        if (fontNameChanged || definition.renderedFont == nullptr) {
+            const auto [fontEntry, inserted] = refreshFonts.try_emplace(definition.font);
+            if (inserted) {
+                openbus::rendering::TraceScope fontTrace("script", "updateTextTextures.loadFont");
+                fontEntry->second = loadFont(definition.font);
+            }
+            font = fontEntry->second;
+        } else {
+            font = definition.renderedFont;
+        }
+        const bool fontChanged = definition.renderedFont != font;
+        if (definition.hasRenderedValue && value == definition.lastValue && !fontChanged) {
+            definition.renderedFontName = definition.font;
+            continue;
+        }
+        const std::string entryTraceName = "updateTextTextures: index " + std::to_string(index);
+        openbus::rendering::TraceScope entryTrace("script", entryTraceName.c_str());
         definition.lastValue = value;
         definition.hasRenderedValue = true;
+        definition.renderedFontName = definition.font;
         definition.renderedFont = font;
         ScriptTexture& texture = textTextures[index];
         texture.width = definition.width;

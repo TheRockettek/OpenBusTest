@@ -260,6 +260,8 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
         DiligentMapTerrainLayerSource layer = makeLayer(textureIndex);
         layer.transMapPath = sidecar->path;
         layer.material.alphaMode = DiligentAlphaMode::Blend;
+        layer.material.depthMode = DiligentDepthMode::LessEqual;
+        layer.material.depthWrite = false;
         layer.material.transMapScale = {inverseIntervals, inverseIntervals};
         layer.material.flipTransmapY = true;
         prepared.terrainLayers.push_back(std::move(layer));

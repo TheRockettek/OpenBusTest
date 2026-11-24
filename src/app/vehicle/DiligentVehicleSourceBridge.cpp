@@ -431,7 +431,6 @@ void bindDiligentVehicleReflectionTextures(
                 }
                 if (materialLayer == 0 && batch.materialTextures.size() <= 1) {
                     override.baseTexture = reflectionTexture;
-                    material.flipTextureY = true;
                     return;
                 }
                 if (materialLayer >= material.arrayReflectionTextures.size()) {

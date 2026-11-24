@@ -118,6 +118,7 @@ struct ScriptRuntime::Impl {
         std::array<std::uint8_t, 4> color = {255, 255, 255, 255};
         bool useFontColor = false;
         std::string lastValue;
+        std::string renderedFontName;
         bool hasRenderedValue = false;
         std::shared_ptr<FontAsset> renderedFont;
     };

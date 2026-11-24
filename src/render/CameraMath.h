@@ -14,6 +14,12 @@ struct FreeCameraPose {
     double pitchRadians = 0.0;
 };
 
+struct CameraViewPose {
+    std::array<double, 3> position = {};
+    std::array<double, 3> forward = {0.0, 1.0, 0.0};
+    std::array<double, 3> up = {0.0, 0.0, 1.0};
+};
+
 void setPerspective(double width, double height, double fieldOfView);
 [[nodiscard]] Matrix4 makePerspectiveMatrix(double width, double height, double fieldOfView);
 void lookAt(double eyeX, double eyeY, double eyeZ, double targetX, double targetY, double targetZ);
@@ -22,6 +28,7 @@ void lookAt(double eyeX, double eyeY, double eyeZ, double targetX, double target
 [[nodiscard]] Matrix4 makeLookDirectionMatrix(const std::array<double, 3>& eye,
                                               const std::array<double, 3>& direction,
                                               const std::array<double, 3>& up);
+[[nodiscard]] CameraViewPose cameraPoseFromViewMatrix(const Matrix4& view);
 void applyPose(const BodyPose& pose);
 VehiclePlacement makeYawPlacementFromPose(const BodyPose& pose);
 // Converts a ground-referenced static placement to the model root height

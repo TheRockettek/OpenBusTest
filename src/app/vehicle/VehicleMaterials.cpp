@@ -66,11 +66,15 @@ void Vehicle::updateMaterialChange(Batch& batch, bool updateGlBuffer) {
                                          batch.transmap.name != selected.transmapTextureName ||
                                          batch.bumpmap.name != selected.bumpmapTextureName;
     const bool environmentTextureChanged =
-        batch.environmentTextureName != selected.environmentTextureName;
+        batch.environmentTextureName != selected.environmentTextureName ||
+        batch.environmentStrength != selected.environmentStrength;
     const bool freeTextureChanged = batch.freeTextureName != selected.freeTextureName ||
                                     batch.freeTextureVariable != selected.freeTextureVariable ||
                                     batch.scriptTextureIndex != selected.scriptTextureIndex ||
                                     batch.textTextureIndex != selected.textTextureIndex;
+    const bool freeTextureAssetChanged =
+        freeTextureChanged && ((batch.scriptTextureIndex < 0 && batch.textTextureIndex < 0) ||
+                               (selected.scriptTextureIndex < 0 && selected.textTextureIndex < 0));
     batch.selectedMaterialItem = &selected != &batch.baseMaterial;
     const auto auxiliary = [](AuxiliaryTexture& texture, const std::string& name) {
         if (texture.name != name) {
@@ -128,8 +132,8 @@ void Vehicle::updateMaterialChange(Batch& batch, bool updateGlBuffer) {
         textureName == batch.textureName &&
         (texturePath == batch.texturePath || batch.textureLoadAttempted);
     if (sameRequestedTexture && layer == batch.textureLayer) {
-        if (auxiliaryTextureChanged || environmentTextureChanged || freeTextureChanged) {
-            invalidateDiligentAsset();
+        if (auxiliaryTextureChanged || environmentTextureChanged || freeTextureAssetChanged) {
+            invalidateDiligentAuxiliaryTextures();
         }
         batch.materialSelectionGeneration = materialSelectionGeneration;
         return;

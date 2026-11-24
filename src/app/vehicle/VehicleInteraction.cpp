@@ -79,6 +79,16 @@ const Vehicle::DisplayPart* Vehicle::pickClickable(double cursorX, double cursor
                                                    RenderViewContext context,
                                                    const Batch** hitBatch,
                                                    std::size_t* hitTriangle) const {
+    return pickClickable(cursorX, cursorY, viewportWidth, viewportHeight, context,
+                         openbus::rendering::modelViewMatrix(),
+                         openbus::rendering::projectionMatrix(), hitBatch, hitTriangle);
+}
+
+const Vehicle::DisplayPart*
+Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
+                       RenderViewContext context, const openbus::rendering::Matrix4& modelView,
+                       const openbus::rendering::Matrix4& projection, const Batch** hitBatch,
+                       std::size_t* hitTriangle) const {
     TraceScope trace("input", "Vehicle::pickClickable");
     (void)context;
     if (hitBatch != nullptr) {
@@ -90,8 +100,6 @@ const Vehicle::DisplayPart* Vehicle::pickClickable(double cursorX, double cursor
     if (viewportWidth <= 0 || viewportHeight <= 0 || visibleClickablePartIndices.empty()) {
         return nullptr;
     }
-    const auto& modelView = openbus::rendering::modelViewMatrix();
-    const auto& projection = openbus::rendering::projectionMatrix();
     const Batch* selectedBatch = nullptr;
     std::size_t selectedTriangle = 0;
     const double normalizedX = cursorX / static_cast<double>(viewportWidth) * 2.0 - 1.0;
@@ -512,6 +520,15 @@ std::string Vehicle::mouseEventAt(double cursorX, double cursorY, int viewportWi
                                   int viewportHeight, RenderViewContext context) const {
     const DisplayPart* selected =
         pickClickable(cursorX, cursorY, viewportWidth, viewportHeight, context);
+    return selected == nullptr ? std::string() : selected->mouseEvent;
+}
+
+std::string Vehicle::mouseEventAt(double cursorX, double cursorY, int viewportWidth,
+                                  int viewportHeight, RenderViewContext context,
+                                  const openbus::rendering::Matrix4& modelView,
+                                  const openbus::rendering::Matrix4& projection) const {
+    const DisplayPart* selected = pickClickable(cursorX, cursorY, viewportWidth, viewportHeight,
+                                                context, modelView, projection);
     return selected == nullptr ? std::string() : selected->mouseEvent;
 }
 

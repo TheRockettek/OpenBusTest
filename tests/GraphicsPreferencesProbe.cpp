@@ -54,7 +54,7 @@ int main() {
                     "vehicle_texture_scale = 0.5\nmap_texture_scale = 0.75\n"
                     "[lighting]\nscenery_light_limit = 128\n"
                     "[antialiasing]\nmode = smaa\n"
-                    "[rendering]\nscale = 0.75\n"
+                    "[rendering]\nscale = 2.0\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
                     "[debug]\ntemporal_view = motion_magnitude\n");
         auto file = loadGraphicsPreferences(path);
@@ -66,7 +66,7 @@ int main() {
                     file.values.sceneryLightLimit == 128 &&
                     file.values.vehicleTextureScale == 0.5 &&
                     file.values.antiAliasingMode == "smaa" &&
-                    file.values.renderScale == 0.75 &&
+                    file.values.renderScale == 2.0 &&
                     !file.values.vehicleFrustumCulling &&
                     !file.values.vsync && file.values.fpsCap == 60.0 &&
                     file.values.temporalDebugView == "motion_magnitude",
@@ -153,7 +153,7 @@ int main() {
                                           "[textures]\nvehicle_texture_scale = 0.1\n",
                                           "[advanced]\nvehicle_frustum_culling = maybe\n",
                                           "[antialiasing]\nmode = dlss\n",
-                                          "[rendering]\nscale = 1.5\n",
+                                          "[rendering]\nscale = 2.01\n",
                                           "[display]\nvsync = true\nvsync = false\n",
                                           "[reflections]\nsize = 400\n",
                                           "[debug]\ntemporal_view = unknown\n",

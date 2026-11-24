@@ -3953,8 +3953,8 @@ bool beginMotionDataFrame(int width, int height, double timestampSeconds, double
     if (motionFrameActive) {
         throw std::logic_error("A motion-data frame is already active");
     }
-    if (!std::isfinite(renderScale) || renderScale < 0.5 || renderScale > 1.0) {
-        throw std::invalid_argument("Render scale must be finite and between 0.5 and 1.0");
+    if (!std::isfinite(renderScale) || renderScale < 0.5 || renderScale > 2.0) {
+        throw std::invalid_argument("Render scale must be finite and between 0.5 and 2.0");
     }
     if (width <= 0 || height <= 0) {
         motionHistory.invalidate();

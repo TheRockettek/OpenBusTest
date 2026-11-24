@@ -24,6 +24,7 @@
 #endif
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -267,6 +268,8 @@ RenderLoop::RenderLoop(int width, int height, const char* title,
             gameLog.Warning("Invalid OPENBUS_SCRIPT_HZ; scripts will follow the render rate");
         }
     }
+    sceneryScriptRateHz_ =
+        positiveEnvironmentRate("OPENBUS_SCENERY_HZ", openbus::app::DEFAULT_SCENERY_SCRIPT_RATE_HZ);
     if (const char* hoverRate = openbus::getEnvironment("OPENBUS_HOVER_HZ")) {
         try {
             std::size_t parsed = 0;
@@ -304,6 +307,8 @@ RenderLoop::RenderLoop(int width, int height, const char* title,
     } else {
         gameLog.Log("Scripts follow the render rate");
     }
+    gameLog.Log("Scenery-object frame scripts limited to " + std::to_string(sceneryScriptRateHz_) +
+                " Hz");
     if (!glfwInit()) {
         gameLog.Error("Failed to initialize GLFW");
         throw std::runtime_error("Failed to initialize GLFW");
@@ -1799,10 +1804,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
         currentFieldOfView());
-    const std::array<double, 3> cameraPosition = {
-        -(view[0] * view[12] + view[1] * view[13] + view[2] * view[14]),
-        -(view[4] * view[12] + view[5] * view[13] + view[6] * view[14]),
-        -(view[8] * view[12] + view[9] * view[13] + view[10] * view[14])};
+    const auto mainCameraPose = openbus::rendering::cameraPoseFromViewMatrix(view);
+    const std::array<double, 3> cameraPosition = mainCameraPose.position;
+    lastMainCameraPose_ = {mainCameraPose.position,
+                           std::atan2(mainCameraPose.forward[1], mainCameraPose.forward[0]),
+                           std::asin(std::clamp(mainCameraPose.forward[2], -1.0, 1.0))};
+    lastMainCameraPoseValid_ = true;
     const auto camera = openbus::app::makeDiligentCameraView(view, projection, cameraPosition,
                                                              framebufferWidth_, framebufferHeight_);
     const RenderViewContext playerContext = renderingReflection_ || isExteriorView()
@@ -1879,6 +1886,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         }
         const RenderViewContext context =
             vehicle.get() == playerVehicle_ ? playerContext : RenderViewContext::NonPlayer;
+        if (vehicle.get() == playerVehicle_) {
+            vehicle->prepareVisiblePartLists(context);
+        }
         const Matrix4 modelView =
             openbus::rendering::multiplyMatrix4(view, vehicleWorldTransform(*vehicle));
         const Matrix4 visibilityModelView = openbus::rendering::multiplyMatrix4(
@@ -1888,6 +1898,67 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             visibilityModelView, projection, &vehicleVisibilityFrustum);
     }
     cameraSetupTrace.finish();
+
+    const auto releaseMouseEvent = [this](const std::string& event) {
+        if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            playerVehicle_->scripts->invokeMouseRelease(event);
+        }
+    };
+    const auto dragMouseEvent = [this](const std::string& event, double deltaX, double deltaY,
+                                       double cursorX, double cursorY) {
+        if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            playerVehicle_->scripts->invokeMouseDrag(
+                event, static_cast<float>(deltaX), static_cast<float>(deltaY),
+                static_cast<float>(cursorX), static_cast<float>(cursorY));
+        }
+    };
+    const bool mouseInteractionEnabled = mouseInteractionPending_ && !paused_ &&
+                                         !gameMouseInputCaptured_ && !mouseControlEnabled_ &&
+                                         !mouseLookEnabled_ && !freeCameraEnabled_ &&
+                                         playerVehicle_ != nullptr && playerVehicle_->scripts;
+    if (!mouseInteractionEnabled) {
+        mouseInteraction_.cancel(releaseMouseEvent);
+        pendingMouseClick_ = false;
+    } else if (pendingMouseClick_ || (mouseInteraction_.active() && leftMousePressed_)) {
+        int windowWidth = 0;
+        int windowHeight = 0;
+        glfwGetWindowSize(window_, &windowWidth, &windowHeight);
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            gameLog.Warning("Cannot process vehicle mouse interaction with a zero-sized window");
+            mouseInteraction_.cancel(releaseMouseEvent);
+            pendingMouseClick_ = false;
+        } else {
+            const double scaleX = static_cast<double>(framebufferWidth_) / windowWidth;
+            const double scaleY = static_cast<double>(framebufferHeight_) / windowHeight;
+            if (pendingMouseClick_) {
+                // Picking applies modelOffsetZ itself; pass the vehicle root pose only.
+                const Matrix4 playerRootTransform = openbus::rendering::multiplyMatrix4(
+                    vehicleWorldTransform(*playerVehicle_),
+                    openbus::rendering::translationMatrix(
+                        {0.0, 0.0, -playerVehicle_->modelOffsetZ}));
+                const Matrix4 playerModelView =
+                    openbus::rendering::multiplyMatrix4(view, playerRootTransform);
+                const std::string event = playerVehicle_->mouseEventAt(
+                    pendingMouseClickX_ * scaleX, pendingMouseClickY_ * scaleY, framebufferWidth_,
+                    framebufferHeight_, playerContext, playerModelView, projection);
+                mouseInteraction_.press(
+                    event, pendingMouseClickX_, pendingMouseClickY_,
+                    [this](const std::string& pressedEvent) {
+                        if (playerVehicle_ != nullptr) {
+                            static_cast<void>(playerVehicle_->handleMouseClick(pressedEvent));
+                        }
+                    },
+                    releaseMouseEvent);
+                pendingMouseClick_ = false;
+            } else {
+                mouseInteraction_.update(true, true, previousCursorX_, previousCursorY_,
+                                         dragMouseEvent, releaseMouseEvent);
+            }
+        }
+    } else if (mouseInteraction_.active()) {
+        mouseInteraction_.update(true, false, 0.0, 0.0, dragMouseEvent, releaseMouseEvent);
+    }
+    mouseInteractionPending_ = false;
 
     openbus::rendering::TraceScope reflectionSetupTrace(
         "render", "RenderLoop::drawDiligentScene.configureReflections");
@@ -1925,11 +1996,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         cameraPosition[2] - groundHeight, sharedVariables.effectiveWeatherVisibilityMeters(),
         sharedVariables.weatherFogTopAboveGroundMeters());
     openbus::app::DiligentMapSceneryUpdate sceneryUpdate;
-    std::vector<const openbus::rendering::DiligentSceneryAsset*> mapSceneryAssets;
     if (mapRenderer_ != nullptr) {
         sceneryUpdate = openbus::app::updateDiligentMapScenery(*diligentRenderer, *mapRenderer_);
-        mapSceneryAssets = openbus::app::resolveDiligentMapSceneryAssets(*diligentRenderer,
-                                                                         sceneryUpdate.placements);
     }
     mapResourceTrace.finish();
     int displayWidth = 0;
@@ -2714,7 +2782,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 for (std::size_t placementIndex = 0;
                      placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
                     const auto& placement = sceneryUpdate.placements[placementIndex];
-                    const auto* asset = mapSceneryAssets[placementIndex];
+                    const auto* asset = sceneryUpdate.resolvedAssets[placementIndex];
                     if (asset == nullptr) {
                         continue;
                     }
@@ -2945,7 +3013,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         reflectionView, reflectionProjection, {},
                                         reflectionEnvironment.lighting,
                                         reflectionMinimumObjectViewportFraction_,
-                                        mapSceneryAssets));
+                                        sceneryUpdate.resolvedAssets));
                                 for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
                                     if (vehicle->mapTrafficRouteFinished ||
                                         (vehicle->followsMapTrafficRoute &&
@@ -3001,7 +3069,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                     reflectionMeshes, reflectionContext, fallbackTexture,
                                     reflectionView, reflectionProjection, {},
                                     reflectionEnvironment.lighting,
-                                    reflectionMinimumObjectViewportFraction_, mapSceneryAssets));
+                                    reflectionMinimumObjectViewportFraction_,
+                                    sceneryUpdate.resolvedAssets));
                                 static_cast<void>(
                                     openbus::app::drawDiligentMapSceneryPlacementsInView(
                                         renderer, sceneryUpdate.placements,
@@ -3054,6 +3123,14 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             renderer.setVehicleSpotLightsWithShadows(vehicleSpotlights, spotlightShadowBindings,
                                                      view, vehicleSpotlights.size(), minimumNdcZ);
             reflectionBindingTrace.finish();
+            const std::array<openbus::rendering::DiligentSceneryPass, 3> mainMapSceneryPasses = {
+                openbus::rendering::DiligentSceneryPass::Opaque,
+                openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass,
+                openbus::rendering::DiligentSceneryPass::Transparent};
+            const auto preparedMainMapScenery = openbus::app::prepareDiligentMapSceneryPlacements(
+                renderer, sceneryUpdate.placements, mainMapSceneryPasses, view, {},
+                weatherBrightness, mainViewMinimumObjectViewportFraction_,
+                sceneryUpdate.resolvedAssets);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(
@@ -3064,10 +3141,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             opaqueMapTilesTrace.finish();
             openbus::rendering::TraceScope opaqueMapSceneryTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.mapScenery");
-            static_cast<void>(openbus::app::drawDiligentMapSceneryPlacements(
-                renderer, sceneryUpdate.placements, openbus::rendering::DiligentSceneryPass::Opaque,
-                fallbackTexture, view, {}, 0, true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
+            static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
+                renderer, preparedMainMapScenery, openbus::rendering::DiligentSceneryPass::Opaque,
+                fallbackTexture, 0, true, environment.lighting));
             opaqueMapSceneryTrace.finish();
             openbus::rendering::TraceScope opaqueVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.vehicles");
@@ -3083,11 +3159,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             opaqueHumansTrace.finish();
             openbus::rendering::TraceScope transmapDepthTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.transmapDepth");
-            static_cast<void>(openbus::app::drawDiligentMapSceneryPlacements(
-                renderer, sceneryUpdate.placements,
-                openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass, fallbackTexture,
-                view, {}, 0, true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
+            static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
+                renderer, preparedMainMapScenery,
+                openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass, fallbackTexture, 0,
+                true, environment.lighting));
             transmapDepthTrace.finish();
             opaquePassTrace.finish();
             openbus::rendering::TraceScope transparentPassTrace(
@@ -3100,11 +3175,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             transparentMapTilesTrace.finish();
             openbus::rendering::TraceScope transparentMapSceneryTrace(
                 "render", "RenderLoop::drawDiligentScene.transparent.mapScenery");
-            static_cast<void>(openbus::app::drawDiligentMapSceneryPlacements(
-                renderer, sceneryUpdate.placements,
-                openbus::rendering::DiligentSceneryPass::Transparent, fallbackTexture, view, {}, 0,
-                true, environment.lighting, weatherBrightness,
-                mainViewMinimumObjectViewportFraction_, mapSceneryAssets));
+            static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
+                renderer, preparedMainMapScenery,
+                openbus::rendering::DiligentSceneryPass::Transparent, fallbackTexture, 0, true,
+                environment.lighting));
             transparentMapSceneryTrace.finish();
             openbus::rendering::TraceScope transparentVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.transparent.vehicles");

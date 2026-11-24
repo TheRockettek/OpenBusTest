@@ -334,8 +334,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         }
     }
     previousTrafficSplineDebugOverlayState_ = trafficSplineDebugOverlay_;
-    if (!imguiEnabled_ ||
-        (!collisionDebugOverlay_ && !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_)) {
+    if (!imguiEnabled_ || (!clickableDebugOverlay_ && !collisionDebugOverlay_ &&
+                           !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_)) {
         return;
     }
 
@@ -358,6 +358,93 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                      bool drawDirectionArrows = false) {
         drawDebugOverlayVertices(drawList, viewProjection, displaySize, lines, drawDirectionArrows);
     };
+
+    if (clickableDebugOverlay_) {
+        constexpr ImU32 boundsColor = IM_COL32(255, 205, 55, 235);
+        constexpr ImU32 triangleColor = IM_COL32(70, 235, 125, 210);
+        constexpr std::size_t maximumClickableTriangles = 20000;
+        std::size_t partCount = 0;
+        std::size_t triangleCount = 0;
+        bool triangleLimitReached = false;
+        if (playerVehicle_ != nullptr) {
+            const openbus::rendering::Matrix4 vehicleToWorld = openbus::rendering::multiplyMatrix4(
+                openbus::rendering::poseMatrix(simulation.chassisPose()),
+                openbus::rendering::translationMatrix({0.0, 0.0, playerVehicle_->modelOffsetZ}));
+            for (const std::size_t partIndex : playerVehicle_->visibleClickablePartIndices) {
+                if (partIndex >= playerVehicle_->displayLists.size()) {
+                    continue;
+                }
+                ++partCount;
+                const Vehicle::DisplayPart& part = playerVehicle_->displayLists[partIndex];
+                const openbus::rendering::Matrix4 partToWorld = openbus::rendering::multiplyMatrix4(
+                    vehicleToWorld, playerVehicle_->animationTransformForPart(part));
+                const auto transformLocalPoint = [&partToWorld](
+                                                     const std::array<double, 3>& point) {
+                    const auto transformed = openbus::rendering::transformPoint(
+                        partToWorld, {point[0], point[1], point[2], 1.0});
+                    return std::array<double, 3>{transformed[0], transformed[1], transformed[2]};
+                };
+                const std::array<double, 3> halfSize = {std::max(part.size[0] * 0.5, 0.0),
+                                                        std::max(part.size[1] * 0.5, 0.0),
+                                                        std::max(part.size[2] * 0.5, 0.0)};
+                std::array<std::array<double, 3>, 8> corners = {};
+                for (int corner = 0; corner < 8; ++corner) {
+                    corners[static_cast<std::size_t>(corner)] = {
+                        part.center[0] + ((corner & 1) == 0 ? -halfSize[0] : halfSize[0]),
+                        part.center[1] + ((corner & 2) == 0 ? -halfSize[1] : halfSize[1]),
+                        part.center[2] + ((corner & 4) == 0 ? -halfSize[2] : halfSize[2])};
+                }
+                constexpr std::array<std::size_t, 3> edgeBits = {1, 2, 4};
+                for (std::size_t corner = 0; corner < corners.size(); ++corner) {
+                    for (const std::size_t edgeBit : edgeBits) {
+                        if ((corner & edgeBit) == 0) {
+                            drawDebugOverlayLine(drawList, viewProjection, displaySize,
+                                                 transformLocalPoint(corners[corner]),
+                                                 transformLocalPoint(corners[corner | edgeBit]),
+                                                 boundsColor);
+                        }
+                    }
+                }
+
+                for (const Vehicle::Batch& batch : part.batches) {
+                    for (std::size_t index = 0; index + 2 < batch.vertices.size(); index += 3) {
+                        if (triangleCount >= maximumClickableTriangles) {
+                            triangleLimitReached = true;
+                            break;
+                        }
+                        const auto point = [&](std::size_t vertexIndex) {
+                            const Vehicle::Vertex& vertex = batch.vertices[vertexIndex];
+                            return transformLocalPoint({vertex.x, vertex.y, vertex.z});
+                        };
+                        const auto first = point(index);
+                        const auto second = point(index + 1);
+                        const auto third = point(index + 2);
+                        drawDebugOverlayLine(drawList, viewProjection, displaySize, first, second,
+                                             triangleColor);
+                        drawDebugOverlayLine(drawList, viewProjection, displaySize, second, third,
+                                             triangleColor);
+                        drawDebugOverlayLine(drawList, viewProjection, displaySize, third, first,
+                                             triangleColor);
+                        ++triangleCount;
+                    }
+                    if (triangleLimitReached) {
+                        break;
+                    }
+                }
+                if (triangleLimitReached) {
+                    break;
+                }
+            }
+        }
+        std::ostringstream label;
+        label << "Clickable geometry (I): " << partCount << " part(s), " << triangleCount
+              << " triangles (yellow bounds, green wireframe)";
+        if (triangleLimitReached) {
+            label << " - truncated at 20,000 triangles";
+        }
+        const std::string clickableLabel = label.str();
+        addOverlayLabel(clickableLabel.c_str(), boundsColor);
+    }
 
     if (collisionDebugOverlay_) {
         constexpr std::array<float, 3> collisionColor = {0.20F, 0.86F, 1.0F};

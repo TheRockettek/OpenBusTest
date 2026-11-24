@@ -369,6 +369,9 @@ void RenderLoop::updatePlayerVariables(BusSimulation& simulation, double throttl
     TraceScope trace("frame", "RenderLoop::updatePlayerVariables");
     soundViewpoint_ =
         isExteriorView() ? RenderViewContext::PlayerExterior : RenderViewContext::PlayerInterior;
+    const auto listenerPose = openbus::rendering::cameraPoseFromViewMatrix(
+        buildCameraViewMatrix(simulation, simulation.chassisPose()));
+    soundEngine_.setListenerPose(listenerPose.position, listenerPose.forward, listenerPose.up);
     const double steeringSmoothingRate = (mouseControlEnabled_ ? steeringSmoothingRate_ : 0.0);
     smoothedSteering_ = openbus::input::smoothSteeringInput(
         smoothedSteering_, steering, std::clamp(frameTimeStep_, 0.0, 0.25), steeringSmoothingRate);
@@ -2176,7 +2179,7 @@ void RenderLoop::updateScripts() {
                 frontVehicle->frontControlCables);
         }
     };
-    const auto updatePlayerAndMapScripts = [&] {
+    const auto updatePlayerScripts = [&] {
         synchronizeCoupledVehicleCables();
         {
             TraceScope playerTrace("script", "RenderLoop::updateScripts.playerVehicle");
@@ -2187,15 +2190,11 @@ void RenderLoop::updateScripts() {
                 }
             }
         }
-        if (mapRenderer_ != nullptr) {
-            TraceScope mapTrace("script", "RenderLoop::updateScripts.map");
-            mapRenderer_->updateScripts();
-        }
     };
     if (scriptRateHz_ <= 0.0) {
         simulationState_.sharedVariables().set(
             "timegap", std::clamp(frameTimeStep_, 0.0, MAX_SCRIPT_FRAME_DELTA_SECONDS));
-        updatePlayerAndMapScripts();
+        updatePlayerScripts();
     } else {
         const double scriptTimeStep = 1.0 / scriptRateHz_;
         const ScriptTickSchedule schedule =
@@ -2206,7 +2205,7 @@ void RenderLoop::updateScripts() {
         droppedScriptTimeSinceDiagnostic_ += schedule.droppedSeconds;
         for (int tick = 0; tick < schedule.ticks; ++tick) {
             simulationState_.sharedVariables().set("timegap", scriptTimeStep);
-            updatePlayerAndMapScripts();
+            updatePlayerScripts();
         }
 
         const double diagnosticTime = glfwGetTime();
@@ -2224,6 +2223,23 @@ void RenderLoop::updateScripts() {
             scriptTicksSinceDiagnostic_ = 0;
             droppedScriptTicksSinceDiagnostic_ = 0;
             droppedScriptTimeSinceDiagnostic_ = 0.0;
+        }
+    }
+
+    if (mapRenderer_ != nullptr) {
+        const double sceneryScriptTimeStep = 1.0 / sceneryScriptRateHz_;
+        const ScriptTickSchedule scenerySchedule =
+            scheduleScriptTicks(sceneryScriptAccumulator_, frameTimeStep_, sceneryScriptTimeStep);
+        sceneryScriptAccumulator_ = scenerySchedule.remainderSeconds;
+        if (scenerySchedule.ticks > 0) {
+            auto& sharedVariables = simulationState_.sharedVariables();
+            const double previousTimeGap = sharedVariables.get("timegap");
+            for (int tick = 0; tick < scenerySchedule.ticks; ++tick) {
+                sharedVariables.set("timegap", sceneryScriptTimeStep);
+                TraceScope mapTrace("script", "RenderLoop::updateScripts.map");
+                mapRenderer_->updateScripts();
+            }
+            sharedVariables.set("timegap", previousTimeGap);
         }
     }
 

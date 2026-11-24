@@ -6,24 +6,33 @@
 #include <stdexcept>
 
 namespace openbus::rendering {
+namespace {
+
+std::unique_ptr<DiligentTexturedMeshRenderer> createMeshes(Diligent::IRenderDevice& device,
+                                                           bool includeLinearDepth,
+                                                           DiligentMultisampling multisampling) {
+    if (includeLinearDepth) {
+        return std::make_unique<DiligentTexturedMeshRenderer>(
+            device, Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
+            Diligent::TEX_FORMAT_RG32_FLOAT, Diligent::TEX_FORMAT_R8_UNORM,
+            Diligent::TEX_FORMAT_R32_FLOAT, multisampling);
+    }
+    return std::make_unique<DiligentTexturedMeshRenderer>(
+        device, Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
+        Diligent::TEX_FORMAT_RG32_FLOAT, Diligent::TEX_FORMAT_R8_UNORM, multisampling);
+}
+
+} // namespace
 
 DiligentSceneFrame::DiligentSceneFrame(Diligent::IRenderDevice& device, Diligent::Uint32 width,
                                        Diligent::Uint32 height,
                                        Diligent::TEXTURE_FORMAT outputFormat,
                                        bool includeLinearDepth, DiligentMultisampling multisampling)
-    : targets_(device, width, height, includeLinearDepth, multisampling),
-      colorPresent_(device, outputFormat) {
-    using namespace Diligent;
-    if (includeLinearDepth) {
-        meshes_ = std::make_unique<DiligentTexturedMeshRenderer>(
-            device, TEX_FORMAT_RGBA8_UNORM, TEX_FORMAT_D32_FLOAT, TEX_FORMAT_RG32_FLOAT,
-            TEX_FORMAT_R8_UNORM, TEX_FORMAT_R32_FLOAT, multisampling);
-    } else {
-        meshes_ = std::make_unique<DiligentTexturedMeshRenderer>(
-            device, TEX_FORMAT_RGBA8_UNORM, TEX_FORMAT_D32_FLOAT, TEX_FORMAT_RG32_FLOAT,
-            TEX_FORMAT_R8_UNORM, multisampling);
-    }
-}
+    : targets_(std::make_unique<DiligentMotionRenderTargets>(device, width, height,
+                                                             includeLinearDepth, multisampling)),
+      colorPresent_(device, outputFormat),
+      meshes_(createMeshes(device, includeLinearDepth, multisampling)),
+      includeLinearDepth_(includeLinearDepth) {}
 
 DiligentSceneFrame::~DiligentSceneFrame() = default;
 
@@ -32,12 +41,28 @@ void DiligentSceneFrame::resize(Diligent::IDeviceContext& immediateContext, Dili
     if (state_ != State::Ready) {
         throw std::logic_error("Cannot resize Diligent scene targets before completing the frame");
     }
-    if (width == targets_.width() && height == targets_.height()) {
+    if (width == targets_->width() && height == targets_->height()) {
         return;
     }
-    targets_.resize(immediateContext, width, height);
+    targets_->resize(immediateContext, width, height);
     invalidateNextHistory_ = true;
     state_ = State::Ready;
+}
+
+void DiligentSceneFrame::reconfigureMultisampling(Diligent::IRenderDevice& device,
+                                                  DiligentMultisampling multisampling) {
+    if (state_ != State::Ready) {
+        throw std::logic_error("Cannot reconfigure Diligent scene targets during frame drawing");
+    }
+    if (multisampling.samples == targets_->samples()) {
+        return;
+    }
+    auto replacementTargets = std::make_unique<DiligentMotionRenderTargets>(
+        device, targets_->width(), targets_->height(), includeLinearDepth_, multisampling);
+    auto replacementMeshes = createMeshes(device, includeLinearDepth_, multisampling);
+    targets_.swap(replacementTargets);
+    meshes_.swap(replacementMeshes);
+    invalidateNextHistory_ = true;
 }
 
 void DiligentSceneFrame::invalidateHistory() {
@@ -52,8 +77,8 @@ void DiligentSceneFrame::beginScene(Diligent::IDeviceContext& context, const Mot
     if (state_ != State::Ready) {
         throw std::logic_error("Complete the previous Diligent frame before beginning another");
     }
-    if (frame.width != static_cast<int>(targets_.width()) ||
-        frame.height != static_cast<int>(targets_.height()) || frame.width <= 0 ||
+    if (frame.width != static_cast<int>(targets_->width()) ||
+        frame.height != static_cast<int>(targets_->height()) || frame.width <= 0 ||
         frame.height <= 0 || !std::isfinite(frame.timestampSeconds) ||
         !std::isfinite(frame.deltaSeconds) || frame.deltaSeconds < 0.0 ||
         (hasCompletedFrame_ &&
@@ -66,12 +91,12 @@ void DiligentSceneFrame::beginScene(Diligent::IDeviceContext& context, const Mot
         nextFrame.historyValid = false;
     }
 
-    targets_.clear(context, clearColor);
-    targets_.bind(context);
+    targets_->clear(context, clearColor);
+    targets_->bind(context);
     const Diligent::Viewport viewport{
-        0.0F, 0.0F, static_cast<float>(targets_.width()), static_cast<float>(targets_.height()),
+        0.0F, 0.0F, static_cast<float>(targets_->width()), static_cast<float>(targets_->height()),
         0.0F, 1.0F};
-    context.SetViewports(1, &viewport, targets_.width(), targets_.height());
+    context.SetViewports(1, &viewport, targets_->width(), targets_->height());
     frame_ = nextFrame;
     invalidateNextHistory_ = false;
     state_ = State::Scene;
@@ -83,17 +108,17 @@ void DiligentSceneFrame::finishScene(Diligent::IDeviceContext& context,
     if (state_ != State::Scene) {
         throw std::logic_error("Diligent scene must be active before composition");
     }
-    targets_.resolve(context);
+    targets_->resolve(context);
     if (debugView == DiligentDebugView::None) {
-        colorPresent_.draw(context, targets_.colorTexture(), destination, filter);
+        colorPresent_.draw(context, targets_->colorTexture(), destination, filter);
     } else {
         Diligent::ITextureView* linearDepth =
-            debugView == DiligentDebugView::LinearDepth ? targets_.linearDepthTexture() : nullptr;
+            debugView == DiligentDebugView::LinearDepth ? targets_->linearDepthTexture() : nullptr;
         if (debugView == DiligentDebugView::LinearDepth && linearDepth == nullptr) {
             throw std::logic_error("Diligent linear-depth debug is unavailable for this frame");
         }
-        colorPresent_.drawDebug(context, targets_.motionVectorTexture(),
-                                targets_.motionValidityTexture(), destination, debugView,
+        colorPresent_.drawDebug(context, targets_->motionVectorTexture(),
+                                targets_->motionValidityTexture(), destination, debugView,
                                 linearDepth);
     }
     state_ = State::Composited;
@@ -122,7 +147,7 @@ const MotionDataFrame& DiligentSceneFrame::frameData() const {
 }
 
 DiligentMotionRenderTargets& DiligentSceneFrame::targets() noexcept {
-    return targets_;
+    return *targets_;
 }
 
 Diligent::Uint32 DiligentSceneFrame::maximumAnisotropy() const noexcept {

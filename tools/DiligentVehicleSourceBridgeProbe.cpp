@@ -253,9 +253,9 @@ void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTextu
                                           reflectionTextures);
     require(reflectionOverrides.overrides.size() == 3 &&
                 reflectionOverrides.overrides[0].baseTexture == &reflectionTexture &&
-                reflectionOverrides.materials[0].flipTextureY &&
+                !reflectionOverrides.materials[0].flipTextureY &&
                 reflectionOverrides.overrides[1].baseTexture == &reflectionTexture &&
-                reflectionOverrides.materials[1].flipTextureY &&
+                !reflectionOverrides.materials[1].flipTextureY &&
                 reflectionOverrides.overrides[2].baseTexture == nullptr &&
                 !reflectionOverrides.materials[2].flipTextureY &&
                 reflectionOverrides.materials[2].arrayReflectionTextures[0] ==
@@ -263,7 +263,7 @@ void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTextu
                 reflectionOverrides.materials[2].arrayReflectionTextures[1] == nullptr &&
                 reflectionOverrides.materials[2].arrayReflectionTextures[2] ==
                     &reflectionTexture,
-            "Diligent reflection binding did not preserve and override selected array layers");
+            "Diligent reflection binding changed selected array layers or Vulkan texture orientation");
     DiligentVehicleMaterialOverrideSet unavailableReflectionOverrides =
         buildDiligentVehicleMaterialOverrides(reflectionParts, vehicleVariables);
     const std::array<Diligent::ITextureView*, 1> unavailableReflectionTextures = {nullptr};

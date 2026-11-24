@@ -151,8 +151,8 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         }
         preferences.reflectionInterval = static_cast<int>(number);
     } else if (key == keys[14]) {
-        if (number < 0.5 || number > 1.0) {
-            throw std::invalid_argument("render scale must be between 0.5 and 1.0");
+        if (number < 0.5 || number > 2.0) {
+            throw std::invalid_argument("render scale must be between 0.5 and 2.0");
         }
         preferences.renderScale = number;
     } else if (key == keys[15]) {

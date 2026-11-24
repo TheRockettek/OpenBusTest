@@ -1301,9 +1301,10 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
   change its physics. The active map window and collision streaming remain
   centered on the bus; flying beyond the nearby active tiles will not trigger
   camera-centered map streaming.
-- Press `I` to show clickable mesh bounds; the currently hovered clickable part
-  is highlighted. `game.log` lists mesh dimensions, mouse events, and mapped
-  script trigger availability when the overlay is enabled.
+- Press `I` to toggle the clickable-geometry overlay: visible clickable meshes
+  have yellow bounds and green triangle wireframes (capped at 20,000 triangles).
+  `game.log` lists mesh dimensions, mouse events, and mapped script trigger
+  availability when the overlay is enabled.
 - Press `C` to show the active ODE terrain and road/scenery collision trimeshes
   as an orange wireframe, plus the bus fallback collision box. Static map
   collision streams around the bus (one-tile load radius, two-tile unload

@@ -357,6 +357,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
     std::unordered_map<std::string, std::unordered_map<int, std::shared_ptr<DiligentTexturedMesh>>>
         meshes;
     batches_.reserve(prepared.batches.size());
+    freeTextureBatchIndexes_.reserve(prepared.batches.size());
     for (const PreparedSceneryBatch& source : prepared.batches) {
         const auto preparedMesh = prepared.meshes.find(source.meshKey);
         if (preparedMesh == prepared.meshes.end()) {
@@ -401,6 +402,9 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         batch.textures.itemNightmaps.reserve(source.itemNightmaps.size());
         for (const auto& texture : source.itemNightmaps) {
             batch.textures.itemNightmaps.push_back(uploadAuxTexture("item nightmap", texture));
+        }
+        if (!batch.source.batch.freeTextureVariable.empty()) {
+            freeTextureBatchIndexes_.push_back(batches_.size());
         }
         batches_.push_back(std::move(batch));
     }
@@ -450,6 +454,10 @@ std::span<const DiligentSceneryBatch> DiligentSceneryAsset::batches() const noex
 
 std::span<const DiligentSceneryTreeBatch> DiligentSceneryAsset::trees() const noexcept {
     return trees_;
+}
+
+std::span<const std::size_t> DiligentSceneryAsset::freeTextureBatchIndexes() const noexcept {
+    return freeTextureBatchIndexes_;
 }
 
 std::size_t DiligentSceneryAsset::selectLod(double distance) const noexcept {

@@ -534,6 +534,10 @@ set_tests_properties(OpenBusVehicleIndirectReuseProbe PROPERTIES SKIP_RETURN_COD
     ENVIRONMENT "OPENBUS_REFLECTION_SIZE=64;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0;OPENBUS_REFLECTION_TRANSPARENT=1")
 add_test(NAME OpenBusVehicleTextureLookupProbe
     COMMAND OpenBusVehicleIndirectReuseProbe --texture-lookup)
+add_test(NAME OpenBusVehicleClickableVisibilityProbe
+    COMMAND OpenBusVehicleIndirectReuseProbe --clickable-visibility)
+set_tests_properties(OpenBusVehicleClickableVisibilityProbe
+    PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME OpenBusVehicleTextureUploadRetryProbe
     COMMAND OpenBusVehicleIndirectReuseProbe --texture-upload-retry)
 set_tests_properties(OpenBusVehicleTextureUploadRetryProbe PROPERTIES SKIP_RETURN_CODE 77)

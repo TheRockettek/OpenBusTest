@@ -2,6 +2,7 @@
 #include "ProbeTempDirectory.h"
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
+#include "render/MatrixMath.h"
 #include "render/RendererReflection.h"
 
 #include <algorithm>
@@ -166,16 +167,25 @@ struct VehicleTextureLookupProbe {
                       << static_cast<int>(night[3]) << '\n';
             return false;
         }
+        const std::uint64_t assetGeneration = vehicle.diligentAssetGeneration;
+        const std::uint64_t auxiliaryTextureGeneration =
+            vehicle.diligentAuxiliaryTextureGeneration;
         if (!selectAndLoad(1.0, "red.tga") ||
-            !vehicle.displayLists[0].batches[0].selectedMaterialItem) {
+            !vehicle.displayLists[0].batches[0].selectedMaterialItem ||
+            vehicle.diligentAssetGeneration != assetGeneration ||
+            vehicle.diligentAuxiliaryTextureGeneration == auxiliaryTextureGeneration) {
             std::cerr << "first controller-selected material texture did not load\n";
             return false;
         }
+        const std::uint64_t redAuxiliaryTextureGeneration =
+            vehicle.diligentAuxiliaryTextureGeneration;
         const auto& red = vehicle.displayLists[0].batches[0].lightmap;
         const auto redPixel = decodedPixel(red);
         const auto redCacheEntry = red.cacheEntry;
         if (redPixel != std::array<std::uint8_t, 4>{255, 0, 0, 255} ||
-            !selectAndLoad(2.0, "blue.tga")) {
+            !selectAndLoad(2.0, "blue.tga") ||
+            vehicle.diligentAssetGeneration != assetGeneration ||
+            vehicle.diligentAuxiliaryTextureGeneration == redAuxiliaryTextureGeneration) {
             std::cerr << "second controller-selected material texture did not reload\n";
             return false;
         }
@@ -183,7 +193,8 @@ struct VehicleTextureLookupProbe {
         const auto bluePixel = decodedPixel(blue);
         if (bluePixel != std::array<std::uint8_t, 4>{0, 0, 255, 255} ||
             blue.cacheEntry == redCacheEntry || !selectAndLoad(0.0, {}) ||
-            vehicle.displayLists[0].batches[0].selectedMaterialItem) {
+            vehicle.displayLists[0].batches[0].selectedMaterialItem ||
+            vehicle.diligentAssetGeneration != assetGeneration) {
             std::cerr << "material-item texture reload did not restore the base material\n";
             return false;
         }
@@ -767,6 +778,77 @@ void APIENTRY recordDispatch(GLuint x, GLuint y, GLuint z) {
     dispatchCompute(x, y, z);
 }
 
+bool clickableVisibilityAndPicking(Vehicle& vehicle) {
+    using namespace openbus::rendering;
+
+    vehicle.modelOffsetZ = 2.0;
+    vehicle.variables.set("probe_visible", 0.0);
+
+    Vehicle::DisplayPart clickable{};
+    clickable.viewpoint = 0;
+    clickable.lodIndex = -1;
+    clickable.mouseEvent = "probe_click";
+    clickable.center = {1.0, 0.0, -10.0};
+    clickable.size = {0.1, 0.1, 0.1};
+    clickable.radius = 0.1;
+    Vehicle::Batch clickableBatch;
+    clickableBatch.vertices = std::vector<Vehicle::Vertex>{
+        {0.95F, -0.05F, -10.0F, 0, 0, 0, 0, 0, 1},
+        {1.0F, 0.05F, -10.0F, 0, 0, 0, 0, 0, 1},
+        {1.05F, -0.05F, -10.0F, 0, 0, 0, 0, 0, 1},
+    };
+    clickable.batches.push_back(std::move(clickableBatch));
+    vehicle.displayLists.push_back(std::move(clickable));
+
+    Vehicle::DisplayPart hiddenClickable{};
+    hiddenClickable.viewpoint = 0;
+    hiddenClickable.lodIndex = -1;
+    hiddenClickable.mouseEvent = "hidden_click";
+    hiddenClickable.visibleVariable = "probe_visible";
+    hiddenClickable.visibleValue = 1;
+    vehicle.displayLists.push_back(std::move(hiddenClickable));
+
+    Vehicle::DisplayPart occluder{};
+    occluder.viewpoint = 0;
+    occluder.lodIndex = -1;
+    occluder.pickOccluder = true;
+    vehicle.displayLists.push_back(std::move(occluder));
+
+    vehicle.prepareVisiblePartLists(RenderViewContext::PlayerExterior);
+    if (vehicle.variableVisibleParts.size() != 3 || !vehicle.variableVisibleParts[0] ||
+        vehicle.variableVisibleParts[1] || !vehicle.variableVisibleParts[2] ||
+        vehicle.visibleClickablePartIndices != std::vector<std::size_t>{0} ||
+        vehicle.visibleOpaquePickPartIndices != std::vector<std::size_t>{2}) {
+        std::cerr << "Diligent picking visibility lists did not match visible, clickable parts\n";
+        return false;
+    }
+
+    const Matrix4 rootTransform = rotationMatrix(30.0, 1.0, 0.0, 0.0);
+    const Matrix4 projection = makePerspectiveMatrix(64.0, 64.0, 90.0);
+    const Matrix4 rootWithModelOffset =
+        multiplyMatrix4(rootTransform, translationMatrix({0.0, 0.0, vehicle.modelOffsetZ}));
+    const Matrix4 clipTransform = multiplyMatrix4(projection, rootWithModelOffset);
+    const auto clipCenter =
+        transformPoint(clipTransform, {1.0, -1.0 / 60.0, -10.0, 1.0});
+    if (!std::isfinite(clipCenter[3]) || clipCenter[3] <= 0.0) {
+        std::cerr << "Clickable probe triangle did not project in front of the camera\n";
+        return false;
+    }
+    const double cursorX = (clipCenter[0] / clipCenter[3] * 0.5 + 0.5) * 64.0;
+    const double cursorY = (0.5 - clipCenter[1] / clipCenter[3] * 0.5) * 64.0;
+    const Matrix4 doubledOffsetModelView =
+        multiplyMatrix4(rootWithModelOffset, translationMatrix({0.0, 0.0, vehicle.modelOffsetZ}));
+    if (vehicle.mouseEventAt(cursorX, cursorY, 64, 64, RenderViewContext::PlayerExterior,
+                             rootTransform, projection) != "probe_click" ||
+        !vehicle.mouseEventAt(cursorX, cursorY, 64, 64, RenderViewContext::PlayerExterior,
+                              doubledOffsetModelView, projection)
+             .empty()) {
+        std::cerr << "Clickable hit test failed at the expected model offset\n";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -786,6 +868,23 @@ int main(int argc, char** argv) {
     }
     glfwMakeContextCurrent(window);
     if (!loadOpenGLFunctions() || !initializeCoreRenderer()) return 1;
+    if (argc == 2 && std::string(argv[1]) == "--clickable-visibility") {
+        bool passed = false;
+        {
+            SimulationState simulation;
+            AssetRequestManager assets;
+            SoundEngine sound;
+            ViewpointContext soundView = ViewpointContext::PlayerExterior;
+            auto definition = std::make_shared<SharedVehicleDefinition>();
+            Vehicle vehicle(definition, {}, 0.0, {}, assets, simulation, sound, soundView, false,
+                            true);
+            passed = clickableVisibilityAndPicking(vehicle);
+        }
+        shutdownCoreRenderer();
+        glfwDestroyWindow(window);
+        glfwTerminate();
+        return passed ? 0 : 1;
+    }
     if (argc == 2 && std::string(argv[1]) == "--interior-light-controller") {
         bool passed = false;
         {

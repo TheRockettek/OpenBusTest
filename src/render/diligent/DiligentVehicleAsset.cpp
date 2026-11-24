@@ -58,6 +58,23 @@ void bindAuxiliaryTextures(DiligentMaterialState& material,
     }
 }
 
+void unbindAuxiliaryTextures(DiligentMaterialState& material,
+                             const DiligentVehicleAuxiliaryTextures& textures) {
+    const auto clearIfBound = [](Diligent::ITextureView*& bound,
+                                 const std::shared_ptr<DiligentTexture2D>& texture) {
+        if (texture && bound == &texture->shaderResourceView()) {
+            bound = nullptr;
+        }
+    };
+    clearIfBound(material.lightMap, textures.lightMap);
+    clearIfBound(material.nightMap, textures.nightMap);
+    clearIfBound(material.transMap, textures.transMap);
+    clearIfBound(material.detailMap, textures.detailMap);
+    clearIfBound(material.freeMap, textures.freeMap);
+    clearIfBound(material.textMap, textures.textMap);
+    clearIfBound(material.environmentMap, textures.environmentMap);
+}
+
 } // namespace
 
 DiligentVehicleGroupTransform DiligentVehicleGroupTransform::fromMotionHistory(
@@ -300,6 +317,7 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         DiligentVehicleSubmesh submesh;
         submesh.materialIndex = batch.materialIndex;
         submesh.sourceBatchIndex = batch.sourceBatchIndex;
+        submesh.vertexCount = batch.vertices.size();
         submesh.animationGroupIndex = batch.animationGroupIndex;
         std::array<double, 3> center = {};
         for (const ModelVertex& vertex : batch.vertices) {
@@ -324,6 +342,7 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         submesh.auxiliaryTextures.environmentMap =
             uploadTexture(batch.auxiliaryTextures.environmentMap);
         submesh.auxiliaryTextures.normalMap = uploadTexture(batch.auxiliaryTextures.normalMap);
+        submesh.auxiliaryTextureSources = batch.auxiliaryTextures;
         bindAuxiliaryTextures(submesh.material, submesh.auxiliaryTextures);
         if (!batch.textureArrayLayers.empty()) {
             std::vector<const Image*> key;
@@ -351,6 +370,97 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             submesh.textureArray = textureArray->second;
         }
         submeshes_.push_back(std::move(submesh));
+    }
+}
+
+void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
+    Diligent::IRenderDevice& device, std::span<const DiligentVehicleBatchSource> batches,
+    bool generateMipmaps) {
+    if (batches.size() != submeshes_.size()) {
+        throw std::invalid_argument(
+            "Diligent vehicle auxiliary texture update changed the batch count");
+    }
+
+    std::unordered_map<const Image*, std::shared_ptr<DiligentTexture2D>> uploadedImages;
+    std::unordered_map<const gli::texture*, std::shared_ptr<DiligentTexture2D>>
+        uploadedCompressedTextures;
+    std::unordered_map<const CompressedDds*, std::shared_ptr<DiligentTexture2D>>
+        uploadedCompressedDds;
+    const auto uploadTexture = [&](const DiligentVehicleTextureSource& source) {
+        if (const auto* image = std::get_if<std::shared_ptr<const Image>>(&source)) {
+            if (!*image) {
+                return std::shared_ptr<DiligentTexture2D>{};
+            }
+            auto [texture, inserted] = uploadedImages.try_emplace(image->get());
+            if (inserted) {
+                texture->second =
+                    std::make_shared<DiligentTexture2D>(device, **image, generateMipmaps);
+            }
+            return texture->second;
+        }
+        if (const auto* image = std::get_if<std::shared_ptr<const CompressedDds>>(&source)) {
+            if (!*image) {
+                return std::shared_ptr<DiligentTexture2D>{};
+            }
+            auto [texture, inserted] = uploadedCompressedDds.try_emplace(image->get());
+            if (inserted) {
+                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+            }
+            return texture->second;
+        }
+        if (const auto* image = std::get_if<std::shared_ptr<const gli::texture>>(&source)) {
+            if (!*image) {
+                return std::shared_ptr<DiligentTexture2D>{};
+            }
+            auto [texture, inserted] = uploadedCompressedTextures.try_emplace(image->get());
+            if (inserted) {
+                texture->second = std::make_shared<DiligentTexture2D>(device, **image);
+            }
+            return texture->second;
+        }
+        return std::shared_ptr<DiligentTexture2D>{};
+    };
+
+    std::vector<DiligentVehicleAuxiliaryTextures> synchronizedTextures;
+    synchronizedTextures.reserve(batches.size());
+    for (std::size_t index = 0; index < batches.size(); ++index) {
+        const DiligentVehicleBatchSource& batch = batches[index];
+        const DiligentVehicleSubmesh& submesh = submeshes_[index];
+        if (batch.materialIndex != submesh.materialIndex ||
+            batch.sourceBatchIndex != submesh.sourceBatchIndex ||
+            batch.animationGroupIndex != submesh.animationGroupIndex ||
+            batch.vertices.size() != submesh.vertexCount) {
+            throw std::invalid_argument(
+                "Diligent vehicle auxiliary texture update changed batch identity or geometry");
+        }
+
+        synchronizedTextures.push_back(submesh.auxiliaryTextures);
+        DiligentVehicleAuxiliaryTextures& textures = synchronizedTextures.back();
+        const DiligentVehicleAuxiliaryTextureSources& previous = submesh.auxiliaryTextureSources;
+        const DiligentVehicleAuxiliaryTextureSources& next = batch.auxiliaryTextures;
+        const auto synchronize = [&](const DiligentVehicleTextureSource& previousSource,
+                                     const DiligentVehicleTextureSource& nextSource,
+                                     std::shared_ptr<DiligentTexture2D>& texture) {
+            if (previousSource != nextSource) {
+                texture = uploadTexture(nextSource);
+            }
+        };
+        synchronize(previous.lightMap, next.lightMap, textures.lightMap);
+        synchronize(previous.nightMap, next.nightMap, textures.nightMap);
+        synchronize(previous.transMap, next.transMap, textures.transMap);
+        synchronize(previous.detailMap, next.detailMap, textures.detailMap);
+        synchronize(previous.freeMap, next.freeMap, textures.freeMap);
+        synchronize(previous.textMap, next.textMap, textures.textMap);
+        synchronize(previous.environmentMap, next.environmentMap, textures.environmentMap);
+        synchronize(previous.normalMap, next.normalMap, textures.normalMap);
+    }
+
+    for (std::size_t index = 0; index < submeshes_.size(); ++index) {
+        DiligentVehicleSubmesh& submesh = submeshes_[index];
+        unbindAuxiliaryTextures(submesh.material, submesh.auxiliaryTextures);
+        submesh.auxiliaryTextures = std::move(synchronizedTextures[index]);
+        submesh.auxiliaryTextureSources = batches[index].auxiliaryTextures;
+        bindAuxiliaryTextures(submesh.material, submesh.auxiliaryTextures);
     }
 }
 
@@ -597,7 +707,8 @@ std::size_t DiligentVehicleAsset::drawPass(
         const bool hasRuntimeBase = override != nullptr && override->runtimeTexture != nullptr;
         const bool hasRuntimeFreeMap = override != nullptr && override->freeMapTexture != nullptr;
         const bool hasRuntimeTextMap = override != nullptr && override->textMapTexture != nullptr;
-        if (hasRuntimeBase || hasRuntimeFreeMap || hasRuntimeTextMap) {
+        const bool isGroundShadow = transform != nullptr && transform->isGroundShadow;
+        if (hasRuntimeBase || hasRuntimeFreeMap || hasRuntimeTextMap || isGroundShadow) {
             if (textureOverride != nullptr) {
                 if (hasRuntimeBase) {
                     throw std::invalid_argument(
@@ -605,6 +716,10 @@ std::size_t DiligentVehicleAsset::drawPass(
                 }
             }
             runtimeMaterial = materialOverride != nullptr ? *materialOverride : submesh.material;
+            if (isGroundShadow) {
+                runtimeMaterial.depthMode = DiligentDepthMode::LessEqual;
+                runtimeMaterial.depthWrite = false;
+            }
             if (hasRuntimeBase) {
                 if (!override->runtimeTexture->initialized() ||
                     override->runtimeTexture->shaderResourceView() == nullptr) {

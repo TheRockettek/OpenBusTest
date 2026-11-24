@@ -1920,27 +1920,29 @@ void RenderLoop::drawPauseMenuUi() {
                 ImGui::EndCombo();
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("Filters live on save; MSAA sample count needs restart");
+            ImGui::TextDisabled("Filter and MSAA sample count apply live on save");
             ImGui::TextWrapped("MSAA resolves color by coverage while motion, validity, and depth "
                                "come from the nearest covered sample. Diligent selects its sample "
-                               "count at startup; unsupported requests fall back to FXAA. FXAA is "
-                               "the lighter choice for slower scenes.");
+                               "count when applied; unsupported requests fall back to FXAA. "
+                               "Changing the sample count rebuilds scene targets and pipelines. "
+                               "FXAA is the lighter choice for slower scenes.");
 
             ImGui::Separator();
             ImGui::TextUnformatted("World render scale");
             float renderScalePercent = static_cast<float>(preferences.renderScale * 100.0);
-            if (ImGui::SliderFloat("Render resolution", &renderScalePercent, 50.0F, 100.0F,
+            if (ImGui::SliderFloat("Render resolution", &renderScalePercent, 50.0F, 200.0F,
                                    "%.0f%%")) {
                 preferences.renderScale = static_cast<double>(renderScalePercent) / 100.0;
             }
             ImGui::SameLine();
             ImGui::TextDisabled("Live on save");
-            ImGui::TextWrapped("The 3D world renders at this scale and is upscaled before the "
-                               "native-resolution interface. Motion and depth textures use the "
-                               "scaled render resolution.");
+            ImGui::TextWrapped(
+                "The 3D world renders at this scale and is resolved to the "
+                "native-resolution interface. Below 100% it is upscaled; above "
+                "100% it is downsampled. Higher values increase GPU and memory use.");
 
             ImGui::Separator();
-            ImGui::TextUnformatted("Reflections (restart required)");
+            ImGui::TextUnformatted("Reflections");
             overridden = beginOverride("OPENBUS_REFLECTION_SIZE");
             const char* sizeLabel = preferences.reflectionSize == 256   ? "256"
                                     : preferences.reflectionSize == 512 ? "512"
@@ -1956,18 +1958,18 @@ void RenderLoop::drawPauseMenuUi() {
             }
             endOverride(overridden, "OPENBUS_REFLECTION_SIZE");
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             overridden = beginOverride("OPENBUS_REFLECTION_INTERVAL");
             ImGui::InputInt("Reflection update interval", &preferences.reflectionInterval);
             endOverride(overridden, "OPENBUS_REFLECTION_INTERVAL");
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             overridden = beginOverride("OPENBUS_REFLECTION_MAX_FPS");
             ImGui::InputDouble("Reflection FPS cap (0 = unlimited)", &preferences.reflectionMaxFps,
                                1.0, 10.0, "%.2f");
             endOverride(overridden, "OPENBUS_REFLECTION_MAX_FPS");
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
 
             ImGui::Separator();
             ImGui::TextUnformatted("Visibility");
@@ -1990,7 +1992,7 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::Checkbox("Vehicle part frustum culling", &preferences.vehicleFrustumCulling);
             endOverride(overridden, "OPENBUS_FRUSTUM_CULLING");
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped("Disable only for troubleshooting missing vehicle parts; "
                                "rendering parts outside the view can increase CPU and GPU work.");
 
@@ -2035,7 +2037,7 @@ void RenderLoop::drawPauseMenuUi() {
             }
             endOverride(overridden, "OPENBUS_TEXTURE_SCALE");
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped("Scales decoded textures and selects an authored mip for "
                                "precompressed textures when available. Map textures and "
                                "precompressed textures without mip chains are unchanged.");
@@ -2045,14 +2047,14 @@ void RenderLoop::drawPauseMenuUi() {
                 preferences.mapTextureScale = static_cast<double>(mapTextureScalePercent) / 100.0;
             }
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped("Scales decoded map textures at upload. GPU texture storage falls "
                                "with pixel count, but decoded source images remain cached in CPU "
                                "memory.");
             ImGui::Checkbox("Generate mipmaps for decoded textures",
                             &preferences.generateTextureMipmaps);
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped("Adds smoother minification for decoded vehicle and map textures "
                                "at roughly one-third more texture storage. Active anisotropic "
                                "filtering enables mipmaps automatically.");
@@ -2073,7 +2075,7 @@ void RenderLoop::drawPauseMenuUi() {
             }
             ImGui::EndDisabled();
             ImGui::SameLine();
-            ImGui::TextDisabled("Restart required");
+            ImGui::TextDisabled("Live on save");
             if (!textureAnisotropySupported_) {
                 ImGui::TextWrapped(
                     "Anisotropic filtering is not supported by this Diligent device; the "
@@ -2126,6 +2128,7 @@ void RenderLoop::drawPauseMenuUi() {
                     graphicsPreferences_.values = diskPreferences.values;
                     graphicsPreferencesBaseline_ = diskPreferences.values;
                     graphicsPreferences_.lines = std::move(diskPreferences.lines);
+                    pendingGraphicsPreferencesApply_ = true;
                     if (openbus::getEnvironment("OPENBUS_VSYNC") == nullptr) {
                         vsyncEnabled_ = preferences.vsync;
                         framePresenter_->setVerticalSync(vsyncEnabled_);
@@ -2169,11 +2172,9 @@ void RenderLoop::drawPauseMenuUi() {
                 ImGui::TextDisabled("Preview and confirm or revert display changes before saving.");
             }
             ImGui::TextWrapped("Saved beside the OpenBus executable. Display changes use a "
-                               "15-second confirmation; reflection, anisotropic filtering, "
-                               "texture mipmaps, map and vehicle texture resolution, and "
-                               "vehicle frustum-culling changes require a restart. Other "
-                               "supported settings, including the scenery-light limit, apply "
-                               "when saved.");
+                               "15-second confirmation. Other graphics settings apply when "
+                               "saved; texture resources are refreshed without restarting "
+                               "OpenBus.");
         }
     }
     if (graphicsSettingsOnly) {

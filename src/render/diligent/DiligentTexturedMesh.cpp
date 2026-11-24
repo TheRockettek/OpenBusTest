@@ -4,6 +4,7 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentSpotlightShadowMaps.h"
+#include "render/MaterialConstants.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/Buffer.h>
@@ -34,7 +35,8 @@ namespace openbus::rendering {
 namespace {
 
 constexpr char vertexSource[] = R"(
-cbuffer ModelTransform
+// Keep this full block identical to the pixel-stage declaration to share one per-draw upload.
+cbuffer ModelDrawParameters
 {
     float4 Row0, Row1, Row2, Row3;
     float4 PreviousRow0, PreviousRow1, PreviousRow2, PreviousRow3;
@@ -42,6 +44,32 @@ cbuffer ModelTransform
     float4 NormalRow0, NormalRow1, NormalRow2, NormalRow3;
     float4 MotionViewport;
     float4 MotionParameters;
+    float4 BaseColor;
+    float4 AlphaParameters;
+    float4 TextureTransform;
+    float4 LightDirectionAmbient;
+    float4 LightDiffuseParameters;
+    float4 SpecularParameters;
+    float4 EmissionParameters;
+    float4 NormalMapParameters;
+    float4 LightmapParameters;
+    float4 NightmapParameters;
+    float4 TransmapParameters;
+    float4 DetailmapParameters;
+    float4 WeatherParameters;
+    float4 EnvironmentParameters;
+    float4 DynamicTextureParameters;
+    float4 FogColorDensity;
+    float4 FogLayerCamera;
+    float4 FogWorldUp;
+    float4 ArrayReflectionLayerMask0;
+    float4 ArrayReflectionLayerMask1;
+    uint4 PointLightParameters;
+    uint4 SpotLightParameters;
+    uint4 InteriorLightParameters;
+    float4 InteriorLightPositions[4];
+    float4 InteriorLightColors[4];
+    float4 InteriorLightStrengths;
 };
 cbuffer HumanBones
 {
@@ -409,8 +437,14 @@ struct PixelInput
     float3 Normal : TEXCOORD5;
     float3 ViewPosition : TEXCOORD6;
 };
-cbuffer ModelMaterial
+cbuffer ModelDrawParameters
 {
+    float4 Row0, Row1, Row2, Row3;
+    float4 PreviousRow0, PreviousRow1, PreviousRow2, PreviousRow3;
+    float4 ViewRow0, ViewRow1, ViewRow2, ViewRow3;
+    float4 NormalRow0, NormalRow1, NormalRow2, NormalRow3;
+    float4 MotionViewport;
+    float4 MotionParameters;
     float4 BaseColor;
     float4 AlphaParameters;
     float4 TextureTransform;
@@ -440,10 +474,7 @@ cbuffer ModelMaterial
 };
 float4 sampleBaseTextureArray(float2 uv, float3 texCoord)
 {
-    float2 reflectionMaterialUv = texCoord.xy;
-    reflectionMaterialUv.y = 1.0 - reflectionMaterialUv.y;
-    float2 reflectionUv =
-        (reflectionMaterialUv + TextureTransform.zw) * TextureTransform.xy;
+    float2 reflectionUv = (texCoord.xy + TextureTransform.zw) * TextureTransform.xy;
     if (ArrayReflectionLayerMask0.x > 0.5 && abs(texCoord.z - 0.0) < 0.25)
     {
         return ArrayReflectionTexture0.Sample(ArrayReflectionTexture0_sampler, reflectionUv);
@@ -1012,6 +1043,14 @@ struct alignas(16) DiligentModelTransform {
 };
 static_assert(sizeof(DiligentModelTransform) == 72 * sizeof(float));
 
+struct alignas(16) DiligentDrawParameters {
+    DiligentModelTransform transform;
+    DiligentMaterialParameters material;
+};
+static_assert(offsetof(DiligentDrawParameters, material) == sizeof(DiligentModelTransform));
+static_assert(sizeof(DiligentDrawParameters) ==
+              sizeof(DiligentModelTransform) + sizeof(DiligentMaterialParameters));
+
 struct alignas(16) DiligentShadowTransform {
     std::array<float, 16> rows = {};
 };
@@ -1142,6 +1181,21 @@ struct DiligentTexturedMeshRenderer::Impl {
     struct Pipeline {
         Diligent::RefCntAutoPtr<Diligent::IPipelineState> state;
         Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> binding;
+        Diligent::IShaderResourceVariable* baseTextureVariable = nullptr;
+        Diligent::IShaderResourceVariable* baseTextureArrayVariable = nullptr;
+        std::array<Diligent::IShaderResourceVariable*, DILIGENT_MAX_MATERIAL_ARRAY_LAYERS>
+            arrayReflectionVariables = {};
+        Diligent::IShaderResourceVariable* shadowMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* normalMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* lightMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* nightMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* transMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* detailMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* environmentVariable = nullptr;
+        Diligent::IShaderResourceVariable* freeTextureVariable = nullptr;
+        Diligent::IShaderResourceVariable* textTextureVariable = nullptr;
+        Diligent::IShaderResourceVariable* pointLightVariable = nullptr;
+        Diligent::IShaderResourceVariable* spotLightVariable = nullptr;
     };
 
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
@@ -1169,8 +1223,7 @@ struct DiligentTexturedMeshRenderer::Impl {
     Diligent::TEXTURE_FORMAT motionValidityFormat;
     Diligent::TEXTURE_FORMAT linearDepthFormat;
     Diligent::Uint32 sampleCount;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> transform;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> material;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> drawParameters;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> bones;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> shadowTransform;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> shadowMaterial;
@@ -1261,17 +1314,14 @@ struct DiligentTexturedMeshRenderer::Impl {
                                                                shadowArrayPixelSource);
 
         BufferDesc transformDesc;
-        transformDesc.Name = "OpenBus model transform";
-        transformDesc.Size = sizeof(DiligentModelTransform);
+        transformDesc.Name = "OpenBus model draw parameters";
+        transformDesc.Size = sizeof(DiligentDrawParameters);
         transformDesc.Usage = USAGE_DYNAMIC;
         transformDesc.BindFlags = BIND_UNIFORM_BUFFER;
         transformDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
-        renderDevice.CreateBuffer(transformDesc, nullptr, &transform);
-        require(static_cast<bool>(transform), "Failed to create Diligent model transform buffer");
-        transformDesc.Name = "OpenBus material and lighting parameters";
-        transformDesc.Size = sizeof(DiligentMaterialParameters);
-        renderDevice.CreateBuffer(transformDesc, nullptr, &material);
-        require(static_cast<bool>(material), "Failed to create Diligent material buffer");
+        renderDevice.CreateBuffer(transformDesc, nullptr, &drawParameters);
+        require(static_cast<bool>(drawParameters),
+                "Failed to create Diligent model draw-parameter buffer");
         transformDesc.Name = "OpenBus human bone palettes";
         transformDesc.Size = sizeof(DiligentHumanBones);
         renderDevice.CreateBuffer(transformDesc, nullptr, &bones);
@@ -1612,14 +1662,14 @@ struct DiligentTexturedMeshRenderer::Impl {
         device->CreateGraphicsPipelineState(info, &created.state);
         require(static_cast<bool>(created.state),
                 "Failed to create Diligent textured mesh pipeline");
-        auto* transformVariable =
-            created.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "ModelTransform");
-        auto* materialVariable =
-            created.state->GetStaticVariableByName(SHADER_TYPE_PIXEL, "ModelMaterial");
-        require(transformVariable != nullptr && materialVariable != nullptr,
-                "Diligent model uniform binding is missing");
-        transformVariable->Set(transform);
-        materialVariable->Set(material);
+        auto* vertexParametersVariable =
+            created.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "ModelDrawParameters");
+        auto* pixelParametersVariable =
+            created.state->GetStaticVariableByName(SHADER_TYPE_PIXEL, "ModelDrawParameters");
+        require(vertexParametersVariable != nullptr && pixelParametersVariable != nullptr,
+                "Diligent model draw-parameter binding is missing");
+        vertexParametersVariable->Set(drawParameters);
+        pixelParametersVariable->Set(drawParameters);
         if (skinned) {
             auto* boneVariable =
                 created.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "HumanBones");
@@ -1629,6 +1679,54 @@ struct DiligentTexturedMeshRenderer::Impl {
         created.state->CreateShaderResourceBinding(&created.binding, true);
         require(static_cast<bool>(created.binding),
                 "Failed to create Diligent model shader bindings");
+        constexpr std::array<const char*, DILIGENT_MAX_MATERIAL_ARRAY_LAYERS>
+            arrayReflectionVariableNames = {"ArrayReflectionTexture0", "ArrayReflectionTexture1",
+                                            "ArrayReflectionTexture2", "ArrayReflectionTexture3",
+                                            "ArrayReflectionTexture4", "ArrayReflectionTexture5",
+                                            "ArrayReflectionTexture6", "ArrayReflectionTexture7"};
+        created.baseTextureVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "BaseTexture");
+        created.baseTextureArrayVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "BaseTextureArray");
+        for (std::size_t index = 0; index < created.arrayReflectionVariables.size(); ++index) {
+            created.arrayReflectionVariables[index] = created.binding->GetVariableByName(
+                SHADER_TYPE_PIXEL, arrayReflectionVariableNames[index]);
+        }
+        created.shadowMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotlightShadowMaps");
+        created.normalMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "NormalTexture");
+        created.lightMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "LightmapTexture");
+        created.nightMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "NightmapTexture");
+        created.transMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "TransmapTexture");
+        created.detailMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "DetailTexture");
+        created.environmentVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "EnvironmentTexture");
+        created.freeTextureVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "FreeTexture");
+        created.textTextureVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "TextTexture");
+        created.pointLightVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "PointLights");
+        created.spotLightVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotLights");
+        require(
+            created.baseTextureVariable != nullptr && created.baseTextureArrayVariable != nullptr &&
+                std::all_of(
+                    created.arrayReflectionVariables.begin(),
+                    created.arrayReflectionVariables.end(),
+                    [](const IShaderResourceVariable* variable) { return variable != nullptr; }) &&
+                created.shadowMapVariable != nullptr && created.normalMapVariable != nullptr &&
+                created.lightMapVariable != nullptr && created.nightMapVariable != nullptr &&
+                created.transMapVariable != nullptr && created.detailMapVariable != nullptr &&
+                created.environmentVariable != nullptr && created.freeTextureVariable != nullptr &&
+                created.textTextureVariable != nullptr && created.pointLightVariable != nullptr &&
+                created.spotLightVariable != nullptr,
+            "Diligent model shader resource binding is missing");
         cached = std::move(created);
         return cached;
     }
@@ -2140,7 +2238,8 @@ void DiligentTexturedMeshRenderer::drawImpl(
         motion != nullptr ? diligent_detail::clipTransformRows(motion->previousModelViewProjection,
                                                                impl_->minimumNdcZ)
                           : rows;
-    DiligentModelTransform transformParameters;
+    DiligentDrawParameters drawParameters;
+    auto& transformParameters = drawParameters.transform;
     transformParameters.currentRows = rows;
     transformParameters.previousRows = previousRows;
     transformParameters.viewRows = diligent_detail::matrixRows(lighting.objectToView);
@@ -2244,7 +2343,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
                 "Diligent directional lighting parameters are out of range or non-finite");
         }
     }
-    DiligentMaterialParameters materialParameters;
+    auto& materialParameters = drawParameters.material;
     materialParameters.material = {
         material.baseColor[0],
         material.baseColor[1],
@@ -2299,7 +2398,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         material.cullBackFaces ? 1.0F : (material.twoSidedLighting ? -1.0F : 0.0F),
         lighting.weatherBrightness,
         material.environmentMap != nullptr ? 1.0F : 0.0F,
-        material.environmentStrength,
+        material.environmentStrength * static_cast<float>(ENVIRONMENT_MAP_OPACITY),
         material.environmentBrightness,
         0.0F,
         material.freeMap != nullptr ? 1.0F : 0.0F,
@@ -2353,47 +2452,24 @@ void DiligentTexturedMeshRenderer::drawImpl(
         updateDynamicBuffer(context, *impl_->bones, &bones, sizeof(bones),
                             "Failed to map Diligent human bone palettes");
     }
-    updateDynamicBuffer(context, *impl_->transform, &transformParameters,
-                        sizeof(transformParameters), "Failed to map Diligent model transform");
-    updateDynamicBuffer(context, *impl_->material, &materialParameters, sizeof(materialParameters),
-                        "Failed to map Diligent material parameters");
+    updateDynamicBuffer(context, *impl_->drawParameters, &drawParameters, sizeof(drawParameters),
+                        "Failed to map Diligent model draw parameters");
     auto& pipeline = impl_->pipelineFor(material, motion != nullptr, skin != nullptr);
     auto& binding = pipeline.binding;
-    auto* textureVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "BaseTexture");
-    auto* arrayVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "BaseTextureArray");
-    constexpr std::array<const char*, DILIGENT_MAX_MATERIAL_ARRAY_LAYERS>
-        arrayReflectionVariableNames = {"ArrayReflectionTexture0", "ArrayReflectionTexture1",
-                                        "ArrayReflectionTexture2", "ArrayReflectionTexture3",
-                                        "ArrayReflectionTexture4", "ArrayReflectionTexture5",
-                                        "ArrayReflectionTexture6", "ArrayReflectionTexture7"};
-    std::array<IShaderResourceVariable*, DILIGENT_MAX_MATERIAL_ARRAY_LAYERS>
-        arrayReflectionVariables = {};
-    for (std::size_t index = 0; index < arrayReflectionVariables.size(); ++index) {
-        arrayReflectionVariables[index] =
-            binding->GetVariableByName(SHADER_TYPE_PIXEL, arrayReflectionVariableNames[index]);
-    }
-    auto* shadowMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotlightShadowMaps");
-    auto* normalMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "NormalTexture");
-    auto* lightMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "LightmapTexture");
-    auto* nightMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "NightmapTexture");
-    auto* transMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "TransmapTexture");
-    auto* detailMapVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "DetailTexture");
-    auto* environmentVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "EnvironmentTexture");
-    auto* freeTextureVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "FreeTexture");
-    auto* textTextureVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "TextTexture");
-    auto* pointLightVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "PointLights");
-    auto* spotLightVariable = binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotLights");
-    require(textureVariable != nullptr && arrayVariable != nullptr &&
-                std::all_of(
-                    arrayReflectionVariables.begin(), arrayReflectionVariables.end(),
-                    [](const IShaderResourceVariable* variable) { return variable != nullptr; }) &&
-                shadowMapVariable != nullptr && normalMapVariable != nullptr &&
-                lightMapVariable != nullptr && nightMapVariable != nullptr &&
-                transMapVariable != nullptr && detailMapVariable != nullptr &&
-                environmentVariable != nullptr && freeTextureVariable != nullptr &&
-                textTextureVariable != nullptr && pointLightVariable != nullptr &&
-                spotLightVariable != nullptr,
-            "Diligent model shader resource binding is missing");
+    auto* textureVariable = pipeline.baseTextureVariable;
+    auto* arrayVariable = pipeline.baseTextureArrayVariable;
+    auto& arrayReflectionVariables = pipeline.arrayReflectionVariables;
+    auto* shadowMapVariable = pipeline.shadowMapVariable;
+    auto* normalMapVariable = pipeline.normalMapVariable;
+    auto* lightMapVariable = pipeline.lightMapVariable;
+    auto* nightMapVariable = pipeline.nightMapVariable;
+    auto* transMapVariable = pipeline.transMapVariable;
+    auto* detailMapVariable = pipeline.detailMapVariable;
+    auto* environmentVariable = pipeline.environmentVariable;
+    auto* freeTextureVariable = pipeline.freeTextureVariable;
+    auto* textTextureVariable = pipeline.textTextureVariable;
+    auto* pointLightVariable = pipeline.pointLightVariable;
+    auto* spotLightVariable = pipeline.spotLightVariable;
     textureVariable->Set(textureArray ? impl_->fallback2DView.RawPtr() : &texture);
     arrayVariable->Set(textureArray ? &texture : impl_->fallbackArrayView.RawPtr());
     for (std::size_t index = 0; index < arrayReflectionVariables.size(); ++index) {

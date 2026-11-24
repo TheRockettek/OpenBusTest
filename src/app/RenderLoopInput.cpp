@@ -424,11 +424,20 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     {
         const bool clickableDebugKeyPressed = glfwGetKey(window_, GLFW_KEY_I) == GLFW_PRESS;
         if (gameKeyboardAvailable && clickableDebugKeyPressed && !previousClickableDebugKeyState_) {
+            clickableDebugOverlay_ = !clickableDebugOverlay_;
+            const RenderViewContext context = isExteriorView() ? RenderViewContext::PlayerExterior
+                                                               : RenderViewContext::PlayerInterior;
             if (playerVehicle_ != nullptr) {
-                const RenderViewContext context = isExteriorView()
-                                                      ? RenderViewContext::PlayerExterior
-                                                      : RenderViewContext::PlayerInterior;
-                playerVehicle_->logClickableDebugInfo(context);
+                if (clickableDebugOverlay_) {
+                    playerVehicle_->logClickableDebugInfo(context);
+                }
+            }
+            gameLog.Log(std::string("Clickable geometry overlay ") +
+                        (clickableDebugOverlay_
+                             ? "enabled (yellow = bounds, green = triangle wireframe)"
+                             : "disabled"));
+            if (clickableDebugOverlay_ && !imguiEnabled_) {
+                gameLog.Warning("Clickable geometry overlay requires ImGui to be enabled");
             }
         }
         previousClickableDebugKeyState_ = clickableDebugKeyPressed;

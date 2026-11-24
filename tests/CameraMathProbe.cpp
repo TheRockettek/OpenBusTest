@@ -65,6 +65,19 @@ int main() {
         std::cerr << "Camera projection does not preserve the OpenGL near/far depth convention\n";
         return 1;
     }
+    const auto cameraView = openbus::rendering::makeLookDirectionMatrix(
+        {4.0, -7.0, 3.0}, {0.3, 0.8, -0.5}, {0.2, 0.1, 1.0});
+    const auto recoveredCamera =
+        openbus::rendering::cameraPoseFromViewMatrix(cameraView);
+    const auto reconstructedView = openbus::rendering::makeLookDirectionMatrix(
+        recoveredCamera.position, recoveredCamera.forward, recoveredCamera.up);
+    if (!std::equal(cameraView.begin(), cameraView.end(), reconstructedView.begin(),
+                    [](double left, double right) {
+                        return std::abs(left - right) <= 1.0e-10;
+                    })) {
+        std::cerr << "Camera pose extraction did not preserve the view matrix\n";
+        return 1;
+    }
     try {
         static_cast<void>(openbus::rendering::makePerspectiveMatrix(1280.0, 0.0, 60.0));
         std::cerr << "Standalone camera projection accepted an invalid viewport height\n";

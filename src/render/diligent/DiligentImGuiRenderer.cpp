@@ -296,7 +296,8 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
     const auto upload = [&](IBuffer& buffer, bool vertexData) {
         void* mapped = nullptr;
         context.MapBuffer(&buffer, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-        require(mapped != nullptr, "Failed to map Diligent ImGui buffer");
+        require(mapped != nullptr, vertexData ? "Failed to map Diligent ImGui vertex buffer"
+                                              : "Failed to map Diligent ImGui index buffer");
         auto* output = static_cast<std::byte*>(mapped);
         for (const ImDrawList* list : drawData.CmdLists) {
             const auto bytes =

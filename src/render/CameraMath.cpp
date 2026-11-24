@@ -163,6 +163,41 @@ Matrix4 makeLookDirectionMatrix(const std::array<double, 3>& eye,
     return multiply(rotation, translation);
 }
 
+CameraViewPose cameraPoseFromViewMatrix(const Matrix4& view) {
+    if (!std::all_of(view.begin(), view.end(), [](double value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Camera view matrix must contain finite values");
+    }
+
+    CameraViewPose pose;
+    pose.position = {-(view[0] * view[12] + view[1] * view[13] + view[2] * view[14]),
+                     -(view[4] * view[12] + view[5] * view[13] + view[6] * view[14]),
+                     -(view[8] * view[12] + view[9] * view[13] + view[10] * view[14])};
+    pose.forward = {-view[2], -view[6], -view[10]};
+    pose.up = {view[1], view[5], view[9]};
+    if (!std::all_of(pose.position.begin(), pose.position.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Camera view matrix produced an invalid position");
+    }
+
+    const auto normalize = [](std::array<double, 3>& direction) {
+        const double length = std::hypot(direction[0], direction[1], direction[2]);
+        if (!std::isfinite(length) || length <= 1.0e-12) {
+            throw std::invalid_argument("Camera view matrix does not contain a valid orientation");
+        }
+        for (double& component : direction) {
+            component /= length;
+        }
+    };
+    normalize(pose.forward);
+    const double upProjection =
+        pose.up[0] * pose.forward[0] + pose.up[1] * pose.forward[1] + pose.up[2] * pose.forward[2];
+    for (std::size_t axis = 0; axis < pose.up.size(); ++axis) {
+        pose.up[axis] -= upProjection * pose.forward[axis];
+    }
+    normalize(pose.up);
+    return pose;
+}
+
 void applyPose(const BodyPose& pose) {
     const Matrix4 matrix = {pose.rotation[0], pose.rotation[3], pose.rotation[6], 0.0,
                             pose.rotation[1], pose.rotation[4], pose.rotation[7], 0.0,

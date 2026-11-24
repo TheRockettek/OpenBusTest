@@ -30,8 +30,26 @@ bool prepareDiligentVehicleAsset(Vehicle& vehicle,
 
     if (frameRenderer.vehicleAssetCurrent(vehicle.motionObjectId,
                                           vehicle.diligentAssetGeneration)) {
+        if (frameRenderer.vehicleAssetAuxiliaryTexturesCurrent(
+                vehicle.motionObjectId, vehicle.diligentAuxiliaryTextureGeneration)) {
+            frameRenderer.prepareVehicleAsset(vehicle.motionObjectId,
+                                              vehicle.diligentAssetGeneration,
+                                              vehicle.diligentAuxiliaryTextureGeneration,
+                                              vehicle.materialSelectionGeneration, {});
+            return true;
+        }
+
+        DiligentVehicleBatchSourceSet sources;
+        if (!makeDiligentVehicleBatchSources(vehicle.displayLists, sources)) {
+            frameRenderer.prepareVehicleAsset(vehicle.motionObjectId,
+                                              vehicle.diligentAssetGeneration,
+                                              vehicle.diligentAuxiliaryTextureGeneration,
+                                              vehicle.materialSelectionGeneration, {});
+            return true;
+        }
         frameRenderer.prepareVehicleAsset(vehicle.motionObjectId, vehicle.diligentAssetGeneration,
-                                          vehicle.materialSelectionGeneration, {});
+                                          vehicle.diligentAuxiliaryTextureGeneration,
+                                          vehicle.materialSelectionGeneration, sources.batches);
         return true;
     }
 
@@ -40,6 +58,7 @@ bool prepareDiligentVehicleAsset(Vehicle& vehicle,
         return false;
     }
     frameRenderer.prepareVehicleAsset(vehicle.motionObjectId, vehicle.diligentAssetGeneration,
+                                      vehicle.diligentAuxiliaryTextureGeneration,
                                       vehicle.materialSelectionGeneration, sources.batches);
     return true;
 }

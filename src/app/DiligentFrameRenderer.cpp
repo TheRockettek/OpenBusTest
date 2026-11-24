@@ -63,6 +63,25 @@ bool isValidHumanPass(DiligentHumanRenderPass pass) {
            pass == DiligentHumanRenderPass::Transparent;
 }
 
+void validateTextureScale(double scale, const char* setting) {
+    if (!std::isfinite(scale) || scale < 0.25 || scale > 1.0) {
+        throw std::invalid_argument(std::string(setting) +
+                                    " must be finite and between 0.25 and 1.0");
+    }
+}
+
+Diligent::Uint32 scaledRenderDimension(Diligent::Uint32 displayDimension, double scale) {
+    if (displayDimension == 0 || !std::isfinite(scale) || scale < 0.5 || scale > 2.0) {
+        throw std::invalid_argument("Diligent render scale or display dimension is invalid");
+    }
+    const double scaled = std::round(static_cast<double>(displayDimension) * scale);
+    if (!std::isfinite(scaled) || scaled < 1.0 ||
+        scaled > static_cast<double>(std::numeric_limits<Diligent::Uint32>::max())) {
+        throw std::length_error("Diligent scaled render dimension exceeds the supported range");
+    }
+    return static_cast<Diligent::Uint32>(scaled);
+}
+
 void validateSceneryPlacement(const Matrix4& worldTransform, double boundingRadius) {
     if (!std::isfinite(boundingRadius) || boundingRadius < 0.0) {
         throw std::invalid_argument(
@@ -81,7 +100,10 @@ struct DiligentFrameRenderer::Impl {
         std::unique_ptr<DiligentVehicleAsset> asset;
         std::unique_ptr<openbus::app::vehicle::DiligentVehicleRuntimeTextures> runtimeTextures;
         std::uint64_t assetGeneration = 0;
+        std::uint64_t auxiliaryTextureGeneration = 0;
         std::uint64_t materialSelectionGeneration = 0;
+        double textureScale = 1.0;
+        bool generateMipmaps = false;
         ScriptRuntime* scriptRuntime = nullptr;
     };
 
@@ -146,6 +168,13 @@ struct DiligentFrameRenderer::Impl {
     std::optional<std::filesystem::path> capturePath;
     MotionHistory* activeMotionHistory = nullptr;
     bool invalidateMotionHistoryOnNextFrame = true;
+    Diligent::Uint32 displayWidth = 0;
+    Diligent::Uint32 displayHeight = 0;
+    double renderScale = 1.0;
+    double mapTextureScale = 1.0;
+    bool includeLinearDepth = true;
+    bool mapTileQualityRefreshPending = false;
+    std::unique_ptr<DiligentMapTileSet> pendingMapTiles;
 
     Impl(GLFWwindow& window, const Diligent::NativeWindow& nativeWindow,
          const Diligent::SwapChainDesc& swapChainDesc, bool includeLinearDepth,
@@ -172,6 +201,9 @@ struct DiligentFrameRenderer::Impl {
             includeLinearDepth);
         fallbackTexture =
             std::make_unique<DiligentTexture2D>(frame.device(), Image{1, 1, {255, 255, 255, 255}});
+        displayWidth = swapChainDesc.Width;
+        displayHeight = swapChainDesc.Height;
+        this->includeLinearDepth = includeLinearDepth;
         if (multisamplingSelection.useFxaaFallback) {
             defaultColorFilter = DiligentColorFilter::Fxaa;
         }
@@ -276,16 +308,9 @@ DiligentFrameRenderer::DiligentFrameRenderer(
     GLFWwindow& window, const Diligent::NativeWindow& nativeWindow,
     const Diligent::SwapChainDesc& swapChainDesc,
     const openbus::app::DiligentGraphicsOptions& graphicsOptions, bool includeLinearDepth)
-    : DiligentFrameRenderer(window, nativeWindow, swapChainDesc, includeLinearDepth,
-                            graphicsOptions.multisampling, graphicsOptions.generateTextureMipmaps) {
-    if (graphicsOptions.anisotropy != 1 && graphicsOptions.anisotropy != 2 &&
-        graphicsOptions.anisotropy != 4 && graphicsOptions.anisotropy != 8 &&
-        graphicsOptions.anisotropy != 16) {
-        throw std::invalid_argument("Invalid Diligent graphics anisotropy option");
-    }
-    setVerticalSync(graphicsOptions.verticalSync);
-    impl_->defaultAnisotropy = graphicsOptions.anisotropy;
-    setDefaultColorFilter(graphicsOptions.colorFilter, graphicsOptions.multisampling.samples > 1);
+: DiligentFrameRenderer(window, nativeWindow, swapChainDesc, includeLinearDepth,
+                        graphicsOptions.multisampling, graphicsOptions.generateTextureMipmaps) {
+applyGraphicsOptions(graphicsOptions);
 }
 
 DiligentFrameRenderer::~DiligentFrameRenderer() {
@@ -1173,7 +1198,7 @@ bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
 
 void DiligentFrameRenderer::prepareVehicleAsset(
     std::uint64_t vehicleObjectId, std::uint64_t assetGeneration,
-    std::uint64_t materialSelectionGeneration,
+    std::uint64_t auxiliaryTextureGeneration, std::uint64_t materialSelectionGeneration,
     std::span<const DiligentVehicleBatchSource> batches) {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot prepare a Diligent vehicle asset during scene drawing");
@@ -1185,6 +1210,12 @@ void DiligentFrameRenderer::prepareVehicleAsset(
     auto cached = impl_->vehicleAssets.find(vehicleObjectId);
     if (cached != impl_->vehicleAssets.end() && cached->second.asset &&
         cached->second.assetGeneration == assetGeneration) {
+        if (cached->second.auxiliaryTextureGeneration != auxiliaryTextureGeneration &&
+            !batches.empty()) {
+            cached->second.asset->synchronizeAuxiliaryTextures(impl_->frame.device(), batches,
+                                                               impl_->generateMipmaps);
+            cached->second.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
+        }
         cached->second.materialSelectionGeneration = materialSelectionGeneration;
         return;
     }
@@ -1201,11 +1232,13 @@ void DiligentFrameRenderer::prepareVehicleAsset(
             std::make_unique<openbus::app::vehicle::DiligentVehicleRuntimeTextures>(
                 impl_->frame.device());
         record.assetGeneration = assetGeneration;
+        record.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
         record.materialSelectionGeneration = materialSelectionGeneration;
         impl_->vehicleAssets.emplace(vehicleObjectId, std::move(record));
     } else {
         cached->second.asset = std::move(asset);
         cached->second.assetGeneration = assetGeneration;
+        cached->second.auxiliaryTextureGeneration = auxiliaryTextureGeneration;
         cached->second.materialSelectionGeneration = materialSelectionGeneration;
         if (!cached->second.runtimeTextures) {
             cached->second.runtimeTextures =
@@ -1220,6 +1253,13 @@ bool DiligentFrameRenderer::vehicleAssetCurrent(std::uint64_t vehicleObjectId,
     const auto cached = impl_->vehicleAssets.find(vehicleObjectId);
     return cached != impl_->vehicleAssets.end() && cached->second.asset &&
            cached->second.assetGeneration == assetGeneration;
+}
+
+bool DiligentFrameRenderer::vehicleAssetAuxiliaryTexturesCurrent(
+    std::uint64_t vehicleObjectId, std::uint64_t auxiliaryTextureGeneration) const noexcept {
+    const auto cached = impl_->vehicleAssets.find(vehicleObjectId);
+    return cached != impl_->vehicleAssets.end() && cached->second.asset &&
+           cached->second.auxiliaryTextureGeneration == auxiliaryTextureGeneration;
 }
 
 const DiligentVehicleAsset*
@@ -1543,6 +1583,98 @@ DiligentColorFilter DiligentFrameRenderer::defaultColorFilter() const noexcept {
     return impl_->defaultColorFilter;
 }
 
+void DiligentFrameRenderer::applyGraphicsOptions(
+    const openbus::app::DiligentGraphicsOptions& options) {
+    if (options.anisotropy != 1 && options.anisotropy != 2 && options.anisotropy != 4 &&
+        options.anisotropy != 8 && options.anisotropy != 16) {
+        throw std::invalid_argument("Invalid Diligent graphics anisotropy option");
+    }
+    validateTextureScale(options.mapTextureScale, "Diligent map texture scale");
+    if (!std::isfinite(options.renderScale) || options.renderScale < 0.5 ||
+        options.renderScale > 2.0) {
+        throw std::invalid_argument("Diligent render scale must be between 0.5 and 2.0");
+    }
+
+    setRenderingScale(options.renderScale);
+    setMultisampling(options.multisampling);
+    setTextureQuality(options.generateTextureMipmaps, options.mapTextureScale);
+    impl_->defaultAnisotropy = (std::min)(options.anisotropy, maximumAnisotropy());
+    setVerticalSync(options.verticalSync);
+    setDefaultColorFilter(options.colorFilter, options.multisampling.samples > 1);
+}
+
+void DiligentFrameRenderer::setRenderingScale(double scale) {
+    if (impl_->sceneActive) {
+        throw std::logic_error("Cannot change Diligent render scale during scene drawing");
+    }
+    if (!std::isfinite(scale) || scale < 0.5 || scale > 2.0) {
+        throw std::invalid_argument("Diligent render scale must be between 0.5 and 2.0");
+    }
+    if (scale == impl_->renderScale) {
+        return;
+    }
+    if (impl_->displayWidth > 0 && impl_->displayHeight > 0 && !impl_->frame.isSuspended()) {
+        const Diligent::Uint32 width = scaledRenderDimension(impl_->displayWidth, scale);
+        const Diligent::Uint32 height = scaledRenderDimension(impl_->displayHeight, scale);
+        impl_->scene.resize(impl_->frame.immediateContext(), width, height);
+    }
+    impl_->renderScale = scale;
+    impl_->scene.invalidateHistory();
+    impl_->humanPoseHistory.invalidate();
+    impl_->invalidateMotionHistoryOnNextFrame = true;
+}
+
+void DiligentFrameRenderer::setTextureQuality(bool generateMipmaps, double mapTextureScale) {
+    if (impl_->sceneActive) {
+        throw std::logic_error("Cannot change Diligent texture quality during scene drawing");
+    }
+    validateTextureScale(mapTextureScale, "Diligent map texture scale");
+    if (impl_->generateMipmaps == generateMipmaps &&
+        impl_->mapTextureScale == mapTextureScale) {
+        return;
+    }
+    const bool mapQualityChanged = impl_->mapTextureScale != mapTextureScale ||
+                                  impl_->generateMipmaps != generateMipmaps;
+    impl_->sceneryAssets.setTextureQuality(generateMipmaps, mapTextureScale);
+    impl_->generateMipmaps = generateMipmaps;
+    impl_->mapTextureScale = mapTextureScale;
+    if (mapQualityChanged && impl_->mapTiles) {
+        impl_->pendingMapTiles.reset();
+        impl_->mapTileQualityRefreshPending = true;
+    }
+}
+
+void DiligentFrameRenderer::setMultisampling(DiligentMultisampling multisampling) {
+    if (impl_->sceneActive) {
+        throw std::logic_error("Cannot change Diligent multisampling during scene drawing");
+    }
+    const DiligentMultisamplingSelection selection = selectDiligentMultisampling(
+        impl_->frame.device(), impl_->includeLinearDepth, multisampling);
+    if (selection.multisampling.samples == impl_->scene.targets().samples()) {
+        impl_->multisamplingSelection = selection;
+        return;
+    }
+
+    auto primitives = std::make_unique<DiligentPrimitiveRenderer>(
+        impl_->frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
+        selection.multisampling, impl_->includeLinearDepth);
+    auto weatherClouds = std::make_unique<DiligentWeatherClouds>(
+        impl_->frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, selection.multisampling,
+        impl_->includeLinearDepth);
+    auto weatherPrecipitation = std::make_unique<DiligentWeatherPrecipitation>(
+        impl_->frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, selection.multisampling,
+        impl_->includeLinearDepth);
+
+    impl_->frame.waitForIdle();
+    impl_->scene.reconfigureMultisampling(impl_->frame.device(), selection.multisampling);
+    impl_->primitives.swap(primitives);
+    impl_->weatherClouds.swap(weatherClouds);
+    impl_->weatherPrecipitation.swap(weatherPrecipitation);
+    impl_->multisamplingSelection = selection;
+    impl_->humanPoseHistory.invalidate();
+    impl_->invalidateMotionHistoryOnNextFrame = true;
+}
+
 void DiligentFrameRenderer::setDefaultColorFilter(DiligentColorFilter filter,
                                                   bool multisamplingRequested) {
     switch (filter) {
@@ -1581,13 +1713,24 @@ void DiligentFrameRenderer::resize(Diligent::Uint32 width, Diligent::Uint32 heig
         throw std::logic_error("Cannot resize the Diligent frame renderer during scene drawing");
     }
     const bool wasSuspended = impl_->frame.isSuspended();
-    const bool dimensionsChanged =
-        width != impl_->scene.targets().width() || height != impl_->scene.targets().height();
+    const bool displayDimensionsChanged =
+        width != impl_->displayWidth || height != impl_->displayHeight;
     impl_->frame.resize(width, height);
+    impl_->displayWidth = width;
+    impl_->displayHeight = height;
+    bool renderDimensionsChanged = false;
     if (width > 0 && height > 0) {
-        impl_->scene.resize(impl_->frame.immediateContext(), width, height);
+        const Diligent::Uint32 renderWidth = scaledRenderDimension(width, impl_->renderScale);
+        const Diligent::Uint32 renderHeight = scaledRenderDimension(height, impl_->renderScale);
+        renderDimensionsChanged =
+            renderWidth != impl_->scene.targets().width() ||
+            renderHeight != impl_->scene.targets().height();
+        if (renderDimensionsChanged) {
+            impl_->scene.resize(impl_->frame.immediateContext(), renderWidth, renderHeight);
+        }
     }
-    if (dimensionsChanged || wasSuspended || width == 0 || height == 0) {
+    if (displayDimensionsChanged || renderDimensionsChanged || wasSuspended || width == 0 ||
+        height == 0) {
         impl_->scene.invalidateHistory();
         impl_->humanPoseHistory.invalidate();
         impl_->invalidateMotionHistoryOnNextFrame = true;
@@ -1653,14 +1796,40 @@ bool DiligentFrameRenderer::beginFrame(const MotionDataFrame& frame,
     return true;
 }
 
+void DiligentFrameRenderer::resizeSceneTargetsForDisplay(int width, int height) {
+    if (width <= 0 || height <= 0) {
+        throw std::invalid_argument("Diligent display dimensions must be positive");
+    }
+    if (impl_->frame.isSuspended()) {
+        return;
+    }
+    const Diligent::Uint32 renderWidth =
+        scaledRenderDimension(static_cast<Diligent::Uint32>(width), impl_->renderScale);
+    const Diligent::Uint32 renderHeight =
+        scaledRenderDimension(static_cast<Diligent::Uint32>(height), impl_->renderScale);
+    if (renderWidth == impl_->scene.targets().width() &&
+        renderHeight == impl_->scene.targets().height()) {
+        return;
+    }
+    impl_->scene.resize(impl_->frame.immediateContext(), renderWidth, renderHeight);
+    impl_->invalidateMotionHistoryOnNextFrame = true;
+}
+
 bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t frameId,
                                        double timestampSeconds,
                                        const openbus::app::DiligentCameraView& camera,
                                        int displayWidth, int displayHeight,
                                        const std::array<float, 4>& clearColor) {
-    return beginFrame(history, frameId, timestampSeconds, camera.viewportWidth,
-                      camera.viewportHeight, camera.view, camera.projection, displayWidth,
-                      displayHeight, clearColor);
+    if (impl_->frame.isSuspended()) {
+        return beginFrame(history, frameId, timestampSeconds, camera.viewportWidth,
+                          camera.viewportHeight, camera.view, camera.projection, displayWidth,
+                          displayHeight, clearColor);
+    }
+    resizeSceneTargetsForDisplay(camera.viewportWidth, camera.viewportHeight);
+    return beginFrame(history, frameId, timestampSeconds,
+                      static_cast<int>(impl_->scene.targets().width()),
+                      static_cast<int>(impl_->scene.targets().height()), camera.view,
+                      camera.projection, displayWidth, displayHeight, clearColor);
 }
 
 bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t frameId,
@@ -1668,9 +1837,16 @@ bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t fra
                                        const openbus::app::DiligentCameraView& camera,
                                        int displayWidth, int displayHeight,
                                        const DiligentSceneEnvironment& environment) {
-    return beginFrame(history, frameId, timestampSeconds, camera.viewportWidth,
-                      camera.viewportHeight, camera.view, camera.projection, displayWidth,
-                      displayHeight, environment);
+    if (impl_->frame.isSuspended()) {
+        return beginFrame(history, frameId, timestampSeconds, camera.viewportWidth,
+                          camera.viewportHeight, camera.view, camera.projection, displayWidth,
+                          displayHeight, environment);
+    }
+    resizeSceneTargetsForDisplay(camera.viewportWidth, camera.viewportHeight);
+    return beginFrame(history, frameId, timestampSeconds,
+                      static_cast<int>(impl_->scene.targets().width()),
+                      static_cast<int>(impl_->scene.targets().height()), camera.view,
+                      camera.projection, displayWidth, displayHeight, environment);
 }
 
 bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t frameId,

@@ -260,13 +260,17 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                     std::span<const DiligentVehicleMaterialOverride> materialOverrides = {},
                     Diligent::ITextureView* normalMap = nullptr,
                     std::span<const DiligentVehicleGroupTransform> groupTransforms = {});
-    // Prepare GPU assets outside an active scene. An empty source span reuses a current cache
-    // entry; otherwise it uploads the caller-prepared batch sources.
+    // Prepare GPU assets outside an active scene. An empty source span reuses an existing cache
+    // entry; otherwise it uploads a new asset or synchronizes changed auxiliary textures.
     void prepareVehicleAsset(std::uint64_t vehicleObjectId, std::uint64_t assetGeneration,
+                             std::uint64_t auxiliaryTextureGeneration,
                              std::uint64_t materialSelectionGeneration,
                              std::span<const DiligentVehicleBatchSource> batches);
     [[nodiscard]] bool vehicleAssetCurrent(std::uint64_t vehicleObjectId,
                                            std::uint64_t assetGeneration) const noexcept;
+    [[nodiscard]] bool
+    vehicleAssetAuxiliaryTexturesCurrent(std::uint64_t vehicleObjectId,
+                                         std::uint64_t auxiliaryTextureGeneration) const noexcept;
     [[nodiscard]] const DiligentVehicleAsset*
     vehicleAsset(std::uint64_t vehicleObjectId) const noexcept;
     // Evict assets not present in the next live vehicle set. Call outside scene submission.
@@ -321,8 +325,13 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
         DiligentHumanRenderPass pass = DiligentHumanRenderPass::All);
     [[nodiscard]] DiligentMotionRenderTargets& targets() noexcept;
     [[nodiscard]] DiligentColorFilter defaultColorFilter() const noexcept;
-    // Updates the next frame's composition filter. The scene's MSAA sample count is fixed when
-    // the renderer is created, so a newly requested MSAA mode falls back to FXAA until restart.
+    // Applies settings at a frame boundary. Texture resources are refreshed without discarding
+    // the current assets before replacements are ready.
+    void applyGraphicsOptions(const openbus::app::DiligentGraphicsOptions& options);
+    void setRenderingScale(double scale);
+    void setTextureQuality(bool generateMipmaps, double mapTextureScale);
+    void setMultisampling(DiligentMultisampling multisampling);
+    // Updates the next frame's composition filter.
     void setDefaultColorFilter(DiligentColorFilter filter, bool multisamplingRequested);
     [[nodiscard]] const MotionDataFrame& frameData() const;
     // Returns the primary view environment supplied at frame start; auxiliary views should
@@ -406,6 +415,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    void resizeSceneTargetsForDisplay(int width, int height);
 };
 
 } // namespace openbus::rendering

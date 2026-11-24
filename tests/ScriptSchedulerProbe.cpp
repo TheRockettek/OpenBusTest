@@ -22,6 +22,7 @@ bool near(double actual, double expected) {
 int main() {
     using openbus::app::MAX_SCRIPT_CATCH_UP_TICKS;
     using openbus::app::AI_VEHICLE_SCRIPT_RATE_HZ;
+    using openbus::app::DEFAULT_SCENERY_SCRIPT_RATE_HZ;
     using openbus::app::scheduleScriptTicks;
 
     bool valid = true;
@@ -51,6 +52,19 @@ int main() {
     }
     valid &= require(aiTicks == 10 && near(aiAccumulator, 0.0),
                      "AI vehicle scripts should run at exactly 10 Hz over one second");
+
+    double sceneryAccumulator = 0.0;
+    int sceneryTicks = 0;
+    for (int frame = 0; frame < 20; ++frame) {
+        const auto schedule = scheduleScriptTicks(
+            sceneryAccumulator, 0.05, 1.0 / DEFAULT_SCENERY_SCRIPT_RATE_HZ);
+        sceneryAccumulator = schedule.remainderSeconds;
+        sceneryTicks += schedule.ticks;
+        valid &= require(schedule.ticks <= 1,
+                         "scenery scripts should not update on every 50 ms frame");
+    }
+    valid &= require(sceneryTicks == 10 && near(sceneryAccumulator, 0.0),
+                     "scenery scripts should run at the default 10 Hz over one second");
 
     const auto zeroElapsed = scheduleScriptTicks(0.0, 0.0, scriptStep);
     valid &= require(zeroElapsed.ticks == 0 && zeroElapsed.droppedTicks == 0 &&

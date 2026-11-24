@@ -31,6 +31,8 @@ class DiligentSceneFrame final {
 
     void resize(Diligent::IDeviceContext& immediateContext, Diligent::Uint32 width,
                 Diligent::Uint32 height);
+    void reconfigureMultisampling(Diligent::IRenderDevice& device,
+                                  DiligentMultisampling multisampling);
     void invalidateHistory();
     void beginScene(Diligent::IDeviceContext& context, const MotionDataFrame& frame,
                     const std::array<float, 4>& clearColor = {0, 0, 0, 1});
@@ -50,12 +52,13 @@ class DiligentSceneFrame final {
 
   private:
     enum class State : std::uint8_t { Ready, Scene, Composited };
-    DiligentMotionRenderTargets targets_;
+    std::unique_ptr<DiligentMotionRenderTargets> targets_;
     DiligentColorPresent colorPresent_;
     std::unique_ptr<DiligentTexturedMeshRenderer> meshes_;
     MotionDataFrame frame_;
     std::uint64_t lastCompletedFrameId_ = 0;
     double lastCompletedTimestamp_ = 0.0;
+    bool includeLinearDepth_ = true;
     bool hasCompletedFrame_ = false;
     bool invalidateNextHistory_ = true;
     State state_ = State::Ready;

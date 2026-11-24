@@ -2,6 +2,7 @@
 
 #include "core/BusTypes.h"
 #include "app/FrameTiming.h"
+#include "app/ScriptTickScheduler.h"
 #include "app/MetarStationUi.h"
 #include "app/vehicle/AiSpotlightScheduler.h"
 #include "app/traffic/PassengerNetwork.h"
@@ -380,6 +381,7 @@ class RenderLoop {
     std::filesystem::path graphicsPreferencesPath_;
     std::string graphicsPreferencesError_;
     bool graphicsPreferencesLoaded_ = false;
+    bool pendingGraphicsPreferencesApply_ = false;
     float maximumTextureAnisotropy_ = 1.0F;
     float appliedTextureAnisotropy_ = 1.0F;
     bool textureAnisotropySupported_ = false;
@@ -512,6 +514,7 @@ class RenderLoop {
     bool previousLeftMouseState_ = false;
     bool leftMousePressed_ = false;
     bool previousClickableDebugKeyState_ = false;
+    bool clickableDebugOverlay_ = false;
     bool previousCollisionDebugKeyState_ = false;
     bool collisionDebugOverlay_ = false;
     bool previousTileBoundaryDebugKeyState_ = false;
@@ -606,6 +609,8 @@ class RenderLoop {
     std::vector<openbus::rendering::PrimitiveVertex> trafficSplineDebugVertices_;
     openbus::rendering::StaticPrimitiveBuffer trafficBehaviorDebugBuffer_;
     std::uint64_t trafficBehaviorDebugRevision_ = 0;
+    double sceneryScriptRateHz_ = openbus::app::DEFAULT_SCENERY_SCRIPT_RATE_HZ;
+    double sceneryScriptAccumulator_ = 0.0;
     double scriptRateHz_ = 0.0;
     double scriptAccumulator_ = 0.0;
     double aiScriptAccumulator_ = 0.0;

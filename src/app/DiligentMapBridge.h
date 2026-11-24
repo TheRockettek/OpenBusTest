@@ -3,6 +3,7 @@
 #include "app/DiligentFrameRenderer.h"
 #include "core/AssetPath.h"
 #include "core/PerfTrace.h"
+#include "core/Utf8Path.h"
 #include "map/MapSceneryPlacement.h"
 #include "render/CameraMath.h"
 #include "render/ComputeCulling.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -21,6 +23,7 @@
 #include <span>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -59,6 +62,7 @@ struct DiligentMapSceneryUpdate {
     std::size_t removedResources = 0;
     std::size_t removedRuntimeTextureCaches = 0;
     std::vector<DiligentMapSceneryPlacement> placements;
+    std::vector<const openbus::rendering::DiligentSceneryAsset*> resolvedAssets;
 };
 
 struct DiligentMapFrameResourceUpdate {
@@ -240,32 +244,41 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
         "map", "updateDiligentMapScenery.collectPlacementsAndTextureSelections");
     std::vector<std::uint64_t> activeMotionObjectIds;
     activeMotionObjectIds.reserve(activePlacements.size());
-    std::vector<std::filesystem::path> retainedTexturePaths = sources.seasonalTextures;
-    retainedTexturePaths.reserve(retainedTexturePaths.size() + activePlacements.size());
+    std::vector<std::filesystem::path> retainedTexturePaths;
+    retainedTexturePaths.reserve(sources.seasonalTextures.size() + activePlacements.size());
+    std::unordered_set<std::string> retainedTexturePathKeys;
+    retainedTexturePathKeys.reserve(sources.seasonalTextures.size() + activePlacements.size());
+    const auto textureRetentionKey = [](const std::filesystem::path& path) {
+        std::string key = openbus::pathToUtf8(path.lexically_normal());
+#if defined(_WIN32) || defined(WIN32)
+        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char character) {
+            return static_cast<char>(std::tolower(character));
+        });
+#endif
+        return key;
+    };
+    for (const std::filesystem::path& path : sources.seasonalTextures) {
+        if (retainedTexturePathKeys.insert(textureRetentionKey(path)).second) {
+            retainedTexturePaths.push_back(path);
+        }
+    }
     update.placements.reserve(activePlacements.size());
 
     struct ActiveAssetInfo {
         const openbus::rendering::DiligentSceneryAsset* asset = nullptr;
-        std::vector<std::size_t> freeTextureBatchIndexes;
     };
+    std::vector<ActiveAssetInfo*> placementAssetInfos;
+    placementAssetInfos.reserve(activePlacements.size());
     std::unordered_map<std::filesystem::path, ActiveAssetInfo> activeAssets;
     activeAssets.reserve(sources.assets.size());
-    openbus::rendering::TraceScope assetMetadataTrace(
-        "map", "updateDiligentMapScenery.collectAssetBatchMetadata");
+    openbus::rendering::TraceScope assetResolutionTrace(
+        "map", "updateDiligentMapScenery.resolveActiveAssets");
     for (const auto& [configPath, omsiRoot] : sources.assets) {
         ActiveAssetInfo info;
         info.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
-        if (info.asset != nullptr) {
-            const auto batches = info.asset->batches();
-            for (std::size_t batchIndex = 0; batchIndex < batches.size(); ++batchIndex) {
-                if (!batches[batchIndex].source.batch.freeTextureVariable.empty()) {
-                    info.freeTextureBatchIndexes.push_back(batchIndex);
-                }
-            }
-        }
         activeAssets.emplace(configPath, std::move(info));
     }
-    assetMetadataTrace.finish();
+    assetResolutionTrace.finish();
 
     for (const auto& placement : activePlacements) {
         update.placements.push_back({placement.motionObjectId, placement.configPath,
@@ -275,13 +288,15 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
                                      mapSource.omsiRoot(), placement.scriptRuntime});
         activeMotionObjectIds.push_back(placement.motionObjectId);
         const auto assetEntry = activeAssets.find(placement.configPath);
+        placementAssetInfos.push_back(assetEntry == activeAssets.end() ? nullptr
+                                                                       : &assetEntry->second);
         if (assetEntry == activeAssets.end() || assetEntry->second.asset == nullptr ||
             placement.variables == nullptr) {
             continue;
         }
         const auto& assetInfo = assetEntry->second;
         const auto batches = assetInfo.asset->batches();
-        for (const std::size_t batchIndex : assetInfo.freeTextureBatchIndexes) {
+        for (const std::size_t batchIndex : assetInfo.asset->freeTextureBatchIndexes()) {
             const auto& batch = batches[batchIndex];
             const auto& source = batch.source.batch;
             const std::string selectedTexture =
@@ -293,7 +308,8 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
                 frameRenderer.resolveMapSceneryFreeTexturePath(
                     placement.motionObjectId, batchIndex, source.textureObjectRoot,
                     source.textureModelRoot, mapSource.omsiRoot(), selectedTexture);
-            if (!texturePath.empty()) {
+            if (!texturePath.empty() &&
+                retainedTexturePathKeys.insert(textureRetentionKey(texturePath)).second) {
                 retainedTexturePaths.push_back(texturePath);
             }
         }
@@ -317,6 +333,20 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     openbus::rendering::TraceScope publishTrace("map", "updateDiligentMapScenery.publishResources");
     update.publishedResources = frameRenderer.publishReadySceneryAssets();
     publishTrace.finish();
+    for (const auto& [configPath, omsiRoot] : sources.assets) {
+        const auto assetEntry = activeAssets.find(configPath);
+        if (assetEntry != activeAssets.end() && assetEntry->second.asset == nullptr) {
+            assetEntry->second.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
+        }
+    }
+    update.resolvedAssets.reserve(placementAssetInfos.size());
+    for (std::size_t index = 0; index < placementAssetInfos.size(); ++index) {
+        const ActiveAssetInfo* assetInfo = placementAssetInfos[index];
+        update.resolvedAssets.push_back(
+            assetInfo != nullptr ? assetInfo->asset
+                                 : frameRenderer.sceneryAsset(update.placements[index].configPath,
+                                                              update.placements[index].assetRoot));
+    }
     return update;
 }
 
@@ -664,6 +694,35 @@ struct DiligentMapSceneryDrawStates {
     std::vector<openbus::rendering::DiligentSceneryOpaqueDraw> trees;
 };
 
+struct DiligentMapSceneryPreparedPlacement {
+    const openbus::rendering::DiligentSceneryAsset* asset = nullptr;
+    openbus::rendering::Matrix4 modelView = {};
+    openbus::rendering::Matrix4 modelViewProjection = {};
+    DiligentMapSceneryDrawStates drawStates;
+    DiligentMapSceneryPlacementDrawResult::Status status =
+        DiligentMapSceneryPlacementDrawResult::Status::AssetPending;
+    std::uint8_t eligiblePassMask = 0;
+};
+
+struct DiligentMapSceneryPreparedView {
+    std::span<const DiligentMapSceneryPlacement> placements;
+    openbus::rendering::Matrix4 view = {};
+    std::vector<DiligentMapSceneryPreparedPlacement> preparedPlacements;
+};
+
+inline std::uint8_t
+diligentMapSceneryPassMask(openbus::rendering::DiligentSceneryPass pass) noexcept {
+    switch (pass) {
+    case openbus::rendering::DiligentSceneryPass::Opaque:
+        return 1U;
+    case openbus::rendering::DiligentSceneryPass::Transparent:
+        return 2U;
+    case openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass:
+        return 4U;
+    }
+    return 0U;
+}
+
 inline std::size_t
 selectDiligentMapSceneryLod(const openbus::rendering::DiligentSceneryAsset& asset,
                             const openbus::rendering::Matrix4& modelView) {
@@ -764,6 +823,235 @@ inline DiligentMapSceneryDrawStates makeDiligentMapSceneryDrawStates(
     return states;
 }
 
+inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
+    openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    std::span<const DiligentMapSceneryPlacement> placements,
+    std::span<const openbus::rendering::DiligentSceneryPass> passes,
+    const openbus::rendering::Matrix4& view,
+    std::span<const DiligentMapSceneryRuntimeState> runtimeStates = {},
+    std::optional<double> weatherBrightness = std::nullopt,
+    double minimumObjectViewportFraction = 0.0,
+    std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {}) {
+    if (!runtimeStates.empty() && runtimeStates.size() != placements.size()) {
+        throw std::invalid_argument(
+            "Diligent map scenery runtime states do not match the placement count");
+    }
+    if (!resolvedAssets.empty() && resolvedAssets.size() != placements.size()) {
+        throw std::invalid_argument("Diligent map scenery assets do not match the placement count");
+    }
+    if (!placements.empty() &&
+        (!std::isfinite(minimumObjectViewportFraction) || minimumObjectViewportFraction < 0.0 ||
+         minimumObjectViewportFraction > 1.0)) {
+        throw std::invalid_argument("Diligent map scenery minimum viewport fraction is invalid");
+    }
+
+    DiligentMapSceneryPreparedView preparedView;
+    preparedView.placements = placements;
+    preparedView.view = view;
+    preparedView.preparedPlacements.reserve(placements.size());
+    for (std::size_t index = 0; index < placements.size(); ++index) {
+        const DiligentMapSceneryPlacement& placement = placements[index];
+        DiligentMapSceneryPreparedPlacement prepared;
+        openbus::rendering::TraceScope preflightTrace(
+            "render", "drawDiligentMapSceneryPlacements.preflightPlacement");
+        if (placement.motionObjectId == 0) {
+            throw std::invalid_argument(
+                "Diligent map scenery placement requires a stable motion object identifier");
+        }
+        DiligentMapSceneryRuntimeState runtime =
+            runtimeStates.empty() ? DiligentMapSceneryRuntimeState{} : runtimeStates[index];
+        if (!runtime.weatherBrightness.has_value()) {
+            runtime.weatherBrightness = weatherBrightness;
+        }
+        if (minimumObjectViewportFraction > 0.0) {
+            openbus::rendering::TraceScope viewportFadeTrace(
+                "render", "drawDiligentMapSceneryPlacements.evaluateViewportFade");
+            const auto& frame = frameRenderer.frameData();
+            runtime.visibilityFade *= diligentMapSceneryVisibilityFade(
+                placement, view, frame.currentProjection, minimumObjectViewportFraction);
+            viewportFadeTrace.finish();
+        }
+        if (!std::isfinite(runtime.visibilityFade) || runtime.visibilityFade < 0.0F ||
+            runtime.visibilityFade > 1.0F) {
+            throw std::invalid_argument(
+                "Diligent map scenery visibility fade must be finite and in [0, 1]");
+        }
+        if (runtime.visibilityFade == 0.0F) {
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
+            preparedView.preparedPlacements.push_back(std::move(prepared));
+            continue;
+        }
+
+        if (resolvedAssets.empty()) {
+            openbus::rendering::TraceScope assetLookupTrace(
+                "render", "drawDiligentMapSceneryPlacements.lookupAsset");
+            prepared.asset = frameRenderer.sceneryAsset(placement.configPath, placement.assetRoot);
+            assetLookupTrace.finish();
+        } else {
+            prepared.asset = resolvedAssets[index];
+        }
+        if (prepared.asset == nullptr) {
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::AssetPending;
+            preparedView.preparedPlacements.push_back(std::move(prepared));
+            continue;
+        }
+
+        openbus::rendering::TraceScope visibilityTrace(
+            "render", "drawDiligentMapSceneryPlacements.testPlacementVisibility");
+        const bool placementVisible = frameRenderer.isSceneryPlacementVisible(
+            placement.worldTransform, placement.boundingRadius);
+        visibilityTrace.finish();
+        if (!placementVisible) {
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
+            preparedView.preparedPlacements.push_back(std::move(prepared));
+            continue;
+        }
+
+        {
+            openbus::rendering::TraceScope passEligibilityTrace(
+                "render", "drawDiligentMapSceneryPlacements.checkPassEligibility");
+            for (const openbus::rendering::DiligentSceneryPass pass : passes) {
+                const std::uint8_t passMask = diligentMapSceneryPassMask(pass);
+                if (passMask != 0U && (prepared.eligiblePassMask & passMask) == 0U &&
+                    prepared.asset->mayRenderPass(pass, runtime.visibilityFade)) {
+                    prepared.eligiblePassMask |= passMask;
+                }
+            }
+            passEligibilityTrace.finish();
+        }
+        if (prepared.eligiblePassMask == 0U) {
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Submitted;
+            preparedView.preparedPlacements.push_back(std::move(prepared));
+            continue;
+        }
+
+        preflightTrace.finish();
+        std::vector<Diligent::ITextureView*> dynamicBatchTextures;
+        std::vector<Diligent::ITextureView*> textBatchTextures;
+        if (runtimeStates.empty()) {
+            openbus::rendering::TraceScope runtimeTextureTrace(
+                "render", "drawDiligentMapSceneryPlacements.syncRuntimeTextures");
+            const bool texturesReady = frameRenderer.synchronizeMapSceneryRuntimeTextures(
+                placement.motionObjectId, *prepared.asset, placement.scriptRuntime,
+                placement.variables, placement.assetRoot, dynamicBatchTextures, textBatchTextures);
+            runtimeTextureTrace.finish();
+            if (!texturesReady) {
+                prepared.status =
+                    DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending;
+                preparedView.preparedPlacements.push_back(std::move(prepared));
+                continue;
+            }
+        }
+
+        const auto& frame = frameRenderer.frameData();
+        prepared.modelView =
+            openbus::rendering::multiplyMatrix4(frame.currentView, placement.worldTransform);
+        prepared.modelViewProjection =
+            openbus::rendering::multiplyMatrix4(frame.currentProjection, prepared.modelView);
+        {
+            openbus::rendering::TraceScope drawStatesTrace(
+                "render", "drawDiligentMapSceneryPlacementWithResources.prepareDrawStates");
+            prepared.drawStates =
+                runtimeStates.empty()
+                    ? makeDiligentMapSceneryDrawStates(
+                          frameRenderer, placement, *prepared.asset, runtime.seasonalBatchTextures,
+                          dynamicBatchTextures, textBatchTextures, runtime.seasonalTreeTextures,
+                          runtime.visibilityFade, runtime.weatherBrightness, runtime.reverseWinding,
+                          selectDiligentMapSceneryLod(*prepared.asset, prepared.modelView))
+                    : makeDiligentMapSceneryDrawStates(
+                          frameRenderer, placement, *prepared.asset, runtime.seasonalBatchTextures,
+                          runtime.dynamicBatchTextures, runtime.textBatchTextures,
+                          runtime.seasonalTreeTextures, runtime.visibilityFade,
+                          runtime.weatherBrightness, runtime.reverseWinding,
+                          selectDiligentMapSceneryLod(*prepared.asset, prepared.modelView));
+            drawStatesTrace.finish();
+        }
+        prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Submitted;
+        preparedView.preparedPlacements.push_back(std::move(prepared));
+    }
+    return preparedView;
+}
+
+inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPreparedPlacements(
+    openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    const DiligentMapSceneryPreparedView& preparedView,
+    openbus::rendering::DiligentSceneryPass pass, Diligent::ITextureView& fallbackTexture,
+    std::uint64_t viewId = 0, bool geometryHistoryValid = true,
+    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    if (preparedView.preparedPlacements.size() != preparedView.placements.size()) {
+        throw std::invalid_argument(
+            "Diligent map scenery prepared states do not match the placement count");
+    }
+    const std::uint8_t passMask = diligentMapSceneryPassMask(pass);
+    std::vector<DiligentMapSceneryPlacementDrawResult> results;
+    results.reserve(preparedView.placements.size());
+    const auto drawPlacement = [&](std::size_t index) {
+        const DiligentMapSceneryPlacement& placement = preparedView.placements[index];
+        const DiligentMapSceneryPreparedPlacement& prepared =
+            preparedView.preparedPlacements[index];
+        if (prepared.status == DiligentMapSceneryPlacementDrawResult::Status::AssetPending) {
+            results.push_back({placement.motionObjectId,
+                               DiligentMapSceneryPlacementDrawResult::Status::AssetPending,
+                               std::nullopt});
+            return;
+        }
+        if (prepared.status == DiligentMapSceneryPlacementDrawResult::Status::Culled) {
+            openbus::rendering::DiligentSceneryDrawResult drawResult;
+            drawResult.culled = true;
+            results.push_back({placement.motionObjectId,
+                               DiligentMapSceneryPlacementDrawResult::Status::Culled,
+                               std::move(drawResult)});
+            return;
+        }
+        if (passMask == 0U || (prepared.eligiblePassMask & passMask) == 0U) {
+            results.push_back({placement.motionObjectId,
+                               DiligentMapSceneryPlacementDrawResult::Status::Submitted,
+                               openbus::rendering::DiligentSceneryDrawResult{}});
+            return;
+        }
+        if (prepared.status ==
+            DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending) {
+            results.push_back({placement.motionObjectId,
+                               DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending,
+                               std::nullopt});
+            return;
+        }
+        if (prepared.asset == nullptr) {
+            throw std::logic_error("Ready Diligent map scenery placement has no asset");
+        }
+
+        openbus::rendering::TraceScope placementDrawTrace(
+            "render", "drawDiligentMapSceneryPlacements.submitPlacement");
+        openbus::rendering::TraceScope rendererDrawTrace(
+            "render", "drawDiligentMapSceneryPlacementWithResources.rendererDraw");
+        const auto drawResult = frameRenderer.drawSceneryAsset(
+            *prepared.asset, pass, fallbackTexture, prepared.modelViewProjection,
+            prepared.modelView, prepared.drawStates.batches, prepared.drawStates.trees,
+            {placement.motionObjectId, viewId}, geometryHistoryValid, lighting,
+            placement.variables);
+        rendererDrawTrace.finish();
+        placementDrawTrace.finish();
+        results.push_back({placement.motionObjectId,
+                           DiligentMapSceneryPlacementDrawResult::Status::Submitted, drawResult});
+    };
+
+    if (pass == openbus::rendering::DiligentSceneryPass::Transparent) {
+        openbus::rendering::TraceScope orderTrace(
+            "render", "drawDiligentMapSceneryPlacements.orderPlacements");
+        const std::vector<std::size_t> order =
+            orderDiligentMapSceneryPlacements(preparedView.placements, preparedView.view, pass);
+        orderTrace.finish();
+        for (const std::size_t index : order) {
+            drawPlacement(index);
+        }
+    } else {
+        for (std::size_t index = 0; index < preparedView.placements.size(); ++index) {
+            drawPlacement(index);
+        }
+    }
+    return results;
+}
+
 inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryPlacementWithResources(
     openbus::rendering::DiligentFrameRenderer& frameRenderer,
     const DiligentMapSceneryPlacement& placement,
@@ -841,29 +1129,6 @@ drawCachedDiligentMapSceneryPlacement(
         weatherBrightness, reverseWinding, geometryHistoryValid, lighting);
 }
 
-inline std::vector<const openbus::rendering::DiligentSceneryAsset*>
-resolveDiligentMapSceneryAssets(openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                                std::span<const DiligentMapSceneryPlacement> placements) {
-    openbus::rendering::TraceScope trace("render", "resolveDiligentMapSceneryAssets");
-    std::vector<const openbus::rendering::DiligentSceneryAsset*> assets;
-    assets.reserve(placements.size());
-    std::unordered_map<
-        std::filesystem::path,
-        std::unordered_map<std::filesystem::path, const openbus::rendering::DiligentSceneryAsset*>>
-        resolvedByConfig;
-    resolvedByConfig.reserve(placements.size());
-    for (const DiligentMapSceneryPlacement& placement : placements) {
-        auto& rootAssets = resolvedByConfig.try_emplace(placement.configPath).first->second;
-        auto [asset, insertedAsset] = rootAssets.try_emplace(placement.assetRoot, nullptr);
-        if (insertedAsset) {
-            asset->second = frameRenderer.sceneryAsset(placement.configPath, placement.assetRoot);
-        }
-        assets.push_back(asset->second);
-    }
-    trace.finish();
-    return assets;
-}
-
 inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPlacements(
     openbus::rendering::DiligentFrameRenderer& frameRenderer,
     std::span<const DiligentMapSceneryPlacement> placements,
@@ -875,137 +1140,12 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
     std::optional<double> weatherBrightness = std::nullopt,
     double minimumObjectViewportFraction = 0.0,
     std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {}) {
-    if (!runtimeStates.empty() && runtimeStates.size() != placements.size()) {
-        throw std::invalid_argument(
-            "Diligent map scenery runtime states do not match the placement count");
-    }
-    if (!resolvedAssets.empty() && resolvedAssets.size() != placements.size()) {
-        throw std::invalid_argument("Diligent map scenery assets do not match the placement count");
-    }
-    openbus::rendering::TraceScope orderTrace("render",
-                                              "drawDiligentMapSceneryPlacements.orderPlacements");
-    const std::vector<std::size_t> order =
-        orderDiligentMapSceneryPlacements(placements, view, pass);
-    orderTrace.finish();
-    std::vector<DiligentMapSceneryPlacementDrawResult> results;
-    results.reserve(order.size());
-    for (const std::size_t index : order) {
-        const DiligentMapSceneryPlacement& placement = placements[index];
-        openbus::rendering::TraceScope preflightTrace(
-            "render", "drawDiligentMapSceneryPlacements.preflightPlacement");
-        if (placement.motionObjectId == 0) {
-            throw std::invalid_argument(
-                "Diligent map scenery placement requires a stable motion object identifier");
-        }
-        DiligentMapSceneryRuntimeState runtime =
-            runtimeStates.empty() ? DiligentMapSceneryRuntimeState{} : runtimeStates[index];
-        if (!runtime.weatherBrightness.has_value()) {
-            runtime.weatherBrightness = weatherBrightness;
-        }
-        if (!std::isfinite(minimumObjectViewportFraction) || minimumObjectViewportFraction < 0.0 ||
-            minimumObjectViewportFraction > 1.0) {
-            throw std::invalid_argument(
-                "Diligent map scenery minimum viewport fraction is invalid");
-        }
-        if (minimumObjectViewportFraction > 0.0) {
-            openbus::rendering::TraceScope viewportFadeTrace(
-                "render", "drawDiligentMapSceneryPlacements.evaluateViewportFade");
-            runtime.visibilityFade *= diligentMapSceneryVisibilityFade(
-                placement, view, frameRenderer.frameData().currentProjection,
-                minimumObjectViewportFraction);
-            viewportFadeTrace.finish();
-        }
-        if (!std::isfinite(runtime.visibilityFade) || runtime.visibilityFade < 0.0F ||
-            runtime.visibilityFade > 1.0F) {
-            throw std::invalid_argument(
-                "Diligent map scenery visibility fade must be finite and in [0, 1]");
-        }
-        if (runtime.visibilityFade == 0.0F) {
-            openbus::rendering::DiligentSceneryDrawResult drawResult;
-            drawResult.culled = true;
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::Culled,
-                               std::move(drawResult)});
-            continue;
-        }
-        const openbus::rendering::DiligentSceneryAsset* asset = nullptr;
-        if (resolvedAssets.empty()) {
-            openbus::rendering::TraceScope assetLookupTrace(
-                "render", "drawDiligentMapSceneryPlacements.lookupAsset");
-            asset = frameRenderer.sceneryAsset(placement.configPath, placement.assetRoot);
-            assetLookupTrace.finish();
-        } else {
-            asset = resolvedAssets[index];
-        }
-        if (asset == nullptr) {
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::AssetPending,
-                               std::nullopt});
-            continue;
-        }
-        openbus::rendering::TraceScope visibilityTrace(
-            "render", "drawDiligentMapSceneryPlacements.testPlacementVisibility");
-        const bool placementVisible = frameRenderer.isSceneryPlacementVisible(
-            placement.worldTransform, placement.boundingRadius);
-        visibilityTrace.finish();
-        if (!placementVisible) {
-            openbus::rendering::DiligentSceneryDrawResult drawResult;
-            drawResult.culled = true;
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::Culled,
-                               std::move(drawResult)});
-            continue;
-        }
-        openbus::rendering::TraceScope passEligibilityTrace(
-            "render", "drawDiligentMapSceneryPlacements.checkPassEligibility");
-        const bool passEligible = asset->mayRenderPass(pass, runtime.visibilityFade);
-        passEligibilityTrace.finish();
-        if (!passEligible) {
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::Submitted,
-                               openbus::rendering::DiligentSceneryDrawResult{}});
-            continue;
-        }
-
-        preflightTrace.finish();
-        std::vector<Diligent::ITextureView*> dynamicBatchTextures;
-        std::vector<Diligent::ITextureView*> textBatchTextures;
-        if (runtimeStates.empty()) {
-            openbus::rendering::TraceScope runtimeTextureTrace(
-                "render", "drawDiligentMapSceneryPlacements.syncRuntimeTextures");
-            const bool texturesReady = frameRenderer.synchronizeMapSceneryRuntimeTextures(
-                placement.motionObjectId, *asset, placement.scriptRuntime, placement.variables,
-                placement.assetRoot, dynamicBatchTextures, textBatchTextures);
-            runtimeTextureTrace.finish();
-            if (!texturesReady) {
-                results.push_back(
-                    {placement.motionObjectId,
-                     DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending,
-                     std::nullopt});
-                continue;
-            }
-        }
-
-        openbus::rendering::TraceScope placementDrawTrace(
-            "render", "drawDiligentMapSceneryPlacements.submitPlacement");
-        const auto drawResult =
-            runtimeStates.empty() ? drawDiligentMapSceneryPlacementWithResources(
-                                        frameRenderer, placement, *asset, pass, fallbackTexture,
-                                        runtime.seasonalBatchTextures, dynamicBatchTextures,
-                                        textBatchTextures, runtime.seasonalTreeTextures, viewId,
-                                        runtime.visibilityFade, runtime.weatherBrightness,
-                                        runtime.reverseWinding, geometryHistoryValid, lighting)
-                                  : drawDiligentMapSceneryPlacementWithResources(
-                                        frameRenderer, placement, *asset, pass, fallbackTexture,
-                                        runtime.seasonalBatchTextures, runtime.dynamicBatchTextures,
-                                        runtime.textBatchTextures, runtime.seasonalTreeTextures,
-                                        viewId, runtime.visibilityFade, runtime.weatherBrightness,
-                                        runtime.reverseWinding, geometryHistoryValid, lighting);
-        placementDrawTrace.finish();
-        results.push_back({placement.motionObjectId,
-                           DiligentMapSceneryPlacementDrawResult::Status::Submitted, drawResult});
-    }
-    return results;
+    const std::array<openbus::rendering::DiligentSceneryPass, 1> passes = {pass};
+    const DiligentMapSceneryPreparedView preparedView = prepareDiligentMapSceneryPlacements(
+        frameRenderer, placements, passes, view, runtimeStates, weatherBrightness,
+        minimumObjectViewportFraction, resolvedAssets);
+    return drawDiligentMapSceneryPreparedPlacements(
+        frameRenderer, preparedView, pass, fallbackTexture, viewId, geometryHistoryValid, lighting);
 }
 
 inline bool

@@ -759,6 +759,56 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                     vehicleAsset.submeshes()[1].materialIndex == 2 &&
                     vehicleAsset.submeshes()[0].texture == vehicleAsset.submeshes()[1].texture,
                 "Diligent vehicle asset did not preserve batch order or share texture uploads");
+
+        auto foregroundTexture = std::make_shared<Image>(Image{1, 1, {255, 0, 0, 255}});
+        DiligentVehicleBatchSource foregroundBatch;
+        foregroundBatch.materialIndex = 0;
+        foregroundBatch.vertices = nearVertices;
+        foregroundBatch.texture = foregroundTexture;
+        DiligentVehicleAsset foregroundAsset(
+            device, std::span<const DiligentVehicleBatchSource>(&foregroundBatch, 1));
+        auto shadowTexture = std::make_shared<Image>(Image{1, 1, {0, 0, 0, 128}});
+        DiligentMaterialState shadowMaterial;
+        shadowMaterial.alphaMode = DiligentAlphaMode::Blend;
+        shadowMaterial.depthMode = DiligentDepthMode::Disabled;
+        shadowMaterial.depthWrite = false;
+        DiligentVehicleBatchSource shadowBatch;
+        shadowBatch.materialIndex = 1;
+        shadowBatch.vertices = farVertices;
+        shadowBatch.texture = shadowTexture;
+        shadowBatch.material = shadowMaterial;
+        shadowBatch.animationGroupIndex = 1;
+        DiligentVehicleAsset shadowAsset(
+            device, std::span<const DiligentVehicleBatchSource>(&shadowBatch, 1));
+        DiligentVehicleGroupTransform groundShadow;
+        groundShadow.animationGroupIndex = 1;
+        groundShadow.modelViewProjection = identity;
+        groundShadow.modelView = identity;
+        groundShadow.isGroundShadow = true;
+        const std::array<DiligentVehicleGroupTransform, 1> groundShadowTransforms = {
+            groundShadow,
+        };
+        context.SetRenderTargets(1, &targetView, depthView,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const std::size_t foregroundDrawCount =
+            foregroundAsset.drawPass(renderer, context, *patternView, identity, identity,
+                                     DiligentVehicleRenderPass::Opaque);
+        require(foregroundDrawCount == 1, "Diligent vehicle foreground was not submitted");
+        const std::size_t shadowDrawCount =
+            shadowAsset.drawPass(renderer, context, *patternView, identity, identity,
+                                 DiligentVehicleRenderPass::Transparent, {}, nullptr, {}, nullptr,
+                                 groundShadowTransforms);
+        require(shadowDrawCount == 1, "Diligent vehicle ground shadow was not submitted");
+        auto shadowMapped = readback();
+        const bool groundShadowRespectsVehicleDepth =
+            pixelIs(shadowMapped, 32, 32, {255, 0, 0});
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(groundShadowRespectsVehicleDepth,
+                "Diligent ground shadow rendered through a nearer vehicle surface");
+
         auto mipVehicleTexture =
             std::make_shared<Image>(Image{4, 4, std::vector<std::uint8_t>(4 * 4 * 4, 255)});
         DiligentVehicleBatchSource mipVehicleBatch;
@@ -876,6 +926,24 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.UnmapTextureSubresource(staging, 0, 0);
         require(firstArrayReflectionCorrect,
                 "Diligent array material did not replace its selected reflection layer");
+
+        DiligentMaterialState uprightArrayReflection;
+        uprightArrayReflection.arrayReflectionTextures[0] = patternView;
+        context.SetRenderTargets(1, &targetView, depthView,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        renderer.draw(context, full, *textureArrayView, identity, uprightArrayReflection);
+        vehicleMapped = readback();
+        const bool arrayReflectionUpright =
+            pixelIs(vehicleMapped, 19, 19, {255, 0, 0}) &&
+            pixelIs(vehicleMapped, 44, 19, {0, 255, 0}) &&
+            pixelIs(vehicleMapped, 19, 44, {0, 0, 255}) &&
+            pixelIs(vehicleMapped, 44, 44, {255, 255, 255});
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(arrayReflectionUpright,
+                "Diligent array reflection texture was vertically flipped");
 
         DiligentMaterialState wrongLayerReflection;
         wrongLayerReflection.arrayReflectionTextures[0] = cyanView;
@@ -2525,8 +2593,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     Matrix4 shiftedGroupMvp = identity;
     shiftedGroupMvp[12] = 0.5;
     const std::array<DiligentVehicleGroupTransform, 2> groupTransforms = {{
-        {0, identity, identity, true, std::nullopt, std::nullopt},
-        {1, shiftedGroupMvp, identity, true, std::nullopt, std::nullopt},
+        {0, identity, identity, true, false, std::nullopt, std::nullopt},
+        {1, shiftedGroupMvp, identity, true, false, std::nullopt, std::nullopt},
     }};
     MotionHistory vehicleMotionHistory;
     vehicleMotionHistory.beginFrame(1, 1.0, 84, 84, identity, identity);
@@ -2898,9 +2966,9 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     mapped = readback();
     const auto* weatherMotionPixel =
         static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
-    const bool weatherMotionColor = weatherMotionPixel[0] >= 165 && weatherMotionPixel[0] <= 167 &&
-                                    weatherMotionPixel[1] >= 116 && weatherMotionPixel[1] <= 119 &&
-                                    weatherMotionPixel[2] >= 119 && weatherMotionPixel[2] <= 121;
+    const bool weatherMotionColor = weatherMotionPixel[0] >= 220 && weatherMotionPixel[0] <= 227 &&
+                                    weatherMotionPixel[1] >= 220 && weatherMotionPixel[1] <= 227 &&
+                                    weatherMotionPixel[2] >= 224 && weatherMotionPixel[2] <= 232;
     context.UnmapTextureSubresource(staging, 0, 0);
     require(weatherMotionColor, "Diligent motion pass did not apply snow and environment shading");
 
@@ -3055,11 +3123,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     environment.environmentStrength = 0.5F;
     environment.environmentBrightness = 0.4F;
     const auto environmentColor = readLitCenter({}, environment);
-    require(environmentColor[0] >= 75 && environmentColor[0] <= 78 && environmentColor[1] >= 24 &&
-                environmentColor[1] <= 27 && environmentColor[2] >= 24 &&
-                environmentColor[2] <= 27 && environmentColor[3] >= 190 &&
-                environmentColor[3] <= 192,
-            "Diligent environment map did not apply strength and weather brightness");
+    require(environmentColor[0] >= 53 && environmentColor[0] <= 55 &&
+                environmentColor[1] >= 47 && environmentColor[1] <= 50 &&
+                environmentColor[2] >= 47 && environmentColor[2] <= 50 &&
+                environmentColor[3] >= 190 && environmentColor[3] <= 192,
+            "Diligent environment map did not preserve the legacy reflection opacity");
     environment.environmentStrength = 0.0F;
     const auto environmentDisabled = readLitCenter({}, environment);
     require(environmentDisabled[0] >= 50 && environmentDisabled[0] <= 52 &&
@@ -3068,9 +3136,10 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             "Diligent zero-strength environment map changed the surface");
     environment.environmentStrength = 2.0F;
     const auto clampedEnvironment = readLitCenter({}, environment);
-    require(clampedEnvironment[0] >= 101 && clampedEnvironment[0] <= 103 &&
-                clampedEnvironment[1] <= 1 && clampedEnvironment[2] <= 1,
-            "Diligent environment strength did not clamp to one");
+    require(clampedEnvironment[0] >= 60 && clampedEnvironment[0] <= 63 &&
+                clampedEnvironment[1] >= 39 && clampedEnvironment[1] <= 42 &&
+                clampedEnvironment[2] >= 39 && clampedEnvironment[2] <= 42,
+            "Diligent environment strength did not clamp with the legacy reflection opacity");
     environment.environmentMap = nullptr;
     require(readLitCenter({}, environment) == environmentDisabled,
             "Diligent missing environment map changed the surface");
@@ -3081,8 +3150,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     tiltedEnvironment.normalTransform[8] = 0.382683432;
     tiltedEnvironment.normalTransform[10] = 0.923879533;
     const auto reflectedColor = readLitCenter(tiltedEnvironment, environment);
-    require(reflectedColor[1] > reflectedColor[0] + 45 &&
-                reflectedColor[1] > reflectedColor[2] + 45,
+    require(reflectedColor[1] > reflectedColor[0] + 10 &&
+                reflectedColor[1] > reflectedColor[2] + 10,
             "Diligent environment map did not use the view-space reflection direction");
     const auto reflectedMappedColor =
         readLitCenter(tiltedEnvironment, environment, tangentXNormalView);

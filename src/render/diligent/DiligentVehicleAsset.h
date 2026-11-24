@@ -69,11 +69,13 @@ struct DiligentVehicleBatchSource {
 struct DiligentVehicleSubmesh {
     int materialIndex = 0;
     std::size_t sourceBatchIndex = 0;
+    std::size_t vertexCount = 0;
     std::array<double, 3> localCenter = {};
     std::unique_ptr<DiligentTexturedMesh> mesh;
     std::shared_ptr<DiligentTexture2D> texture;
     std::shared_ptr<DiligentTexture2DArray> textureArray;
     DiligentVehicleAuxiliaryTextures auxiliaryTextures;
+    DiligentVehicleAuxiliaryTextureSources auxiliaryTextureSources;
     DiligentMaterialState material;
     std::size_t animationGroupIndex = 0;
 
@@ -149,6 +151,12 @@ class DiligentVehicleAsset final {
     DiligentVehicleAsset(Diligent::IRenderDevice& device,
                          std::span<const DiligentVehicleBatchSource> batches,
                          bool generateMipmaps = false);
+
+    // Replace changed auxiliary texture bindings while retaining the existing meshes.
+    // Batch identity and vertex counts must remain stable.
+    void synchronizeAuxiliaryTextures(Diligent::IRenderDevice& device,
+                                      std::span<const DiligentVehicleBatchSource> batches,
+                                      bool generateMipmaps = false);
 
     [[nodiscard]] std::span<const DiligentVehicleSubmesh> submeshes() const noexcept;
 

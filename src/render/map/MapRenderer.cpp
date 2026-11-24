@@ -356,7 +356,6 @@ void MapRenderer::initializeActiveScripts() {
         const std::size_t previousErrorCount = scriptState.runtime->errors().size();
         scriptState.runtime->initialize();
         scriptState.runtimeInitialized = true;
-        scriptState.runtime->update(false);
         const std::vector<std::string>& errors = scriptState.runtime->errors();
         for (std::size_t index = previousErrorCount; index < errors.size(); ++index) {
             gameLog.Error("Scenery script initialization error: " + errors[index]);

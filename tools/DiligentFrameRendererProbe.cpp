@@ -871,24 +871,49 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         vehicleBatch, transparentVehicleBatch};
     DiligentVehicleAsset passVehicleAsset(renderer.device(), mixedVehicleBatches);
     constexpr std::uint64_t vehicleObjectId = 7001;
-    renderer.prepareVehicleAsset(vehicleObjectId, 1, 1, vehicleBatches);
+    renderer.prepareVehicleAsset(vehicleObjectId, 1, 1, 1, vehicleBatches);
     constexpr std::uint64_t farSceneVehicleId = 7002;
     constexpr std::uint64_t nearSceneVehicleId = 7003;
-    renderer.prepareVehicleAsset(farSceneVehicleId, 1, 1, mixedVehicleBatches);
-    renderer.prepareVehicleAsset(nearSceneVehicleId, 1, 1, mixedVehicleBatches);
+    renderer.prepareVehicleAsset(farSceneVehicleId, 1, 1, 1, mixedVehicleBatches);
+    renderer.prepareVehicleAsset(nearSceneVehicleId, 1, 1, 1, mixedVehicleBatches);
     const DiligentVehicleAsset* cachedVehicleAsset = renderer.vehicleAsset(vehicleObjectId);
     require(cachedVehicleAsset != nullptr && renderer.vehicleAssetCurrent(vehicleObjectId, 1),
             "Diligent frame host did not publish the prepared vehicle asset");
-    renderer.prepareVehicleAsset(vehicleObjectId, 1, 2, {});
+    const auto cachedVehicleSubmeshes = cachedVehicleAsset->submeshes();
+    const DiligentTexturedMesh* cachedVehicleMesh =
+        cachedVehicleSubmeshes.front().mesh.get();
+    renderer.prepareVehicleAsset(vehicleObjectId, 1, 1, 2, {});
     require(renderer.vehicleAsset(vehicleObjectId) == cachedVehicleAsset,
             "Diligent frame host rebuilt an unchanged vehicle asset");
-    renderer.prepareVehicleAsset(vehicleObjectId, 2, 2, vehicleBatches);
+    renderer.prepareVehicleAsset(vehicleObjectId, 1, 2, 3, {});
+    require(renderer.vehicleAsset(vehicleObjectId) == cachedVehicleAsset &&
+                !renderer.vehicleAssetAuxiliaryTexturesCurrent(vehicleObjectId, 2),
+            "Diligent frame host discarded a vehicle asset while auxiliary textures were pending");
+    auto nightMapImage = std::make_shared<Image>();
+    nightMapImage->width = 1;
+    nightMapImage->height = 1;
+    nightMapImage->rgba = {32, 64, 128, 255};
+    DiligentVehicleBatchSource updatedVehicleBatch = vehicleBatch;
+    updatedVehicleBatch.auxiliaryTextures.nightMap =
+        std::shared_ptr<const Image>(nightMapImage);
+    const std::array<DiligentVehicleBatchSource, 1> updatedVehicleBatches = {
+        updatedVehicleBatch};
+    renderer.prepareVehicleAsset(vehicleObjectId, 1, 2, 3, updatedVehicleBatches);
+    require(renderer.vehicleAsset(vehicleObjectId) == cachedVehicleAsset &&
+                cachedVehicleAsset->submeshes().front().mesh.get() == cachedVehicleMesh &&
+                cachedVehicleAsset->submeshes().front().auxiliaryTextures.nightMap != nullptr &&
+                cachedVehicleAsset->submeshes().front().material.nightMap ==
+                    &cachedVehicleAsset->submeshes().front()
+                         .auxiliaryTextures.nightMap->shaderResourceView() &&
+                renderer.vehicleAssetAuxiliaryTexturesCurrent(vehicleObjectId, 2),
+            "Diligent frame host rebuilt vehicle geometry instead of synchronizing auxiliary textures");
+    renderer.prepareVehicleAsset(vehicleObjectId, 2, 2, 3, vehicleBatches);
     require(renderer.vehicleAssetCurrent(vehicleObjectId, 2) &&
                 renderer.vehicleAsset(vehicleObjectId) != nullptr,
             "Diligent frame host did not rebuild a changed vehicle asset generation");
     bool missingVehicleSourcesRejected = false;
     try {
-        renderer.prepareVehicleAsset(vehicleObjectId, 3, 2, {});
+        renderer.prepareVehicleAsset(vehicleObjectId, 3, 2, 3, {});
     } catch (const std::invalid_argument&) {
         missingVehicleSourcesRejected = true;
     }
@@ -1316,6 +1341,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
             renderer, placedScenerySource, 24.0, 36.0);
     const auto& placedSceneryUpdate = placedMapFrameUpdate.scenery;
     require(placedSceneryUpdate.placements.size() == 1 &&
+                placedSceneryUpdate.resolvedAssets.size() == 1 &&
                 placedMapFrameUpdate.tiles.roadIndexReady &&
                 placedScenerySource.streamingUpdates == 1 &&
                 placedScenerySource.streamingAdvanced &&
@@ -1356,12 +1382,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(invalidSceneryViewRejected,
             "Diligent map scenery accepted a non-finite transparent view depth");
-    const auto resolvedTransparentAssets =
-        openbus::app::resolveDiligentMapSceneryAssets(renderer, transparentPlacements);
-    require(resolvedTransparentAssets.size() == transparentPlacements.size() &&
-                std::all_of(resolvedTransparentAssets.begin(), resolvedTransparentAssets.end(),
-                            [](const auto* asset) { return asset == nullptr; }),
-            "Diligent map scenery did not preserve unresolved assets in its resolved list");
+    const std::array<const DiligentSceneryAsset*, 3> resolvedTransparentAssets = {};
     const auto transparentSubmissions = openbus::app::drawDiligentMapSceneryPlacements(
         renderer, transparentPlacements, DiligentSceneryPass::Transparent,
         vehicleFallback.shaderResourceView(), identity, {}, 0, true, {}, std::nullopt, 0.0,
