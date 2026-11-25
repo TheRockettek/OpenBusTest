@@ -2040,6 +2040,19 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     renderer, *mapRenderer_, view, cameraPosition, weatherBrightness,
                     static_cast<std::size_t>(graphicsPreferences_.values.sceneryLightLimit));
             }
+            std::vector<LightDebugSource> lightDebugSources;
+            if (lightSourceDebugOverlay_ && mapRenderer_ != nullptr) {
+                const auto sceneryLights = mapRenderer_->activeSceneryLights();
+                lightDebugSources.reserve(sceneryLights.size());
+                for (std::size_t index = 0; index < sceneryLights.size(); ++index) {
+                    LightDebugSource source;
+                    source.kind = LightDebugSource::Kind::Scenery;
+                    source.position = sceneryLights[index].position;
+                    source.range = sceneryLights[index].radius;
+                    source.label = "Map " + std::to_string(index);
+                    lightDebugSources.push_back(std::move(source));
+                }
+            }
             environmentTrace.finish();
             Diligent::ITextureView& fallbackTexture = renderer.fallbackTexture();
             std::vector<openbus::app::vehicle::DiligentVehicleSceneDrawState> vehicleDrawStates;
@@ -2073,6 +2086,30 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     const double spotlightSelection = vehicle->variables.get("spot_select");
                     const auto spotlightStatus = openbus::app::vehicle::spotlightSelectionStatus(
                         vehicle->spotlights.size(), spotlightSelection);
+                    if (lightSourceDebugOverlay_) {
+                        for (std::size_t index = 0; index < vehicle->spotlights.size(); ++index) {
+                            openbus::rendering::VehicleSpotlight worldSpotlight;
+                            if (openbus::app::vehicle::makeSpotlight(
+                                    vehicle->spotlights, static_cast<double>(index), worldTransform,
+                                    worldSpotlight) !=
+                                openbus::app::vehicle::SpotlightStatus::Active) {
+                                continue;
+                            }
+                            LightDebugSource source;
+                            source.kind = LightDebugSource::Kind::VehicleSpotlight;
+                            source.position = worldSpotlight.position;
+                            source.direction = worldSpotlight.direction;
+                            source.range = worldSpotlight.range;
+                            source.outerAngleDegrees = worldSpotlight.outerAngleDegrees;
+                            source.hasDirection = true;
+                            source.active =
+                                spotlightStatus == openbus::app::vehicle::SpotlightStatus::Active &&
+                                std::nearbyint(spotlightSelection) == static_cast<double>(index);
+                            source.label = "V" + std::to_string(vehicle->motionObjectId) + " S" +
+                                           std::to_string(index);
+                            lightDebugSources.push_back(std::move(source));
+                        }
+                    }
                     if (spotlightStatus == openbus::app::vehicle::SpotlightStatus::Invalid &&
                         !vehicle->invalidSpotlightLogged) {
                         gameLog.Warning(
@@ -2109,6 +2146,69 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             gameLog.Warning(
                                 "Ignoring invalid vehicle spotlight selection or parameters");
                             vehicle->invalidSpotlightLogged = true;
+                        }
+                    }
+                }
+                if (lightSourceDebugOverlay_) {
+                    for (std::size_t lightIndex = 0;
+                         lightIndex < vehicle->interiorLights.size(); ++lightIndex) {
+                        const auto& light = vehicle->interiorLights[lightIndex];
+                        const double controllerValue =
+                            lightIndex < vehicle->interiorLightControllers.size() &&
+                                    vehicle->interiorLightControllers[lightIndex].isNumeric
+                                ? vehicle->interiorLightControllers[lightIndex].numericValue
+                                : vehicle->variables.get(light.controller);
+                        const auto position = openbus::rendering::transformPoint(
+                            worldTransform,
+                            {light.position[1], -light.position[0], light.position[2], 1.0});
+                        LightDebugSource source;
+                        source.kind = LightDebugSource::Kind::Interior;
+                        source.position = {position[0], position[1], position[2]};
+                        source.active = std::isfinite(controllerValue) && controllerValue > 0.0 &&
+                                        light.intensity > 0.0;
+                        source.label = "V" + std::to_string(vehicle->motionObjectId) + " I" +
+                                       std::to_string(lightIndex);
+                        lightDebugSources.push_back(std::move(source));
+                    }
+
+                    for (std::size_t partIndex = 0; partIndex < vehicle->displayLists.size();
+                         ++partIndex) {
+                        const Vehicle::DisplayPart& part = vehicle->displayLists[partIndex];
+                        if (part.enhancedLightBatches.empty()) {
+                            continue;
+                        }
+                        const Matrix4 partToWorld = openbus::rendering::multiplyMatrix4(
+                            worldTransform, vehicle->animationTransformForPart(part));
+                        for (const Vehicle::DisplayPart::EnhancedLightBatch& lightBatch :
+                             part.enhancedLightBatches) {
+                            if (lightBatch.lightIndex >= vehicle->enhancedLights.size()) {
+                                continue;
+                            }
+                            const ModelEnhancedLight& light =
+                                vehicle->enhancedLights[lightBatch.lightIndex];
+                            const std::vector<double>& parameters = light.parameters;
+                            if (parameters.size() < 3) {
+                                continue;
+                            }
+                            const auto position = openbus::rendering::transformPoint(
+                                partToWorld, {parameters[1], -parameters[0], parameters[2], 1.0});
+                            LightDebugSource source;
+                            source.kind = LightDebugSource::Kind::Enhanced;
+                            source.position = {position[0], position[1], position[2]};
+                            source.active = std::isfinite(lightBatch.currentBrightness) &&
+                                            lightBatch.currentBrightness > 0.001;
+                            source.label =
+                                "V" + std::to_string(vehicle->motionObjectId) + " E" +
+                                std::to_string(lightBatch.lightIndex);
+                            if (light.enhanced && parameters.size() >= 6) {
+                                const auto direction = openbus::rendering::transformPoint(
+                                    partToWorld,
+                                    {parameters[4], -parameters[3], parameters[5], 0.0});
+                                source.direction = {direction[0], direction[1], direction[2]};
+                                source.hasDirection =
+                                    std::hypot(direction[0], direction[1], direction[2]) > 1e-8;
+                            }
+                            lightDebugSources.push_back(std::move(source));
                         }
                     }
                 }
@@ -3244,8 +3344,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     simulation.simulationTime(), sharedVariables.weatherWindDirectionDegrees(),
                     sharedVariables.weatherWindSpeedMetersPerSecond(), weatherBrightness));
             }
-            drawDiligentDebugOverlays(simulation, world,
-                                      openbus::rendering::multiplyMatrix4(projection, view));
+            const auto sunDirection =
+                sharedVariables.sunDirection().value_or(std::array<double, 3>{-0.35, 0.5, 0.8});
+            drawDiligentDebugOverlays(
+                simulation, world, view, openbus::rendering::multiplyMatrix4(projection, view),
+                lightDebugSources, sunDirection, environment.lighting.ambientIntensity,
+                environment.lighting.diffuseIntensity);
             if (imguiEnabled_) {
                 drawOnFootUi();
                 drawPlayerTimetableUi();

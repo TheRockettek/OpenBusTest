@@ -304,6 +304,18 @@ class RenderLoop {
                                                  std::size_t axleCount) const;
 
   private:
+    struct LightDebugSource {
+        enum class Kind : std::uint8_t { VehicleSpotlight, Enhanced, Interior, Scenery };
+        Kind kind = Kind::VehicleSpotlight;
+        std::array<double, 3> position = {};
+        std::array<double, 3> direction = {};
+        double range = 0.0;
+        double outerAngleDegrees = 0.0;
+        bool hasDirection = false;
+        bool active = true;
+        std::string label;
+    };
+
     static void scrollCallback(GLFWwindow* window, double xOffset, double yOffset);
     bool isExteriorView() const;
     void updateNonPlayerSoundListenerGain();
@@ -337,7 +349,11 @@ class RenderLoop {
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     void initializeDiligentBackend();
     void drawDiligentDebugOverlays(const BusSimulation& simulation, const World& world,
-                                   const openbus::rendering::Matrix4& viewProjection);
+                                   const openbus::rendering::Matrix4& view,
+                                   const openbus::rendering::Matrix4& viewProjection,
+                                   const std::vector<LightDebugSource>& lightSources,
+                                   const std::array<double, 3>& sunDirection,
+                                   double ambientIntensity, double diffuseIntensity);
 #endif
     void shutdownRendererBackend();
     void prepareDiligentSceneAssets(const BusSimulation& simulation);
@@ -520,6 +536,7 @@ class RenderLoop {
     bool previousTileBoundaryDebugKeyState_ = false;
     bool tileBoundaryDebugOverlay_ = false;
     bool tileBoundaryDebugBuilt_ = false;
+    bool lightSourceDebugOverlay_ = false;
     std::uint64_t tileBoundaryDebugRevision_ = 0;
     std::uint64_t lightingFrameIndex_ = 0;
     struct DiligentSpotlightShadowSlot {

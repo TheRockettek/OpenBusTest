@@ -628,11 +628,9 @@ float4 shade(PixelInput input)
     {
         clip(surface.a * AlphaParameters.y - AlphaParameters.x);
     }
-    if (WeatherParameters.z < -0.5 && !input.FrontFace)
-    {
-        surfaceNormal = -surfaceNormal;
-    }
-    float diffuse = max(dot(surfaceNormal, normalize(LightDirectionAmbient.xyz)), 0.0);
+    bool twoSidedLighting = WeatherParameters.z < -0.5;
+    float directionalNdotL = dot(surfaceNormal, normalize(LightDirectionAmbient.xyz));
+    float diffuse = twoSidedLighting ? abs(directionalNdotL) : max(directionalNdotL, 0.0);
     float3 lighting = LightDirectionAmbient.w.xxx +
                       LightDiffuseParameters.rgb * (LightDiffuseParameters.w * diffuse);
     float3 diffuseReflectance = surface.rgb;
@@ -668,12 +666,15 @@ float4 shade(PixelInput input)
                                      ? input.Normal / geometricNormalLength
                                      : float3(0.0, 0.0, 1.0);
         float3 lightDirection = normalize(LightDirectionAmbient.xyz);
-        float geometricDiffuse = max(dot(geometricNormal, lightDirection), 0.0);
+        float geometricNdotL = dot(geometricNormal, lightDirection);
+        float geometricDiffuse =
+            twoSidedLighting ? abs(geometricNdotL) : max(geometricNdotL, 0.0);
         float3 halfVector = lightDirection + viewDirection;
         float halfLength = length(halfVector);
         if (geometricDiffuse > 0.0 && halfLength > 0.000001)
         {
-            float specular = pow(max(dot(geometricNormal, halfVector / halfLength), 0.0),
+            float specularNdotH = dot(geometricNormal, halfVector / halfLength);
+            float specular = pow(twoSidedLighting ? abs(specularNdotH) : max(specularNdotH, 0.0),
                                  max(SpecularParameters.w, 1.0));
             surface.rgb += SpecularParameters.rgb * specular * WeatherParameters.w;
         }
@@ -690,7 +691,8 @@ float4 shade(PixelInput input)
         {
             float distance = sqrt(distanceSquared);
             float3 pointLightDirection = lightVector / distance;
-            float pointDiffuse = max(dot(surfaceNormal, pointLightDirection), 0.0);
+            float pointNdotL = dot(surfaceNormal, pointLightDirection);
+            float pointDiffuse = twoSidedLighting ? abs(pointNdotL) : max(pointNdotL, 0.0);
             float relativeDistance = distance / pointLight.PositionRadius.w;
             float falloff = relativeDistance <= 1.0
                                 ? 1.0
@@ -720,7 +722,8 @@ float4 shade(PixelInput input)
                                  : (angle >= spotLight.DirectionInner.w ? 1.0 : 0.0);
                 float attenuation =
                     1.0 / (0.2 + relativeDistance + 40.0 * relativeDistance * relativeDistance);
-                float spotDiffuse = max(dot(surfaceNormal, -ray), 0.0);
+                float spotNdotL = dot(surfaceNormal, -ray);
+                float spotDiffuse = twoSidedLighting ? abs(spotNdotL) : max(spotNdotL, 0.0);
                 float illumination = cone * cone * attenuation *
                                      (0.1 + 0.3 * spotDiffuse) *
                                      spotLight.Parameters.x *
@@ -753,7 +756,8 @@ float4 shade(PixelInput input)
             {
                 float distance = sqrt(distanceSquared);
                 float3 lightDirection = lightVector / distance;
-                float diffuse = max(dot(geometricNormal, lightDirection), 0.0);
+                float interiorNdotL = dot(geometricNormal, lightDirection);
+                float diffuse = twoSidedLighting ? abs(interiorNdotL) : max(interiorNdotL, 0.0);
                 float attenuation = 1.0 / (1.0 + 0.12 * distanceSquared);
                 float illumination =
                     attenuation * diffuse * max(InteriorLightStrengths[index], 0.0) * 0.25;
@@ -1636,10 +1640,6 @@ struct DiligentTexturedMeshRenderer::Impl {
         info.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
         info.GraphicsPipeline.RasterizerDesc.FrontCounterClockwise = False;
-        if (materialState.alphaMode == DiligentAlphaMode::Cutout && materialState.depthWrite) {
-            info.GraphicsPipeline.RasterizerDesc.DepthBias = -1;
-            info.GraphicsPipeline.RasterizerDesc.SlopeScaledDepthBias = -1.0F;
-        }
         info.GraphicsPipeline.DepthStencilDesc.DepthEnable =
             depthFormat != TEX_FORMAT_UNKNOWN &&
             materialState.depthMode != DiligentDepthMode::Disabled;

@@ -1349,6 +1349,33 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     const bool twoSidedRendered = pixelIs(mapped, 32, 32, {255, 0, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
     require(twoSidedRendered, "Diligent scenery could not disable culling for a mirrored view");
+    DiligentMaterialState twoSidedLightingMaterial;
+    twoSidedLightingMaterial.twoSidedLighting = true;
+    DiligentLightingParameters twoSidedLighting;
+    twoSidedLighting.directionalEnabled = true;
+    twoSidedLighting.lightDirectionView = {0.0F, 0.0F, -1.0F};
+    twoSidedLighting.ambientIntensity = 0.0F;
+    twoSidedLighting.diffuseIntensity = 1.0F;
+    const auto readTwoSidedColor = [&](const DiligentTexturedMesh& mesh) {
+        context.SetRenderTargets(1, &targetView, nullptr,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        noDepth.draw(context, mesh, *magentaView, identity, twoSidedLightingMaterial,
+                     twoSidedLighting);
+        mapped = readback();
+        const auto* pixel =
+            static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
+        const std::array<std::uint8_t, 4> color = {pixel[0], pixel[1], pixel[2], pixel[3]};
+        context.UnmapTextureSubresource(staging, 0, 0);
+        return color;
+    };
+    const auto frontFacingColor = readTwoSidedColor(reversedMesh);
+    const auto backFacingColor = readTwoSidedColor(full);
+    require(frontFacingColor[0] > 100 && frontFacingColor[2] > 100 &&
+                backFacingColor[0] > 100 && backFacingColor[2] > 100,
+            "Diligent two-sided scenery was not lit");
+    require(frontFacingColor == backFacingColor,
+            "Diligent two-sided scenery changed diffuse brightness with face orientation");
 
     const auto clearDepthScene = [&]() {
         context.SetRenderTargets(1, &targetView, depthView,

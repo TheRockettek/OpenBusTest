@@ -322,7 +322,11 @@ void RenderLoop::draw(const BusSimulation& simulation, const World& world) {
 }
 
 void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, const World& world,
-                                           const openbus::rendering::Matrix4& viewProjection) {
+                                           const openbus::rendering::Matrix4& view,
+                                           const openbus::rendering::Matrix4& viewProjection,
+                                           const std::vector<LightDebugSource>& lightSources,
+                                           const std::array<double, 3>& sunDirection,
+                                           double ambientIntensity, double diffuseIntensity) {
     if (previousTrafficSplineDebugOverlayState_ && !trafficSplineDebugOverlay_) {
         trafficDebugHotVehicle_ = nullptr;
         trafficDebugHotHoldSeconds_ = 0.0;
@@ -335,7 +339,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
     }
     previousTrafficSplineDebugOverlayState_ = trafficSplineDebugOverlay_;
     if (!imguiEnabled_ || (!clickableDebugOverlay_ && !collisionDebugOverlay_ &&
-                           !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_)) {
+                           !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_ &&
+                           !lightSourceDebugOverlay_)) {
         return;
     }
 
@@ -1234,6 +1239,180 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         }
         ImGui::EndChild();
         ImGui::End();
+    }
+
+    if (lightSourceDebugOverlay_) {
+        std::array<std::size_t, 4> visibleCounts = {};
+        const auto kindIndex = [](LightDebugSource::Kind kind) {
+            return static_cast<std::size_t>(kind);
+        };
+        const auto colorFor = [](LightDebugSource::Kind kind) {
+            switch (kind) {
+            case LightDebugSource::Kind::VehicleSpotlight:
+                return IM_COL32(255, 170, 45, 235);
+            case LightDebugSource::Kind::Enhanced:
+                return IM_COL32(245, 70, 220, 235);
+            case LightDebugSource::Kind::Interior:
+                return IM_COL32(60, 220, 255, 235);
+            case LightDebugSource::Kind::Scenery:
+                return IM_COL32(90, 245, 105, 235);
+            }
+            return IM_COL32(255, 255, 255, 235);
+        };
+        const auto normalize = [](const std::array<double, 3>& vector)
+            -> std::optional<std::array<double, 3>> {
+            const double length = std::hypot(vector[0], vector[1], vector[2]);
+            if (!std::isfinite(length) || length <= 1e-8) {
+                return std::nullopt;
+            }
+            return std::array<double, 3>{vector[0] / length, vector[1] / length,
+                                         vector[2] / length};
+        };
+        const auto addScaled = [](const std::array<double, 3>& position,
+                                  const std::array<double, 3>& direction, double scale) {
+            return std::array<double, 3>{position[0] + direction[0] * scale,
+                                         position[1] + direction[1] * scale,
+                                         position[2] + direction[2] * scale};
+        };
+        const auto cross = [](const std::array<double, 3>& first,
+                              const std::array<double, 3>& second) {
+            return std::array<double, 3>{first[1] * second[2] - first[2] * second[1],
+                                         first[2] * second[0] - first[0] * second[2],
+                                         first[0] * second[1] - first[1] * second[0]};
+        };
+        const auto drawArrow = [&](const std::array<double, 3>& start,
+                                   const std::array<double, 3>& end, ImU32 color) {
+            drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color);
+            const auto projectedStart = projectDebugOverlayPoint(viewProjection, start, displaySize);
+            const auto projectedEnd = projectDebugOverlayPoint(viewProjection, end, displaySize);
+            if (projectedStart && projectedEnd) {
+                drawDebugOverlayArrow(drawList, *projectedStart, *projectedEnd, color);
+            }
+        };
+
+        for (const LightDebugSource& source : lightSources) {
+            if (!source.active) {
+                continue;
+            }
+            const std::size_t index = kindIndex(source.kind);
+            if (index >= visibleCounts.size()) {
+                continue;
+            }
+            ++visibleCounts[index];
+            const ImU32 color = colorFor(source.kind);
+            const auto projected = projectDebugOverlayPoint(viewProjection, source.position,
+                                                             displaySize);
+            if (projected) {
+                drawList.AddCircleFilled(*projected, 4.0F, color);
+                if (!source.label.empty() &&
+                    source.kind != LightDebugSource::Kind::Scenery) {
+                    drawList.AddText(ImVec2(projected->x + 5.0F, projected->y - 7.0F), color,
+                                     source.label.c_str());
+                }
+            }
+
+            if (source.kind == LightDebugSource::Kind::VehicleSpotlight &&
+                source.hasDirection) {
+                const auto direction = normalize(source.direction);
+                if (!direction) {
+                    continue;
+                }
+                const double length =
+                    std::clamp(source.range > 0.0 ? source.range : 10.0, 4.0, 50.0);
+                const auto end = addScaled(source.position, *direction, length);
+                drawArrow(source.position, end, color);
+
+                const auto reference =
+                    std::abs((*direction)[2]) < 0.9 ? std::array<double, 3>{0.0, 0.0, 1.0}
+                                                     : std::array<double, 3>{0.0, 1.0, 0.0};
+                const auto right = normalize(cross(*direction, reference));
+                if (!right || source.outerAngleDegrees <= 0.0) {
+                    continue;
+                }
+                const auto up = normalize(cross(*right, *direction));
+                if (!up) {
+                    continue;
+                }
+                const double angle = std::clamp(source.outerAngleDegrees, 0.0, 85.0) *
+                                     std::numbers::pi / 180.0;
+                const double radius = length * std::tan(angle);
+                constexpr std::size_t coneSegments = 12;
+                std::array<std::array<double, 3>, coneSegments> ring = {};
+                for (std::size_t segment = 0; segment < coneSegments; ++segment) {
+                    const double phase = 2.0 * std::numbers::pi *
+                                         static_cast<double>(segment) /
+                                         static_cast<double>(coneSegments);
+                    std::array<double, 3> radial = {
+                        (*right)[0] * std::cos(phase) + (*up)[0] * std::sin(phase),
+                        (*right)[1] * std::cos(phase) + (*up)[1] * std::sin(phase),
+                        (*right)[2] * std::cos(phase) + (*up)[2] * std::sin(phase)};
+                    ring[segment] = addScaled(end, radial, radius);
+                    drawDebugOverlayLine(drawList, viewProjection, displaySize, source.position,
+                                         ring[segment], color, 1.0F);
+                    drawDebugOverlayLine(
+                        drawList, viewProjection, displaySize, ring[segment],
+                        ring[(segment + 1) % coneSegments], color, 1.0F);
+                }
+            } else if (source.hasDirection) {
+                const auto direction = normalize(source.direction);
+                if (direction) {
+                    drawArrow(source.position, addScaled(source.position, *direction, 2.5), color);
+                }
+            } else if (source.kind == LightDebugSource::Kind::Scenery && source.range > 0.0) {
+                const double radius = std::clamp(source.range, 0.1, 20.0);
+                constexpr std::size_t radiusSegments = 12;
+                for (std::size_t segment = 0; segment < radiusSegments; ++segment) {
+                    const double firstAngle = 2.0 * std::numbers::pi *
+                                              static_cast<double>(segment) /
+                                              static_cast<double>(radiusSegments);
+                    const double secondAngle = 2.0 * std::numbers::pi *
+                                               static_cast<double>(segment + 1) /
+                                               static_cast<double>(radiusSegments);
+                    drawDebugOverlayLine(
+                        drawList, viewProjection, displaySize,
+                        {source.position[0] + std::cos(firstAngle) * radius,
+                         source.position[1] + std::sin(firstAngle) * radius, source.position[2]},
+                        {source.position[0] + std::cos(secondAngle) * radius,
+                         source.position[1] + std::sin(secondAngle) * radius, source.position[2]},
+                        color, 1.0F);
+                }
+            }
+        }
+
+        std::ostringstream lightSummary;
+        lightSummary << "Active lights: spot " << visibleCounts[0] << ", enhanced "
+                     << visibleCounts[1] << ", interior " << visibleCounts[2] << ", scenery "
+                     << visibleCounts[3];
+        addOverlayLabel(lightSummary.str().c_str(), IM_COL32(255, 255, 255, 235));
+
+        std::ostringstream environmentSummary;
+        environmentSummary << "Environment: sun direction (" << std::fixed
+                           << std::setprecision(2) << sunDirection[0] << ", "
+                           << sunDirection[1] << ", " << sunDirection[2] << "), ambient "
+                           << ambientIntensity << ", directional " << diffuseIntensity;
+        addOverlayLabel(environmentSummary.str().c_str(), IM_COL32(255, 225, 90, 235));
+
+        const auto sunInView =
+            openbus::rendering::transformPoint(view, {sunDirection[0], sunDirection[1],
+                                                       sunDirection[2], 0.0});
+        std::array<double, 2> sunScreenDirection = {sunInView[0], -sunInView[1]};
+        const double sunScreenLength =
+            std::hypot(sunScreenDirection[0], sunScreenDirection[1]);
+        if (sunScreenLength > 1e-8 && std::isfinite(sunScreenLength)) {
+            sunScreenDirection[0] /= sunScreenLength;
+            sunScreenDirection[1] /= sunScreenLength;
+        } else {
+            sunScreenDirection = {0.0, sunInView[2] <= 0.0 ? -1.0 : 1.0};
+        }
+        const ImVec2 sunAnchor(displaySize.x - 56.0F, 54.0F);
+        const ImVec2 sunTip(sunAnchor.x + static_cast<float>(sunScreenDirection[0] * 24.0),
+                            sunAnchor.y + static_cast<float>(sunScreenDirection[1] * 24.0));
+        drawDebugOverlayArrow(drawList, sunAnchor, sunTip, IM_COL32(255, 225, 90, 235));
+        drawList.AddText(ImVec2(sunAnchor.x - 23.0F, sunAnchor.y + 27.0F),
+                         IM_COL32(255, 225, 90, 235), "Sun");
+
+        addOverlayLabel("S=spotlight cone, E=enhanced, I=interior, M=scenery",
+                        IM_COL32(220, 220, 220, 235));
     }
 }
 

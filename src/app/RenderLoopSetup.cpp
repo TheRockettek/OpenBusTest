@@ -2568,6 +2568,8 @@ void RenderLoop::drawDebugMenuUi() {
 
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     if (framePresenter_ != nullptr) {
+        ImGui::Checkbox("Show all light sources", &lightSourceDebugOverlay_);
+        ImGui::TextDisabled("Markers and cones are overlaid on the scene; only active lights are shown.");
         static constexpr const char* debugViews[] = {
             "Scene color", "Motion vectors", "Motion magnitude", "Motion validity", "Linear depth"};
         int selectedView = static_cast<int>(diligentDebugView_);
