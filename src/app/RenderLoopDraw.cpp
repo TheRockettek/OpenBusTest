@@ -175,6 +175,29 @@ void drawDebugOverlayVertices(ImDrawList& drawList,
     }
 }
 
+void drawTrafficSplineDebugVertices(
+    ImDrawList& drawList, const openbus::rendering::Matrix4& viewProjection,
+    const ImVec2& displaySize, const std::vector<openbus::app::TrafficSplineDebugVertex>& vertices,
+    bool drawDirectionArrows = false) {
+    for (std::size_t index = 0; index + 1 < vertices.size(); index += 2) {
+        const auto& start = vertices[index];
+        const auto& end = vertices[index + 1];
+        const auto projected =
+            clipDebugOverlaySegment(viewProjection, start.position, end.position, displaySize);
+        if (!projected) {
+            continue;
+        }
+        const ImU32 color =
+            IM_COL32(static_cast<int>(std::clamp(start.color[0], 0.0F, 1.0F) * 255.0F),
+                     static_cast<int>(std::clamp(start.color[1], 0.0F, 1.0F) * 255.0F),
+                     static_cast<int>(std::clamp(start.color[2], 0.0F, 1.0F) * 255.0F), 235);
+        drawList.AddLine(projected->first, projected->second, color, 1.5F);
+        if (drawDirectionArrows && (index / 2) % 8 == 0) {
+            drawDebugOverlayArrow(drawList, projected->first, projected->second, color);
+        }
+    }
+}
+
 void drawDebugOverlayArrow(ImDrawList& drawList, const ImVec2& start, const ImVec2& end,
                            ImU32 color) {
     const float dx = end.x - start.x;
@@ -852,8 +875,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                     auto end = pose->position;
                                     start[2] += 0.08;
                                     end[2] += 0.08;
-                                    appendDebugOverlayLine(trafficSplineDebugVertices_, start, end,
-                                                           color);
+                                    openbus::app::appendTrafficSplineDebugLine(
+                                        trafficSplineDebugVertices_, start, end, color);
                                 }
                                 if (sample == sampleCount / 2 && pose) {
                                     labelPosition = pose->position;
@@ -885,7 +908,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     auto end = segment->points[point];
                     start[2] += 0.08;
                     end[2] += 0.08;
-                    appendDebugOverlayLine(trafficSplineDebugVertices_, start, end, color);
+                    openbus::app::appendTrafficSplineDebugLine(trafficSplineDebugVertices_, start,
+                                                               end, color);
                 }
             }
             trafficSplineDebugTiles_ = activeTiles;
@@ -893,7 +917,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             trafficSplineDebugBuilt_ = true;
             ++trafficSplineDebugRevision_;
         }
-        drawCachedLines(trafficSplineDebugVertices_, true);
+        drawTrafficSplineDebugVertices(drawList, viewProjection, displaySize,
+                                       trafficSplineDebugVertices_, true);
 
         const double signalClockSeconds = openbus::app::mapTrafficSignalClockSeconds(
             mapTrafficElapsedSeconds(simulation.simulationTime()),

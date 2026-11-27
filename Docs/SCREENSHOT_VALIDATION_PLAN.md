@@ -280,6 +280,27 @@ texture through the two-tile join. This is OpenBus renderer evidence for a
 generated fixture; it does not establish parity with an installed OMSI map or
 native road-profile semantics.
 
+### 10. F2 traffic spline overlay on world-coordinate maps
+
+With F2 traffic spline visualization enabled, capture a straight road section
+and a curved section on Project Numazu. Repeat the same checks on Bristol
+Airport and Cotterell, keeping the camera distance and angle similar. Record
+whether each map uses world coordinates and include the build revision with
+the screenshots.
+
+**Expected screenshots:**
+
+- Straight authored spline sections remain visually straight rather than
+  stepping sideways.
+- Curved sections follow the route smoothly at the same zoom level.
+- The overlay remains aligned with the road and traffic direction markers.
+
+**Evidence:**
+
+- `numazu-f2-splines.png`
+- `bristol-airport-f2-splines.png`
+- `cotterell-f2-splines.png`
+
 ## Incomplete-feature visual checks
 
 These checks are exploratory only. Passing them does not move the feature into

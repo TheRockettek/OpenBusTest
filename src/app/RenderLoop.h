@@ -10,6 +10,7 @@
 #include "app/traffic/PlayerTimetableController.h"
 #include "app/traffic/ReflectionTrafficViews.h"
 #include "app/traffic/TrafficFleet.h"
+#include "app/TrafficDebugDirection.h"
 #include "render/CameraMath.h"
 #include "render/MotionData.h"
 #include "render/SpotlightShadowCamera.h"
@@ -670,7 +671,7 @@ class RenderLoop {
     std::vector<openbus::rendering::PrimitiveVertex> collisionWireframeVertices_;
     std::vector<openbus::rendering::PrimitiveVertex> collisionSurfaceWireframeVertices_;
     std::vector<openbus::rendering::PrimitiveVertex> tileBoundaryDebugVertices_;
-    std::vector<openbus::rendering::PrimitiveVertex> trafficSplineDebugVertices_;
+    std::vector<openbus::app::TrafficSplineDebugVertex> trafficSplineDebugVertices_;
     double sceneryScriptRateHz_ = openbus::app::DEFAULT_SCENERY_SCRIPT_RATE_HZ;
     double sceneryScriptAccumulator_ = 0.0;
     double scriptRateHz_ = 0.0;

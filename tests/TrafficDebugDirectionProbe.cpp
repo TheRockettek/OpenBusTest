@@ -85,6 +85,27 @@ void checkOppositeCarriageways(const openbus::map::MapSplineProfile& profile,
 
 int main(int argc, char** argv) {
     try {
+        const std::array<double, 3> worldStart = {3282000.125, 3282000.25, 10.0};
+        const std::array<double, 3> worldEnd = {3282000.325, 3282000.45, 10.0};
+        const std::array<float, 3> debugColor = {0.25F, 0.5F, 1.0F};
+        std::vector<openbus::app::TrafficSplineDebugVertex> debugVertices;
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, worldStart, worldEnd, debugColor);
+        require(debugVertices.size() == 2, "F2 debug line stores both world-coordinate endpoints");
+        requireNear(debugVertices[0].position[0], worldStart[0],
+                    "F2 debug line retains large world-coordinate start precision");
+        requireNear(debugVertices[1].position[0], worldEnd[0],
+                    "F2 debug line retains large world-coordinate end precision");
+        require(std::abs(debugVertices[1].position[0] - worldEnd[0]) <
+                    std::abs(static_cast<double>(static_cast<float>(worldEnd[0])) - worldEnd[0]),
+                "F2 debug line does not narrow world coordinates to float");
+        const std::array<double, 3> localStart = {12.125, 24.25, 1.0};
+        const std::array<double, 3> localEnd = {12.325, 24.45, 1.0};
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, localStart, localEnd, debugColor);
+        requireNear(debugVertices[2].position[0], localStart[0],
+                    "F2 debug line retains local-map start coordinates");
+        requireNear(debugVertices[3].position[0], localEnd[0],
+                    "F2 debug line retains local-map end coordinates");
+
         openbus::map::MapTrafficRouteSegment source;
         source.spline.placement.length = 20.0;
         source.spline.placement.geometryValid = true;

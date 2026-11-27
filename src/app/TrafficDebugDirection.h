@@ -9,8 +9,27 @@
 #include <cstddef>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace openbus::app {
+
+struct TrafficSplineDebugVertex {
+    std::array<double, 3> position = {};
+    std::array<float, 3> color = {};
+};
+
+inline void appendTrafficSplineDebugLine(std::vector<TrafficSplineDebugVertex>& vertices,
+                                         const std::array<double, 3>& start,
+                                         const std::array<double, 3>& end,
+                                         const std::array<float, 3>& color) {
+    if (!std::all_of(start.begin(), start.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(end.begin(), end.end(), [](double value) { return std::isfinite(value); })) {
+        return;
+    }
+    vertices.push_back({start, color});
+    vertices.push_back({end, color});
+}
 
 inline bool trafficDebugHasBidirectionalPath(const std::vector<map::MapSplinePathOffset>& paths) {
     return std::any_of(paths.begin(), paths.end(),
