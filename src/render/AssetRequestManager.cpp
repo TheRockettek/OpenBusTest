@@ -8,8 +8,6 @@
 #include "core/Logger.h"
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
-#include "render/CoreRenderer.h"
-#include "render/OpenGLFunctions.h"
 
 #include <algorithm>
 #include <charconv>
@@ -25,8 +23,6 @@
 #endif
 #include <windows.h>
 #endif
-#include <GL/gl.h>
-
 namespace openbus::rendering {
 
 namespace {
@@ -97,13 +93,6 @@ AssetRequestManager::~AssetRequestManager() {
         if (worker.joinable()) {
             worker.join();
         }
-    }
-    if (!textures_.empty()) {
-        glDeleteTextures(static_cast<GLsizei>(textures_.size()), textures_.data());
-        invalidateTextureBindings();
-    }
-    if (!buffers_.empty()) {
-        deleteRendererBuffers(static_cast<GLsizei>(buffers_.size()), buffers_.data());
     }
 }
 
@@ -365,18 +354,6 @@ void AssetRequestManager::requestDxt5Fallback(const std::shared_ptr<TextureReque
         std::lock_guard<std::mutex> lock(request->mutex);
         request->fallbackTask = {};
         request->fallbackDecodeComplete = true;
-    }
-}
-
-void AssetRequestManager::trackTexture(TextureHandle texture) {
-    if (texture != 0) {
-        textures_.push_back(texture);
-    }
-}
-
-void AssetRequestManager::trackBuffer(unsigned int buffer) {
-    if (buffer != 0) {
-        buffers_.push_back(buffer);
     }
 }
 

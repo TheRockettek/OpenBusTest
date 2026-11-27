@@ -26,9 +26,6 @@ class DiligentVulkanFrame final : public RendererFramePresenter {
     DiligentVulkanFrame(const DiligentVulkanFrame&) = delete;
     DiligentVulkanFrame& operator=(const DiligentVulkanFrame&) = delete;
 
-    [[nodiscard]] RendererBackend backend() const noexcept override {
-        return RendererBackend::Diligent;
-    }
     [[nodiscard]] Diligent::IRenderDevice& device() const noexcept;
     [[nodiscard]] Diligent::IDeviceContext& immediateContext() const noexcept;
     [[nodiscard]] Diligent::ISwapChain& swapChain() const noexcept;

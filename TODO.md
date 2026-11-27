@@ -986,10 +986,9 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   yellow/dark floor areas and dark junction surfaces in-game.
   The Star Ferry SCO's unhandled `[LightMapMapping]` enables tile-lightmap
   influence in OMSI, but its contribution to the reported appearance is
-  unconfirmed. For an isolated overview, run
-  `OpenBusMapTrafficLightRenderingProbe --installed-map-screenshot <omsi-root> <map-dir> <output.png> <world-x> <world-y>`;
-  optionally append `<day-of-year> dry|snow` to compare seasonal scenery.
-  This does not reproduce the player's camera, scripts, or full weather.
+  unconfirmed. The former installed-map screenshot command depended on a
+  legacy OpenGL probe that has been retired; equivalent Diligent capture
+  coverage remains outstanding.
 - [~] The Salisbury Road junction yellow box uses a zero-alpha O3D material
   with an alpha-tested texture. A cutout-only zero-alpha compatibility rule
   restores it in an installed-map capture; generated probes cover transparent
@@ -1270,7 +1269,7 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   render at actor poses, uniformly scaled to the declared human height while
   preserving mesh proportions; the first `[humangeom]` value is foot distance,
   not body width. `.hum` and model CFG parsing, mesh parsing, and texture
-  decoding run asynchronously, while OpenGL upload remains on the render
+  decoding run asynchronously, while Diligent Vulkan uploads remain on the render
   thread. Native animation and visual parity remain incomplete. Active human
   footprints are included in road AI's swept-path obstacle set, so vehicles
   yield rather than pass through pedestrians. Pedestrians also stop/resume
@@ -1288,7 +1287,7 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   movement, endpoint margins, unusably short routes, out-of-radius rejection,
   and vehicle yielding to pedestrian footprints.
 - [~] Load and render `.hum`-referenced pedestrian models. Configuration,
-  mesh parsing, and texture decoding run asynchronously, with OpenGL upload on
+  mesh parsing, and texture decoding run asynchronously, with Diligent Vulkan uploads on
   the render thread; AI driver models and native animation remain unimplemented.
 - [~] The `.hum` loader reads all 22 numeric coordinates in `[links]`;
   ambient-human gait phase uses the authored `[walk_param]` step length,
@@ -1419,7 +1418,7 @@ the outstanding implementation and validation tasks:
   approximation; live-map validation and native OMSI parity remain open.
 - [~] **Render configured human models:** pedestrians now render the configured
   `.hum` first-LOD meshes instead of primitive proxies. `.hum`/model CFG
-  parsing, mesh parsing, and texture decoding are asynchronous; OpenGL upload
+  parsing, mesh parsing, and texture decoding are asynchronous; Diligent Vulkan uploads
   remains on the render thread. Pedestrian skinning uses an approximate gait;
   native animation parity and AI driver model rendering remain open.
 - [~] **Use remaining `.hum` behavior:** links and walk parameters drive the
@@ -1821,12 +1820,12 @@ the outstanding implementation and validation tasks:
   map startup waits for that phase and for the initial active window. Newly
   activated tiles submit `.map` parsing, terrain-file parsing, and terrain mesh
   vertex/index construction to workers; decoded results are published and
-  uploaded on the renderer thread, keeping OpenGL operations on the
+  uploaded on the renderer thread, keeping Diligent Vulkan operations on the
   context-owning thread. The old active window remains visible until the new
   window is ready, and at most one terrain tile and one scene tile are published
   per frame. The start menu now submits the initial active window's tile,
   terrain, scenery, and road preparation to asset workers, publishes prepared
-  resources on the GL-owning thread, and stays open until the spawn window is
+  resources on the renderer thread, and stays open until the spawn window is
   ready; gameplay then keeps later tile requests asynchronous. Initial startup
   preparation failures are reported to the menu instead of leaving it waiting
   indefinitely. Tile jobs are prioritized by distance to the requested center
@@ -1847,7 +1846,7 @@ the outstanding implementation and validation tasks:
   batches per frame and the previous active window remains drawable until
   pending road batches drain. Menu startup also publishes incrementally; the
   non-menu startup path retains its synchronous initial-window wait.
-  Scenery and terrain texture binding/creation, GL buffer creation/uploads,
+  Scenery and terrain texture binding/creation, Diligent buffer creation/uploads,
   scene-tile publication, and batch registration remain synchronous on the
   renderer thread, so boundary stalls are still possible.
   Base ground-texture decoding now runs on the asset workers concurrently with
@@ -1861,7 +1860,7 @@ the outstanding implementation and validation tasks:
   same in-flight result. Work already queued for a stale tile is allowed to
   finish, but results are discarded unless another requested tile still needs
   the result.
-- [ ] Keep shared-cache mutation, placement state, and OpenGL resource
+- [ ] Keep shared-cache mutation, placement state, and Diligent GPU resource
   creation/upload/destruction on their owning threads; bound publication work
   per frame and keep the previous active window drawable while new tile results
   are incomplete.
@@ -1895,57 +1894,21 @@ the outstanding implementation and validation tasks:
 
 ### GPU visibility and draw submission
 
-The current indirect path generates fixed-slot commands on the GPU but still
-submits individual draws. Same-frame query occlusion covers ordinary opaque
-scenery, with optional transparent scenery, bounded terrain/opaque-road and
-water queries; vehicles are not query culled. CPU culling remains the default
-and fallback, and both projected-size thresholds default to disabled.
-See [COMPUTE_CULLING.md](Docs/COMPUTE_CULLING.md) for settings, tests, and
-limitations.
+The experimental OpenGL indirect-draw and query-occlusion paths were removed
+with the legacy renderer. The production Diligent Vulkan renderer uses CPU-side
+visibility and Diligent draw submission; no OpenGL compute-culling backend or
+query mode remains.
 
-- [ ] Reduce indirect submission overhead with compatible geometry/material
-  batching, instancing or multi-draw and GPU-readable per-instance transforms.
-  Preserve scripts, material changes, winding, authored render groups and
-  ordering, with CPU/individual-draw fallback where batching is unsafe or
-  unsupported. Verify actual draw-call reduction and pixel parity across
-  main, mirror and capture views, both with and without query occlusion.
-- [ ] Evaluate GPU command/instance compaction only after batching exists and
-  profiling shows it is worthwhile. Preserve draw order where required and
-  avoid synchronous visibility or draw-count readback; use GPU indirect-count
-  functionality only when supported.
-- [ ] Implement and validate conservative current-view depth-pyramid/Hi-Z
-  occlusion without adding another application-selectable culling backend.
-  Provide a sampleable depth source, correct maximum-depth reduction for
-  standard depth testing, conservative projected coverage, per-view isolation,
-  appropriate barriers, and visible fallback for near-plane or uncertain
-  bounds and failures. Compare actual raster output against unculled views.
-- [~] Opt-in bounded water queries have raster coverage; validate them in
-  representative in-game and mirror views and measure their cost. Extend
-  occlusion to vehicle parts where beneficial, accounting for animated and
-  crashable bounds, transparency, depth-write/check exceptions, reflections
-  and near-plane intersections; render normally when bounds are uncertain.
-- [ ] Improve opaque render order only within compatible authored render
-  groups, without moving cutouts, decals, transmap, special depth modes or
-  transparent draws across ordering barriers. Add real-raster regressions for
-  partially visible geometry and overlapping materials.
-- [ ] Obtain repeatable London-map CPU+queries versus compute-indirect+queries
-  measurements on representative Radeon hardware, including the main view and
-  mirrors. Record frame-time distributions, CPU submission and GPU/presentation
-  timings, configuration, resolution and asset warnings. The current short
-  Mesa software runs show fewer submitted batches but do not establish a
-  hardware performance improvement; submitted triangle counts do not measure
-  geometry suppressed by GPU commands or conditional rendering.
-- [~] Focused compute-culling GPU, map-occlusion, vehicle-material-selection,
-  material-rendering/GPU-timer, and trace-sampling probes pass in the benchmark
-  build. CPU trace JSON records its main-thread frame stride, minimum scope
+- [ ] Profile Diligent visibility and draw submission on representative maps
+  before considering GPU-driven culling or batching. Preserve conservative
+  fallback behavior and verify raster output, ordering, and performance across
+  main and reflection views.
+- [~] CPU trace JSON records its main-thread frame stride, minimum scope
   duration, and event cap so sampled captures remain self-describing; the
   render-benchmark parser ignores this extra metadata while reading trace events.
-  Case-insensitive `.sco` aliases now share one scenery-asset cache key
-  on Windows without changing metadata-cache identity; the traffic-light probe
-  and its conditional, CPU, and compute-indirect variants pass with the expected
-  18/17 texture lookup/resolution counts. Representative in-game scenes and
-  mirror views remain open. Keep minimum-size cutoffs disabled unless explicitly
-  set, and retain conservative fallback and resource/view isolation on errors.
+  Case-insensitive `.sco` aliases share one scenery-asset cache key on Windows
+  without changing metadata-cache identity. Representative in-game scenes and
+  mirror views still need visual and performance validation.
 
 ### Broader performance and platform validation
 
@@ -2032,21 +1995,10 @@ limitations.
   predicted pose between its trajectory and reservation boxes. Other diagnostic
   pose samples remain; measured overlay performance and visual parity remain
   to be validated on representative maps.
-- [~] `OpenBusVehicleIndirectReuseProbe` checks opaque/transparent list reuse,
-  script-variable-driven material reclassification, and view-dependent
-  transparent sorting on CPU and compute-indirect paths. It now also exercises
-  reflection-view culling, opaque/transparent preparation reuse, off-frustum
-  rejection, view-dependent transparent triangle ordering, and CPU/compute-
-  indirect pixel parity in a synthetic reflected view. Visual parity in
-  representative mirror views remains open before broadening those caches.
 - [~] `Vehicle::drawBatch.prepareAndSubmit` now separates CPU material
   preparation from draw submission for trace attribution. Measure both in a
   representative crowded scene; test same-view transmap depth-prepass reuse
   only if material assembly remains material after the existing state caches.
-- [~] Road-feature vertex construction and surface/line draws now have separate
-  trace scopes; their nested primitive upload scopes isolate the GL buffer
-  uploads. Measure in a representative scene before caching, with invalidation
-  for any changed `RoadBump` inputs.
 - [~] Reflection trace scopes separate setup, per-target visibility, resize,
   clear, draw, and restore. The viewport is passed from the app-owned
   `RenderLoop::viewport_`; the reflection path does not query `GL_VIEWPORT`.
@@ -2062,22 +2014,10 @@ limitations.
   transitions, so split and measure the stuck/deadlock scan before reducing its
   cadence. Keep fixed-step ODE and general vehicle/map script updates on their
   existing schedules unless a separate correctness-preserving design is tested.
-- [~] Opt-in asynchronous OpenGL timer queries now measure reflection-target
-  clear/draw work and the main-view draw phase without waiting for query
-  results. Two-second average/maximum summaries are logged, and a configurable
-  frame stride reduces query overhead. The focused material-rendering probe
-  exercises both query scopes and result polling with GPU timing enabled.
-  In-game timing validation and representative captures remain outstanding.
-  The separate `--finish-before-swap` diagnostic still serializes queued work,
-  changes frame pacing, and is not a substitute for per-pass GPU timing.
 - [~] The repeatable render benchmark measures frame time and now records
-  reflection size/interval, texture scale, material batching, and the optional
-  synchronized GPU-drain diagnostic. It can inherit the opt-in GPU timing
-  settings or enable them with `--gpu-timing` and
-  `--gpu-timing-sample-every-n-frames`, export interval summaries to
-  `render_benchmark_gpu_timing.csv`, and record GPU timing status/sample stride
-  in its other CSVs. The loading benchmark covers startup. Representative
-  comparison runs remain outstanding.
+  reflection size/interval, texture scale, material batching, and CPU trace
+  scopes. The loading benchmark covers startup. Representative comparison runs
+  remain outstanding.
 - [~] A fresh Windows Clang Release build with tracing configured and linked
   `OpenBus` in a temporary build directory. The Linux profile helper passes
   Bash syntax and `--help` checks under Git Bash, and the Windows render

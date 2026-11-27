@@ -153,18 +153,6 @@ Matrix4 Vehicle::animationTransformForPart(const DisplayPart& part) const {
     return animationTransformForPart(part, active);
 }
 
-void Vehicle::applyAnimations(const DisplayPart& part) const {
-    multiplyMatrix(animationTransformForPart(part));
-}
-
-void Vehicle::applyDrawTransform(const DisplayPart& part,
-                                 const Matrix4* groundShadowTransform) const {
-    if (part.isShadow && groundShadowTransform != nullptr) {
-        multiplyMatrix(*groundShadowTransform);
-    }
-    applyAnimations(part);
-}
-
 std::array<double, 3> Vehicle::animatedPartCenter(const DisplayPart& part) const {
     const std::array<double, 4> local = {part.center[0], part.center[1], part.center[2], 1.0};
     const Matrix4 animation = animationTransformForPart(part);

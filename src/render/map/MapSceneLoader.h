@@ -4,14 +4,12 @@
 // it enters the active window and evicting inactive tile-local resources afterward.
 
 #include "render/map/MapRendererInternal.h"
-#include "render/map/PreparedMapTextures.h"
 #include "render/map/PreparedMapScenery.h"
-#include "render/map/PreparedTerrainTexturePaths.h"
 #include "render/map/SharedMapTextureImages.h"
 #include "render/AssetRequestManager.h"
 #include "config/SceneryObjectConfigLoader.h"
 #include "map/MapRoadGeometry.h"
-#include "map/MapSurfaceGeometry.h"
+#include "map/MapSceneryGeometry.h"
 
 #include <atomic>
 #include <exception>
@@ -57,18 +55,12 @@ class MapSceneLoader {
     void evictInactiveTileContent(const std::vector<std::pair<int, int>>& activeTileCoordinates);
     // Logs totals and skip summaries; call after the initial streaming update.
     void logSummary() const;
-    std::optional<GLuint> requestSeasonalSceneryTexture(const std::filesystem::path& path);
-    void releaseUnusedSeasonalSceneryTextures();
 
   private:
     using Impl = MapRenderer::Impl;
 
     struct PreparedTerrainTile {
         openbus::map::TerrainGrid grid;
-        openbus::map::MapTerrainMesh geometry;
-        std::unordered_map<std::string, std::shared_ptr<Image>> decodedTextures;
-        std::unordered_map<std::string, std::string> textureErrors;
-        PreparedTerrainTexturePaths texturePaths;
     };
 
     struct PendingSceneryAsset {
@@ -85,19 +77,14 @@ class MapSceneLoader {
     };
 
     struct PreparedRoadTile {
-        std::map<std::string, RoadMeshGeometry> geometryByBatch;
         std::vector<std::tuple<std::string, std::string, std::size_t>> skipped;
         std::unordered_set<std::string> editorOnlyProfileKeys;
-        std::unordered_map<std::string, std::shared_ptr<Image>> decodedTextures;
-        std::unordered_map<std::string, std::string> textureErrors;
-        openbus::map::MapWaterMesh waterGeometry;
         std::string waterError;
         std::optional<openbus::map::WaterData> waterData;
     };
 
     struct RoadSplineInput {
         openbus::map::MapSplinePlacement spline;
-        openbus::map::MapRoadSplineJoins joins;
         std::filesystem::path profilePath;
         std::optional<openbus::map::MapSplineProfile> profile;
     };
@@ -137,8 +124,7 @@ class MapSceneLoader {
 
     // Phases, in execution order.
     void configureGroundTextures();
-    void loadGroundTextures();
-    void loadWaterTextures();
+    void validateGroundTextures();
     bool loadTerrainTiles(const std::unordered_set<std::uint64_t>& tileKeys,
                           const openbus::map::MapTileCoordinate& priorityCenter,
                           bool waitForCompletion);
@@ -156,13 +142,9 @@ class MapSceneLoader {
     bool requestTileRoadPreparation(const openbus::map::MapTileData& tile,
                                     const openbus::map::MapTileReference& tileReference,
                                     std::uint64_t tileKeyValue);
-    static PreparedRoadTile prepareRoadTile(const std::vector<RoadSplineInput>& splines,
-                                            const std::filesystem::path& omsiRoot, int tileX,
-                                            int tileY,
-                                            const openbus::map::MapCoordinates& coordinates,
-                                            bool hasWaterMarker,
-                                            const std::filesystem::path& waterPath,
-                                            bool decodeImages);
+    static PreparedRoadTile prepareRoadTile(const std::vector<RoadSplineInput>& splines, int tileX,
+                                            int tileY, bool hasWaterMarker,
+                                            const std::filesystem::path& waterPath);
     std::vector<std::string> collectTileSceneryAssets(const openbus::map::MapTileData& tile);
     void requestTileSceneryAssets(const std::vector<std::string>& assetKeys,
                                   std::uint64_t tileKeyValue);
@@ -172,13 +154,9 @@ class MapSceneLoader {
     void recordTilePreparationFailure(std::uint64_t tileKeyValue, bool terrainPreparation,
                                       const std::string& stage, const std::filesystem::path& path,
                                       std::exception_ptr error, bool waitForCompletion);
-    static Impl::ModelBatch makeOpenGLSceneryBatch(const openbus::map::MapSceneryBatch& source);
+    static Impl::ModelBatch makeSceneryBatch(const openbus::map::MapSceneryBatch& source);
     void resolveTrafficLightVariableParents();
-    bool uploadRoadBatches(bool waitForCompletion);
 
-    void rememberPreparedTexture(const std::string& key, std::shared_ptr<Image> image);
-    GLuint uploadPreparedTexture(const std::filesystem::path& path, bool repeat);
-    GLuint getTexture(const std::filesystem::path& path, bool repeat = true);
     [[nodiscard]] std::optional<double> sampleTerrainHeight(int tileX, int tileY, double localX,
                                                             double localY) const;
     [[nodiscard]] std::optional<std::array<double, 3>> sampleTerrainNormal(double worldX,
@@ -223,28 +201,9 @@ class MapSceneLoader {
 
     std::chrono::steady_clock::time_point mapLoadStart = std::chrono::steady_clock::now();
     std::chrono::steady_clock::time_point lastTileProgressLog{};
-    bool uniformGroundTexturePreview = false;
-    std::size_t baseGroundTextureIndex = 0;
-    double baseTextureRepeatsPerTile = 1.0;
     SkipSummaries skipped;
-    std::unordered_map<std::string, GLuint> textureCache;
-    struct SeasonalTextureRequest {
-        std::future<std::shared_ptr<Image>> image;
-        GLuint texture = 0;
-        bool failed = false;
-        std::chrono::steady_clock::time_point lastRequested;
-        std::size_t lastRequestedFrame = 0;
-    };
-    std::unordered_map<std::string, SeasonalTextureRequest> seasonalTextureRequests;
-    std::unordered_set<std::string> pendingSeasonalTextureRequests;
-    std::chrono::steady_clock::time_point nextSeasonalTextureSweep{};
-    std::size_t seasonalTextureFrame = 0;
-    PreparedMapTextures preparedTextureImages;
     std::shared_ptr<SharedMapTextureImages> sharedSceneryTextureImages_ =
         std::make_shared<SharedMapTextureImages>();
-    std::unordered_map<std::string, std::string> preparedTextureErrors;
-    std::filesystem::path baseTexturePath_;
-    std::future<Image> baseTextureRequest_;
     std::future<void> mapIndexRequest_;
     bool loadStarted_ = false;
     bool loadFinished_ = false;
@@ -253,7 +212,6 @@ class MapSceneLoader {
     std::unordered_map<std::string, std::vector<std::size_t>> sceneryAssetBatches;
     std::unordered_map<std::string, SceneryObjectConfig> sceneryObjectMetadata;
     std::unordered_map<int, std::vector<std::string>> carparkVehicleLists_;
-    std::unordered_map<std::string, std::size_t> sceneryLodThresholdSetByAsset;
     std::unordered_map<std::string, std::vector<ModelAttachmentPoint>> sceneryAttachmentPoints;
     std::unordered_map<std::string, std::vector<SceneryObjectTrafficPath>> sceneryTrafficPaths;
     struct EditorPassengerAsset {
@@ -283,7 +241,6 @@ class MapSceneLoader {
     bool verboseAlphaMaterials = false;
     double carParkChancePercent_ = 50.0;
 
-    std::map<std::string, RoadMeshGeometry> roadVertices;
     std::unordered_map<std::string, openbus::map::MapSplineProfile> splineProfiles;
     std::unordered_set<std::string> failedSplineProfiles;
     std::unordered_set<std::string> editorOnlySplineProfiles;
@@ -297,8 +254,6 @@ class MapSceneLoader {
     std::size_t sceneryAssetRequestBatches = 0;
     std::size_t sceneryTextureLookups = 0;
     std::size_t sceneryTextureResolutions = 0;
-    std::size_t terrainTextureResolutions = 0;
-    std::size_t terrainTexturePathReuses = 0;
     std::size_t splinePlacementsParsed = 0;
     bool roadTrafficLaneNetworkDirty = false;
     bool humanTrafficLaneNetworkDirty = false;

@@ -8,10 +8,10 @@ be read, or contains an invalid known value, OpenBus reports the error and disab
 through the menu so the existing file is not overwritten.
 
 The production application uses Diligent Vulkan with a GLFW no-API window.
-OpenGL-specific renderer descriptions below refer to legacy code or standalone
-probes, not the production presentation path. The production executable does not
-link or import the OpenGL system library; legacy renderer tests still require it
-until their coverage is ported.
+OpenGL renderer code, dependencies, and probes have been removed; Diligent
+Vulkan is the game's only graphics backend.
+OpenGL mentions in the implementation notes below are historical comparisons
+or describe matrix/texture conventions, not active code or runtime dependencies.
 
 ```ini
 [display]
@@ -211,7 +211,7 @@ resolutions. Motion and depth resources remain at render resolution, and a scale
 change invalidates temporal history. The `rendering.scale` value is clamped by validation to
 `0.5`–`2.0`; `1.0` is native resolution. At 50%, the MRT target pixel count and associated target
 memory are approximately one quarter of native; at 200%, they are approximately four times
-native. These estimates exclude the full-resolution output target. One synthetic OpenGL probe run
+native. These estimates exclude the full-resolution output target. One historical synthetic OpenGL probe run
 at 1280x720 on an NVIDIA GeForce RTX 3080 Ti
 reported 0.0587 ms/frame GPU time at native resolution and 0.0362 ms/frame at 50% scale; the
 estimated MRT storage changed from 11.43 MiB to 2.86 MiB. The probe uses one triangle, so these
@@ -288,8 +288,8 @@ probe remains opt-in; the production renderer fetches its pinned DiligentCore de
 required component.
 
 The camera/object history implementation is isolated in the graphics-API-independent
-`openbus_motion_data` library. Both OpenGL and Diligent can link the same `MotionHistory`
-implementation without making Diligent depend on the OpenGL renderer. Rendered frame IDs must
+`openbus_motion_data` library. The Diligent renderer links the shared `MotionHistory`
+implementation without a graphics-API dependency. Rendered frame IDs must
 increase strictly; skipped IDs invalidate temporal history, while duplicate or backward IDs are
 rejected.
 
@@ -342,7 +342,7 @@ retains tile coordinates, vertical bounds, road texture/weather/alpha metadata, 
 order, and shares uploads when batches reference the same decoded image. Callers still supply tile
 transforms, live terrain/weather materials, texture streaming overrides, culling, pass ordering, and
 motion history. The production `MapRenderer` supplies CPU-prepared data to the Diligent tile set;
-OpenGL uploads are disabled on the production path. `DiligentMapTileSet` owns a keyed set
+the former OpenGL uploads and render-only batching have been removed. `DiligentMapTileSet` owns a keyed set
 of these tile assets, selects a deterministic active window using the production map-tile
 coordinate rules, and submits active terrain layers with the corresponding tile transforms. It
 retains inactive assets as a cache unless `removeInactiveTiles` is called. File-backed cache entries
@@ -393,9 +393,9 @@ the snapshot's filtered flag. `DiligentScriptTexture` connects a fixed script or
 storage using `ScriptRuntime`'s change-aware snapshot API. Per-material animation/material selection
 and object history still need to be connected to Diligent vehicle submissions.
 
-The primitive component renders opaque, colored triangle lists using the same `PrimitiveVertex`
-layout as OpenBus's OpenGL primitives. It accepts a column-major OpenBus model-view-projection
-matrix, converts OpenGL's clip-depth range to the active Diligent device's range, and draws to
+The primitive component renders opaque, colored triangle lists using the legacy OpenBus
+`PrimitiveVertex` layout. It accepts a column-major OpenBus model-view-projection
+matrix, converts OpenBus's legacy clip-depth range to the active Diligent device's range, and draws to
 one caller-bound color target and optional depth target with matching formats and sample counts. Its
 dynamic upload buffers are reused and grow as needed. The caller owns target binding, frame
 submission and synchronization; a draw changes the context's pipeline and resource bindings.
@@ -407,7 +407,7 @@ The textured-mesh component shares the 13-float `ModelVertex` layout used by map
 geometry. It uploads either a non-indexed triangle list or vertices with a zero-based 32-bit
 triangle index list to immutable GPU buffers, then draws with a 2D or 2D-array base texture multiplied
 by vertex RGBA. `DiligentMaterialState` supports a vertical UV flip, offset, and scale in the
-same order as OpenGL (`(uv + offset) * scale`), with the array layer left unchanged. Mesh creation
+same order as the legacy material convention (`(uv + offset) * scale`), with the array layer left unchanged. Mesh creation
 rejects empty or incomplete triangle lists, non-finite vertex data,
 and indices outside the vertex array. `DiligentTexture2D` also uploads
 the existing `TextureLoader::Image` RGBA data to an immutable, single-mip RGBA8 shader resource.
@@ -427,14 +427,14 @@ BC4/ATI1N, BC5/ATI2N, BC6H HDR, and BC7 formats; sRGB variants are retained wher
 DXT1 textures with alpha are expanded to RGBA8 because Diligent's BC1 Vulkan format is RGB-only.
 Compressed arrays and cubemaps are not supported.
 The caller may use either owned texture helper or supply a native single-sample 2D or 2D-array
-Diligent shader-resource view and a column-major OpenGL model-view-projection matrix, bind matching
+Diligent shader-resource view and a column-major OpenBus model-view-projection matrix, bind matching
 matching targets, and manage submission and synchronization. The owned mesh, texture, context,
 and targets must belong to the same renderer device; drawing changes context state.
 The component defaults to linear filtering with repeat addressing, no face culling, and optional depth
 testing. `DiligentMaterialState` maps OpenBus's alpha conventions: opaque, cutout (`alpha < 0.5`
 discard), blended (source-alpha/one-minus-source-alpha), and near-opaque (`alpha < 0.99` discard).
 Its base color multiplies sampled texture and vertex RGBA. Visibility fade is clamped to [0, 1] and
-affects cutout decisions, matching the existing OpenGL shader; it does not change blended alpha.
+affects cutout decisions, matching the legacy material behavior; it does not change blended alpha.
 Specular color and power add directional Blinn-Phong highlights. The per-channel emission color is
 a [0, 1] self-illumination mask that restores the unlit base color; it is not an additive emissive
 term. Point and spot lights currently contribute diffuse light only.
@@ -459,10 +459,10 @@ lighting. An optional view-space environment sphere map blends after lighting an
 the geometric (not normal-mapped) normal and caller-supplied weather brightness. Snow coverage and
 environment strength are clamped to [0, 1]; brightness must be finite and nonnegative. The map is a
 non-owning single-sample 2D view. Production material loading remains unported.
-Depth writing is selected per draw; it defaults on to match the current OpenGL model alpha path,
+Depth writing is selected per draw; it defaults on to match the legacy model alpha path,
 and can be disabled for blended materials that must not update depth. Depth testing can be
-disabled or use less/less-equal comparisons; disabling it also disables depth writes, as in
-OpenGL. Optional back-face rejection uses clockwise front faces; callers must disable it
+disabled or use less/less-equal comparisons; disabling it also disables depth writes. Optional
+back-face rejection uses clockwise front faces; callers must disable it
 for mirrored views or instances when matching the production renderer. The white-ambient material
 option keeps the texture's ambient reflectance independent of the material tint and applies snow to
 both. Blended draw ordering remains the caller's responsibility. Optional
@@ -486,9 +486,9 @@ remain unsupported. The GPU probe checks decoded TGA and BC1-BC7 mip-chain uploa
 array-layer selection, UV
 orientation, texture switching, UV flip/offset/scale, depth and clipping, transforms, vertex and material color,
 visibility fade, alpha cutout and blending, indexed and non-indexed draws, 32-bit indices and
-invalid inputs. Terrain, water, and roads use shared CPU geometry preparation for the production
-OpenGL renderer and direct Diligent uploads; vertices do not pass through OpenGL on the Diligent
-path. The probe draws these prepared meshes and the O3D fixture with synthetic textures; it does not
+invalid inputs. Terrain, water, and roads use shared CPU geometry preparation for production
+map rendering and direct Diligent uploads; vertices are submitted only through Diligent.
+The probe draws these prepared meshes and the O3D fixture with synthetic textures; it does not
 render a complete map or the asset's real material. Readback is for testing only.
 
 Scenery asset preparation is also available in the graphics-independent
@@ -505,7 +505,7 @@ The frame host rejects retention changes during scene submission. Callers must u
 set before requesting assets and must not keep raw asset pointers across retention changes.
 Production map-window streaming updates the retained asset set before requesting resources.
 The production loader retains CPU-prepared data for the Diligent path; legacy OpenGL upload code
-remains in the shared module but is disabled by the production app. `DiligentSceneryAsset` uploads
+has been removed from the shared module. `DiligentSceneryAsset` uploads
 prepared meshes, trees, and decoded base and auxiliary textures directly to owned Diligent
 resources, sharing repeated mesh/material and texture uploads within the asset. It retains batch
 metadata and exposes diagnostics for missing textures and failed mesh preparation; callers must
@@ -655,6 +655,6 @@ linear-depth value and constructs the combined motion/depth pipeline.
 
 The production game now renders through Diligent Vulkan; the APIs described above include both
 production paths and reusable components that are not necessarily used by every material or pass.
-OpenGL renderer sources and link dependencies remain in shared modules and tests, so build-system
-removal is still pending. Representative visual/performance parity and supported-device validation
-remain outstanding. No DLSS or FSR SDK is integrated.
+OpenGL renderer sources, probes, and link dependencies have been removed. Representative
+visual/performance parity and supported-device validation remain outstanding. No DLSS or FSR SDK is
+integrated.

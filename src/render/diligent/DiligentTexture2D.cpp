@@ -175,8 +175,8 @@ struct DiligentTexture2D::Impl {
             std::vector<Image> mipImages;
             if (generateMipmaps) {
                 std::size_t maximumMipLevels = 1;
-                for (int dimension = std::max(baseImage->width, baseImage->height);
-                     dimension > 1; dimension >>= 1) {
+                for (int dimension = std::max(baseImage->width, baseImage->height); dimension > 1;
+                     dimension >>= 1) {
                     ++maximumMipLevels;
                 }
                 mipImages.reserve(maximumMipLevels - 1);
@@ -224,16 +224,16 @@ struct DiligentTexture2D::Impl {
             }
             if (uploadScale <= 0.25) {
                 throw DiligentTextureCreationError(
-                    "Failed to create Diligent RGBA texture (" +
-                    std::to_string(baseImage->width) + "x" + std::to_string(baseImage->height) +
-                    ", " + std::to_string(mipImages.size() + 1) + " mip levels)");
+                    "Failed to create Diligent RGBA texture (" + std::to_string(baseImage->width) +
+                    "x" + std::to_string(baseImage->height) + ", " +
+                    std::to_string(mipImages.size() + 1) + " mip levels)");
             }
             const double reducedScale = std::max(0.25, uploadScale * 0.5);
-            textureLog.Warning(
-                "Diligent RGBA texture allocation failed for " +
-                std::to_string(baseImage->width) + "x" + std::to_string(baseImage->height) +
-                " at scale " + std::to_string(uploadScale) + "; retrying at scale " +
-                std::to_string(reducedScale));
+            textureLog.Warning("Diligent RGBA texture allocation failed for " +
+                               std::to_string(baseImage->width) + "x" +
+                               std::to_string(baseImage->height) + " at scale " +
+                               std::to_string(uploadScale) + "; retrying at scale " +
+                               std::to_string(reducedScale));
             uploadScale = reducedScale;
         }
         shaderResource = texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
@@ -581,8 +581,7 @@ std::unique_ptr<DiligentTexture2D> DiligentTexture2D::load(Diligent::IRenderDevi
     }
     try {
         if (asset.compressedDds) {
-            return std::make_unique<DiligentTexture2D>(device, *asset.compressedDds,
-                                                       textureScale);
+            return std::make_unique<DiligentTexture2D>(device, *asset.compressedDds, textureScale);
         }
         if (asset.compressedTexture) {
             return std::make_unique<DiligentTexture2D>(device, *asset.compressedTexture,

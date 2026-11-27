@@ -2150,11 +2150,8 @@ void RenderLoop::drawPauseMenuUi() {
                         const auto options = openbus::app::makeDiligentGraphicsOptions(preferences);
                         diligentRenderer->setDefaultColorFilter(options.colorFilter,
                                                                 options.multisampling.samples > 1);
-                    } else
-#endif
-                    {
-                        openbus::rendering::setAntiAliasingMode(preferences.antiAliasingMode);
                     }
+#endif
                     if (openbus::getEnvironment("OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT") ==
                         nullptr) {
                         mainViewMinimumObjectViewportFraction_ =
@@ -2165,8 +2162,6 @@ void RenderLoop::drawPauseMenuUi() {
                         reflectionMinimumObjectViewportFraction_ =
                             preferences.minimumObjectSizeMirrorsPercent / 100.0;
                     }
-                    openbus::rendering::configureMapLightSelectionLimit(
-                        static_cast<std::size_t>(preferences.sceneryLightLimit));
                     graphicsPreferencesError_.clear();
                 } catch (const std::exception& error) {
                     graphicsPreferencesError_ = error.what();

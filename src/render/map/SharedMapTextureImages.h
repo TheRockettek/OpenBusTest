@@ -52,8 +52,7 @@ class SharedMapTextureImages {
 
     template <typename Decode>
     std::shared_ptr<Image> getOrDecode(const std::string& key,
-                                       const std::filesystem::path& sourcePath,
-                                       Decode&& decode) {
+                                       const std::filesystem::path& sourcePath, Decode&& decode) {
         std::string versionedKey = key;
         std::error_code error;
         const std::uintmax_t sourceSize = std::filesystem::file_size(sourcePath, error);
@@ -62,8 +61,7 @@ class SharedMapTextureImages {
         error.clear();
         const auto modified = std::filesystem::last_write_time(sourcePath, error);
         versionedKey += "|mtime:";
-        versionedKey += error ? "unavailable"
-                              : std::to_string(modified.time_since_epoch().count());
+        versionedKey += error ? "unavailable" : std::to_string(modified.time_since_epoch().count());
         return getOrDecodeVersioned(versionedKey, std::forward<Decode>(decode));
     }
 
@@ -209,8 +207,7 @@ class SharedMapTextureImages {
             ++imageCacheEvictions_;
         }
         imageRecency_.push_back(key);
-        cachedImages_.emplace(
-            key, CachedImage{image, bytes, std::prev(imageRecency_.end())});
+        cachedImages_.emplace(key, CachedImage{image, bytes, std::prev(imageRecency_.end())});
         cachedImageBytes_ += bytes;
     }
 

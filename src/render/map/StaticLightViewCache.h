@@ -1,7 +1,7 @@
 #pragma once
 
-#include "render/CoreRenderer.h"
-#include "render/MatrixMath.h"
+#include "render/CameraMath.h"
+#include "render/MapLighting.h"
 
 #include <algorithm>
 #include <array>

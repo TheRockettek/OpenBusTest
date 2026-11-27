@@ -106,6 +106,57 @@ bool sphereOutsideFrustum(const ViewFrustum& frustum, const std::array<double, 4
     return false;
 }
 
+bool sphereBelowMinimumViewportFraction(const Matrix4& modelView, const Matrix4& projection,
+                                        const std::array<double, 3>& center, double radius,
+                                        double minimumFraction) {
+    if (!std::isfinite(minimumFraction) || minimumFraction <= 0.0 || !std::isfinite(radius) ||
+        radius <= 0.0) {
+        return false;
+    }
+
+    const double eyeDepth = -(modelView[2] * center[0] + modelView[6] * center[1] +
+                              modelView[10] * center[2] + modelView[14]);
+    const double verticalProjectionScale = std::abs(projection[5]);
+    if (!std::isfinite(eyeDepth) || !std::isfinite(verticalProjectionScale) ||
+        verticalProjectionScale <= 0.0 || eyeDepth <= radius) {
+        return false;
+    }
+
+    const double projectedFraction = verticalProjectionScale * radius / (eyeDepth - radius);
+    return std::isfinite(projectedFraction) && projectedFraction < minimumFraction;
+}
+
+double projectedSizeFadeStart(double minimumFraction) {
+    return std::isfinite(minimumFraction) && minimumFraction > 0.0 ? minimumFraction * 0.5
+                                                                   : minimumFraction;
+}
+
+double projectedSizeFadeAlpha(const Matrix4& modelView, const Matrix4& projection,
+                              const std::array<double, 3>& center, double radius,
+                              double minimumFraction) {
+    if (!std::isfinite(minimumFraction) || minimumFraction <= 0.0 || !std::isfinite(radius) ||
+        radius <= 0.0) {
+        return 1.0;
+    }
+
+    const double eyeDepth = -(modelView[2] * center[0] + modelView[6] * center[1] +
+                              modelView[10] * center[2] + modelView[14]);
+    const double verticalProjectionScale = std::abs(projection[5]);
+    if (!std::isfinite(eyeDepth) || !std::isfinite(verticalProjectionScale) ||
+        verticalProjectionScale <= 0.0 || eyeDepth <= radius) {
+        return 1.0;
+    }
+    const double projectedFraction = verticalProjectionScale * radius / (eyeDepth - radius);
+    if (!std::isfinite(projectedFraction)) {
+        return 1.0;
+    }
+
+    const double fadeStart = projectedSizeFadeStart(minimumFraction);
+    const double progress =
+        std::clamp((projectedFraction - fadeStart) / (minimumFraction - fadeStart), 0.0, 1.0);
+    return progress * progress * (3.0 - 2.0 * progress);
+}
+
 bool boxFullyBeyondNearPlane(const ViewFrustum& frustum, const Matrix4& modelView,
                              const std::array<double, 3>& center, double halfExtent) {
     if (!std::isfinite(halfExtent) || halfExtent <= 0.0) {

@@ -159,8 +159,8 @@ void verifyDiligentPrimitiveRendering(Diligent::IRenderDevice& device,
     require(redX > redCount * (size / 2 + 3),
             "Primitive readback did not reflect the translated transform");
     require(redY < redCount * (size / 2 - 3),
-            "Primitive readback did not preserve the OpenGL vertical orientation");
-    require(greenCount == 0, "Primitive renderer did not clip OpenGL near/far depth");
+            "Primitive readback did not preserve the source vertical orientation");
+    require(greenCount == 0, "Primitive renderer did not clip source near/far depth");
 
     DiligentPrimitiveRenderer rendererWithoutDepth(device, colorDesc.Format, TEX_FORMAT_UNKNOWN);
     context.SetRenderTargets(1, &colorView, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

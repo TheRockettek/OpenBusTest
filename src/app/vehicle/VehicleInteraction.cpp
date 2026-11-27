@@ -74,16 +74,6 @@ bool Vehicle::clickablePartVisible(const DisplayPart& part, std::size_t partInde
     return activeLod < 0 || part.lodIndex < 0 || part.lodIndex == activeLod;
 }
 
-const Vehicle::DisplayPart* Vehicle::pickClickable(double cursorX, double cursorY,
-                                                   int viewportWidth, int viewportHeight,
-                                                   RenderViewContext context,
-                                                   const Batch** hitBatch,
-                                                   std::size_t* hitTriangle) const {
-    return pickClickable(cursorX, cursorY, viewportWidth, viewportHeight, context,
-                         openbus::rendering::modelViewMatrix(),
-                         openbus::rendering::projectionMatrix(), hitBatch, hitTriangle);
-}
-
 const Vehicle::DisplayPart*
 Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                        RenderViewContext context, const openbus::rendering::Matrix4& modelView,
@@ -446,31 +436,9 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
     return selected;
 }
 
-bool Vehicle::hasClickableAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
-                             RenderViewContext context) const {
-    const Batch* selectedBatch = nullptr;
-    std::size_t selectedTriangle = 0;
-    const DisplayPart* selected = pickClickable(cursorX, cursorY, viewportWidth, viewportHeight,
-                                                context, &selectedBatch, &selectedTriangle);
-    hoveredClickablePartIndex = selected == nullptr
-                                    ? std::numeric_limits<std::size_t>::max()
-                                    : static_cast<std::size_t>(selected - displayLists.data());
-    hoveredClickableBatchIndex = std::numeric_limits<std::size_t>::max();
-    hoveredClickableTriangle = selectedTriangle;
-    if (selected != nullptr && selectedBatch != nullptr) {
-        hoveredClickableBatchIndex =
-            static_cast<std::size_t>(selectedBatch - selected->batches.data());
-    }
-    return selected != nullptr;
-}
-
 bool Vehicle::hasVisibleClickable(RenderViewContext context) const {
     (void)context;
     return !visibleClickablePartIndices.empty();
-}
-
-std::uint64_t Vehicle::clickableRevision() const {
-    return clickableStateRevision + displayLists.size();
 }
 
 std::string Vehicle::clickableDebugDescription(const DisplayPart& part, std::size_t partIndex,
@@ -514,13 +482,6 @@ void Vehicle::logClickableDebugInfo(RenderViewContext context) const {
             gameLog.Debug(clickableDebugDescription(part, partIndex, context));
         }
     }
-}
-
-std::string Vehicle::mouseEventAt(double cursorX, double cursorY, int viewportWidth,
-                                  int viewportHeight, RenderViewContext context) const {
-    const DisplayPart* selected =
-        pickClickable(cursorX, cursorY, viewportWidth, viewportHeight, context);
-    return selected == nullptr ? std::string() : selected->mouseEvent;
 }
 
 std::string Vehicle::mouseEventAt(double cursorX, double cursorY, int viewportWidth,

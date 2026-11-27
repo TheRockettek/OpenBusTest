@@ -58,8 +58,7 @@ PreparedSceneryMesh prepareSceneryMesh(const std::filesystem::path& meshPath);
 
 PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath,
                                          const std::filesystem::path& omsiRootPath,
-                                         SharedMapTextureImages& textureImages,
-                                         bool decodeImages) {
+                                         SharedMapTextureImages& textureImages, bool decodeImages) {
     PreparedSceneryAsset prepared;
     prepared.objectConfiguration = loadSceneryObjectFile(configPath);
     prepared.modelConfigPath = resolveSceneryObjectModelConfigPath(prepared.objectConfiguration);

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "render/CameraMath.h"
-#include "render/CoreRenderer.h"
+#include "render/VehicleSpotlightData.h"
 
 #include <optional>
 

@@ -33,6 +33,17 @@ struct ViewFrustum {
 [[nodiscard]] bool sphereOutsideFrustum(const ViewFrustum& frustum,
                                         const std::array<double, 4>& eye, double radius);
 
+[[nodiscard]] bool sphereBelowMinimumViewportFraction(const Matrix4& modelView,
+                                                      const Matrix4& projection,
+                                                      const std::array<double, 3>& center,
+                                                      double radius, double minimumFraction);
+
+[[nodiscard]] double projectedSizeFadeStart(double minimumFraction);
+
+[[nodiscard]] double projectedSizeFadeAlpha(const Matrix4& modelView, const Matrix4& projection,
+                                            const std::array<double, 3>& center, double radius,
+                                            double minimumFraction);
+
 [[nodiscard]] bool boxFullyBeyondNearPlane(const ViewFrustum& frustum, const Matrix4& modelView,
                                            const std::array<double, 3>& center, double halfExtent);
 

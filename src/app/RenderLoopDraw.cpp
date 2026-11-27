@@ -543,9 +543,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                      topLeft.y + textSize.y + verticalPadding * 2.0F);
             ImDrawList& drawList = *ImGui::GetForegroundDrawList();
             drawList.AddRectFilled(topLeft, bottomRight, IM_COL32(0, 0, 0, 180), 4.0F);
-            drawList.AddText(
-                ImVec2(topLeft.x + horizontalPadding, topLeft.y + verticalPadding),
-                IM_COL32(255, 255, 255, 255), label.c_str());
+            drawList.AddText(ImVec2(topLeft.x + horizontalPadding, topLeft.y + verticalPadding),
+                             IM_COL32(255, 255, 255, 255), label.c_str());
         }
     }
 

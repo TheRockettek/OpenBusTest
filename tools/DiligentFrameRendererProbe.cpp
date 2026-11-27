@@ -218,25 +218,26 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
 
     constexpr double reflectionNearPlane = 0.1;
     constexpr double reflectionFarPlane = 100.0;
-    openbus::map::MapTrafficCameraView glReflectionView;
-    glReflectionView.position = {1.0, 2.0, 3.0};
-    glReflectionView.view = identityMatrix();
-    glReflectionView.projection = {};
-    glReflectionView.projection[0] = 1.5;
-    glReflectionView.projection[5] = 2.0;
-    glReflectionView.projection[10] =
+    openbus::map::MapTrafficCameraView sourceReflectionView;
+    sourceReflectionView.position = {1.0, 2.0, 3.0};
+    sourceReflectionView.view = identityMatrix();
+    sourceReflectionView.projection = {};
+    sourceReflectionView.projection[0] = 1.5;
+    sourceReflectionView.projection[5] = 2.0;
+    sourceReflectionView.projection[10] =
         -(reflectionFarPlane + reflectionNearPlane) /
         (reflectionFarPlane - reflectionNearPlane);
-    glReflectionView.projection[11] = -1.0;
-    glReflectionView.projection[14] =
+    sourceReflectionView.projection[11] = -1.0;
+    sourceReflectionView.projection[14] =
         -(2.0 * reflectionFarPlane * reflectionNearPlane) /
         (reflectionFarPlane - reflectionNearPlane);
-    glReflectionView.viewProjection =
-        multiplyMatrix4(glReflectionView.projection, glReflectionView.view);
-    glReflectionView.viewportWidth = 640;
-    glReflectionView.viewportHeight = 360;
+    sourceReflectionView.viewProjection =
+        multiplyMatrix4(sourceReflectionView.projection, sourceReflectionView.view);
+    sourceReflectionView.viewportWidth = 640;
+    sourceReflectionView.viewportHeight = 360;
 
-    const auto diligentReflectionView = openbus::app::makeDiligentCameraView(glReflectionView);
+    const auto diligentReflectionView =
+        openbus::app::makeDiligentCameraView(sourceReflectionView);
     const auto nearClip = transformPoint(
         diligentReflectionView.projection, {0.0, 0.0, -reflectionNearPlane, 1.0});
     const auto farClip = transformPoint(
@@ -244,10 +245,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(std::abs(nearClip[2] / nearClip[3] - 1.0) < 1e-9 &&
                 std::abs(farClip[2] / farClip[3]) < 1e-9,
             "Diligent reflection projection did not map near/far depth for reverse-Z");
-    require(diligentReflectionView.projection[5] == glReflectionView.projection[5] &&
-                diligentReflectionView.viewportWidth == glReflectionView.viewportWidth &&
-                diligentReflectionView.viewportHeight == glReflectionView.viewportHeight &&
-                diligentReflectionView.cameraPosition == glReflectionView.position,
+    require(diligentReflectionView.projection[5] == sourceReflectionView.projection[5] &&
+                diligentReflectionView.viewportWidth == sourceReflectionView.viewportWidth &&
+                diligentReflectionView.viewportHeight == sourceReflectionView.viewportHeight &&
+                diligentReflectionView.cameraPosition == sourceReflectionView.position,
             "Diligent reflection camera conversion changed Y projection or view metadata");
     require(diligentReflectionView.viewProjection ==
                 multiplyMatrix4(diligentReflectionView.projection,
@@ -255,9 +256,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
             "Diligent reflection camera conversion returned an inconsistent view-projection");
 
     bool incompleteReflectionViewRejected = false;
-    glReflectionView.viewportWidth = 0;
+    sourceReflectionView.viewportWidth = 0;
     try {
-        (void)openbus::app::makeDiligentCameraView(glReflectionView);
+        (void)openbus::app::makeDiligentCameraView(sourceReflectionView);
     } catch (const std::invalid_argument&) {
         incompleteReflectionViewRejected = true;
     }
@@ -741,8 +742,6 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     auto rendererOwner =
         openbus::app::createDiligentFrameRenderer(window, framePreferences, true);
     auto& renderer = *rendererOwner;
-    require(renderer.backend() == openbus::rendering::RendererBackend::Diligent,
-            "Diligent frame host reported the wrong presenter backend");
     const auto selectedMultisampling = openbus::rendering::selectDiligentMultisampling(
         renderer.device(), true, msaaDiligentOptions.multisampling);
     require(renderer.targets().samples() == selectedMultisampling.multisampling.samples &&
@@ -2570,10 +2569,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         openbus::rendering::AssetRequestManager mapAssetRequests;
         openbus::rendering::MapRenderer noGlMapRenderer(
             roadBridgeMap, 0, 0.0, 0.0, 0, roadFixtureDirectory, mapSimulationState,
-            mapAssetRequests, false, false);
+            mapAssetRequests, false);
         const auto productionRoadIndex = noGlMapRenderer.roadConnectionIndex();
         require(noGlMapRenderer.initialWindowReady() && productionRoadIndex != nullptr,
-                "Diligent map renderer did not initialize CPU map resources without OpenGL");
+                "Diligent map renderer did not initialize CPU map resources without GPU resources");
         const auto tileRoadJoins = productionRoadIndex->joinsFor(
             roadBridgeMapData.splines.front(), roadBridgeTile.x, roadBridgeTile.y);
         const auto neighborRoadJoins = productionRoadIndex->joinsFor(
@@ -2613,7 +2612,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                                        tile->roads().front().weatherClassified &&
                                        tile->water() != nullptr;
                                 }),
-                "Diligent map renderer did not preserve road and water resources without OpenGL");
+                "Diligent map renderer did not preserve road and water resources without GPU resources");
         const auto noGlMapDraw =
             openbus::app::drawDiligentMapMainView(renderer, renderer.fallbackTexture());
         require(noGlMapDraw.terrainBatches == 2 && noGlMapDraw.cutoutRoadBatches == 2 &&

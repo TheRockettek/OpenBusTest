@@ -677,43 +677,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
         } else if (!preparedRoads.waterError.empty()) {
             recordSkipped(skipped, "invalid .map.water sidecars",
                           tileName + ": " + preparedRoads.waterError);
-        } else if (!preparedRoads.waterGeometry.vertices.empty()) {
-            Impl::WaterBatch batch;
-            batch.indexCount = preparedRoads.waterGeometry.indices.size();
-            batch.tileX = tileX;
-            batch.tileY = tileY;
-            batch.minZ = preparedRoads.waterGeometry.minimumHeight;
-            batch.maxZ = preparedRoads.waterGeometry.maximumHeight;
-            batch.meanZ = preparedRoads.waterGeometry.meanHeight;
-            if (impl_->openGLResourcesEnabled) {
-                pglGenBuffers(1, &batch.buffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-                pglBufferData(
-                    GL_ARRAY_BUFFER,
-                    static_cast<std::ptrdiff_t>(preparedRoads.waterGeometry.vertices.size() *
-                                                sizeof(ModelVertex)),
-                    preparedRoads.waterGeometry.vertices.data(), GL_STATIC_DRAW);
-                pglGenBuffers(1, &batch.indexBuffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, batch.indexBuffer);
-                pglBufferData(
-                    GL_ARRAY_BUFFER,
-                    static_cast<std::ptrdiff_t>(preparedRoads.waterGeometry.indices.size() *
-                                                sizeof(std::uint32_t)),
-                    preparedRoads.waterGeometry.indices.data(), GL_STATIC_DRAW);
-                if (batch.buffer == 0 || batch.indexBuffer == 0 || glGetError() != GL_NO_ERROR) {
-                    if (batch.buffer != 0) {
-                        deleteRendererBuffers(1, &batch.buffer);
-                    }
-                    if (batch.indexBuffer != 0) {
-                        deleteRendererBuffers(1, &batch.indexBuffer);
-                    }
-                    recordSkipped(skipped, "water surfaces rejected by OpenGL upload", tileName);
-                } else {
-                    impl_->waterBatches.push_back(batch);
-                }
-            } else {
-                impl_->waterBatches.push_back(batch);
-            }
         }
     }
     if (tile.hasVariableTerrainMarker) {
@@ -998,13 +961,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
         if (signalController) {
             impl_->trafficSignalControllers.push_back(std::move(signalController));
         }
-        auto lodSet = sceneryLodThresholdSetByAsset.find(assetKey);
-        if (lodSet == sceneryLodThresholdSetByAsset.end()) {
-            const std::size_t index = impl_->sceneryLodThresholdSets.size();
-            impl_->sceneryLodThresholdSets.emplace_back();
-            lodSet = sceneryLodThresholdSetByAsset.emplace(assetKey, index).first;
-        }
-        const std::size_t lodThresholdSetIndex = lodSet->second;
         std::size_t scriptStateIndex = std::numeric_limits<std::size_t>::max();
         if (sceneryAssetsNeedingVariables.contains(assetKey) || trafficLightModel ||
             sceneryTrafficSignal.has_value()) {
@@ -1108,7 +1064,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                 worldX, worldY, worldZ, rotationDegrees, rotationCount, orientationMatrix);
             instance.transform = instance.baseTransform;
             instance.scriptStateIndex = scriptStateIndex;
-            instance.lodThresholdSetIndex = lodThresholdSetIndex;
             instance.sourceTileX = tileX;
             instance.sourceTileY = tileY;
             const int chunkX = static_cast<int>(std::floor(worldX / map.coordinates.tileSize));
@@ -1118,12 +1073,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             impl_->sceneryInstancesBySourceTile[tileKey(tileX, tileY)].push_back(
                 {chunkKey, chunk.instances.size()});
             chunk.instances.push_back(instance);
-            chunk.minX = std::min(chunk.minX, worldX - radius);
-            chunk.minY = std::min(chunk.minY, worldY - radius);
-            chunk.minZ = std::min(chunk.minZ, worldZ - radius);
-            chunk.maxX = std::max(chunk.maxX, worldX + radius);
-            chunk.maxY = std::max(chunk.maxY, worldY + radius);
-            chunk.maxZ = std::max(chunk.maxZ, worldZ + radius);
             ++impl_->sceneryInstanceCount;
         }
     };
@@ -1226,15 +1175,6 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                           openbus::pathToUtf8(openbus::pathFromUtf8(profileKey).filename()), 1,
                           LogLevel::Info);
         }
-    }
-    for (const auto& [path, image] : preparedRoads.decodedTextures) {
-        rememberPreparedTexture(path, image);
-    }
-    for (const auto& [path, error] : preparedRoads.textureErrors) {
-        preparedTextureErrors.try_emplace(path, error);
-    }
-    for (auto& [batchKey, geometry] : preparedRoads.geometryByBatch) {
-        roadVertices.emplace(batchKey, std::move(geometry));
     }
     if (registerSceneryTrafficForTile) {
         impl_->sceneryTrafficPathTileKeys.insert(contentTileKey);

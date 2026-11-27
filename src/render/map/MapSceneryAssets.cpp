@@ -8,42 +8,21 @@
 namespace openbus::rendering {
 
 MapRenderer::Impl::ModelBatch
-MapSceneLoader::makeOpenGLSceneryBatch(const openbus::map::MapSceneryBatch& source) {
+MapSceneLoader::makeSceneryBatch(const openbus::map::MapSceneryBatch& source) {
     Impl::ModelBatch batch;
     batch.vertexCount = source.vertexCount;
     batch.boundingRadius = source.boundingRadius;
-    batch.sceneryLodIndex = source.sceneryLodIndex;
-    batch.material.textured = source.material.textured;
-    batch.material.flipTextureY = source.material.flipTextureY;
-    batch.material.weatherLitDynamicTexture = source.material.weatherLitDynamicTexture;
-    batch.material.whiteAmbient = source.material.whiteAmbient;
-    batch.material.specularColor = source.material.specularColor;
-    batch.material.emissionColor = source.material.emissionColor;
-    batch.material.specularPower = source.material.specularPower;
-    batch.material.lightmapStrength = source.material.lightmapStrength;
-    batch.material.bumpmapStrength = source.material.bumpmapStrength;
-    batch.material.environmentStrength = source.material.environmentStrength;
-    batch.material.textureWrapS = textureAddressModeToGl(source.material.addressU);
-    batch.material.textureWrapT = textureAddressModeToGl(source.material.addressV);
-    batch.scriptTextureIndex = source.scriptTextureIndex;
-    batch.textTextureIndex = source.textTextureIndex;
-    batch.freeTextureName = source.freeTextureName;
-    batch.freeTextureVariable = source.freeTextureVariable;
-    batch.texcoordTransXVariable = source.texcoordTransXVariable;
-    batch.texcoordTransYVariable = source.texcoordTransYVariable;
-    batch.lightmapStrengthVariable = source.lightmapStrengthVariable;
-    batch.alphaScaleVariable = source.alphaScaleVariable;
-    batch.auxiliaryMaterialSelection = source.auxiliaryMaterialSelection;
-    batch.textureObjectRoot = source.textureObjectRoot;
-    batch.textureModelRoot = source.textureModelRoot;
     batch.color = source.color;
     batch.alpha = source.alpha;
     batch.alphaMode = source.alphaMode;
     batch.renderType = source.renderType;
+    batch.textureAddressS = source.material.addressU;
+    batch.textureAddressT = source.material.addressV;
+    batch.specularColor = source.material.specularColor;
+    batch.emissionColor = source.material.emissionColor;
+    batch.specularPower = source.material.specularPower;
     batch.noZwrite = source.noZwrite;
     batch.noZcheck = source.noZcheck;
-    batch.visibilityVariable = source.visibilityVariable;
-    batch.visibilityValue = source.visibilityValue;
     batch.cullBackFaces = source.cullBackFaces;
     return batch;
 }
@@ -139,8 +118,8 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
         PreparedSceneryAsset prepared;
         auto preparation = preparedSceneryAssetConfigs.find(cacheKey);
         if (preparation == preparedSceneryAssetConfigs.end()) {
-            prepared = prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_,
-                                           impl_->openGLResourcesEnabled);
+            prepared =
+                prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_, false);
         } else {
             prepared = std::move(*preparation->second);
             preparedSceneryAssetConfigs.erase(preparation);
@@ -150,9 +129,6 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
         }
         sceneryTextureLookups += prepared.textureLookups;
         sceneryTextureResolutions += prepared.textureResolutions;
-        for (auto& [path, image] : prepared.decodedTextures) {
-            rememberPreparedTexture(path, std::move(image));
-        }
         const SceneryObjectConfig& objectConfiguration = prepared.objectConfiguration;
         sceneryAttachmentPoints[cacheKey] = objectConfiguration.attachmentPoints;
         sceneryTrafficPaths[cacheKey] = objectConfiguration.trafficPaths;
@@ -212,30 +188,12 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
                                       " texture=" + preparedTree.textureName);
                     continue;
                 }
-                Impl::ModelBatch batch = makeOpenGLSceneryBatch(preparedTree.batch);
+                Impl::ModelBatch batch = makeSceneryBatch(preparedTree.batch);
                 batch.sourceConfigPath = configPath;
-                batch.material.texture = getTexture(preparedTree.texturePath);
-                batch.material.textured = true;
                 if (preparedTree.seasonTexturePaths) {
                     batch.seasonalSceneryTextures =
                         std::make_shared<Impl::SeasonalSceneryTextures>();
                     batch.seasonalSceneryTextures->paths = *preparedTree.seasonTexturePaths;
-                }
-                if (impl_->openGLResourcesEnabled) {
-                    pglGenBuffers(1, &batch.buffer);
-                    pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-                    pglBufferData(GL_ARRAY_BUFFER,
-                                  static_cast<std::ptrdiff_t>(preparedTree.vertices.size() *
-                                                              sizeof(ModelVertex)),
-                                  preparedTree.vertices.data(), GL_STATIC_DRAW);
-                    if (batch.buffer == 0 || glGetError() != GL_NO_ERROR) {
-                        if (batch.buffer != 0) {
-                            deleteRendererBuffers(1, &batch.buffer);
-                        }
-                        recordSkipped(skipped, "tree scenery batches rejected by OpenGL upload",
-                                      openbus::pathToUtf8(configPath.filename()));
-                        continue;
-                    }
                 }
                 batchIndexes.push_back(impl_->sceneryBatches.size());
                 impl_->sceneryBatches.push_back(batch);
@@ -244,9 +202,6 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
         }
         const openbus::scripting::SceneryObject& variables = prepared.variables;
         const ModelConfig& configuration = prepared.modelConfiguration;
-        const std::size_t lodThresholdSetIndex = impl_->sceneryLodThresholdSets.size();
-        impl_->sceneryLodThresholdSets.push_back(configuration.lodThresholds);
-        sceneryLodThresholdSetByAsset.emplace(cacheKey, lodThresholdSetIndex);
         for (const auto& [name, value] : variables.numericValues()) {
             static_cast<void>(value);
             sceneryModelFloatVariables[cacheKey].push_back(name);
@@ -369,39 +324,29 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
             if (materialVertices == mesh->second.verticesByMaterial.end()) {
                 throw std::logic_error("Prepared scenery batch vertices were not retained");
             }
-            const std::vector<ModelVertex>& vertices = materialVertices->second;
-            Impl::ModelBatch batch = makeOpenGLSceneryBatch(preparedBatch.batch);
+            Impl::ModelBatch batch = makeSceneryBatch(preparedBatch.batch);
             batch.sourceConfigPath = configPath;
-            if (!preparedBatch.texturePath.empty()) {
-                batch.material.texture = getTexture(preparedBatch.texturePath);
-                batch.material.textured = true;
-                if (preparedBatch.seasonTexturePaths) {
-                    batch.seasonalSceneryTextures =
-                        std::make_shared<Impl::SeasonalSceneryTextures>();
-                    batch.seasonalSceneryTextures->paths = *preparedBatch.seasonTexturePaths;
-                }
-            } else if (!preparedBatch.textureName.empty()) {
+            if (preparedBatch.seasonTexturePaths) {
+                batch.seasonalSceneryTextures = std::make_shared<Impl::SeasonalSceneryTextures>();
+                batch.seasonalSceneryTextures->paths = *preparedBatch.seasonTexturePaths;
+            }
+            if (preparedBatch.texturePath.empty() && !preparedBatch.textureName.empty()) {
                 recordSkipped(skipped, "scenery material textures not found",
                               openbus::pathToUtf8(modelConfigPath.filename()) + " mesh=" +
                                   openbus::pathToUtf8(
                                       openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
                                   " texture=" + preparedBatch.textureName);
             }
-            if (!preparedBatch.transmapTextureName.empty()) {
-                if (preparedBatch.transmapTexturePath.empty()) {
-                    recordSkipped(skipped, "scenery transmap textures not found",
-                                  openbus::pathToUtf8(modelConfigPath.filename()) + " mesh=" +
-                                      openbus::pathToUtf8(
-                                          openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
-                                      " transmap=" + preparedBatch.transmapTextureName);
-                } else {
-                    batch.material.transmap = getTexture(preparedBatch.transmapTexturePath);
-                    batch.material.useTransmap = batch.material.transmap != 0;
-                }
+            if (preparedBatch.transmapTexturePath.empty() &&
+                !preparedBatch.transmapTextureName.empty()) {
+                recordSkipped(skipped, "scenery transmap textures not found",
+                              openbus::pathToUtf8(modelConfigPath.filename()) + " mesh=" +
+                                  openbus::pathToUtf8(
+                                      openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
+                                  " transmap=" + preparedBatch.transmapTextureName);
             }
-            const auto uploadAuxTexture = [&](const PreparedSceneryAuxTexture& texture,
-                                              const std::string& type, GLuint& handle,
-                                              bool& enabled) {
+            const auto reportAuxTexture = [&](const PreparedSceneryAuxTexture& texture,
+                                              const std::string& type) {
                 if (texture.name.empty()) {
                     return;
                 }
@@ -415,45 +360,24 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
                                       openbus::pathToUtf8(
                                           openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
                                       " " + type + "=" + texture.name);
-                } else {
-                    handle = getTexture(texture.path);
-                    enabled = handle != 0;
                 }
             };
-            uploadAuxTexture(preparedBatch.lightmap, "lightmap", batch.material.lightmap,
-                             batch.material.useLightmap);
-            uploadAuxTexture(preparedBatch.nightmap, "nightmap", batch.material.nightmap,
-                             batch.material.useNightmap);
-            const auto uploadItemTextures =
-                [&](const std::vector<PreparedSceneryAuxTexture>& textures, const std::string& type,
-                    std::unordered_map<std::string, GLuint>& handles) {
-                    for (const PreparedSceneryAuxTexture& texture : textures) {
-                        if (handles.contains(texture.name)) {
-                            continue;
-                        }
-                        GLuint handle = 0;
-                        bool enabled = false;
-                        uploadAuxTexture(texture, type, handle, enabled);
-                        handles.emplace(texture.name, handle);
-                    }
-                };
-            uploadItemTextures(preparedBatch.itemLightmaps, "lightmap", batch.itemLightmaps);
-            uploadItemTextures(preparedBatch.itemNightmaps, "nightmap", batch.itemNightmaps);
-            uploadAuxTexture(preparedBatch.bumpmap, "bumpmap", batch.material.bumpmap,
-                             batch.material.useBumpmap);
-            uploadAuxTexture(preparedBatch.environment, "environment map",
-                             batch.material.environmentMap, batch.material.useEnvironmentMap);
-            if (!preparedBatch.freeTextureName.empty()) {
-                if (preparedBatch.freeTexturePath.empty()) {
-                    recordSkipped(skipped, "scenery free textures not found",
-                                  openbus::pathToUtf8(modelConfigPath.filename()) + " mesh=" +
-                                      openbus::pathToUtf8(
-                                          openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
-                                      " texture=" + preparedBatch.freeTextureName);
-                } else {
-                    batch.material.freeTexture = getTexture(preparedBatch.freeTexturePath);
-                    batch.material.useFreeTexture = batch.material.freeTexture != 0;
-                }
+            reportAuxTexture(preparedBatch.lightmap, "lightmap");
+            reportAuxTexture(preparedBatch.nightmap, "nightmap");
+            reportAuxTexture(preparedBatch.bumpmap, "bumpmap");
+            reportAuxTexture(preparedBatch.environment, "environment map");
+            for (const PreparedSceneryAuxTexture& texture : preparedBatch.itemLightmaps) {
+                reportAuxTexture(texture, "lightmap");
+            }
+            for (const PreparedSceneryAuxTexture& texture : preparedBatch.itemNightmaps) {
+                reportAuxTexture(texture, "nightmap");
+            }
+            if (preparedBatch.freeTexturePath.empty() && !preparedBatch.freeTextureName.empty()) {
+                recordSkipped(skipped, "scenery free textures not found",
+                              openbus::pathToUtf8(modelConfigPath.filename()) + " mesh=" +
+                                  openbus::pathToUtf8(
+                                      openbus::pathFromUtf8(preparedBatch.meshKey).filename()) +
+                                  " texture=" + preparedBatch.freeTextureName);
             }
             if (verboseAlphaMaterials &&
                 (batch.alphaMode != 0 || batch.noZcheck || batch.noZwrite)) {
@@ -468,22 +392,6 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
                     " noZcheck=" + (batch.noZcheck ? "true" : "false") +
                     " noZwrite=" + (batch.noZwrite ? "true" : "false") +
                     " texture=" + openbus::pathToUtf8(preparedBatch.texturePath));
-            }
-            if (impl_->openGLResourcesEnabled) {
-                pglGenBuffers(1, &batch.buffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(vertices.size() * sizeof(ModelVertex)),
-                              vertices.data(), GL_STATIC_DRAW);
-                if (batch.buffer == 0 || glGetError() != GL_NO_ERROR) {
-                    if (batch.buffer != 0) {
-                        deleteRendererBuffers(1, &batch.buffer);
-                    }
-                    recordSkipped(skipped, "scenery model batches rejected by OpenGL upload",
-                                  openbus::pathToUtf8(
-                                      openbus::pathFromUtf8(preparedBatch.meshKey).filename()));
-                    continue;
-                }
             }
             batchIndexes.push_back(impl_->sceneryBatches.size());
             impl_->sceneryBatches.push_back(batch);

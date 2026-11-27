@@ -13,11 +13,12 @@
 #include "render/CameraMath.h"
 #include "render/MotionData.h"
 #include "render/SpotlightShadowCamera.h"
+#include "render/ReflectionSettings.h"
 #include "map/MapConfigLoader.h"
 #include "map/MapTrafficRuntime.h"
 #include "input/MouseInteraction.h"
-#include "render/CoreRenderer.h"
 #include "render/HumanGait.h"
+#include "render/PrimitiveVertex.h"
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
 #include "render/diligent/DiligentColorPresent.h"
 #endif
@@ -666,16 +667,10 @@ class RenderLoop {
     int framebufferHeight_ = 1;
     double mainViewMinimumObjectViewportFraction_ = 0.0;
     double reflectionMinimumObjectViewportFraction_ = 0.0;
-    openbus::rendering::StaticPrimitiveBuffer collisionWireframeBuffer_;
     std::vector<openbus::rendering::PrimitiveVertex> collisionWireframeVertices_;
-    openbus::rendering::StaticPrimitiveBuffer collisionSurfaceWireframeBuffer_;
     std::vector<openbus::rendering::PrimitiveVertex> collisionSurfaceWireframeVertices_;
-    openbus::rendering::StaticPrimitiveBuffer tileBoundaryDebugBuffer_;
     std::vector<openbus::rendering::PrimitiveVertex> tileBoundaryDebugVertices_;
-    openbus::rendering::StaticPrimitiveBuffer trafficSplineDebugBuffer_;
     std::vector<openbus::rendering::PrimitiveVertex> trafficSplineDebugVertices_;
-    openbus::rendering::StaticPrimitiveBuffer trafficBehaviorDebugBuffer_;
-    std::uint64_t trafficBehaviorDebugRevision_ = 0;
     double sceneryScriptRateHz_ = openbus::app::DEFAULT_SCENERY_SCRIPT_RATE_HZ;
     double sceneryScriptAccumulator_ = 0.0;
     double scriptRateHz_ = 0.0;

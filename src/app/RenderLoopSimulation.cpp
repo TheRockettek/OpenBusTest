@@ -2248,8 +2248,7 @@ void RenderLoop::updateScripts() {
             if (!std::isfinite(speed) || speed <= 0.1) {
                 speed = actor.cruiseSpeedMetersPerSecond;
             }
-            if (!std::isfinite(speed) || speed <= 0.1 ||
-                !std::isfinite(actor.distanceMeters)) {
+            if (!std::isfinite(speed) || speed <= 0.1 || !std::isfinite(actor.distanceMeters)) {
                 continue;
             }
 
@@ -2276,8 +2275,7 @@ void RenderLoop::updateScripts() {
                     std::max(0.0, stop.routeDistanceMeters - actor.distanceMeters) / speed;
                 if (std::isfinite(secondsUntilArrival)) {
                     sceneryArrivals.push_back({stop.stopId, bus.timetableLineName,
-                                               bus.timetableDestinationName,
-                                               secondsUntilArrival});
+                                               bus.timetableDestinationName, secondsUntilArrival});
                 }
                 if (std::isfinite(stop.dwellSeconds) && stop.dwellSeconds > 0.0) {
                     dwellBeforeArrival += stop.dwellSeconds;

@@ -1,10 +1,8 @@
-// Map load orchestration: ground textures, terrain, map indexing and road upload.
+// Map load orchestration: map indexing and streamed CPU tile data.
 
 #include "render/map/MapSceneLoader.h"
 
-#include "config/TextureSurfaceConfigLoader.h"
 #include "core/Utf8Path.h"
-#include "map/MapRoadRenderGeometry.h"
 #include "map/MapSceneryGeometry.h"
 
 #include <algorithm>
@@ -117,19 +115,6 @@ void MapSceneLoader::load() {
         throw std::runtime_error("No terrain files found in the selected map");
     }
     gameLog.Log("Map phase: indexing tile placements and traffic paths.");
-    baseTexturePath_ =
-        groundTexturePath(map, omsiRoot, map.groundTextures[baseGroundTextureIndex].texturePath);
-    if (impl_->openGLResourcesEnabled) {
-        baseTextureRequest_ = assetRequests_->submit([baseTexturePath = baseTexturePath_] {
-            TraceScope textureReadTrace("map", "MapSceneLoader.readBaseGroundTexture");
-            Image image;
-            if (!TextureLoader::readImage(baseTexturePath, image)) {
-                throw std::runtime_error("Could not decode map ground texture: " +
-                                         openbus::pathToUtf8(baseTexturePath));
-            }
-            return image;
-        });
-    }
     mapIndexRequest_ = assetRequests_->submit([this] {
         TraceScope indexTrace("map", "MapSceneLoader.indexMapContent");
         indexMapContent();
@@ -149,27 +134,12 @@ bool MapSceneLoader::finishLoad(bool waitForCompletion) {
     }
     if (waitForCompletion) {
         TraceScope waitTrace("map", "MapSceneLoader.finishLoad.waitForPreparation");
-        if (baseTextureRequest_.valid()) {
-            baseTextureRequest_.wait();
-        }
         mapIndexRequest_.wait();
-    } else if ((baseTextureRequest_.valid() &&
-                baseTextureRequest_.wait_for(std::chrono::seconds(0)) !=
-                    std::future_status::ready) ||
-               mapIndexRequest_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
+    } else if (mapIndexRequest_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
         return false;
     }
 
     std::exception_ptr preparationError;
-    if (baseTextureRequest_.valid()) {
-        try {
-            Image image = baseTextureRequest_.get();
-            rememberPreparedTexture(openbus::pathToUtf8(baseTexturePath_.lexically_normal()),
-                                    std::make_shared<Image>(std::move(image)));
-        } catch (...) {
-            preparationError = std::current_exception();
-        }
-    }
     try {
         mapIndexRequest_.get();
     } catch (...) {
@@ -182,10 +152,10 @@ bool MapSceneLoader::finishLoad(bool waitForCompletion) {
         std::rethrow_exception(preparationError);
     }
     {
-        TraceScope textureLoadTrace("map", "MapSceneLoader.finishLoad.loadGroundTextures");
-        loadGroundTextures();
+        TraceScope textureValidationTrace("map",
+                                          "MapSceneLoader.finishLoad.validateGroundTextures");
+        validateGroundTextures();
     }
-    loadWaterTextures();
     loadFinished_ = true;
     return true;
 }
@@ -310,22 +280,20 @@ void MapSceneLoader::requestTileSceneryAssets(const std::vector<std::string>& as
             const std::filesystem::path path = openbus::pathFromUtf8(key);
             const std::filesystem::path omsiRootPath = omsiRoot;
             const auto textureImages = sharedSceneryTextureImages_;
-            const bool decodeImages = impl_->openGLResourcesEnabled;
-            auto future =
-                assetRequests_
-                    ->submit([path, omsiRootPath, textureImages, decodeImages] {
-                        TraceScope preparationTrace("map",
-                                                    "MapSceneLoader.prepareSceneryAsset.work");
-                        auto prepared = std::make_shared<PreparedSceneryAsset>();
-                        try {
-                            *prepared = prepareSceneryAsset(path, omsiRootPath, *textureImages,
-                                                            decodeImages);
-                        } catch (...) {
-                            prepared->preparationError = std::current_exception();
-                        }
-                        return prepared;
-                    })
-                    .share();
+            auto future = assetRequests_
+                              ->submit([path, omsiRootPath, textureImages] {
+                                  TraceScope preparationTrace(
+                                      "map", "MapSceneLoader.prepareSceneryAsset.work");
+                                  auto prepared = std::make_shared<PreparedSceneryAsset>();
+                                  try {
+                                      *prepared = prepareSceneryAsset(path, omsiRootPath,
+                                                                      *textureImages, false);
+                                  } catch (...) {
+                                      prepared->preparationError = std::current_exception();
+                                  }
+                                  return prepared;
+                              })
+                              .share();
             request = pendingSceneryAssetRequests.emplace(key, std::move(future)).first;
             --availablePreparations;
         }
@@ -484,7 +452,6 @@ bool MapSceneLoader::requestTileRoadPreparation(const openbus::map::MapTileData&
     for (const openbus::map::MapSplinePlacement& spline : tile.splines) {
         RoadSplineInput input;
         input.spline = spline;
-        input.joins = roadConnections->joinsFor(spline, tile.reference.x, tile.reference.y);
         input.profilePath = resolveSplineProfile(map, omsiRoot, spline.assetPath);
         const std::string profileKey = openbus::pathToUtf8(input.profilePath.lexically_normal());
         const auto profile = splineProfiles.find(profileKey);
@@ -495,20 +462,15 @@ bool MapSceneLoader::requestTileRoadPreparation(const openbus::map::MapTileData&
     }
     const int tileX = tile.reference.x;
     const int tileY = tile.reference.y;
-    const std::filesystem::path omsiRootPath = omsiRoot;
-    const openbus::map::MapCoordinates coordinates = map.coordinates;
     const bool hasWaterMarker = tile.hasWaterMarker;
-    const bool decodeImages = impl_->openGLResourcesEnabled;
     const std::filesystem::path waterPath = tileReference.waterPath;
     const bool hasWaterFile = tileReference.hasWaterFile;
     pendingTileRoadRequests.emplace(
-        tileKeyValue,
-        assetRequests_->submit([splines = std::move(splines), omsiRootPath, tileX, tileY,
-                                coordinates, hasWaterMarker, waterPath, hasWaterFile,
-                                decodeImages] {
+        tileKeyValue, assetRequests_->submit([splines = std::move(splines), tileX, tileY,
+                                              hasWaterMarker, waterPath, hasWaterFile] {
             TraceScope preparationTrace("map", "MapSceneLoader.prepareRoadTile.work");
-            return prepareRoadTile(splines, omsiRootPath, tileX, tileY, coordinates,
-                                   hasWaterMarker && hasWaterFile, waterPath, decodeImages);
+            return prepareRoadTile(splines, tileX, tileY, hasWaterMarker && hasWaterFile,
+                                   waterPath);
         }));
     return true;
 }
@@ -519,13 +481,9 @@ MapSceneLoader::roadConnectionIndex() const noexcept {
 }
 
 MapSceneLoader::PreparedRoadTile
-MapSceneLoader::prepareRoadTile(const std::vector<RoadSplineInput>& splines,
-                                const std::filesystem::path& omsiRootPath, int tileX, int tileY,
-                                const openbus::map::MapCoordinates& coordinates, bool loadWater,
-                                const std::filesystem::path& waterPath, bool decodeImages) {
+MapSceneLoader::prepareRoadTile(const std::vector<RoadSplineInput>& splines, int tileX, int tileY,
+                                bool loadWater, const std::filesystem::path& waterPath) {
     PreparedRoadTile prepared;
-    std::vector<openbus::map::MapRoadSplineRenderInput> renderInputs;
-    renderInputs.reserve(splines.size());
     for (const RoadSplineInput& input : splines) {
         const openbus::map::MapSplinePlacement& spline = input.spline;
         const std::string description =
@@ -555,16 +513,6 @@ MapSceneLoader::prepareRoadTile(const std::vector<RoadSplineInput>& splines,
                                           openbus::pathToUtf8(profilePath.filename()), 1);
             continue;
         }
-        const double startX = static_cast<double>(tileX) * coordinates.tileSize + spline.localX;
-        const double startY = static_cast<double>(tileY) * coordinates.tileSize + spline.localY;
-        const std::vector<openbus::map::MapSplineSample> centerline =
-            openbus::map::tessellateMapSpline(startX, startY, spline.rotationDegrees, spline.length,
-                                              spline.radius);
-        if (centerline.size() < 2) {
-            prepared.skipped.emplace_back("[spline] sections that failed geometry tessellation",
-                                          description, 1);
-            continue;
-        }
         for (const openbus::map::MapSplineProfileSection& section : profile.sections) {
             if (section.points.size() < 2) {
                 prepared.skipped.emplace_back("spline profile strips with fewer than two points",
@@ -580,49 +528,10 @@ MapSceneLoader::prepareRoadTile(const std::vector<RoadSplineInput>& splines,
                 continue;
             }
         }
-        renderInputs.push_back({spline, input.joins, profilePath, &profile});
-    }
-
-    prepared.geometryByBatch = openbus::map::prepareMapRoadRenderBatches(
-        tileX, tileY, coordinates, omsiRootPath, renderInputs);
-    for (auto& [batchKey, road] : prepared.geometryByBatch) {
-        if (!road.textured) {
-            prepared.skipped.emplace_back(
-                "spline profile textures not found (geometry rendered untextured)", batchKey, 1);
-            continue;
-        }
-        const std::string textureKey = openbus::pathToUtf8(road.texturePath.lexically_normal());
-        if (decodeImages && !prepared.decodedTextures.contains(textureKey) &&
-            !prepared.textureErrors.contains(textureKey)) {
-            Image image;
-            try {
-                if (!TextureLoader::readImage(road.texturePath, image)) {
-                    prepared.textureErrors.emplace(textureKey, "image decode failed");
-                } else {
-                    prepared.decodedTextures.emplace(textureKey,
-                                                     std::make_shared<Image>(std::move(image)));
-                }
-            } catch (const std::exception& error) {
-                prepared.textureErrors.emplace(textureKey, error.what());
-            } catch (...) {
-                prepared.textureErrors.emplace(textureKey, "unknown error");
-            }
-        }
-        const auto surface = openbus::config::loadTextureSurfaceConfiguration(road.texturePath);
-        for (const auto& diagnostic : surface.diagnostics.entries) {
-            gameLog.Warning("Road texture surface " + openbus::pathToUtf8(road.texturePath) + ":" +
-                            std::to_string(diagnostic.line) + ": " + diagnostic.message);
-        }
-        if (!surface.diagnostics.hasErrors()) {
-            road.supportsMoisture = surface.supportsMoisture;
-            road.weatherClassified = surface.configFound;
-        }
     }
     if (loadWater) {
         try {
             auto water = openbus::map::loadWaterData(waterPath);
-            prepared.waterGeometry =
-                openbus::map::prepareMapWaterMesh(water, tileX, tileY, coordinates.tileSize);
             prepared.waterData = std::move(water);
         } catch (const std::exception& error) {
             prepared.waterError = error.what();
@@ -647,12 +556,6 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
     for (const auto& [tileX, tileY] : tileCoordinates) {
         activeTileKeys.insert(tileKey(tileX, tileY));
     }
-    const auto activeContentReady = [&] {
-        return std::all_of(
-            tileCoordinates.begin(), tileCoordinates.end(), [this](const auto& coordinate) {
-                return loadedContentTileKeys.contains(tileKey(coordinate.first, coordinate.second));
-            });
-    };
     std::unordered_set<std::uint64_t> terrainTileKeys = activeTileKeys;
     for (const auto& [tileX, tileY] : tileCoordinates) {
         for (int offsetY = -1; offsetY <= 1; ++offsetY) {
@@ -849,24 +752,6 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
         reportTileProgress("terrain");
         return TileLoadStatus::Pending;
     }
-    if (!roadVertices.empty()) {
-        static_cast<void>(uploadRoadBatches(waitForCompletion));
-        if (!waitForCompletion) {
-            if (!roadVertices.empty() || !activeContentReady()) {
-                if (!finishTrafficLaneNetworkPreparation(waitForCompletion)) {
-                    reportTileProgress("traffic lane preparation");
-                    return TileLoadStatus::Pending;
-                }
-                reportTileProgress("road upload");
-                return TileLoadStatus::Pending;
-            }
-            if (!finishTrafficLaneNetworkPreparation(waitForCompletion)) {
-                reportTileProgress("traffic lane preparation");
-                return TileLoadStatus::Pending;
-            }
-            return TileLoadStatus::Updated;
-        }
-    }
     std::optional<TraceScope> contentTrace;
     if (initialLoad) {
         contentTrace.emplace("map", "MapSceneLoader.prepareActiveTileContent");
@@ -969,15 +854,6 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
         preparedTileRoads.erase(roadData);
         contentChanged = true;
         resolveTrafficLightVariableParents();
-        static_cast<void>(uploadRoadBatches(waitForCompletion));
-        if (!waitForCompletion && !roadVertices.empty()) {
-            if (!finishTrafficLaneNetworkPreparation(waitForCompletion)) {
-                reportTileProgress("traffic lane preparation");
-                return TileLoadStatus::Pending;
-            }
-            reportTileProgress("road upload");
-            return TileLoadStatus::Pending;
-        }
         if (!waitForCompletion) {
             break;
         }
@@ -1030,34 +906,10 @@ void MapSceneLoader::evictInactiveTileContent(
         }
     }
 
-    const auto releaseBuffer = [this](GLuint buffer) {
-        if (impl_->openGLResourcesEnabled && buffer != 0 && pglDeleteBuffers != nullptr) {
-            deleteRendererBuffers(1, &buffer);
-        }
-    };
-    const auto releaseBatch = [&releaseBuffer](const auto& batch) {
-        releaseBuffer(batch.buffer);
-        releaseBuffer(batch.indexBuffer);
-    };
     std::erase_if(impl_->terrainBuffers, [&](const Impl::TileBuffer& tile) {
         if (terrainTileKeys.contains(tileKey(tile.tileX, tile.tileY))) {
             return false;
         }
-        releaseBatch(tile);
-        return true;
-    });
-    std::erase_if(impl_->waterBatches, [&](const Impl::WaterBatch& batch) {
-        if (activeTileKeys.contains(tileKey(batch.tileX, batch.tileY))) {
-            return false;
-        }
-        releaseBatch(batch);
-        return true;
-    });
-    std::erase_if(impl_->roadBatches, [&](const Impl::ModelBatch& batch) {
-        if (activeTileKeys.contains(tileKey(batch.tileX, batch.tileY))) {
-            return false;
-        }
-        releaseBatch(batch);
         return true;
     });
     std::erase_if(loadedContentTileKeys,
@@ -1082,18 +934,6 @@ void MapSceneLoader::evictInactiveTileContent(
         if (sceneryChunk.instances.empty()) {
             chunk = impl_->sceneryChunks.erase(chunk);
             continue;
-        }
-        sceneryChunk.minX = sceneryChunk.minY = sceneryChunk.minZ =
-            std::numeric_limits<double>::infinity();
-        sceneryChunk.maxX = sceneryChunk.maxY = sceneryChunk.maxZ =
-            -std::numeric_limits<double>::infinity();
-        for (const Impl::SceneryInstance& instance : sceneryChunk.instances) {
-            sceneryChunk.minX = std::min(sceneryChunk.minX, instance.x - instance.boundingRadius);
-            sceneryChunk.minY = std::min(sceneryChunk.minY, instance.y - instance.boundingRadius);
-            sceneryChunk.minZ = std::min(sceneryChunk.minZ, instance.z - instance.boundingRadius);
-            sceneryChunk.maxX = std::max(sceneryChunk.maxX, instance.x + instance.boundingRadius);
-            sceneryChunk.maxY = std::max(sceneryChunk.maxY, instance.y + instance.boundingRadius);
-            sceneryChunk.maxZ = std::max(sceneryChunk.maxZ, instance.z + instance.boundingRadius);
         }
         ++chunk;
     }
@@ -1120,10 +960,6 @@ void MapSceneLoader::evictInactiveTileContent(
     impl_->terrainTilesByTile.clear();
     for (const Impl::TileBuffer& tile : impl_->terrainBuffers) {
         ++impl_->terrainTilesByTile[tileKey(tile.tileX, tile.tileY)];
-    }
-    impl_->roadBatchesByTile.clear();
-    for (const Impl::ModelBatch& batch : impl_->roadBatches) {
-        ++impl_->roadBatchesByTile[tileKey(batch.tileX, batch.tileY)];
     }
     std::erase_if(impl_->editorPassengerDebugObjects, [&activeTileKeys](const auto& object) {
         return !activeTileKeys.contains(tileKey(object.tileX, object.tileY));
@@ -1340,25 +1176,17 @@ void MapSceneLoader::configureGroundTextures() {
         throw std::runtime_error("Map ground-texture preview references an invalid [groundtex] "
                                  "index");
     }
-    if (impl_->openGLResourcesEnabled &&
-        (pglGenBuffers == nullptr || pglBindBuffer == nullptr || pglBufferData == nullptr)) {
-        throw std::runtime_error("OpenGL buffer functions are unavailable for map terrain");
-    }
     impl_->mapTileCoordinates.reserve(map.tiles.size());
     for (const openbus::map::MapTileReference& tile : map.tiles) {
         impl_->mapTileCoordinates.emplace_back(tile.x, tile.y);
     }
-
-    const char* groundTextureOverride = openbus::getEnvironment("OPENBUS_MAP_GROUNDTEX");
-    uniformGroundTexturePreview =
-        groundTextureOverride != nullptr && *groundTextureOverride != '\0';
-    baseGroundTextureIndex = uniformGroundTexturePreview ? groundTextureIndex : 0;
-    baseTextureRepeatsPerTile =
-        openbus::map::mapGroundTextureTiling(map.groundTextures[baseGroundTextureIndex])
-            .textureRepeatsPerTile;
 }
 
-void MapSceneLoader::loadGroundTextures() {
+void MapSceneLoader::validateGroundTextures() {
+    const char* groundTextureOverride = openbus::getEnvironment("OPENBUS_MAP_GROUNDTEX");
+    const bool uniformGroundTexturePreview =
+        groundTextureOverride != nullptr && *groundTextureOverride != '\0';
+    const std::size_t baseGroundTextureIndex = uniformGroundTexturePreview ? groundTextureIndex : 0;
     const std::filesystem::path texturePath =
         groundTexturePath(map, omsiRoot, map.groundTextures[baseGroundTextureIndex].texturePath);
     if (uniformGroundTexturePreview) {
@@ -1369,28 +1197,7 @@ void MapSceneLoader::loadGroundTextures() {
         gameLog.Log("Map base-ground-texture: [groundtex] index=0, path=" +
                     openbus::pathToUtf8(texturePath) + "; per-tile ground-texture masks enabled.");
     }
-    {
-        TraceScope phase("map", "MapRenderer.loadGroundTexture");
-        if (impl_->openGLResourcesEnabled) {
-            impl_->texture = uploadPreparedTexture(texturePath, true);
-        }
-    }
-
     terrainByCoordinate.reserve(map.tiles.size());
-
-    if (!uniformGroundTexturePreview) {
-        const std::string& detailTextureName =
-            map.groundTextures[baseGroundTextureIndex].detailTexturePath;
-        if (!detailTextureName.empty()) {
-            try {
-                impl_->baseDetailTexture =
-                    getTexture(groundTexturePath(map, omsiRoot, detailTextureName));
-            } catch (const std::exception& error) {
-                recordSkipped(skipped, "base ground-texture detail textures that failed to load",
-                              detailTextureName + ": " + error.what());
-            }
-        }
-    }
     const openbus::map::MapTileReference& center = map.tiles[centerTileIndex];
     gameLog.Log("Map loading started: root=" + openbus::pathToUtf8(map.rootPath) +
                 ", tiles=" + std::to_string(map.tiles.size()) +
@@ -1399,47 +1206,12 @@ void MapSceneLoader::loadGroundTextures() {
                 " m, spawn=" + tileLabel(center.x, center.y) + ".");
 }
 
-void MapSceneLoader::loadWaterTextures() {
-    if (std::none_of(
-            map.tiles.begin(), map.tiles.end(),
-            [](const openbus::map::MapTileReference& tile) { return tile.hasWaterFile; })) {
-        return;
-    }
-
-    const auto loadWaterTexture = [&](const std::string& filename, GLuint& texture,
-                                      bool* enabled = nullptr) {
-        const std::filesystem::path configuredPath = map.rootPath / "texture" / filename;
-        const std::filesystem::path resolvedPath = findCaseInsensitiveFile(configuredPath);
-        if (resolvedPath.empty()) {
-            recordSkipped(skipped, "map water textures not found", filename);
-            return;
-        }
-        try {
-            texture = getTexture(resolvedPath);
-            if (enabled != nullptr) {
-                *enabled = texture != 0;
-            }
-        } catch (const std::exception& error) {
-            recordSkipped(skipped, "map water textures that failed to load",
-                          filename + ": " + error.what());
-        }
-    };
-
-    loadWaterTexture("water.tga", impl_->waterMaterial.texture, &impl_->waterMaterial.textured);
-    loadWaterTexture("water_bump.bmp", impl_->waterMaterial.bumpmap,
-                     &impl_->waterMaterial.useBumpmap);
-    loadWaterTexture("water_envmap.bmp", impl_->waterMaterial.environmentMap,
-                     &impl_->waterMaterial.useEnvironmentMap);
-    impl_->waterMaterial.bumpmapStrength = 0.35F;
-    impl_->waterMaterial.environmentStrength = ENVIRONMENT_MAP_OPACITY;
-}
-
 bool MapSceneLoader::loadTerrainTiles(const std::unordered_set<std::uint64_t>& tileKeys,
                                       const openbus::map::MapTileCoordinate& priorityCenter,
                                       bool waitForCompletion) {
     const auto terrainLoadStart = std::chrono::steady_clock::now();
     std::size_t terrainTilesVisited = 0;
-    std::size_t terrainUploads = 0;
+    std::size_t terrainTilesLoaded = 0;
     bool terrainChanged = false;
     {
         TraceScope phase("map", "MapRenderer.loadActiveTerrainTiles");
@@ -1484,91 +1256,15 @@ bool MapSceneLoader::loadTerrainTiles(const std::unordered_set<std::uint64_t>& t
                 (waitForCompletion ||
                  pendingTerrainRequests.size() < maxPendingTerrainPreparations)) {
                 const std::filesystem::path terrainPath = tile.terrainPath;
-                const double tileSize = map.coordinates.tileSize;
-                const std::filesystem::path mapRootPath = map.rootPath;
-                const std::filesystem::path omsiRootPath = omsiRoot;
-                const std::vector<openbus::map::GroundTextureDefinition> groundTextures =
-                    map.groundTextures;
-                const std::vector<openbus::map::MapGroundTextureSidecar> groundTextureSidecars =
-                    tile.groundTextureSidecars;
-                const bool decodeImages = impl_->openGLResourcesEnabled;
-                request =
-                    pendingTerrainRequests
-                        .emplace(key, assetRequests_->submit([terrainPath, tileSize, mapRootPath,
-                                                              omsiRootPath, groundTextures,
-                                                              groundTextureSidecars, decodeImages] {
-                            TraceScope preparationTrace("map",
-                                                        "MapSceneLoader.prepareTerrainTile.work");
-                            PreparedTerrainTile prepared;
-                            prepared.grid = openbus::map::loadTerrainGrid(terrainPath);
-                            if (!groundTextureSidecars.empty()) {
-                                openbus::map::MapDefinition textureMap;
-                                textureMap.rootPath = mapRootPath;
-                                std::map<std::size_t, const openbus::map::MapGroundTextureSidecar*>
-                                    layersByIndex;
-                                for (const auto& sidecar : groundTextureSidecars) {
-                                    const auto textureIndex =
-                                        openbus::map::resolveMapGroundTextureSidecarIndex(
-                                            sidecar.ordinalSuffix, groundTextures.size());
-                                    if (textureIndex) {
-                                        layersByIndex.emplace(*textureIndex, &sidecar);
-                                    }
-                                }
-                                std::unordered_set<std::string> requestedTexturePaths;
-                                const auto resolveTexture = [&](const std::string& name) {
-                                    return prepared.texturePaths.resolve(name, [&] {
-                                        return groundTexturePath(textureMap, omsiRootPath, name);
-                                    });
-                                };
-                                const auto decodeTexture = [&](const std::filesystem::path& path) {
-                                    if (!decodeImages) {
-                                        return;
-                                    }
-                                    const std::string imageKey =
-                                        openbus::pathToUtf8(path.lexically_normal());
-                                    if (!requestedTexturePaths.insert(imageKey).second) {
-                                        return;
-                                    }
-                                    Image image;
-                                    try {
-                                        if (!TextureLoader::readImage(path, image)) {
-                                            prepared.textureErrors.emplace(imageKey,
-                                                                           "image decode failed");
-                                        } else {
-                                            prepared.decodedTextures.emplace(
-                                                imageKey,
-                                                std::make_shared<Image>(std::move(image)));
-                                        }
-                                    } catch (const std::exception& error) {
-                                        prepared.textureErrors.emplace(imageKey, error.what());
-                                    } catch (...) {
-                                        prepared.textureErrors.emplace(
-                                            imageKey, "unknown image decode error");
-                                    }
-                                };
-                                for (const auto& [textureIndex, sidecar] : layersByIndex) {
-                                    const auto& groundTexture = groundTextures[textureIndex];
-                                    try {
-                                        decodeTexture(resolveTexture(groundTexture.texturePath));
-                                    } catch (const std::exception&) {
-                                        // The renderer reports unresolved paths with tile context.
-                                    }
-                                    if (!groundTexture.detailTexturePath.empty()) {
-                                        try {
-                                            decodeTexture(
-                                                resolveTexture(groundTexture.detailTexturePath));
-                                        } catch (const std::exception&) {
-                                            // Detail paths are optional and logged at publication.
-                                        }
-                                    }
-                                    decodeTexture(sidecar->path);
-                                }
-                            }
-                            prepared.geometry =
-                                openbus::map::prepareMapTerrainMesh(prepared.grid, tileSize);
-                            return prepared;
-                        }))
-                        .first;
+                request = pendingTerrainRequests
+                              .emplace(key, assetRequests_->submit([terrainPath] {
+                                  TraceScope preparationTrace(
+                                      "map", "MapSceneLoader.prepareTerrainTile.work");
+                                  PreparedTerrainTile prepared;
+                                  prepared.grid = openbus::map::loadTerrainGrid(terrainPath);
+                                  return prepared;
+                              }))
+                              .first;
             }
             if (request == pendingTerrainRequests.end()) {
                 continue;
@@ -1579,7 +1275,7 @@ bool MapSceneLoader::loadTerrainTiles(const std::unordered_set<std::uint64_t>& t
                        std::future_status::ready) {
                 continue;
             }
-            if (!waitForCompletion && terrainUploads >= 1) {
+            if (!waitForCompletion && terrainTilesLoaded >= 1) {
                 continue;
             }
             PreparedTerrainTile prepared;
@@ -1594,149 +1290,29 @@ bool MapSceneLoader::loadTerrainTiles(const std::unordered_set<std::uint64_t>& t
             }
             pendingTerrainRequests.erase(request);
             tilePreparationFailures.erase(key);
-            for (auto& [imageKey, image] : prepared.decodedTextures) {
-                rememberPreparedTexture(imageKey, std::move(image));
-            }
-            for (auto& [imageKey, error] : prepared.textureErrors) {
-                if (!preparedTextureImages.contains(imageKey)) {
-                    preparedTextureErrors.try_emplace(imageKey, std::move(error));
-                }
-            }
             gameLog.Trace("Map terrain tile " + std::to_string(terrainTilesVisited) + ": " +
                           openbus::pathToUtf8(tile.terrainPath) +
-                          "; meshes uploaded=" + std::to_string(impl_->terrainBuffers.size()) +
+                          "; terrain tiles loaded=" + std::to_string(impl_->terrainBuffers.size()) +
                           ", elapsed=" + std::to_string(elapsedMilliseconds(terrainLoadStart)) +
                           " ms.");
             const auto [terrain, inserted] =
                 terrainByCoordinate.emplace(key, std::move(prepared.grid));
             static_cast<void>(inserted);
-            const openbus::map::TerrainGrid& grid = terrain->second;
+            static_cast<void>(terrain);
             Impl::TileBuffer buffer;
-            buffer.indexCount = prepared.geometry.indices.size();
             buffer.tileX = tile.x;
             buffer.tileY = tile.y;
-            const float inverseIntervals = 1.0F / static_cast<float>(grid.intervals);
-            const float baseTextureScale =
-                static_cast<float>(baseTextureRepeatsPerTile) * inverseIntervals;
-            buffer.baseTextureScale = {baseTextureScale, baseTextureScale};
-            if (impl_->baseDetailTexture != 0) {
-                const double baseDetailRepeatsPerTile =
-                    openbus::map::mapGroundTextureTiling(map.groundTextures[baseGroundTextureIndex])
-                        .detailTextureRepeatsPerTile;
-                const float baseDetailScale =
-                    static_cast<float>(baseDetailRepeatsPerTile) * inverseIntervals;
-                buffer.baseDetailTextureScale = {baseDetailScale, baseDetailScale};
-            }
-            if (!uniformGroundTexturePreview) {
-                const auto resolveTexture = [&](const std::string& name) {
-                    return prepared.texturePaths.resolve(
-                        name, [&] { return groundTexturePath(map, omsiRoot, name); });
-                };
-                std::map<std::size_t, const openbus::map::MapGroundTextureSidecar*> layersByIndex;
-                for (const openbus::map::MapGroundTextureSidecar& sidecar :
-                     tile.groundTextureSidecars) {
-                    const std::optional<std::size_t> resolvedIndex =
-                        openbus::map::resolveMapGroundTextureSidecarIndex(
-                            sidecar.ordinalSuffix, map.groundTextures.size());
-                    if (!resolvedIndex) {
-                        recordSkipped(
-                            skipped, "ground-texture sidecars with invalid groundtex indices",
-                            openbus::pathToUtf8(tile.textPath.filename()) +
-                                " sidecar=" + openbus::pathToUtf8(sidecar.path.filename()));
-                        continue;
-                    }
-                    const std::size_t textureIndex = *resolvedIndex;
-                    if (!layersByIndex.emplace(textureIndex, &sidecar).second) {
-                        recordSkipped(skipped, "duplicate ground-texture sidecar indices",
-                                      openbus::pathToUtf8(tile.textPath.filename()) +
-                                          " index=" + std::to_string(textureIndex));
-                    }
-                }
-                for (const auto& [textureIndex, sidecar] : layersByIndex) {
-                    try {
-                        ModelMaterial layer;
-                        const std::filesystem::path layerTexturePath =
-                            resolveTexture(map.groundTextures[textureIndex].texturePath);
-                        layer.texture = getTexture(layerTexturePath);
-                        layer.textured = true;
-                        const openbus::map::MapGroundTextureTiling tiling =
-                            openbus::map::mapGroundTextureTiling(map.groundTextures[textureIndex]);
-                        const double layerRepeatsPerTile = tiling.textureRepeatsPerTile;
-                        const float layerTextureScale =
-                            static_cast<float>(layerRepeatsPerTile) * inverseIntervals;
-                        layer.textureScale = {layerTextureScale, layerTextureScale};
-                        const std::string& detailTextureName =
-                            map.groundTextures[textureIndex].detailTexturePath;
-                        if (!detailTextureName.empty()) {
-                            try {
-                                const std::filesystem::path detailTexturePath =
-                                    resolveTexture(detailTextureName);
-                                layer.detailTexture = getTexture(detailTexturePath);
-                                layer.useDetailTexture = true;
-                                const float detailTextureScale =
-                                    static_cast<float>(tiling.detailTextureRepeatsPerTile) *
-                                    inverseIntervals;
-                                layer.detailTextureScale = {detailTextureScale, detailTextureScale};
-                            } catch (const std::exception& error) {
-                                recordSkipped(
-                                    skipped, "ground-texture detail textures that failed to load",
-                                    openbus::pathToUtf8(sidecar->path.filename()) +
-                                        " detail=" + detailTextureName + ": " + error.what());
-                            }
-                        }
-                        layer.transmap = getTexture(sidecar->path, false);
-                        layer.useTransmap = true;
-                        // OMSI ground-texture DDS rows run opposite the terrain mesh's map
-                        // northing.
-                        layer.flipTransmapY = true;
-                        layer.transmapScale = {inverseIntervals, inverseIntervals};
-                        buffer.groundTextureLayers.push_back(layer);
-                    } catch (const std::exception& error) {
-                        recordSkipped(skipped, "ground-texture layers that failed to load",
-                                      openbus::pathToUtf8(sidecar->path.filename()) + ": " +
-                                          error.what());
-                    }
-                }
-            }
-            terrainTextureResolutions += prepared.texturePaths.resolutions();
-            terrainTexturePathReuses += prepared.texturePaths.reuses();
-            buffer.minZ = prepared.geometry.minimumHeight;
-            buffer.maxZ = prepared.geometry.maximumHeight;
-            if (impl_->openGLResourcesEnabled) {
-                pglGenBuffers(1, &buffer.buffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, buffer.buffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(prepared.geometry.vertices.size() *
-                                                          sizeof(ModelVertex)),
-                              prepared.geometry.vertices.data(), GL_STATIC_DRAW);
-                pglGenBuffers(1, &buffer.indexBuffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, buffer.indexBuffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(prepared.geometry.indices.size() *
-                                                          sizeof(std::uint32_t)),
-                              prepared.geometry.indices.data(), GL_STATIC_DRAW);
-                if (buffer.buffer == 0 || buffer.indexBuffer == 0 || glGetError() != GL_NO_ERROR) {
-                    if (buffer.buffer != 0) {
-                        deleteRendererBuffers(1, &buffer.buffer);
-                    }
-                    if (buffer.indexBuffer != 0) {
-                        deleteRendererBuffers(1, &buffer.indexBuffer);
-                    }
-                    throw std::runtime_error("Could not upload terrain mesh for " +
-                                             openbus::pathToUtf8(tile.textPath.filename()));
-                }
-            }
             impl_->terrainBuffers.push_back(buffer);
             ++impl_->terrainTilesByTile[tileKey(buffer.tileX, buffer.tileY)];
             loadedTerrainTileKeys.insert(key);
             terrainChanged = true;
-            ++terrainUploads;
+            ++terrainTilesLoaded;
         }
     }
-    if (terrainTilesVisited > 0 || terrainUploads > 0) {
+    if (terrainTilesVisited > 0 || terrainTilesLoaded > 0) {
         gameLog.Debug("Map active terrain load progress: " + std::to_string(terrainTilesVisited) +
-                      " tiles visited, " + std::to_string(terrainUploads) + " uploaded, " +
-                      std::to_string(impl_->terrainBuffers.size()) + " total meshes in " +
+                      " tiles visited, " + std::to_string(terrainTilesLoaded) + " loaded, " +
+                      std::to_string(impl_->terrainBuffers.size()) + " total terrain tiles in " +
                       std::to_string(elapsedMilliseconds(terrainLoadStart)) + " ms.");
     }
     return terrainChanged;
@@ -2021,86 +1597,6 @@ void MapSceneLoader::indexMapContent() {
                 ", unique asset paths=" + std::to_string(indexedSplineProfiles.size()) + ".");
 }
 
-bool MapSceneLoader::uploadRoadBatches(bool waitForCompletion) {
-    const auto roadUploadStart = std::chrono::steady_clock::now();
-    TraceScope roadUploadPhase("map", "MapRenderer.uploadRoadBatches");
-    constexpr std::size_t maxRoadBatchesPerFrame = 4;
-    std::size_t processedBatches = 0;
-    for (auto geometryIt = roadVertices.begin(); geometryIt != roadVertices.end();) {
-        auto& [batchKey, geometry] = *geometryIt;
-        if (geometry.vertices.empty()) {
-            geometryIt = roadVertices.erase(geometryIt);
-            continue;
-        }
-        if (!waitForCompletion && processedBatches >= maxRoadBatchesPerFrame) {
-            break;
-        }
-        ++processedBatches;
-        Impl::ModelBatch batch;
-        batch.vertexCount = geometry.vertices.size();
-        batch.indexCount = geometry.indices.size();
-        batch.hasVisibilityBounds = true;
-        batch.minX = geometry.minX;
-        batch.minY = geometry.minY;
-        batch.maxX = geometry.maxX;
-        batch.maxY = geometry.maxY;
-        batch.minZ = geometry.minZ;
-        batch.maxZ = geometry.maxZ;
-        batch.tileX = geometry.tileX;
-        batch.tileY = geometry.tileY;
-        batch.alphaMode = geometry.alphaMode;
-        batch.cullBackFaces = true;
-        batch.supportsMoisture = geometry.supportsMoisture;
-        batch.weatherClassified = geometry.weatherClassified;
-        if (geometry.textured) {
-            try {
-                batch.material.texture = getTexture(geometry.texturePath);
-                batch.material.textured = true;
-            } catch (const std::exception& error) {
-                recordSkipped(skipped, "spline profile textures that failed to load",
-                              openbus::pathToUtf8(geometry.texturePath) + ": " + error.what());
-                batch.color = {0.45, 0.45, 0.45};
-            }
-        } else {
-            batch.color = {0.45, 0.45, 0.45};
-        }
-        if (impl_->openGLResourcesEnabled) {
-            pglGenBuffers(1, &batch.buffer);
-            pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-            pglBufferData(
-                GL_ARRAY_BUFFER,
-                static_cast<std::ptrdiff_t>(geometry.vertices.size() * sizeof(ModelVertex)),
-                geometry.vertices.data(), GL_STATIC_DRAW);
-            pglGenBuffers(1, &batch.indexBuffer);
-            pglBindBuffer(GL_ARRAY_BUFFER, batch.indexBuffer);
-            pglBufferData(
-                GL_ARRAY_BUFFER,
-                static_cast<std::ptrdiff_t>(geometry.indices.size() * sizeof(std::uint32_t)),
-                geometry.indices.data(), GL_STATIC_DRAW);
-            if (batch.buffer == 0 || batch.indexBuffer == 0 || glGetError() != GL_NO_ERROR) {
-                if (batch.buffer != 0) {
-                    deleteRendererBuffers(1, &batch.buffer);
-                }
-                if (batch.indexBuffer != 0) {
-                    deleteRendererBuffers(1, &batch.indexBuffer);
-                }
-                recordSkipped(skipped, "road batches rejected by OpenGL upload", batchKey);
-                geometryIt = roadVertices.erase(geometryIt);
-                continue;
-            }
-            impl_->roadBatches.push_back(batch);
-            ++impl_->roadBatchesByTile[tileKey(batch.tileX, batch.tileY)];
-        }
-        geometryIt = roadVertices.erase(geometryIt);
-    }
-    if (roadVertices.empty()) {
-        gameLog.Log("Map road upload complete: uploaded batches=" +
-                    std::to_string(impl_->roadBatches.size()) + " in " +
-                    std::to_string(elapsedMilliseconds(roadUploadStart)) + " ms.");
-    }
-    return processedBatches != 0;
-}
-
 void MapSceneLoader::logSummary() const {
     const auto sceneryTextureStats = sharedSceneryTextureImages_->stats();
     gameLog.Log(
@@ -2109,148 +1605,17 @@ void MapSceneLoader::logSummary() const {
         ", scenery batches=" + std::to_string(impl_->sceneryBatches.size()) +
         ", scenery variable states=" + std::to_string(impl_->sceneryScriptStates.size()) +
         ", scenery script runtimes=" + std::to_string(impl_->sceneryScriptRuntimeCount) +
-        ", road batches=" + std::to_string(impl_->roadBatches.size()) +
-        ", water batches=" + std::to_string(impl_->waterBatches.size()) +
-        ", cached textures=" + std::to_string(textureCache.size()) +
-        ", prepared CPU images=" + std::to_string(preparedTextureImages.count()) +
-        ", prepared CPU image bytes=" + std::to_string(preparedTextureImages.bytes()) +
+        ", road batches=0, water batches=0" +
         ", scenery image decode attempts=" + std::to_string(sceneryTextureStats.decodeAttempts) +
         ", shared scenery image uses=" + std::to_string(sceneryTextureStats.sharedImageUses) +
         ", scenery key collections=" + std::to_string(sceneryAssetCollectionPasses) +
         ", scenery path resolutions=" + std::to_string(sceneryAssetPathResolutions) +
         ", scenery request batches=" + std::to_string(sceneryAssetRequestBatches) +
         ", scenery texture lookups=" + std::to_string(sceneryTextureLookups) +
-        ", scenery texture resolutions=" + std::to_string(sceneryTextureResolutions) +
-        ", terrain texture resolutions=" + std::to_string(terrainTextureResolutions) +
-        ", terrain texture path reuses=" + std::to_string(terrainTexturePathReuses) + ".");
+        ", scenery texture resolutions=" + std::to_string(sceneryTextureResolutions) + ".");
     logSkipped(skipped);
     gameLog.Log("Map loading complete in " + std::to_string(elapsedMilliseconds(mapLoadStart)) +
                 " ms.");
-}
-
-void MapSceneLoader::rememberPreparedTexture(const std::string& key, std::shared_ptr<Image> image) {
-    if (!impl_->openGLResourcesEnabled) {
-        return;
-    }
-    const bool uploaded =
-        textureCache.contains(key + "|repeat") || textureCache.contains(key + "|clamp");
-    preparedTextureImages.remember(key, std::move(image), uploaded);
-}
-
-GLuint MapSceneLoader::uploadPreparedTexture(const std::filesystem::path& path, bool repeat) {
-    const std::string imageKey = openbus::pathToUtf8(path.lexically_normal());
-    const auto textureError = preparedTextureErrors.find(imageKey);
-    if (textureError != preparedTextureErrors.end()) {
-        throw std::runtime_error("Could not decode map texture " + openbus::pathToUtf8(path) +
-                                 ": " + textureError->second);
-    }
-    return preparedTextureImages.upload(imageKey, [&](const Image* image) {
-        if (image == nullptr) {
-            return loadTexture(path, repeat);
-        }
-        try {
-            return uploadTextureImage(*image, repeat);
-        } catch (const std::exception& error) {
-            throw std::runtime_error("Could not upload map texture " + openbus::pathToUtf8(path) +
-                                     ": " + error.what());
-        }
-    });
-}
-
-GLuint MapSceneLoader::getTexture(const std::filesystem::path& path, bool repeat) {
-    if (!impl_->openGLResourcesEnabled) {
-        return 0;
-    }
-    const std::string key =
-        openbus::pathToUtf8(path.lexically_normal()) + (repeat ? "|repeat" : "|clamp");
-    const auto found = textureCache.find(key);
-    if (found != textureCache.end()) {
-        preparedTextureImages.discard(openbus::pathToUtf8(path.lexically_normal()));
-        return found->second;
-    }
-    const GLuint texture = uploadPreparedTexture(path, repeat);
-    textureCache.emplace(key, texture);
-    impl_->ownedTextures.push_back(texture);
-    return texture;
-}
-
-std::optional<GLuint>
-MapSceneLoader::requestSeasonalSceneryTexture(const std::filesystem::path& path) {
-    if (!impl_->openGLResourcesEnabled) {
-        return std::nullopt;
-    }
-    const std::string key = openbus::pathToUtf8(path.lexically_normal());
-    auto found = seasonalTextureRequests.find(key);
-    if (found == seasonalTextureRequests.end()) {
-        const auto textureImages = sharedSceneryTextureImages_;
-        SeasonalTextureRequest request;
-        request.image = assetRequests_->submit([path, key, textureImages] {
-            return textureImages->getOrDecode(key, [&path] {
-                auto image = std::make_shared<Image>();
-                if (!TextureLoader::readImage(path, *image)) {
-                    throw std::runtime_error("Could not decode seasonal scenery texture: " +
-                                             openbus::pathToUtf8(path));
-                }
-                return image;
-            });
-        });
-        found = seasonalTextureRequests.emplace(key, std::move(request)).first;
-        pendingSeasonalTextureRequests.insert(key);
-    }
-    SeasonalTextureRequest& request = found->second;
-    if (request.texture != 0 || request.failed) {
-        return request.texture;
-    }
-    request.lastRequested = std::chrono::steady_clock::now();
-    request.lastRequestedFrame = seasonalTextureFrame;
-    if (request.image.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-        return std::nullopt;
-    }
-    try {
-        rememberPreparedTexture(key, request.image.get());
-        request.texture = getTexture(path);
-        if (request.texture == 0) {
-            throw std::runtime_error("OpenGL returned an empty seasonal scenery texture");
-        }
-    } catch (const std::runtime_error& error) {
-        request.failed = true;
-        gameLog.Warning("Seasonal scenery texture unavailable: " + std::string(error.what()));
-    }
-    pendingSeasonalTextureRequests.erase(key);
-    return request.texture;
-}
-
-void MapSceneLoader::releaseUnusedSeasonalSceneryTextures() {
-    const std::size_t finishedFrame = seasonalTextureFrame++;
-    if (pendingSeasonalTextureRequests.empty()) {
-        return;
-    }
-    const auto now = std::chrono::steady_clock::now();
-    if (now < nextSeasonalTextureSweep) {
-        return;
-    }
-    nextSeasonalTextureSweep = now + std::chrono::seconds(1);
-    for (auto pending = pendingSeasonalTextureRequests.begin();
-         pending != pendingSeasonalTextureRequests.end();) {
-        const auto request = seasonalTextureRequests.find(*pending);
-        if (request == seasonalTextureRequests.end()) {
-            throw std::logic_error("Pending seasonal texture request was not retained");
-        }
-        if (request->second.lastRequestedFrame == finishedFrame ||
-            now - request->second.lastRequested < std::chrono::seconds(1) ||
-            request->second.image.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            ++pending;
-            continue;
-        }
-        try {
-            request->second.image.get();
-            seasonalTextureRequests.erase(request);
-        } catch (const std::runtime_error& error) {
-            request->second.failed = true;
-            gameLog.Warning("Seasonal scenery texture unavailable: " + std::string(error.what()));
-        }
-        pending = pendingSeasonalTextureRequests.erase(pending);
-    }
 }
 
 std::optional<double> MapSceneLoader::sampleTerrainHeight(int tileX, int tileY, double localX,

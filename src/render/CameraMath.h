@@ -24,9 +24,8 @@ struct CameraViewPose {
 };
 
 void setPerspective(double width, double height, double fieldOfView);
-[[nodiscard]] Matrix4 makePerspectiveMatrix(
-    double width, double height, double fieldOfView,
-    double nearPlane = CAMERA_NEAR_PLANE_METERS);
+[[nodiscard]] Matrix4 makePerspectiveMatrix(double width, double height, double fieldOfView,
+                                            double nearPlane = CAMERA_NEAR_PLANE_METERS);
 void lookAt(double eyeX, double eyeY, double eyeZ, double targetX, double targetY, double targetZ);
 void lookAt(double eyeX, double eyeY, double eyeZ, double targetX, double targetY, double targetZ,
             double upX, double upY, double upZ);

@@ -21,10 +21,10 @@ struct DiligentCameraView {
 // Diligent uses a [0, 1] clip-space depth range. Reverse-Z maps near to 1 and far to 0;
 // the Vulkan backend flips the viewport to retain the Direct3D Y convention.
 inline openbus::rendering::Matrix4
-convertOpenGLProjectionToDiligent(const openbus::rendering::Matrix4& projection) {
+convertSourceProjectionToDiligent(const openbus::rendering::Matrix4& projection) {
     if (!std::all_of(projection.begin(), projection.end(),
                      [](double value) { return std::isfinite(value); })) {
-        throw std::invalid_argument("OpenGL projection matrix must contain finite values");
+        throw std::invalid_argument("Source projection matrix must contain finite values");
     }
 
     openbus::rendering::Matrix4 converted = projection;
@@ -52,7 +52,7 @@ inline DiligentCameraView makeDiligentCameraView(const openbus::rendering::Matri
 
     DiligentCameraView result;
     result.view = view;
-    result.projection = convertOpenGLProjectionToDiligent(projection);
+    result.projection = convertSourceProjectionToDiligent(projection);
     result.viewProjection = openbus::rendering::multiplyMatrix4(result.projection, result.view);
     result.cameraPosition = cameraPosition;
     result.viewportWidth = viewportWidth;

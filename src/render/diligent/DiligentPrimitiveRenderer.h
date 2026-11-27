@@ -17,7 +17,7 @@ struct IRenderDevice;
 namespace openbus::rendering {
 
 // Draws opaque colored triangles into the active scene's color and temporal targets.
-// The supplied transforms use OpenBus's column-major OpenGL matrix convention.
+// The supplied transforms use OpenBus's legacy column-major matrix convention.
 // Primitive motion is marked invalid; linear depth is still written when enabled.
 // The device, context and bound targets must belong to the same device.
 // Calling draw changes the context's pipeline, vertex buffer and shader bindings.

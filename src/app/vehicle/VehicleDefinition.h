@@ -27,6 +27,4 @@ struct SharedVehicleDefinition {
 sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
                         const std::filesystem::path& modelConfigPath, VehicleFileKind configKind);
 
-void applyVehiclePlacement(const VehiclePlacement& placement);
-
 void selectRuntimeRegistration(VehicleConfig& configuration, const VehiclePlacement& placement);

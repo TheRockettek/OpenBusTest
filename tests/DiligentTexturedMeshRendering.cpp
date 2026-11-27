@@ -26,7 +26,6 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentVehicleAsset.h"
-#include "render/CoreRenderer.h"
 #include "render/MatrixMath.h"
 #include "render/map/PreparedMapScenery.h"
 #include "config/ModelConfigTypes.h"
@@ -1545,7 +1544,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 fadePlacement, fadeView, fadeProjection, 0.2) == 1.0F,
             "Diligent map scenery was faded above the projected-size fade range");
     require(std::abs(openbus::rendering::configuredReflectionAmbientFloor() - 0.37F) < 1.0e-6F,
-            "Diligent reflection configuration did not expose the shared OpenGL ambient floor");
+            "Diligent reflection configuration did not expose the shared ambient floor");
     const auto fadedShadowCasters = openbus::app::buildDiligentMapSceneryShadowCasters(
         fadePlacement, directScenery, identityMatrix(), identityMatrix(), {}, {}, 0.0F);
     require(fadedShadowCasters.empty(),
@@ -3901,7 +3900,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     mapped = readback();
     const bool clampedFadeCorrect = pixelIs(mapped, 32, 32, {0, 255, 0});
     context.UnmapTextureSubresource(staging, 0, 0);
-    require(clampedFadeCorrect, "Visibility fade was not clamped to the OpenGL range");
+    require(clampedFadeCorrect, "Visibility fade was not clamped to the normalized range");
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

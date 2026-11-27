@@ -1646,9 +1646,8 @@ struct DiligentTexturedMeshRenderer::Impl {
         info.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable =
             info.GraphicsPipeline.DepthStencilDesc.DepthEnable && materialState.depthWrite;
         info.GraphicsPipeline.DepthStencilDesc.DepthFunc =
-            materialState.depthMode == DiligentDepthMode::LessEqual
-                ? COMPARISON_FUNC_GREATER_EQUAL
-                : COMPARISON_FUNC_GREATER;
+            materialState.depthMode == DiligentDepthMode::LessEqual ? COMPARISON_FUNC_GREATER_EQUAL
+                                                                    : COMPARISON_FUNC_GREATER;
         info.GraphicsPipeline.InputLayout.LayoutElements = elements;
         info.GraphicsPipeline.InputLayout.NumElements = skinned ? 8 : 4;
         if (diligentMaterialBlends(materialState)) {
@@ -2241,9 +2240,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
     }
     const auto rows = diligent_detail::deviceNdcTransformRows(modelViewProjection);
     const auto previousRows =
-        motion != nullptr ? diligent_detail::deviceNdcTransformRows(
-                                motion->previousModelViewProjection)
-                          : rows;
+        motion != nullptr
+            ? diligent_detail::deviceNdcTransformRows(motion->previousModelViewProjection)
+            : rows;
     DiligentDrawParameters drawParameters;
     auto& transformParameters = drawParameters.transform;
     transformParameters.currentRows = rows;

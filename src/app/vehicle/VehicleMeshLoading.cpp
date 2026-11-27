@@ -34,14 +34,8 @@ bool Vehicle::loadSharedDisplayLists() {
         part.viewDepthCacheGeneration = 0;
         part.cachedViewDepth = 0.0;
         for (Batch& batch : part.batches) {
-            if (!openGLGeometryEnabled) {
-                batch.buffer = 0;
-            }
-            batch.sharedGeometryBuffer = openGLGeometryEnabled && batch.buffer != 0;
             batch.transparentSortCache = {};
             batch.transparentSortCacheReplacementIndex = 0;
-            batch.dynamicTexture = 0;
-            batch.freeTexture = 0;
             batch.freeTextureIndex = -1;
             batch.freeTextureWidth = 0;
             batch.freeTextureHeight = 0;
@@ -50,7 +44,6 @@ bool Vehicle::loadSharedDisplayLists() {
             for (AuxiliaryTexture* auxiliary :
                  {&batch.lightmap, &batch.nightmap, &batch.transmap, &batch.bumpmap}) {
                 if (openbus::scripting::scriptTextureReferenceIndex(auxiliary->name) >= 0) {
-                    auxiliary->texture = 0;
                     auxiliary->width = 0;
                     auxiliary->height = 0;
                     auxiliary->revision = 0;
@@ -62,12 +55,8 @@ bool Vehicle::loadSharedDisplayLists() {
         for (DisplayPart::EnhancedLightBatch& light : part.enhancedLightBatches) {
             light.currentBrightness = 0.0;
             light.brightnessInitialized = false;
-            light.batch.buffer = 0;
-            light.batch.bufferTracked = false;
-            light.batch.sharedGeometryBuffer = false;
             light.batch.vertices = std::vector<Vertex>{};
             light.batch.vertexCount = 0;
-            light.batch.texture = 0;
             light.batch.textureArray = false;
             light.batch.textureLoadAttempted = false;
             light.batch.textureLoadStarted = false;
@@ -93,15 +82,6 @@ bool Vehicle::loadSharedDisplayLists() {
 void Vehicle::cacheSharedDisplayLists() {
     if (displayLists.empty() || sharedDisplayListsCached) {
         return;
-    }
-    if (!openGLGeometryEnabled) {
-        sharedDisplayListsCached = true;
-        return;
-    }
-    for (DisplayPart& part : displayLists) {
-        for (Batch& batch : part.batches) {
-            batch.sharedGeometryBuffer = batch.buffer != 0;
-        }
     }
     std::lock_guard<std::mutex> lock(sharedDisplayCacheMutex());
     sharedDisplayCache().try_emplace(modelCacheKey, displayLists);
@@ -154,135 +134,116 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
     }
 
     std::vector<DisplayPart>* destination = &displayLists;
-    auto makeBatch = [&](const std::vector<const ObjTriangle*>& source,
-                         const std::filesystem::path& texturePath, const std::string& textureName,
-                         const std::array<double, 3>& color,
-                         const std::array<double, 3>& specularColor,
-                         const std::array<double, 3>& emissionColor, double specularPower,
-                         const std::string& environmentTextureName, double environmentStrength,
-                         int alphaMode, bool noZwrite, bool noZcheck,
-                         const std::string& alphaScaleVariable,
-                         const std::vector<MaterialState::TextureChange>& textureChanges,
-                         const MaterialState& materialState) {
-        TraceScope batchTrace("obj", "loadObj.makeBatch");
-        std::vector<Vertex> vertices;
-        {
-            TraceScope vertexTrace("obj", "loadObj.buildVertices");
-            vertices = openbus::rendering::prepareVehicleMeshGeometry(*parsed, source);
-        }
-        if (vertices.empty())
-            return;
-        Batch batch;
-        batch.vertices = std::move(vertices);
-        batch.baseTexturePath = texturePath;
-        batch.baseTextureName = resolveCtcTextureName(textureName);
-        batch.texturePath = texturePath;
-        batch.textureRoot = part.objPath.parent_path();
-        batch.sourceMeshPath = part.objPath;
-        batch.textureName = batch.baseTextureName;
-        batch.environmentTextureName = environmentTextureName;
-        batch.environmentStrength = environmentStrength;
-        batch.lightmap.name = materialState.lightmapTextureName;
-        batch.nightmap.name = materialState.nightmapTextureName;
-        batch.transmap.name = materialState.transmapTextureName;
-        batch.bumpmap.name = materialState.bumpmapTextureName;
-        batch.bumpmapStrength = materialState.bumpmapStrength;
-        batch.interiorLightIndexes = part.interiorLightIndexes;
-        batch.lightmapStrengthVariable = lower(materialState.lightmapStrengthVariable);
-        batch.freeTextureName = materialState.freeTextureName;
-        batch.freeTextureVariable = lower(materialState.freeTextureVariable);
-        batch.scriptTextureIndex = materialState.scriptTextureIndex;
-        batch.textTextureIndex = materialState.textTextureIndex;
-        batch.texcoordTransXVariable = lower(materialState.texcoordTransXVariable);
-        batch.texcoordTransYVariable = lower(materialState.texcoordTransYVariable);
-        batch.color = color;
-        batch.specularColor = specularColor;
-        batch.emissionColor = emissionColor;
-        batch.specularPower = specularPower;
-        batch.hasNormals = true;
-        batch.textureAddressS = materialState.textureAddressS;
-        batch.textureAddressT = materialState.textureAddressT;
-        batch.textureWrapS = textureAddressModeToGl(materialState.textureAddressS);
-        batch.textureWrapT = textureAddressModeToGl(materialState.textureAddressT);
-        batch.alphaMode = alphaMode;
-        batch.noZwrite = noZwrite;
-        batch.noZcheck = noZcheck;
-        batch.alphaScaleVariable = lower(alphaScaleVariable);
-        batch.textureChanges = textureChanges;
-        batch.baseMaterial = materialState;
-        for (MaterialState::TextureChange& change : batch.textureChanges) {
-            change.activationVariable = lower(change.activationVariable);
-        }
-        batch.vertexCount = batch.vertices.size();
-
-        const auto canMergeOpaqueBatches = [](const Batch& first, const Batch& second) {
-            return first.alphaMode == 0 && second.alphaMode == 0 && !first.noZwrite &&
-                   !second.noZwrite && !first.noZcheck && !second.noZcheck &&
-                   first.texturePath == second.texturePath &&
-                   first.textureRoot == second.textureRoot &&
-                   first.textureName == second.textureName &&
-                   first.environmentTextureName == second.environmentTextureName &&
-                   first.environmentStrength == second.environmentStrength &&
-                   first.color == second.color && first.specularColor == second.specularColor &&
-                   first.emissionColor == second.emissionColor &&
-                   first.specularPower == second.specularPower &&
-                   first.textured == second.textured && first.hasNormals == second.hasNormals &&
-                   first.textureAddressS == second.textureAddressS &&
-                   first.textureAddressT == second.textureAddressT &&
-                   first.textureWrapS == second.textureWrapS &&
-                   first.textureWrapT == second.textureWrapT &&
-                   first.lightmap.name == second.lightmap.name &&
-                   first.nightmap.name == second.nightmap.name &&
-                   first.transmap.name == second.transmap.name &&
-                   first.bumpmap.name == second.bumpmap.name &&
-                   first.bumpmapStrength == second.bumpmapStrength &&
-                   first.interiorLightIndexes == second.interiorLightIndexes &&
-                   first.lightmapStrengthVariable == second.lightmapStrengthVariable &&
-                   first.freeTextureName == second.freeTextureName &&
-                   first.freeTextureVariable == second.freeTextureVariable &&
-                   first.scriptTextureIndex == second.scriptTextureIndex &&
-                   first.textTextureIndex == second.textTextureIndex &&
-                   first.texcoordTransXVariable == second.texcoordTransXVariable &&
-                   first.texcoordTransYVariable == second.texcoordTransYVariable &&
-                   first.alphaScaleVariable == second.alphaScaleVariable &&
-                   first.baseTextureLayer == second.baseTextureLayer &&
-                   first.textureLayer == second.textureLayer && first.textureChanges.empty() &&
-                   second.textureChanges.empty();
-        };
-        std::vector<Batch>& batches = destination->back().batches;
-        const auto compatibleBatch =
-            std::find_if(batches.begin(), batches.end(), [&](const Batch& existing) {
-                return canMergeOpaqueBatches(existing, batch);
-            });
-        if (compatibleBatch != batches.end()) {
-            Batch& merged = *compatibleBatch;
-            merged.vertices.insert(merged.vertices.end(), batch.vertices.begin(),
-                                   batch.vertices.end());
-            merged.vertexCount = merged.vertices.size();
-            if (openGLGeometryEnabled) {
-                TraceScope uploadTrace("obj", "loadObj.mergeBatch");
-                pglBindBuffer(GL_ARRAY_BUFFER, merged.buffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(merged.vertices.size() * sizeof(Vertex)),
-                              merged.vertices.data(), GL_STATIC_DRAW);
+    auto makeBatch =
+        [&](const std::vector<const ObjTriangle*>& source, const std::filesystem::path& texturePath,
+            const std::string& textureName, const std::array<double, 3>& color,
+            const std::array<double, 3>& specularColor, const std::array<double, 3>& emissionColor,
+            double specularPower, const std::string& environmentTextureName,
+            double environmentStrength, int alphaMode, bool noZwrite, bool noZcheck,
+            const std::string& alphaScaleVariable,
+            const std::vector<MaterialState::TextureChange>& textureChanges,
+            const MaterialState& materialState) {
+            TraceScope batchTrace("obj", "loadObj.makeBatch");
+            std::vector<Vertex> vertices;
+            {
+                TraceScope vertexTrace("obj", "loadObj.buildVertices");
+                vertices = openbus::rendering::prepareVehicleMeshGeometry(*parsed, source);
             }
-            return;
-        }
-        if (openGLGeometryEnabled) {
-            TraceScope uploadTrace("obj", "loadObj.uploadVbo");
-            pglGenBuffers(1, &batch.buffer);
-            pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-            pglBufferData(GL_ARRAY_BUFFER,
-                          static_cast<std::ptrdiff_t>(batch.vertices.size() * sizeof(Vertex)),
-                          batch.vertices.data(), GL_STATIC_DRAW);
-        }
-        batches.push_back(std::move(batch));
-    };
+            if (vertices.empty())
+                return;
+            Batch batch;
+            batch.vertices = std::move(vertices);
+            batch.baseTexturePath = texturePath;
+            batch.baseTextureName = resolveCtcTextureName(textureName);
+            batch.texturePath = texturePath;
+            batch.textureRoot = part.objPath.parent_path();
+            batch.sourceMeshPath = part.objPath;
+            batch.textureName = batch.baseTextureName;
+            batch.environmentTextureName = environmentTextureName;
+            batch.environmentStrength = environmentStrength;
+            batch.lightmap.name = materialState.lightmapTextureName;
+            batch.nightmap.name = materialState.nightmapTextureName;
+            batch.transmap.name = materialState.transmapTextureName;
+            batch.bumpmap.name = materialState.bumpmapTextureName;
+            batch.bumpmapStrength = materialState.bumpmapStrength;
+            batch.interiorLightIndexes = part.interiorLightIndexes;
+            batch.lightmapStrengthVariable = lower(materialState.lightmapStrengthVariable);
+            batch.freeTextureName = materialState.freeTextureName;
+            batch.freeTextureVariable = lower(materialState.freeTextureVariable);
+            batch.scriptTextureIndex = materialState.scriptTextureIndex;
+            batch.textTextureIndex = materialState.textTextureIndex;
+            batch.texcoordTransXVariable = lower(materialState.texcoordTransXVariable);
+            batch.texcoordTransYVariable = lower(materialState.texcoordTransYVariable);
+            batch.color = color;
+            batch.specularColor = specularColor;
+            batch.emissionColor = emissionColor;
+            batch.specularPower = specularPower;
+            batch.hasNormals = true;
+            batch.textureAddressS = materialState.textureAddressS;
+            batch.textureAddressT = materialState.textureAddressT;
+            batch.alphaMode = alphaMode;
+            batch.noZwrite = noZwrite;
+            batch.noZcheck = noZcheck;
+            batch.alphaScaleVariable = lower(alphaScaleVariable);
+            batch.textureChanges = textureChanges;
+            batch.baseMaterial = materialState;
+            for (MaterialState::TextureChange& change : batch.textureChanges) {
+                change.activationVariable = lower(change.activationVariable);
+            }
+            batch.vertexCount = batch.vertices.size();
+
+            const auto canMergeOpaqueBatches = [](const Batch& first, const Batch& second) {
+                return first.alphaMode == 0 && second.alphaMode == 0 && !first.noZwrite &&
+                       !second.noZwrite && !first.noZcheck && !second.noZcheck &&
+                       first.texturePath == second.texturePath &&
+                       first.textureRoot == second.textureRoot &&
+                       first.textureName == second.textureName &&
+                       first.environmentTextureName == second.environmentTextureName &&
+                       first.environmentStrength == second.environmentStrength &&
+                       first.color == second.color && first.specularColor == second.specularColor &&
+                       first.emissionColor == second.emissionColor &&
+                       first.specularPower == second.specularPower &&
+                       first.textured == second.textured && first.hasNormals == second.hasNormals &&
+                       first.textureAddressS == second.textureAddressS &&
+                       first.textureAddressT == second.textureAddressT &&
+                       first.lightmap.name == second.lightmap.name &&
+                       first.nightmap.name == second.nightmap.name &&
+                       first.transmap.name == second.transmap.name &&
+                       first.bumpmap.name == second.bumpmap.name &&
+                       first.bumpmapStrength == second.bumpmapStrength &&
+                       first.interiorLightIndexes == second.interiorLightIndexes &&
+                       first.lightmapStrengthVariable == second.lightmapStrengthVariable &&
+                       first.freeTextureName == second.freeTextureName &&
+                       first.freeTextureVariable == second.freeTextureVariable &&
+                       first.scriptTextureIndex == second.scriptTextureIndex &&
+                       first.textTextureIndex == second.textTextureIndex &&
+                       first.texcoordTransXVariable == second.texcoordTransXVariable &&
+                       first.texcoordTransYVariable == second.texcoordTransYVariable &&
+                       first.alphaScaleVariable == second.alphaScaleVariable &&
+                       first.baseTextureLayer == second.baseTextureLayer &&
+                       first.textureLayer == second.textureLayer && first.textureChanges.empty() &&
+                       second.textureChanges.empty();
+            };
+            std::vector<Batch>& batches = destination->back().batches;
+            const auto compatibleBatch =
+                std::find_if(batches.begin(), batches.end(), [&](const Batch& existing) {
+                    return canMergeOpaqueBatches(existing, batch);
+                });
+            if (compatibleBatch != batches.end()) {
+                Batch& merged = *compatibleBatch;
+                merged.vertices.insert(merged.vertices.end(), batch.vertices.begin(),
+                                       batch.vertices.end());
+                merged.vertexCount = merged.vertices.size();
+                return;
+            }
+            batches.push_back(std::move(batch));
+        };
 
     const auto canUseMaterialBatch = [](const Batch& batch) {
         return batch.alphaMode == 0 && !batch.noZwrite && !batch.noZcheck && !batch.textureArray &&
-               batch.textureChanges.empty() && batch.textureWrapS == GL_REPEAT &&
-               batch.textureWrapT == GL_REPEAT && batch.lightmap.name.empty() &&
+               batch.textureChanges.empty() &&
+               batch.textureAddressS == TextureAddressMode::Repeat &&
+               batch.textureAddressT == TextureAddressMode::Repeat && batch.lightmap.name.empty() &&
                batch.nightmap.name.empty() && batch.transmap.name.empty() &&
                batch.freeTextureVariable.empty() && batch.bumpmap.name.empty() &&
                std::all_of(batch.interiorLightIndexes.begin(), batch.interiorLightIndexes.end(),
@@ -346,16 +307,6 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
                                               static_cast<float>(source.color[1]),
                                               static_cast<float>(source.color[2]), 1.0f});
             target->materialTextures.push_back(makeMaterialTexture(source));
-            if (source.buffer != 0) {
-                openbus::rendering::deleteRendererBuffers(1, &source.buffer);
-                source.buffer = 0;
-            }
-            if (openGLGeometryEnabled) {
-                pglBindBuffer(GL_ARRAY_BUFFER, target->buffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(target->vertices.size() * sizeof(Vertex)),
-                              target->vertices.data(), GL_STATIC_DRAW);
-            }
         }
         batches = std::move(consolidated);
         for (Batch& batch : batches) {
@@ -608,10 +559,6 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
     consolidateMaterialBatches(destination->back().batches);
     for (Batch& batch : destination->back().batches) {
         batch.visibilitySwitched = !destination->back().visibleVariable.empty();
-        if (batch.buffer != 0 && !batch.bufferTracked) {
-            assets->trackBuffer(batch.buffer);
-            batch.bufferTracked = true;
-        }
     }
     cacheReflectionTextureIndices(destination->back());
     invalidateDiligentAsset();

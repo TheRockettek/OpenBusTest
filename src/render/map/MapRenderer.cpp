@@ -1,5 +1,5 @@
 // MapRenderer lifecycle, streaming and script updates. Loading lives in
-// MapSceneLoader*.cpp / MapScene*.cpp and drawing in MapRendererDraw.cpp.
+// MapSceneLoader*.cpp / MapScene*.cpp.
 
 #include "render/map/MapRendererInternal.h"
 #include "render/map/MapSceneLoader.h"
@@ -63,53 +63,13 @@ Matrix4 bentPoleTransform(const Matrix4& baseTransform, const MapPoleState& stat
 
 } // namespace map_detail
 
-MapRenderer::Impl::~Impl() {
-    if (openGLResourcesEnabled) {
-        releaseStaticPrimitiveBuffer(occlusionProxyBuffer);
-        releaseStaticMapLights(sceneryMapLightBuffer);
-    }
-    if (openGLResourcesEnabled && !occlusionQueries.empty() && pglDeleteQueries != nullptr) {
-        pglDeleteQueries(static_cast<GLsizei>(occlusionQueries.size()), occlusionQueries.data());
-    }
-    const auto deleteBuffer = [](GLuint buffer) {
-        if (buffer != 0 && pglDeleteBuffers != nullptr) {
-            deleteRendererBuffers(1, &buffer);
-        }
-    };
-    const auto deleteBatchBuffers = [&](const auto& batches) {
-        for (const auto& batch : batches) {
-            deleteBuffer(batch.buffer);
-            deleteBuffer(batch.indexBuffer);
-        }
-    };
-    if (openGLResourcesEnabled) {
-        deleteBatchBuffers(terrainBuffers);
-        deleteBatchBuffers(waterBatches);
-        deleteBatchBuffers(sceneryBatches);
-        deleteBatchBuffers(roadBatches);
-        for (const auto& batch : sceneryBatches) {
-            deleteBuffer(batch.skinWeightBuffer);
-            deleteBuffer(batch.seatedSkinWeightBuffer);
-        }
-        for (const GLuint ownedTexture : ownedTextures) {
-            if (ownedTexture != 0) {
-                glDeleteTextures(1, &ownedTexture);
-            }
-        }
-        if (texture != 0) {
-            glDeleteTextures(1, &texture);
-        }
-        if (!ownedTextures.empty() || texture != 0) {
-            invalidateTextureBindings();
-        }
-    }
-}
+MapRenderer::Impl::~Impl() = default;
 
 MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t centerTileIndex,
                          double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                          const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                          AssetRequestManager& assetRequests, bool prepareInitialWindowAsync,
-                         bool enableOpenGLUploads, int activeTileRadius)
+                         int activeTileRadius)
     : mapDefinition_(map), groundTextureIndex_(groundTextureIndex), impl_(std::make_unique<Impl>()),
       scriptsEnabled_(!prepareInitialWindowAsync), asyncInitialLoad_(prepareInitialWindowAsync) {
     TraceScope trace("map", "MapRenderer::MapRenderer");
@@ -119,7 +79,6 @@ MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t cen
     impl_->activeTileRadius = activeTileRadius;
     assetRequests_ = &assetRequests;
     impl_->simulationState = &simulationState;
-    impl_->openGLResourcesEnabled = enableOpenGLUploads;
     for (const auto& definition : mapDefinition_.metadata.seasons) {
         const auto period = parseTreeSeason(definition);
         if (period) {
@@ -395,8 +354,7 @@ void MapRenderer::updateSceneryArrivals(const std::vector<MapSceneryArrival>& ar
             const MapSceneryArrival& arrival = *stop->second[index];
             const std::string suffix = std::to_string(index);
             scriptState.variables.setString("openbus_arrival_line_" + suffix, arrival.line);
-            scriptState.variables.setString("openbus_arrival_terminus_" + suffix,
-                                            arrival.terminus);
+            scriptState.variables.setString("openbus_arrival_terminus_" + suffix, arrival.terminus);
             scriptState.variables.set("openbus_arrival_seconds_" + suffix,
                                       static_cast<float>(arrival.secondsUntilArrival));
         }
@@ -508,9 +466,6 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
             impl_->activeTileKeys.insert(tileKey(tileX, tileY));
         }
         impl_->activeCenterTile = impl_->requestedCenterTile;
-        for (auto& activeChunks : impl_->activeSceneryChunks) {
-            activeChunks.clear();
-        }
         std::vector<std::pair<int, int>> activeTileCoordinates;
         activeTileCoordinates.reserve(impl_->activeTileCoordinates.size());
         for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
@@ -524,9 +479,9 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
     stats.totalTerrainTiles = impl_->terrainBuffers.size();
     stats.sceneryLightSources = impl_->sceneryMapLights.size();
     stats.totalSceneryObjects = impl_->sceneryObjectCount;
-    stats.totalRoadBatches = impl_->roadBatches.size();
-    stats.totalWaterBatches = impl_->waterBatches.size();
-    stats.totalTextures = impl_->ownedTextures.size();
+    stats.totalRoadBatches = 0;
+    stats.totalWaterBatches = 0;
+    stats.totalTextures = 0;
     const auto countForTile = [](const auto& counts, std::uint64_t key) {
         const auto found = counts.find(key);
         return found == counts.end() ? std::size_t{0} : found->second;
@@ -535,44 +490,8 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
         const std::uint64_t key = tileKey(tileX, tileY);
         stats.activeTerrainTiles += countForTile(impl_->terrainTilesByTile, key);
         stats.activeSceneryObjects += countForTile(impl_->sceneryObjectsByTile, key);
-        stats.activeRoadBatches += countForTile(impl_->roadBatchesByTile, key);
     }
     impl_->renderStats = stats;
-    for (auto& activeChunks : impl_->activeSceneryChunks) {
-        activeChunks.clear();
-    }
-    std::unordered_map<std::uint64_t, std::array<Impl::ActiveSceneryChunk, 2>> activeByChunk;
-    for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
-        const auto instances = impl_->sceneryInstancesBySourceTile.find(tileKey(tileX, tileY));
-        if (instances == impl_->sceneryInstancesBySourceTile.end()) {
-            continue;
-        }
-        for (const Impl::SceneryInstanceReference& reference : instances->second) {
-            const auto chunk = impl_->sceneryChunks.find(reference.chunkKey);
-            if (chunk == impl_->sceneryChunks.end() ||
-                reference.instanceIndex >= chunk->second.instances.size()) {
-                continue;
-            }
-            const Impl::SceneryInstance& instance =
-                chunk->second.instances[reference.instanceIndex];
-            if (instance.batchIndex >= impl_->sceneryBatches.size()) {
-                continue;
-            }
-            auto& active = activeByChunk[reference.chunkKey];
-            active[0].chunk = &chunk->second;
-            active[1].chunk = &chunk->second;
-            const bool typeFour = impl_->sceneryBatches[instance.batchIndex].renderType == 4;
-            active[typeFour ? 1 : 0].instanceIndexes.push_back(reference.instanceIndex);
-        }
-    }
-    for (auto& [key, active] : activeByChunk) {
-        static_cast<void>(key);
-        for (std::size_t pass = 0; pass < active.size(); ++pass) {
-            if (!active[pass].instanceIndexes.empty()) {
-                impl_->activeSceneryChunks[pass].push_back(std::move(active[pass]));
-            }
-        }
-    }
     impl_->activeSceneryScriptStateIndices.clear();
     for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
         const auto states = impl_->sceneryScriptStatesByTile.find(tileKey(tileX, tileY));
@@ -1021,9 +940,7 @@ void MapRenderer::loadHumanTrafficModel(const std::filesystem::path& humanConfig
     impl_->pendingHumanTrafficModels.emplace(cacheKey, std::move(pending));
 }
 
-bool MapRenderer::finishHumanTrafficModelLoad(const std::string& cacheKey,
-                                              bool uploadOpenGl) const {
-    uploadOpenGl = uploadOpenGl && impl_->openGLResourcesEnabled;
+bool MapRenderer::finishHumanTrafficModelLoad(const std::string& cacheKey) const {
     if (impl_->humanTrafficModels.contains(cacheKey)) {
         return true;
     }
@@ -1063,7 +980,7 @@ bool MapRenderer::finishHumanTrafficModelLoad(const std::string& cacheKey,
     impl_->pendingHumanTrafficModels.erase(pending);
     loadHumanTrafficModelNow(humanConfigPath, configuration.modelConfigPath,
                              configuration.configuration, configuration.gait, configuration.joints,
-                             configuration.seatHeight, uploadOpenGl);
+                             configuration.seatHeight);
     return impl_->humanTrafficModels.contains(cacheKey);
 }
 
@@ -1072,9 +989,7 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
                                            const ModelConfig& configuration,
                                            const HumanGaitParameters& gait,
                                            const std::optional<HumanJoints>& joints,
-                                           const std::optional<double>& seatHeight,
-                                           bool uploadOpenGl) const {
-    uploadOpenGl = uploadOpenGl && impl_->openGLResourcesEnabled;
+                                           const std::optional<double>& seatHeight) const {
     const std::string cacheKey = openbus::pathToUtf8(humanConfigPath.lexically_normal());
     if (impl_->humanTrafficModels.contains(cacheKey)) {
         return;
@@ -1147,11 +1062,6 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
         throw std::runtime_error("Human traffic model has no loadable mesh: " +
                                  openbus::pathToUtf8(modelConfigPath));
     }
-    if (uploadOpenGl &&
-        (pglGenBuffers == nullptr || pglBindBuffer == nullptr || pglBufferData == nullptr)) {
-        throw std::runtime_error("OpenGL buffer functions are unavailable for human models");
-    }
-
     const std::array<double, 3> extent = {maximum[0] - minimum[0], maximum[1] - minimum[1],
                                           maximum[2] - minimum[2]};
     if (!std::isfinite(gait.heightMeters) || gait.heightMeters <= 0.0 || extent[2] <= 1.0e-6) {
@@ -1167,20 +1077,6 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
     std::vector<HumanMeshGeometry> preparedGeometry;
     std::vector<std::size_t> geometryIndexByBatch;
     std::vector<int> materialIndexByBatch;
-    const auto drainGlErrors = [] {
-        GLenum firstError = GL_NO_ERROR;
-        for (;;) {
-            const GLenum error = glGetError();
-            if (error == GL_NO_ERROR) {
-                break;
-            }
-            if (firstError == GL_NO_ERROR) {
-                firstError = error;
-            }
-        }
-        return firstError;
-    };
-    bool loggedPriorUploadError = false;
     const HumanJoints seatedJoints = joints.value_or(approximateHumanJoints(gait));
     for (const ParsedHumanPart& parsedPart : parsedParts) {
         const ModelPart& part = *parsedPart.part;
@@ -1215,8 +1111,6 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
                                      gait.heightMeters, modelScale, horizontalCenter, minimum[2]);
         const std::size_t geometryIndex = preparedGeometry.size();
         auto& verticesByMaterial = geometry.verticesByMaterial;
-        auto& weightsByMaterial = geometry.weightsByMaterial;
-        auto& seatedWeightsByMaterial = geometry.seatedWeightsByMaterial;
         for (auto& [materialIndex, vertices] : verticesByMaterial) {
             if (vertices.empty()) {
                 continue;
@@ -1243,7 +1137,6 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
             }
 
             Impl::ModelBatch batch;
-            batch.seatedSkinUsesFallback = inferSeatedWeights;
             batch.vertexCount = vertices.size();
             batch.color = sourceMaterial == parsedPart.mesh->materials.end()
                               ? part.color
@@ -1259,107 +1152,43 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
             if (materialState != nullptr) {
                 batch.textureAddressS = materialState->textureAddressS;
                 batch.textureAddressT = materialState->textureAddressT;
-                batch.material.textureWrapS =
-                    textureAddressModeToGl(materialState->textureAddressS);
-                batch.material.textureWrapT =
-                    textureAddressModeToGl(materialState->textureAddressT);
                 batch.noZwrite = materialState->noZwrite;
                 batch.noZcheck = materialState->noZcheck;
             }
             if (sourceMaterial != parsedPart.mesh->materials.end()) {
                 for (std::size_t component = 0; component < 3; ++component) {
-                    batch.material.specularColor[component] =
+                    batch.specularColor[component] =
                         static_cast<float>(sourceMaterial->second.specular[component]);
-                    batch.material.emissionColor[component] =
+                    batch.emissionColor[component] =
                         static_cast<float>(sourceMaterial->second.emission[component]);
                 }
-                batch.material.specularPower =
-                    static_cast<float>(sourceMaterial->second.specularPower);
+                batch.specularPower = static_cast<float>(sourceMaterial->second.specularPower);
             }
             const std::filesystem::path texturePath =
                 findSceneryTexture(modelRoot, modelRoot, impl_->omsiRoot, textureName);
             std::shared_future<std::shared_ptr<Image>> textureImage;
             if (!texturePath.empty()) {
                 const std::string textureKey = openbus::pathToUtf8(texturePath.lexically_normal());
-                auto texture = impl_->dynamicSceneryTextures.find(textureKey);
-                if (texture != impl_->dynamicSceneryTextures.end()) {
-                    batch.material.texture = texture->second;
-                    batch.material.textured = batch.material.texture != 0;
-                } else {
-                    auto request = impl_->humanTextureRequests.find(textureKey);
-                    if (request == impl_->humanTextureRequests.end()) {
-                        textureImage = assetRequests_
-                                           ->submit([texturePath] {
-                                               auto image = std::make_shared<Image>();
-                                               if (!TextureLoader::readImage(texturePath, *image)) {
-                                                   throw std::runtime_error(
-                                                       "Could not decode human model texture: " +
-                                                       openbus::pathToUtf8(texturePath));
-                                               }
-                                               return image;
-                                           })
-                                           .share();
-                        request =
-                            impl_->humanTextureRequests.emplace(textureKey, std::move(textureImage))
-                                .first;
-                    }
-                    textureImage = request->second;
+                auto request = impl_->humanTextureRequests.find(textureKey);
+                if (request == impl_->humanTextureRequests.end()) {
+                    textureImage = assetRequests_
+                                       ->submit([texturePath] {
+                                           auto image = std::make_shared<Image>();
+                                           if (!TextureLoader::readImage(texturePath, *image)) {
+                                               throw std::runtime_error(
+                                                   "Could not decode human model texture: " +
+                                                   openbus::pathToUtf8(texturePath));
+                                           }
+                                           return image;
+                                       })
+                                       .share();
+                    request =
+                        impl_->humanTextureRequests.emplace(textureKey, std::move(textureImage))
+                            .first;
                 }
+                textureImage = request->second;
             } else if (!textureName.empty()) {
                 gameLog.Warning("Human model texture was not found: " + textureName);
-            }
-            if (uploadOpenGl) {
-                const GLenum priorGlError = drainGlErrors();
-                if (priorGlError != GL_NO_ERROR && !loggedPriorUploadError) {
-                    gameLog.Warning("OpenGL error predates human mesh upload; error=" +
-                                    std::to_string(priorGlError));
-                    loggedPriorUploadError = true;
-                }
-                pglGenBuffers(1, &batch.buffer);
-                pglBindBuffer(GL_ARRAY_BUFFER, batch.buffer);
-                pglBufferData(GL_ARRAY_BUFFER,
-                              static_cast<std::ptrdiff_t>(vertices.size() * sizeof(ModelVertex)),
-                              vertices.data(), GL_STATIC_DRAW);
-                const GLenum uploadError = drainGlErrors();
-                if (batch.buffer == 0 || uploadError != GL_NO_ERROR) {
-                    if (batch.buffer != 0) {
-                        deleteRendererBuffers(1, &batch.buffer);
-                    }
-                    gameLog.Warning("Could not upload human model mesh '" +
-                                    openbus::pathToUtf8(part.objPath) +
-                                    "', material=" + std::to_string(materialIndex) +
-                                    ", OpenGL error=" + std::to_string(uploadError));
-                    continue;
-                }
-                const auto uploadWeights = [&](GLuint& buffer,
-                                               const std::vector<HumanVertexWeights>& weights) {
-                    pglGenBuffers(1, &buffer);
-                    pglBindBuffer(GL_ARRAY_BUFFER, buffer);
-                    pglBufferData(
-                        GL_ARRAY_BUFFER,
-                        static_cast<std::ptrdiff_t>(weights.size() * sizeof(HumanVertexWeights)),
-                        weights.data(), GL_STATIC_DRAW);
-                    const GLenum skinUploadError = drainGlErrors();
-                    if (buffer == 0 || skinUploadError != GL_NO_ERROR) {
-                        if (buffer != 0) {
-                            deleteRendererBuffers(1, &buffer);
-                            buffer = 0;
-                        }
-                        gameLog.Warning("Could not upload human skin weights for " +
-                                        openbus::pathToUtf8(part.objPath) +
-                                        ", OpenGL error=" + std::to_string(skinUploadError));
-                    }
-                };
-                if (skin.hasWeights) {
-                    uploadWeights(batch.skinWeightBuffer, weightsByMaterial.at(materialIndex));
-                } else if (inferSeatedWeights) {
-                    uploadWeights(batch.skinWeightBuffer,
-                                  seatedWeightsByMaterial.at(materialIndex));
-                }
-                if (inferSeatedWeights) {
-                    uploadWeights(batch.seatedSkinWeightBuffer,
-                                  seatedWeightsByMaterial.at(materialIndex));
-                }
             }
             texturePaths.push_back(texturePath);
             textureImages.push_back(std::move(textureImage));
@@ -1381,7 +1210,6 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
     asset.preparedGeometry = std::move(preparedGeometry);
     asset.geometryIndexByBatch = std::move(geometryIndexByBatch);
     asset.materialIndexByBatch = std::move(materialIndexByBatch);
-    asset.openGlReady = uploadOpenGl;
     asset.gait = gait;
     asset.joints = joints;
     asset.seatHeight = seatHeight;
@@ -1397,8 +1225,7 @@ std::optional<HumanTrafficRenderSource>
 MapRenderer::humanTrafficRenderSource(const std::filesystem::path& humanConfigPath) {
     const std::string cacheKey = openbus::pathToUtf8(humanConfigPath.lexically_normal());
     loadHumanTrafficModel(humanConfigPath);
-    if (!impl_->humanTrafficModels.contains(cacheKey) &&
-        !finishHumanTrafficModelLoad(cacheKey, false)) {
+    if (!impl_->humanTrafficModels.contains(cacheKey) && !finishHumanTrafficModelLoad(cacheKey)) {
         if (impl_->failedHumanTrafficModels.contains(cacheKey)) {
             throw std::runtime_error("Human traffic model failed to load: " +
                                      openbus::pathToUtf8(humanConfigPath));
@@ -1487,9 +1314,9 @@ MapRenderer::humanTrafficRenderSource(const std::filesystem::path& humanConfigPa
         material.color = batch.color;
         material.alpha = batch.alpha;
         material.alphaMode = batch.alphaMode;
-        material.specularColor = batch.material.specularColor;
-        material.emissionColor = batch.material.emissionColor;
-        material.specularPower = batch.material.specularPower;
+        material.specularColor = batch.specularColor;
+        material.emissionColor = batch.emissionColor;
+        material.specularPower = batch.specularPower;
         material.textureAddressS = batch.textureAddressS;
         material.textureAddressT = batch.textureAddressT;
         material.noZwrite = batch.noZwrite;
@@ -1704,6 +1531,17 @@ std::optional<double> MapRenderer::terrainHeightAt(double worldX, double worldY)
     const double localY = worldY - tileYValue * impl_->coordinates.tileSize;
     return openbus::map::sampleMapTerrainHeight(found->second, localX, localY,
                                                 impl_->coordinates.tileSize);
+}
+
+std::size_t MapRenderer::activeTreeSeason() const {
+    const auto& sharedVariables = impl_->simulationState->sharedVariables();
+    const float dayOfYear = sharedVariables.get("dayofyear");
+    if (!std::isfinite(dayOfYear) || dayOfYear < 1.0F || dayOfYear > 366.0F ||
+        std::floor(dayOfYear) != dayOfYear) {
+        throw std::invalid_argument("Simulation day of year is invalid for tree textures");
+    }
+    return treeSeasonIndex(impl_->treeSeasons, static_cast<int>(dayOfYear),
+                           sharedVariables.roadWeather().groundSnow);
 }
 
 } // namespace openbus::rendering

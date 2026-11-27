@@ -343,7 +343,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         } else {
             try {
                 texture = std::make_shared<DiligentTexture2D>(device, *image->second,
-                                                               generateMipmaps, textureScale);
+                                                              generateMipmaps, textureScale);
             } catch (const DiligentTextureCreationError& error) {
                 throw DiligentTextureCreationError("Scenery texture " + key + ": " + error.what());
             }

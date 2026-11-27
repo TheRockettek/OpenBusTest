@@ -1,8 +1,9 @@
 #pragma once
 
 #include "config/ModelConfigTypes.h"
-#include "render/CoreRenderer.h"
+#include "render/CameraMath.h"
 #include "render/MatrixMath.h"
+#include "render/VehicleSpotlightData.h"
 
 #include <algorithm>
 #include <cmath>

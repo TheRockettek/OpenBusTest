@@ -63,11 +63,11 @@ int main() {
     };
     if (std::abs(ndcDepth(-0.1) + 1.0) > 1.0e-9 ||
         std::abs(ndcDepth(-10000.0) - 1.0) > 1.0e-9) {
-        std::cerr << "Camera projection does not preserve the OpenGL near/far depth convention\n";
+        std::cerr << "Camera projection does not preserve the source near/far depth convention\n";
         return 1;
     }
     const auto diligentProjection =
-        openbus::app::convertOpenGLProjectionToDiligent(projection);
+        openbus::app::convertSourceProjectionToDiligent(projection);
     const auto diligentNearClip =
         openbus::rendering::transformPoint(diligentProjection, {0.0, 0.0, -0.1, 1.0});
     const auto diligentFarClip =

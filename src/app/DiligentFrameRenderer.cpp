@@ -693,7 +693,7 @@ std::filesystem::path DiligentFrameRenderer::resolveMapSceneryFreeTexturePath(
     resolved.modelRoot = normalizedModelRoot;
     resolved.omsiRoot = normalizedOmsiRoot;
     const Impl::FreeTexturePathKey sharedKey{normalizedObjectRoot, normalizedModelRoot,
-                                              normalizedOmsiRoot, textureName};
+                                             normalizedOmsiRoot, textureName};
     const auto sharedPath = impl_->resolvedMapSceneryFreeTexturePaths.find(sharedKey);
     if (sharedPath != impl_->resolvedMapSceneryFreeTexturePaths.end()) {
         resolved.resolvedPath = sharedPath->second;
@@ -858,7 +858,7 @@ std::size_t DiligentFrameRenderer::retainMapSceneryRuntimeTextures(
         }
     }
     impl_->retainedMapSceneryRuntimeTextureIds.assign(motionObjectIds.begin(),
-                                                       motionObjectIds.end());
+                                                      motionObjectIds.end());
     impl_->hasRetainedMapSceneryRuntimeTextureIds = true;
     return removed;
 }

@@ -16,7 +16,7 @@
 #   camera     backend-neutral camera matrices and pose helpers
 #   motion_data backend-neutral camera/object frame history
 #   human_geometry backend-neutral human mesh preparation, skinning, and matrix math
-#   render     shared render services and legacy OpenGL renderer implementation
+#   render     shared renderer services and map streaming
 #   app        window/frame orchestration and the OpenBus executable
 
 # Library defaults shared by every first-party module.
@@ -116,7 +116,6 @@ openbus_add_module(openbus_assets
         assets/O3DLoader.cpp
         assets/ObjLoader.cpp
         assets/PngWriter.cpp
-        assets/ScreenshotWriter.cpp
         assets/TextureAssetLoader.cpp
         assets/TextureLoader.cpp
         assets/VehicleTextureResolver.cpp
@@ -247,16 +246,10 @@ openbus_add_module(openbus_render
     SOURCES
         render/AssetRequestManager.cpp
         render/BusModelLoader.cpp
-        render/ComputeCulling.cpp
-        render/CoreRenderer.cpp
-        render/OpenGLFramePresenter.cpp
-        render/OpenGLFunctions.cpp
-        render/RenderPrimitives.cpp
-        render/RendererReflection.cpp
-        render/SpotlightShadowAtlas.cpp
+        render/LightSelectionSettings.cpp
+        render/ReflectionSettings.cpp
         render/SpotlightShadowCamera.cpp
         render/map/MapRenderer.cpp
-        render/map/MapRendererDraw.cpp
         render/map/MapRendererHelpers.cpp
         render/map/MapSceneLoader.cpp
         render/map/MapSceneTiles.cpp
@@ -271,10 +264,7 @@ openbus_add_module(openbus_render
         openbus_physics
         openbus_scenery_preparation
         openbus_scripting
-        OpenBus::GLFW
 )
-add_library(openbus_render_legacy_gl INTERFACE)
-target_link_libraries(openbus_render_legacy_gl INTERFACE openbus_render OpenGL::GL)
 set(OPENBUS_SMAA_ROOT "${PROJECT_SOURCE_DIR}/third_party/smaa")
 set(OPENBUS_SMAA_SHADER "${OPENBUS_SMAA_ROOT}/SMAA.hlsl")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${OPENBUS_SMAA_SHADER}")

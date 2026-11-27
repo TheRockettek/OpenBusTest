@@ -10,6 +10,8 @@
 #include "config/HumanConfigLoader.h"
 #include "core/AssetPath.h"
 #include "core/PerfTrace.h"
+#include "render/LightSelectionSettings.h"
+#include "render/ReflectionSettings.h"
 #include "render/map/MapRenderer.h"
 #include "map/MapSplineProfile.h"
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
@@ -820,7 +822,7 @@ Vehicle* RenderLoop::AddVehicle(const std::filesystem::path& vehicleConfigPath,
             modelOffsetZ, loadingPolicy, *assetRequestManager_, simulationState_, soundEngine_,
             soundViewpoint_, isAiVehicle, false, std::move(setupOptions),
             configKind == VehicleFileKind::Bus, activeGraphicsPreferences_.vehicleTextureScale,
-            activeGraphicsPreferences_.vehicleFrustumCulling, false);
+            activeGraphicsPreferences_.vehicleFrustumCulling);
     }
     Vehicle* result = model.get();
     vehicles_.push_back(std::move(model));
@@ -1239,7 +1241,7 @@ bool RenderLoop::AddTrafficVehicle(
                             rearDefinition, rearPlacement, rearModelOffsetZ, loadingPolicy,
                             *assetRequests, *simulationState, *soundEngine, *soundViewpoint, true,
                             true, std::move(rearSetupOptions), true, vehicleTextureScale,
-                            vehicleFrustumCulling, false);
+                            vehicleFrustumCulling);
                     });
                 trafficState.hasCoupledVehicle = true;
             }
@@ -1254,11 +1256,10 @@ bool RenderLoop::AddTrafficVehicle(
          trafficSetupOptions = std::move(trafficSetupOptions),
          vehicleTextureScale = activeGraphicsPreferences_.vehicleTextureScale,
          vehicleFrustumCulling = activeGraphicsPreferences_.vehicleFrustumCulling]() mutable {
-            return std::make_unique<Vehicle>(definition, configuredPlacement, modelOffsetZ,
-                                             loadingPolicy, *assetRequests, *simulationState,
-                                             *soundEngine, *soundViewpoint, true, true,
-                                             std::move(trafficSetupOptions), isBus,
-                                             vehicleTextureScale, vehicleFrustumCulling, false);
+            return std::make_unique<Vehicle>(
+                definition, configuredPlacement, modelOffsetZ, loadingPolicy, *assetRequests,
+                *simulationState, *soundEngine, *soundViewpoint, true, true,
+                std::move(trafficSetupOptions), isBus, vehicleTextureScale, vehicleFrustumCulling);
         });
     trafficState.pendingVehicle = std::move(pendingVehicle);
     trafficFleet_.vehicles.push_back(std::move(trafficState));
@@ -1814,7 +1815,7 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
             map, static_cast<std::size_t>(map.entryPoints[spawnEntryPointIndex].tileIndex),
             map.entryPoints[spawnEntryPointIndex].placement.position[0],
             map.entryPoints[spawnEntryPointIndex].placement.position[1], groundTextureIndex,
-            omsiRoot, simulationState_, *assetRequestManager_, prepareInitialWindowAsync, false,
+            omsiRoot, simulationState_, *assetRequestManager_, prepareInitialWindowAsync,
             activeGraphicsPreferences_.mapChunkRadius);
     } else if (!prepareInitialWindowAsync) {
         mapRenderer_->enableScripts();
@@ -2036,10 +2037,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         "render", "RenderLoop::drawDiligentScene.cameraAndVehicleVisibility");
     const BodyPose chassis = simulation.chassisPose();
     const auto view = buildCameraViewMatrix(simulation, chassis);
-    const double cameraNearPlane =
-        playerVehicle_ == nullptr || isExteriorView()
-            ? openbus::rendering::EXTERIOR_CAMERA_NEAR_PLANE_METERS
-            : openbus::rendering::CAMERA_NEAR_PLANE_METERS;
+    const double cameraNearPlane = playerVehicle_ == nullptr || isExteriorView()
+                                       ? openbus::rendering::EXTERIOR_CAMERA_NEAR_PLANE_METERS
+                                       : openbus::rendering::CAMERA_NEAR_PLANE_METERS;
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
         currentFieldOfView(), cameraNearPlane);
@@ -3372,8 +3372,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 const Matrix4 reflectionProjection =
                                     openbus::rendering::makePerspectiveMatrix(
                                         static_cast<double>(reflectionWidth),
-                                        static_cast<double>(reflectionHeight),
-                                        currentFieldOfView(), cameraNearPlane);
+                                        static_cast<double>(reflectionHeight), currentFieldOfView(),
+                                        cameraNearPlane);
                                 const std::array<double, 3> reflectionCameraPosition = {
                                     -(reflectionView[0] * reflectionView[12] +
                                       reflectionView[1] * reflectionView[13] +
@@ -3696,7 +3696,6 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         for (const auto& [key, pose] : diligentWaitingPassengerRenderedPoses) {
             passengerRenderedQueuePositions_.insert_or_assign(key, pose);
         }
-        mapRenderer_->finishFrame();
     }
 #else
     static_cast<void>(simulation);

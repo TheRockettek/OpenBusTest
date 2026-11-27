@@ -454,7 +454,7 @@ MapRoadSectionGeometry buildMapRoadSectionGeometry(const MapSplinePlacement& spl
 
 std::vector<std::array<double, 3>>
 computeMapRoadVertexNormals(const MapRoadSectionGeometry& geometry) {
-    // Road strips are wound clockwise from above for the renderer's GL_CW convention.
+    // Road strips are wound clockwise when viewed from above.
     // Accumulate the reversed triangle cross products so normals point toward map-up,
     // following cant, grade, curvature, skew, and the final seam corrections.
     std::vector<std::array<double, 3>> normals(geometry.vertices.size());

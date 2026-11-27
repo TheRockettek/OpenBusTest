@@ -89,38 +89,8 @@ openbus_add_probe(OpenBusAiSpotlightSchedulerProbe AiSpotlightSchedulerProbe.cpp
 target_include_directories(OpenBusAiSpotlightSchedulerProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusSpotlightShadowSchedulingProbe SpotlightShadowSchedulingProbe.cpp)
 target_include_directories(OpenBusSpotlightShadowSchedulingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-openbus_add_probe(OpenBusVehicleSpotlightTileMaskProbe VehicleSpotlightTileMaskProbe.cpp)
-target_include_directories(OpenBusVehicleSpotlightTileMaskProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-openbus_add_probe(OpenBusMapLightTileBoundsProbe MapLightTileBoundsProbe.cpp)
-target_include_directories(OpenBusMapLightTileBoundsProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-map-tile-image
-    COMMAND OpenBusMaterialRenderingProbe --gpu-map-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-map-tile-image PROPERTIES
-    ENVIRONMENT "OPENBUS_MAP_LIGHT_GPU_CULLING=1" SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-map-and-spotlight
-    COMMAND OpenBusMaterialRenderingProbe --gpu-map-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-map-and-spotlight PROPERTIES
-    ENVIRONMENT "OPENBUS_MAP_LIGHT_GPU_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=1"
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-map-occupancy
-    COMMAND OpenBusMaterialRenderingProbe --gpu-map-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-map-occupancy PROPERTIES
-    ENVIRONMENT "OPENBUS_MAP_LIGHT_GPU_CULLING=1;OPENBUS_GPU_TIMING=1"
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-map-tile-fallback
-    COMMAND OpenBusMaterialRenderingProbe --gpu-map-tile-fallback)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-map-tile-fallback PROPERTIES
-    ENVIRONMENT "OPENBUS_MAP_LIGHT_GPU_CULLING=1" SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-map-tile-vertex-fallback
-    COMMAND OpenBusMaterialRenderingProbe --gpu-map-tile-vertex-fallback)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-map-tile-vertex-fallback PROPERTIES
-    ENVIRONMENT "OPENBUS_MAP_LIGHT_GPU_CULLING=1;OPENBUS_MAP_LIGHT_VERTEX_EVALUATION=1"
-    SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusSpotlightShadowAtlasProbe SpotlightShadowAtlasProbe.cpp
-    LIBS openbus_render_legacy_gl OpenBus::GLFW)
-set_tests_properties(OpenBusSpotlightShadowAtlasProbe PROPERTIES SKIP_RETURN_CODE 77)
 openbus_add_probe(OpenBusSpotlightShadowCameraProbe SpotlightShadowCameraProbe.cpp
-    LIBS openbus_render_legacy_gl)
+    LIBS openbus_render)
 add_executable(OpenBusVehiclePreferencesProbe VehiclePreferencesProbe.cpp
     "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehiclePreferences.cpp")
 target_include_directories(OpenBusVehiclePreferencesProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
@@ -130,7 +100,7 @@ add_executable(OpenBusVehicleDefinitionProbe VehicleDefinitionProbe.cpp
     "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleDefinition.cpp")
 target_include_directories(OpenBusVehicleDefinitionProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 target_link_libraries(OpenBusVehicleDefinitionProbe PRIVATE openbus_config openbus_core
-    openbus_render_legacy_gl)
+    openbus_render)
 add_test(NAME OpenBusVehicleDefinitionProbe COMMAND OpenBusVehicleDefinitionProbe)
 openbus_add_probe(OpenBusHumanConfigProbe HumanConfigLoaderProbe.cpp
     LIBS openbus_config
@@ -156,7 +126,7 @@ openbus_add_probe(OpenBusSharedMapTextureImagesProbe SharedMapTextureImagesProbe
 openbus_add_probe(OpenBusO3DLoaderProbe O3DLoaderProbe.cpp LIBS openbus_assets
     ARGS "${PROJECT_SOURCE_DIR}/uno3d/SitzeU.o3d")
 openbus_add_probe(OpenBusO3DBonesProbe O3DBonesProbe.cpp LIBS openbus_assets)
-# Exercise text-X geometry parsing without requiring an OpenGL context.
+# Exercise text-X geometry parsing without requiring a graphics context.
 openbus_add_probe(OpenBusXLoaderProbe XLoaderProbe.cpp LIBS openbus_assets ZLIB::ZLIB
     ARGS "${OPENBUS_FIXTURES}/scenery_text_mesh.x")
 
@@ -165,7 +135,7 @@ openbus_add_probe(OpenBusOnFootMovementProbe OnFootMovementProbe.cpp LIBS openbu
 openbus_add_probe(OpenBusPhysicsProbe BusSimulationSteeringProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusStabilityProbe BusSimulationStabilityProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusPhysicsStressProbe BusSimulationStressProbe.cpp
-    LIBS openbus_physics openbus_render_legacy_gl)
+    LIBS openbus_physics openbus_render)
 openbus_add_probe(OpenBusPhysicsContactProbe BusSimulationContactProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusRoadFeaturesProbe RoadFeaturesProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusBusConfigurationCollisionProbe BusConfigurationCollisionProbe.cpp
@@ -296,21 +266,19 @@ endforeach()
 target_link_libraries(OpenBusMapPlacementLabelProbe PRIVATE openbus_map)
 
 # Render (header-only probes need only the include root)
-openbus_add_probe(OpenBusImGuiLayerProbe ImGuiLayerProbe.cpp LIBS openbus_imgui)
-target_sources(OpenBusImGuiLayerProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/ImGuiLayer.cpp")
-target_include_directories(OpenBusImGuiLayerProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-set_tests_properties(OpenBusImGuiLayerProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusCustomWeatherUiProbe CustomWeatherUiProbe.cpp LIBS openbus_imgui openbus_core)
+openbus_add_probe(OpenBusCustomWeatherUiProbe CustomWeatherUiProbe.cpp
+    LIBS openbus_imgui_core openbus_core)
 target_sources(OpenBusCustomWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/CustomWeatherUi.cpp")
 target_include_directories(OpenBusCustomWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusSurfaceWeatherUiProbe SurfaceWeatherUiProbe.cpp
-    LIBS openbus_imgui openbus_core openbus_physics)
+    LIBS openbus_imgui_core openbus_core openbus_physics)
 target_sources(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/CustomWeatherUi.cpp")
 target_include_directories(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbus_imgui)
+openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbus_imgui_core)
 target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/MetarStationUi.cpp")
 target_include_directories(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp LIBS openbus_render_legacy_gl)
+openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp
+    LIBS openbus_camera openbus_human_geometry)
 if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentSceneLightingProbe DiligentSceneLightingProbe.cpp
         LIBS openbus_diligent_render openbus_render)
@@ -318,263 +286,24 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)
-openbus_add_probe(OpenBusMotionDataGpuProbe MotionDataGpuProbe.cpp LIBS openbus_render_legacy_gl)
-set_tests_properties(OpenBusMotionDataGpuProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusHumanGaitProbe HumanGaitProbe.cpp LIBS openbus_render_legacy_gl)
+openbus_add_probe(OpenBusHumanGaitProbe HumanGaitProbe.cpp LIBS openbus_human_geometry)
 openbus_add_probe(OpenBusAssetRequestManagerProbe AssetRequestManagerProbe.cpp
-    LIBS openbus_render_legacy_gl)
+    LIBS openbus_render)
 openbus_add_probe(OpenBusReflectionSettingsProbe ReflectionSettingsProbe.cpp
-    LIBS openbus_render_legacy_gl NO_TEST)
+    LIBS openbus_render NO_TEST)
 foreach(mode IN ITEMS default enabled disabled)
     add_test(NAME OpenBusReflectionSettingsProbe.${mode}
         COMMAND OpenBusReflectionSettingsProbe ${mode})
 endforeach()
-openbus_add_probe(OpenBusComputeCullingProbe ComputeCullingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-add_test(NAME OpenBusComputeCullingGpuProbe COMMAND OpenBusComputeCullingProbe --gpu)
-set_tests_properties(OpenBusComputeCullingGpuProbe PROPERTIES SKIP_RETURN_CODE 77)
 openbus_add_probe(OpenBusViewpointProbe ViewpointProbe.cpp LIBS openbus_core)
-openbus_add_probe(OpenBusMaterialRenderingProbe MaterialRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-openbus_add_probe(OpenBusCloudRenderingProbe CloudRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-set_tests_properties(OpenBusCloudRenderingProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusPrecipitationRenderingProbe PrecipitationRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-set_tests_properties(OpenBusPrecipitationRenderingProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusMapTextureScaleProbe MapTextureScaleProbe.cpp
-    LIBS openbus_render_legacy_gl)
-set_tests_properties(OpenBusMapTextureScaleProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusMapOcclusionRenderingProbe MapOcclusionRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-set_tests_properties(OpenBusMapOcclusionRenderingProbe PROPERTIES SKIP_RETURN_CODE 77)
-openbus_add_probe(OpenBusMapTrafficLightRenderingProbe MapTrafficLightRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-openbus_add_probe(OpenBusMapSceneryTexcoordRenderingProbe MapSceneryTexcoordRenderingProbe.cpp
-    LIBS openbus_render_legacy_gl NO_TEST)
-add_test(NAME OpenBusHumanSkinningRenderingProbe
-    COMMAND OpenBusMapSceneryTexcoordRenderingProbe --human-skinning)
-set_tests_properties(OpenBusHumanSkinningRenderingProbe PROPERTIES SKIP_RETURN_CODE 77)
-foreach(backend IN ITEMS cpu compute-indirect)
-    add_test(NAME OpenBusMapSceneryTexcoordRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe)
-    add_test(NAME OpenBusMapSceneryLightmapRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --lightmap)
-    add_test(NAME OpenBusMapSceneryBumpmapRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --bumpmap)
-    add_test(NAME OpenBusMapSceneryEnvironmentRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --envmap)
-    add_test(NAME OpenBusMapSceneryNightmapRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --nightmap)
-    add_test(NAME OpenBusMapSceneryItemLightmapRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --item-lightmap)
-    add_test(NAME OpenBusMapSceneryNormalsRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --normals)
-    add_test(NAME OpenBusMapSceneryCutoutRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --cutout)
-    add_test(NAME OpenBusMapTreeSeasonRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --tree-season)
-    add_test(NAME OpenBusMapScenerySeasonRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --mesh-season)
-    add_test(NAME OpenBusMapWaterCornerRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --water-corners)
-    add_test(NAME OpenBusMapSplineLabelsRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-labels)
-    add_test(NAME OpenBusMapRoadWeatherRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --road-weather)
-    add_test(NAME OpenBusMapTerrainWeatherRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --terrain-weather)
-    add_test(NAME OpenBusMapSplineTextRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-text)
-    add_test(NAME OpenBusMapSplineOwnershipRenderingProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-ownership)
-    add_test(NAME OpenBusMapSplineDependencyProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-dependencies)
-    add_test(NAME OpenBusMapSplineHumanDependencyProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --spline-human-dependencies)
-    add_test(NAME OpenBusMapStreamingResidencyProbe.${backend}
-        COMMAND OpenBusMapSceneryTexcoordRenderingProbe --streaming-residency)
-    set_tests_properties(OpenBusMapSceneryTexcoordRenderingProbe.${backend}
-        OpenBusMapSceneryLightmapRenderingProbe.${backend}
-        OpenBusMapSceneryBumpmapRenderingProbe.${backend}
-        OpenBusMapSceneryEnvironmentRenderingProbe.${backend}
-        OpenBusMapSceneryNightmapRenderingProbe.${backend}
-        OpenBusMapSceneryItemLightmapRenderingProbe.${backend}
-        OpenBusMapSceneryNormalsRenderingProbe.${backend}
-        OpenBusMapSceneryCutoutRenderingProbe.${backend}
-        OpenBusMapTreeSeasonRenderingProbe.${backend}
-        OpenBusMapScenerySeasonRenderingProbe.${backend}
-        OpenBusMapWaterCornerRenderingProbe.${backend}
-        OpenBusMapSplineLabelsRenderingProbe.${backend}
-        OpenBusMapRoadWeatherRenderingProbe.${backend}
-        OpenBusMapTerrainWeatherRenderingProbe.${backend}
-        OpenBusMapSplineTextRenderingProbe.${backend}
-        OpenBusMapSplineOwnershipRenderingProbe.${backend}
-        OpenBusMapSplineDependencyProbe.${backend}
-        OpenBusMapSplineHumanDependencyProbe.${backend}
-        OpenBusMapStreamingResidencyProbe.${backend}
-        PROPERTIES SKIP_RETURN_CODE 77
-        ENVIRONMENT "OPENBUS_SCRIPT_BACKEND=native;OPENBUS_CULLING_BACKEND=${backend};OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT=0;OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT=0")
-endforeach()
-add_test(NAME OpenBusMapTrafficLightRenderingProbe.conditional
-    COMMAND OpenBusMapTrafficLightRenderingProbe --conditional)
-add_test(NAME OpenBusMapUnreferencedAttachmentTrafficPathProbe
-    COMMAND OpenBusMapTrafficLightRenderingProbe --attachment-path)
-add_test(NAME OpenBusMapRoadRenderingScreenshotProbe
-    COMMAND OpenBusMapTrafficLightRenderingProbe --map-road-screenshot
-        "${CMAKE_CURRENT_BINARY_DIR}/MapRoadLinkedBoundary.png")
-set_tests_properties(OpenBusMapTrafficLightRenderingProbe
-    OpenBusMapTrafficLightRenderingProbe.conditional PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_SCRIPT_BACKEND=native;OPENBUS_CULLING_BACKEND=cpu;OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT=0;OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT=0")
-set_tests_properties(OpenBusMapUnreferencedAttachmentTrafficPathProbe
-    OpenBusMapRoadRenderingScreenshotProbe PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_SCRIPT_BACKEND=native;OPENBUS_CULLING_BACKEND=cpu;OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT=0;OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT=0")
-foreach(backend IN ITEMS cpu compute-indirect)
-    foreach(mode IN ITEMS ordinary conditional)
-        if(mode STREQUAL "conditional")
-            add_test(NAME OpenBusMapTrafficLightRenderingProbe.${backend}.${mode}
-                COMMAND OpenBusMapTrafficLightRenderingProbe --conditional)
-        else()
-            add_test(NAME OpenBusMapTrafficLightRenderingProbe.${backend}.${mode}
-                COMMAND OpenBusMapTrafficLightRenderingProbe)
-        endif()
-        set_tests_properties(OpenBusMapTrafficLightRenderingProbe.${backend}.${mode}
-            PROPERTIES SKIP_RETURN_CODE 77
-            ENVIRONMENT "OPENBUS_SCRIPT_BACKEND=native;OPENBUS_CULLING_BACKEND=${backend};OPENBUS_OCCLUSION_CULLING=queries;OPENBUS_OCCLUSION_TRANSPARENT=1;OPENBUS_OCCLUSION_MAP_GEOMETRY=1;OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT=0;OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT=0")
-    endforeach()
-endforeach()
-set_tests_properties(OpenBusMaterialRenderingProbe PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_REFLECTION_SIZE=1024;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0;OPENBUS_MAP_LIGHT_LIMIT=250;OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=250;OPENBUS_REFLECTION_AMBIENT_FLOOR=0.25")
-add_test(NAME OpenBusMaterialRenderingProbe.reflection-ambient-zero
-    COMMAND OpenBusMaterialRenderingProbe)
-set_tests_properties(OpenBusMaterialRenderingProbe.reflection-ambient-zero PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_REFLECTION_SIZE=1024;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0;OPENBUS_MAP_LIGHT_LIMIT=250;OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=250;OPENBUS_REFLECTION_AMBIENT_FLOOR=0")
-add_test(NAME OpenBusMaterialRenderingProbe.vertex-map-lighting
-    COMMAND OpenBusMaterialRenderingProbe)
-set_tests_properties(OpenBusMaterialRenderingProbe.vertex-map-lighting PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_REFLECTION_SIZE=1024;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0;OPENBUS_MAP_LIGHT_LIMIT=250;OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=250;OPENBUS_REFLECTION_AMBIENT_FLOOR=0.25;OPENBUS_MAP_LIGHT_VERTEX_EVALUATION=1")
-add_test(NAME OpenBusMaterialRenderingProbe.spotlight-tile-image
-    COMMAND OpenBusMaterialRenderingProbe --spotlight-tile-image)
-add_test(NAME OpenBusMaterialRenderingProbe.spotlight-shadow-image
-    COMMAND OpenBusMaterialRenderingProbe --spotlight-shadow-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.spotlight-shadow-image PROPERTIES
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusMaterialRenderingProbe.spotlight-shadow-tiled-image
-    COMMAND OpenBusMaterialRenderingProbe --spotlight-shadow-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.spotlight-shadow-tiled-image PROPERTIES
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1" SKIP_RETURN_CODE 77)
-set_tests_properties(OpenBusMaterialRenderingProbe.spotlight-tile-image PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=0;OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=250")
-add_test(NAME OpenBusMaterialRenderingProbe.large-spotlight-tile-image
-    COMMAND ${CMAKE_COMMAND} -E env --unset=OPENBUS_VEHICLE_SPOTLIGHT_LIMIT
-        $<TARGET_FILE:OpenBusMaterialRenderingProbe> --large-spotlight-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.large-spotlight-tile-image PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=0")
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-spotlight-tile-image
-    COMMAND ${CMAKE_COMMAND} -E env --unset=OPENBUS_VEHICLE_SPOTLIGHT_LIMIT
-        $<TARGET_FILE:OpenBusMaterialRenderingProbe> --gpu-spotlight-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-spotlight-tile-image PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=1;OPENBUS_GPU_TIMING=1;OPENBUS_GPU_TIMING_SAMPLE_EVERY_N_FRAMES=1")
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-spotlight-indirect-image
-    COMMAND ${CMAKE_COMMAND} -E env --unset=OPENBUS_VEHICLE_SPOTLIGHT_LIMIT
-        $<TARGET_FILE:OpenBusMaterialRenderingProbe> --gpu-spotlight-tile-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-spotlight-indirect-image PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=1;OPENBUS_GPU_TIMING=1;OPENBUS_GPU_TIMING_SAMPLE_EVERY_N_FRAMES=1;OPENBUS_CULLING_BACKEND=compute-indirect")
-add_test(NAME OpenBusMaterialRenderingProbe.gpu-spotlight-fallback-image
-    COMMAND OpenBusMaterialRenderingProbe --gpu-spotlight-fallback-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.gpu-spotlight-fallback-image PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=1;OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=250")
-add_test(NAME OpenBusMaterialRenderingProbe.unlimited
-    COMMAND ${CMAKE_COMMAND} -E env --unset=OPENBUS_MAP_LIGHT_LIMIT
-        --unset=OPENBUS_VEHICLE_SPOTLIGHT_LIMIT
-        $<TARGET_FILE:OpenBusMaterialRenderingProbe>)
-add_test(NAME OpenBusMaterialRenderingProbe.large-light-image
-    COMMAND ${CMAKE_COMMAND} -E env --unset=OPENBUS_MAP_LIGHT_LIMIT
-        --unset=OPENBUS_VEHICLE_SPOTLIGHT_LIMIT
-        $<TARGET_FILE:OpenBusMaterialRenderingProbe> --large-light-image)
-set_tests_properties(OpenBusMaterialRenderingProbe.large-light-image
-    PROPERTIES SKIP_RETURN_CODE 77)
-set_tests_properties(OpenBusMaterialRenderingProbe.unlimited PROPERTIES
-    SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_REFLECTION_SIZE=1024;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0")
-foreach(limit IN ITEMS zero one)
-    if(limit STREQUAL "zero")
-        set(value 0)
-    else()
-        set(value 1)
-    endif()
-    add_test(NAME OpenBusMaterialRenderingProbe.spotlight-limit-${limit}
-        COMMAND OpenBusMaterialRenderingProbe --spotlight-limit-${limit})
-    set_tests_properties(OpenBusMaterialRenderingProbe.spotlight-limit-${limit} PROPERTIES
-        SKIP_RETURN_CODE 77 ENVIRONMENT "OPENBUS_VEHICLE_SPOTLIGHT_LIMIT=${value}")
-endforeach()
 openbus_add_probe(OpenBusVehicleDrawSortingProbe VehicleDrawSortingProbe.cpp
-    LIBS openbus_render_legacy_gl)
-openbus_add_probe(OpenBusVehicleIndirectReuseProbe VehicleIndirectReuseProbe.cpp
-    LIBS openbus_audio openbus_input openbus_map openbus_physics openbus_render_legacy_gl
-    openbus_scripting)
-target_sources(OpenBusVehicleIndirectReuseProbe PRIVATE
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/Vehicle.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleAnimation.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleDefinition.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleDraw.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleInteraction.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleMaterials.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleMeshLoading.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleTextures.cpp"
-    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleVisibility.cpp")
-openbus_copy_lua_runtime(OpenBusVehicleIndirectReuseProbe)
-set_tests_properties(OpenBusVehicleIndirectReuseProbe PROPERTIES SKIP_RETURN_CODE 77
-    ENVIRONMENT "OPENBUS_REFLECTION_SIZE=64;OPENBUS_REFLECTION_INTERVAL=1;OPENBUS_REFLECTION_MAX_FPS=0;OPENBUS_REFLECTION_TRANSPARENT=1")
-add_test(NAME OpenBusVehicleTextureLookupProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --texture-lookup)
-add_test(NAME OpenBusVehicleClickableVisibilityProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --clickable-visibility)
-set_tests_properties(OpenBusVehicleClickableVisibilityProbe
-    PROPERTIES SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleTextureUploadRetryProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --texture-upload-retry)
-set_tests_properties(OpenBusVehicleTextureUploadRetryProbe PROPERTIES SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleMaterialItemTextureReloadProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --material-item-texture-reload)
-set_tests_properties(OpenBusVehicleMaterialItemTextureReloadProbe
-    PROPERTIES SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleInteriorLightControllerProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --interior-light-controller)
-set_tests_properties(OpenBusVehicleInteriorLightControllerProbe PROPERTIES
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleEnhancedLightBloomProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --enhanced-light-bloom)
-set_tests_properties(OpenBusVehicleEnhancedLightBloomProbe PROPERTIES
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleEnhancedLightDirectionalProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --enhanced-light-2)
-set_tests_properties(OpenBusVehicleEnhancedLightDirectionalProbe PROPERTIES
-    SKIP_RETURN_CODE 77)
-add_test(NAME OpenBusVehicleCompressedMipmapsProbe
-    COMMAND OpenBusVehicleIndirectReuseProbe --compressed-mipmaps)
-set_tests_properties(OpenBusVehicleCompressedMipmapsProbe PROPERTIES SKIP_RETURN_CODE 77)
+    LIBS openbus_render)
 openbus_add_probe(OpenBusVehiclePartLoadingProbe VehiclePartLoadingProbe.cpp
-    LIBS openbus_render_legacy_gl)
+    LIBS openbus_render)
 openbus_add_probe(OpenBusVehiclePassengerRequestProbe VehiclePassengerRequestProbe.cpp
     LIBS openbus_core)
 openbus_add_probe(OpenBusVehicleMaterialSelectionProbe VehicleMaterialSelectionProbe.cpp
-    LIBS openbus_render_legacy_gl)
-openbus_add_probe(OpenBusTextureAddressModeProbe TextureAddressModeProbe.cpp
-    LIBS openbus_render_legacy_gl)
-openbus_add_probe(OpenBusStaticPrimitiveBufferProbe StaticPrimitiveBufferProbe.cpp)
-target_include_directories(OpenBusStaticPrimitiveBufferProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-
+    LIBS openbus_render)
 if(WIN32)
     find_program(OPENBUS_POWERSHELL_EXECUTABLE NAMES pwsh powershell)
     if(OPENBUS_POWERSHELL_EXECUTABLE)

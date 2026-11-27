@@ -30,10 +30,9 @@
 namespace openbus::rendering {
 namespace {
 
-std::optional<std::uint64_t>
-queryVulkanDeviceLocalMemory(Diligent::IRenderDevice& device) {
-    Diligent::RefCntAutoPtr<Diligent::IRenderDeviceVk> vulkanDevice{
-        &device, Diligent::IID_RenderDeviceVk};
+std::optional<std::uint64_t> queryVulkanDeviceLocalMemory(Diligent::IRenderDevice& device) {
+    Diligent::RefCntAutoPtr<Diligent::IRenderDeviceVk> vulkanDevice{&device,
+                                                                    Diligent::IID_RenderDeviceVk};
     if (!vulkanDevice) {
         return std::nullopt;
     }
@@ -54,14 +53,12 @@ queryVulkanDeviceLocalMemory(Diligent::IRenderDevice& device) {
     if (getInstanceProcAddr == nullptr) {
         return std::nullopt;
     }
-    const auto getPhysicalDeviceProperties =
-        reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(getInstanceProcAddr(
-            vulkanDevice->GetVkInstance(), "vkGetPhysicalDeviceProperties"));
+    const auto getPhysicalDeviceProperties = reinterpret_cast<PFN_vkGetPhysicalDeviceProperties>(
+        getInstanceProcAddr(vulkanDevice->GetVkInstance(), "vkGetPhysicalDeviceProperties"));
     const auto getPhysicalDeviceMemoryProperties =
         reinterpret_cast<PFN_vkGetPhysicalDeviceMemoryProperties>(getInstanceProcAddr(
             vulkanDevice->GetVkInstance(), "vkGetPhysicalDeviceMemoryProperties"));
-    if (getPhysicalDeviceProperties == nullptr ||
-        getPhysicalDeviceMemoryProperties == nullptr) {
+    if (getPhysicalDeviceProperties == nullptr || getPhysicalDeviceMemoryProperties == nullptr) {
         return std::nullopt;
     }
 
@@ -97,18 +94,17 @@ DiligentSceneryAssetCache::DiligentSceneryAssetCache(Diligent::IRenderDevice& de
         reportedLocalMemory == 0 ? queryVulkanDeviceLocalMemory(device_) : std::nullopt;
     const std::uint64_t localMemory =
         reportedLocalMemory != 0 ? reportedLocalMemory : vulkanLocalMemory.value_or(0);
-    const std::uint64_t requestedBudget = localMemory != 0 ? localMemory - localMemory / 10
-                                                           : fallbackBudgetBytes;
+    const std::uint64_t requestedBudget =
+        localMemory != 0 ? localMemory - localMemory / 10 : fallbackBudgetBytes;
     textureBudgetBytes_ = static_cast<std::size_t>(
         std::min<std::uint64_t>(requestedBudget, std::numeric_limits<std::size_t>::max()));
     textureLog.Info("Diligent scenery texture cache budget: " +
-                    std::to_string(textureBudgetBytes_ / (1024U * 1024U)) +
-                    " MiB (90% of " +
-                    (localMemory != 0
-                         ? std::to_string(localMemory / (1024U * 1024U)) + " MiB device-local "
-                           "memory from " +
-                               (reportedLocalMemory != 0 ? "Diligent" : "Vulkan")
-                         : "fallback budget; device-local memory unavailable") +
+                    std::to_string(textureBudgetBytes_ / (1024U * 1024U)) + " MiB (90% of " +
+                    (localMemory != 0 ? std::to_string(localMemory / (1024U * 1024U)) +
+                                            " MiB device-local "
+                                            "memory from " +
+                                            (reportedLocalMemory != 0 ? "Diligent" : "Vulkan")
+                                      : "fallback budget; device-local memory unavailable") +
                     ", adapter local memory reported: " +
                     std::to_string(reportedLocalMemory / (1024U * 1024U)) + " MiB)");
 }
@@ -141,8 +137,9 @@ std::string DiligentSceneryAssetCache::makeTextureKey(const std::filesystem::pat
     return key;
 }
 
-std::string DiligentSceneryAssetCache::makeGpuTextureKey(
-    const std::filesystem::path& texturePath, bool generateMipmaps, double textureScale) {
+std::string DiligentSceneryAssetCache::makeGpuTextureKey(const std::filesystem::path& texturePath,
+                                                         bool generateMipmaps,
+                                                         double textureScale) {
     return makeTextureKey(texturePath) + "|" + (generateMipmaps ? "m|" : "n|") +
            std::to_string(std::bit_cast<std::uint64_t>(textureScale));
 }
@@ -158,10 +155,10 @@ void DiligentSceneryAssetCache::pruneUnusedTextures() {
     }
 }
 
-std::shared_ptr<DiligentTexture2D> DiligentSceneryAssetCache::getOrCreateTexture(
-    const std::filesystem::path& path, const Image& image) {
-    const std::string requestedKey =
-        makeGpuTextureKey(path, generateMipmaps_, textureScale_);
+std::shared_ptr<DiligentTexture2D>
+DiligentSceneryAssetCache::getOrCreateTexture(const std::filesystem::path& path,
+                                              const Image& image) {
+    const std::string requestedKey = makeGpuTextureKey(path, generateMipmaps_, textureScale_);
     const auto cached = sharedTextures_.find(requestedKey);
     if (cached != sharedTextures_.end()) {
         if (std::shared_ptr<DiligentTexture2D> texture = cached->second.texture.lock()) {
@@ -187,22 +184,21 @@ std::shared_ptr<DiligentTexture2D> DiligentSceneryAssetCache::getOrCreateTexture
 
     std::shared_ptr<DiligentTexture2D> texture;
     try {
-        texture = std::make_shared<DiligentTexture2D>(device_, image, generateMipmaps_,
-                                                       uploadScale);
+        texture =
+            std::make_shared<DiligentTexture2D>(device_, image, generateMipmaps_, uploadScale);
     } catch (const DiligentTextureCreationError& error) {
         textureLog.Warning("Diligent scenery texture could not be allocated: " +
                            openbus::pathToUtf8(path) + ": " + error.what());
         return {};
     }
     estimatedBytes = texture->estimatedGpuBytes();
-    if (estimatedBytes > textureBudgetBytes_ -
-                             std::min(textureBudgetBytes_, residentTextureBytes_)) {
+    if (estimatedBytes >
+        textureBudgetBytes_ - std::min(textureBudgetBytes_, residentTextureBytes_)) {
         textureLog.Warning("Diligent scenery texture exceeded its remaining VRAM budget: " +
                            openbus::pathToUtf8(path));
         return {};
     }
-    sharedTextures_.emplace(
-        requestedKey, SharedTextureEntry{texture, estimatedBytes});
+    sharedTextures_.emplace(requestedKey, SharedTextureEntry{texture, estimatedBytes});
     residentTextureBytes_ += estimatedBytes;
     if (texture->effectiveTextureScale() < textureScale_) {
         textureLog.Warning("Diligent scenery texture uploaded at reduced scale " +
@@ -280,13 +276,12 @@ std::size_t DiligentSceneryAssetCache::scheduleQueued() {
                 const auto prepareStart = std::chrono::steady_clock::now();
                 PreparedSceneryAsset prepared =
                     prepareSceneryAsset(configPath, omsiRoot, textureImages_);
-                const auto prepareTime =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        std::chrono::steady_clock::now() - prepareStart)
-                        .count();
-                textureLog.Trace("Prepared Diligent scenery asset: " +
-                                 openbus::pathToUtf8(configPath) + " in " +
-                                 std::to_string(prepareTime) + " ms");
+                const auto prepareTime = std::chrono::duration_cast<std::chrono::milliseconds>(
+                                             std::chrono::steady_clock::now() - prepareStart)
+                                             .count();
+                textureLog.Trace(
+                    "Prepared Diligent scenery asset: " + openbus::pathToUtf8(configPath) + " in " +
+                    std::to_string(prepareTime) + " ms");
                 return prepared;
             });
         pending_.emplace(request.key,
@@ -324,8 +319,8 @@ std::size_t DiligentSceneryAssetCache::scheduleSeasonalTextures() {
                     return image;
                 });
             });
-        pendingSeasonalTextures_.emplace(
-            request.key, PendingSeasonalTexture{request.path, std::move(decoded)});
+        pendingSeasonalTextures_.emplace(request.key,
+                                         PendingSeasonalTexture{request.path, std::move(decoded)});
         pendingSeasonalTextureOrder_.push_back(request.key);
         queuedSeasonalTextureKeys_.erase(request.key);
         queuedSeasonalTextures_.pop_front();
@@ -340,8 +335,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
     const auto publishStart = std::chrono::steady_clock::now();
     std::size_t published = 0;
     for (auto key = pendingOrder_.begin(); key != pendingOrder_.end();) {
-        if (published != 0 &&
-            std::chrono::steady_clock::now() - publishStart >= gpuUploadBudget) {
+        if (published != 0 && std::chrono::steady_clock::now() - publishStart >= gpuUploadBudget) {
             break;
         }
         const auto pending = pending_.find(*key);
@@ -355,8 +349,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
             continue;
         }
         const std::string assetKey = *key;
-        std::future<PreparedSceneryAsset> preparation =
-            std::move(pending->second.preparation);
+        std::future<PreparedSceneryAsset> preparation = std::move(pending->second.preparation);
         pending_.erase(pending);
         key = pendingOrder_.erase(key);
         PreparedSceneryAsset prepared = preparation.get();
@@ -372,8 +365,8 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
                     omittedTexture = omittedTexture || texture == nullptr;
                     return texture;
                 };
-            auto asset = std::make_unique<DiligentSceneryAsset>(device_, prepared, generateMipmaps_,
-                                                                textureScale_, trackedTextureProvider);
+            auto asset = std::make_unique<DiligentSceneryAsset>(
+                device_, prepared, generateMipmaps_, textureScale_, trackedTextureProvider);
             assets_.insert_or_assign(assetKey, std::move(asset));
             staleAssetKeys_.erase(assetKey);
             pruneUnusedTextures();
@@ -389,8 +382,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
     }
     for (auto key = pendingSeasonalTextureOrder_.begin();
          key != pendingSeasonalTextureOrder_.end();) {
-        if (published != 0 &&
-            std::chrono::steady_clock::now() - publishStart >= gpuUploadBudget) {
+        if (published != 0 && std::chrono::steady_clock::now() - publishStart >= gpuUploadBudget) {
             break;
         }
         const auto pending = pendingSeasonalTextures_.find(*key);
@@ -418,7 +410,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
             seasonalTextures_.insert_or_assign(textureKey, texture);
             if (texture == nullptr) {
                 incompleteSeasonalTextureRetryBytes_.insert_or_assign(textureKey,
-                                                                       residentTextureBytes_);
+                                                                      residentTextureBytes_);
             } else {
                 incompleteSeasonalTextureRetryBytes_.erase(textureKey);
             }
@@ -448,24 +440,22 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
     std::size_t readyAssets = 0;
     for (const auto& [key, pending] : pending_) {
         (void)key;
-        if (pending.preparation.wait_for(std::chrono::seconds(0)) ==
-            std::future_status::ready) {
+        if (pending.preparation.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             ++readyAssets;
         }
     }
     std::size_t readySeasonalTextures = 0;
     for (const auto& [key, pending] : pendingSeasonalTextures_) {
         (void)key;
-        if (pending.decoded.wait_for(std::chrono::seconds(0)) ==
-            std::future_status::ready) {
+        if (pending.decoded.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             ++readySeasonalTextures;
         }
     }
 
     const SharedMapTextureImages::Stats imageStats = textureImages_.stats();
-    const std::size_t targetAssets =
-        retentionEnabled_ ? retainedAssetKeys_.size()
-                          : assets_.size() + pending_.size() + queued_.size();
+    const std::size_t targetAssets = retentionEnabled_
+                                         ? retainedAssetKeys_.size()
+                                         : assets_.size() + pending_.size() + queued_.size();
     const std::size_t targetSeasonalTextures =
         retentionEnabled_ ? retainedSeasonalTextureKeys_.size()
                           : seasonalTextures_.size() + pendingSeasonalTextures_.size() +
@@ -474,27 +464,25 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
     const std::size_t budgetMiB = textureBudgetBytes_ / (1024U * 1024U);
     std::string message = hasPendingWork ? "Diligent scenery loading progress: "
                                          : "Diligent scenery loading complete: ";
-    message += "assets " + std::to_string(assets_.size()) + "/" +
-               std::to_string(targetAssets) + " cached, " + std::to_string(queued_.size()) +
-               " queued, " + std::to_string(pending_.size() - readyAssets) +
-               " preparing, " + std::to_string(readyAssets) + " ready to upload; seasonal "
-               "textures " +
-               std::to_string(seasonalTextures_.size()) + "/" +
-               std::to_string(targetSeasonalTextures) + " cached, " +
-               std::to_string(queuedSeasonalTextures_.size()) + " queued, " +
-               std::to_string(pendingSeasonalTextures_.size() - readySeasonalTextures) +
-               " decoding, " + std::to_string(readySeasonalTextures) + " ready; GPU textures " +
-               std::to_string(residentMiB) + "/" + std::to_string(budgetMiB) +
-               " MiB; image decodes " + std::to_string(imageStats.decodeAttempts) +
-               ", shared image uses " + std::to_string(imageStats.sharedImageUses) +
-               ", decoded-image cache " +
-               std::to_string(imageStats.cachedImageCount) + " images / " +
-               std::to_string(imageStats.cachedImageBytes / (1024U * 1024U)) +
-               "/" +
-               std::to_string(SharedMapTextureImages::defaultImageCacheBudgetBytes /
-                              (1024U * 1024U)) +
-               " MiB (evictions " + std::to_string(imageStats.imageCacheEvictions) +
-               "), incomplete assets " + std::to_string(incompleteAssetKeys_.size());
+    message +=
+        "assets " + std::to_string(assets_.size()) + "/" + std::to_string(targetAssets) +
+        " cached, " + std::to_string(queued_.size()) + " queued, " +
+        std::to_string(pending_.size() - readyAssets) + " preparing, " +
+        std::to_string(readyAssets) +
+        " ready to upload; seasonal "
+        "textures " +
+        std::to_string(seasonalTextures_.size()) + "/" + std::to_string(targetSeasonalTextures) +
+        " cached, " + std::to_string(queuedSeasonalTextures_.size()) + " queued, " +
+        std::to_string(pendingSeasonalTextures_.size() - readySeasonalTextures) + " decoding, " +
+        std::to_string(readySeasonalTextures) + " ready; GPU textures " +
+        std::to_string(residentMiB) + "/" + std::to_string(budgetMiB) + " MiB; image decodes " +
+        std::to_string(imageStats.decodeAttempts) + ", shared image uses " +
+        std::to_string(imageStats.sharedImageUses) + ", decoded-image cache " +
+        std::to_string(imageStats.cachedImageCount) + " images / " +
+        std::to_string(imageStats.cachedImageBytes / (1024U * 1024U)) + "/" +
+        std::to_string(SharedMapTextureImages::defaultImageCacheBudgetBytes / (1024U * 1024U)) +
+        " MiB (evictions " + std::to_string(imageStats.imageCacheEvictions) +
+        "), incomplete assets " + std::to_string(incompleteAssetKeys_.size());
 
     std::size_t listedAssets = 0;
     for (const std::string& key : pendingOrder_) {
@@ -520,11 +508,11 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
         if (pending == pendingSeasonalTextures_.end()) {
             continue;
         }
-        message += "; seasonal texture " + openbus::pathToUtf8(pending->second.path) +
-                   (pending->second.decoded.wait_for(std::chrono::seconds(0)) ==
-                            std::future_status::ready
-                        ? " ready for upload"
-                        : " decoding");
+        message +=
+            "; seasonal texture " + openbus::pathToUtf8(pending->second.path) +
+            (pending->second.decoded.wait_for(std::chrono::seconds(0)) == std::future_status::ready
+                 ? " ready for upload"
+                 : " decoding");
         if (++listedTextures == 2) {
             break;
         }
@@ -560,13 +548,11 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
 std::size_t DiligentSceneryAssetCache::retain(
     std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
     std::span<const std::filesystem::path> seasonalTextures) {
-    const bool sameAssets =
-        assets.size() == retainedAssetPaths_.size() &&
-        std::equal(assets.begin(), assets.end(), retainedAssetPaths_.begin());
-    const bool sameTextures =
-        seasonalTextures.size() == retainedSeasonalTexturePaths_.size() &&
-        std::equal(seasonalTextures.begin(), seasonalTextures.end(),
-                   retainedSeasonalTexturePaths_.begin());
+    const bool sameAssets = assets.size() == retainedAssetPaths_.size() &&
+                            std::equal(assets.begin(), assets.end(), retainedAssetPaths_.begin());
+    const bool sameTextures = seasonalTextures.size() == retainedSeasonalTexturePaths_.size() &&
+                              std::equal(seasonalTextures.begin(), seasonalTextures.end(),
+                                         retainedSeasonalTexturePaths_.begin());
     if (retentionEnabled_ && sameAssets && sameTextures) {
         return 0;
     }
@@ -656,8 +642,7 @@ std::size_t DiligentSceneryAssetCache::remainingResourceCount() const noexcept {
     }
 
     const std::size_t missingAssets =
-        retainedAssetKeys_.size() > assets_.size() ? retainedAssetKeys_.size() - assets_.size()
-                                                   : 0;
+        retainedAssetKeys_.size() > assets_.size() ? retainedAssetKeys_.size() - assets_.size() : 0;
     const std::size_t missingSeasonalTextures =
         retainedSeasonalTextureKeys_.size() > seasonalTextures_.size()
             ? retainedSeasonalTextureKeys_.size() - seasonalTextures_.size()

@@ -86,8 +86,6 @@ class AssetRequestManager {
                                                       TextureResolver resolver);
     void startTextureRequest(const std::shared_ptr<TextureCacheEntry>& entry);
     void requestDxt5Fallback(const std::shared_ptr<TextureRequest>& request);
-    void trackTexture(TextureHandle texture);
-    void trackBuffer(unsigned int buffer);
     void join();
     QueueStats queueStats() const;
 
@@ -114,8 +112,6 @@ class AssetRequestManager {
     std::unordered_map<std::string, std::shared_ptr<TextureCacheEntry>> textureAliases_;
     std::mutex decodedTextureMutex_;
     std::unordered_map<std::string, std::shared_ptr<DecodedTexture>> decodedTextureCache_;
-    std::vector<TextureHandle> textures_;
-    std::vector<unsigned int> buffers_;
     mutable std::mutex workerMutex_;
     std::condition_variable workerCondition_;
     std::queue<std::function<void()>> workerQueue_;

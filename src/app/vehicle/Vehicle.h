@@ -1,5 +1,9 @@
 #pragma once
 
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+
 // Runtime state for one vehicle instance: model parts, materials, textures,
 // animations, scripts and sound. Internal to the app module; implementations
 // are split across app/vehicle/Vehicle*.cpp by concern.
@@ -29,15 +33,11 @@
 #include "render/AssetRequestManager.h"
 #include "render/BusModelLoader.h"
 #include "render/CameraMath.h"
-#include "render/ComputeCulling.h"
-#include "render/CoreRenderer.h"
-#include "render/GlCompat.h"
 #include "render/InteriorLighting.h"
 #include "render/MatrixMath.h"
 #include "render/ModelVertex.h"
-#include "render/OpenGLFunctions.h"
-#include "render/RenderPrimitives.h"
-#include "render/RendererReflection.h"
+#include "render/ReflectionSettings.h"
+#include "render/ReflectionTextureIndex.h"
 #include "render/map/MapRenderer.h"
 #include "scripting/ScriptRuntime.h"
 
@@ -58,7 +58,6 @@
 #include <fstream>
 #include <functional>
 #include <future>
-#include <gli/gli.hpp>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -73,38 +72,20 @@
 #include <unordered_set>
 #include <vector>
 
+#ifdef _WIN32
+#include <objbase.h>
+#endif
+
 using Matrix4 = openbus::rendering::Matrix4;
 using RenderViewContext = openbus::rendering::ViewpointContext;
 
-enum class VehicleRenderPass {
-    All,
-    Opaque,
-    Transparent,
-    Shadow,
-};
-
 // Names used unqualified throughout the vehicle and render-loop implementation.
-using openbus::rendering::applyPose;
 using AssetRequestManager = openbus::rendering::AssetRequestManager;
-using openbus::rendering::drawBox;
-using openbus::rendering::drawEnvironmentBatch;
-using openbus::rendering::drawGround;
-using openbus::rendering::drawMaterialBatch;
-using openbus::rendering::drawModelBatch;
-using openbus::rendering::lookAt;
 using openbus::rendering::makeGroundShadowTransform;
 using openbus::rendering::makeModelRootPlacement;
-using openbus::rendering::modelViewMatrix;
-using openbus::rendering::multiplyMatrix;
 using openbus::rendering::parseEnabledFlag;
-using openbus::rendering::popMatrix;
-using openbus::rendering::pushMatrix;
-using openbus::rendering::rotate;
-using openbus::rendering::scale;
-using openbus::rendering::setPerspective;
 using openbus::rendering::TraceScope;
 using openbus::rendering::transformLocalPoint;
-using openbus::rendering::translate;
 using ObjIndex = openbus::rendering::ObjIndex;
 using ObjNormal = openbus::rendering::ObjNormal;
 using ObjPosition = openbus::rendering::ObjPosition;
@@ -126,7 +107,6 @@ using openbus::rendering::multiplyMatrix4;
 using openbus::rendering::poseMatrix;
 using openbus::rendering::rotationMatrix;
 using openbus::rendering::sphereOutsideFrustum;
-using openbus::rendering::textureAddressModeToGl;
 using openbus::rendering::transformPoint;
 using openbus::rendering::translationMatrix;
 using openbus::rendering::ViewFrustum;
@@ -199,7 +179,6 @@ struct Vehicle {
 
     struct AuxiliaryTexture {
         std::string name;
-        GLuint texture = 0;
         bool loadAttempted = false;
         std::shared_ptr<TextureCacheEntry> cacheEntry;
         int width = 0;
@@ -208,7 +187,6 @@ struct Vehicle {
     };
 
     struct MaterialTextureSource {
-        GLuint texture = 0;
         bool textureArray = false;
         std::size_t textureArrayLayers = 1;
         std::filesystem::path texturePath;
@@ -236,7 +214,6 @@ struct Vehicle {
             std::array<double, 3> depthAxis = {};
             const std::vector<Vertex>* source = nullptr;
             std::size_t vertexCount = 0;
-            GLuint indexBuffer = 0;
             bool valid = false;
         };
 
@@ -287,10 +264,6 @@ struct Vehicle {
             }
         };
 
-        GLuint buffer = 0;
-        bool bufferTracked = false;
-        bool sharedGeometryBuffer = false;
-        GLuint texture = 0;
         bool textureArray = false;
         std::size_t textureArrayLayers = 1;
         std::array<double, 3> specularColor = {};
@@ -303,15 +276,12 @@ struct Vehicle {
         std::filesystem::path sourceMeshPath;
         std::string textureName;
         std::string environmentTextureName;
-        GLuint environmentTexture = 0;
         double environmentStrength = 0.0;
         bool environmentLoadAttempted = false;
         std::shared_ptr<TextureCacheEntry> environmentTextureCacheEntry;
         std::array<double, 3> color = {0.65, 0.65, 0.65};
         bool textured = false;
         bool textureAlphaOnly = false;
-        GLenum textureWrapS = GL_REPEAT;
-        GLenum textureWrapT = GL_REPEAT;
         TextureAddressMode textureAddressS = TextureAddressMode::Repeat;
         TextureAddressMode textureAddressT = TextureAddressMode::Repeat;
         bool hasNormals = false;
@@ -333,8 +303,6 @@ struct Vehicle {
         int textTextureIndex = -1;
         std::string texcoordTransXVariable;
         std::string texcoordTransYVariable;
-        GLuint freeTexture = 0;
-        GLuint dynamicTexture = 0;
         int freeTextureIndex = -1;
         int freeTextureWidth = 0;
         int freeTextureHeight = 0;
@@ -348,7 +316,6 @@ struct Vehicle {
         SharedVertices vertices;
         std::vector<std::array<float, 4>> materialColors;
         std::vector<MaterialTextureSource> materialTextures;
-        std::vector<GLuint> materialTextureIds;
         std::vector<bool> materialTextureFlips;
         std::vector<MaterialState::TextureChange> textureChanges;
         MaterialState baseMaterial;
@@ -419,7 +386,6 @@ struct Vehicle {
         mutable std::uint64_t viewDepthCacheGeneration = 0;
         mutable double cachedViewDepth = 0.0;
         mutable double visibilityFade = 1.0;
-        bool indirectEligible = false;
     };
 
     struct TransparentBatch {
@@ -433,14 +399,9 @@ struct Vehicle {
     std::vector<DisplayPart*> opaquePartsScratch;
     std::vector<TransparentBatch> noDepthOpaqueBatchesScratch;
     std::vector<TransparentBatch> transparentBatchesScratch;
-    std::vector<std::size_t> indirectCandidatePartIndices;
-    openbus::rendering::IndirectCullingBatch preparedIndirectBatch;
     std::vector<bool> variableVisibleParts;
     std::vector<std::size_t> visibleClickablePartIndices;
     std::vector<std::size_t> visibleOpaquePickPartIndices;
-    mutable std::size_t hoveredClickablePartIndex = std::numeric_limits<std::size_t>::max();
-    mutable std::size_t hoveredClickableBatchIndex = std::numeric_limits<std::size_t>::max();
-    mutable std::size_t hoveredClickableTriangle = 0;
     std::unordered_set<int> visibleReflectionTextureIndices;
     std::unordered_map<int, int> reflectionRequiredSizes;
     openbus::scripting::Vehicle variables;
@@ -535,20 +496,17 @@ struct Vehicle {
     bool sharedDisplayListsCached = false;
     bool hasLoadedInitialView = false;
     bool loggedAllObjectsLoaded = false;
-    bool openGLGeometryEnabled = true;
     int activeLod = -1;
     double animationTimeStep = 0.0;
     std::uint64_t animationGeneration = 1;
-    std::uint64_t clickableStateRevision = 1;
     bool wheelsFromOde = false;
     std::size_t odeWheelIndexOffset = 0;
     const BusSimulation* odeSimulation = nullptr;
     BusSimulation* passengerMassSimulation = nullptr;
-    std::chrono::steady_clock::time_point textureUploadStart;
 
     std::string resolveCtcTextureName(const std::string& textureName) const;
 
-    void updateMaterialChange(Batch& batch, bool updateGlBuffer = true);
+    void updateMaterialChange(Batch& batch);
 
     float alphaScale(const Batch& batch) const;
 
@@ -563,13 +521,7 @@ struct Vehicle {
 
     Matrix4 animationTransformForPart(const DisplayPart& part) const;
 
-    void applyAnimations(const DisplayPart& part) const;
-
-    void applyDrawTransform(const DisplayPart& part, const Matrix4* groundShadowTransform) const;
-
     std::array<double, 3> animatedPartCenter(const DisplayPart& part) const;
-
-    static void setOneSidedFrontFaceConvention();
 
     void updateFrameVariables(bool isAiVehicle, double timeStep);
     void updateScripts(bool isAiVehicle);
@@ -584,9 +536,6 @@ struct Vehicle {
 
     void prepareVisiblePartLists(RenderViewContext context);
 
-    void prepareFrameVisibility(RenderViewContext context, int viewportWidth, int viewportHeight,
-                                double minimumObjectViewportFraction,
-                                std::optional<ViewFrustum>* sharedFrustum = nullptr);
     void prepareReflectionVisibility(RenderViewContext context, int viewportWidth,
                                      int viewportHeight, double minimumObjectViewportFraction,
                                      const openbus::rendering::Matrix4& modelView,
@@ -611,29 +560,17 @@ struct Vehicle {
 
     const DisplayPart* pickClickable(double cursorX, double cursorY, int viewportWidth,
                                      int viewportHeight, RenderViewContext context,
-                                     const Batch** hitBatch = nullptr,
-                                     std::size_t* hitTriangle = nullptr) const;
-
-    const DisplayPart* pickClickable(double cursorX, double cursorY, int viewportWidth,
-                                     int viewportHeight, RenderViewContext context,
                                      const openbus::rendering::Matrix4& modelView,
                                      const openbus::rendering::Matrix4& projection,
                                      const Batch** hitBatch = nullptr,
                                      std::size_t* hitTriangle = nullptr) const;
 
-    bool hasClickableAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
-                        RenderViewContext context) const;
-
     bool hasVisibleClickable(RenderViewContext context) const;
-
-    std::uint64_t clickableRevision() const;
 
     std::string clickableDebugDescription(const DisplayPart& part, std::size_t partIndex,
                                           RenderViewContext context) const;
     void logClickableDebugInfo(RenderViewContext context) const;
 
-    std::string mouseEventAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
-                             RenderViewContext context) const;
     std::string mouseEventAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                              RenderViewContext context,
                              const openbus::rendering::Matrix4& modelView,
@@ -670,13 +607,11 @@ struct Vehicle {
                      bool deferTrafficInitialization = false,
                      VehicleSetupOptions selectedSetupOptions = {},
                      bool passengerServiceRequired = false, double configuredTextureScale = 1.0,
-                     bool configuredFrustumCulling = true,
-                     bool configuredOpenGLGeometryEnabled = true)
+                     bool configuredFrustumCulling = true)
         : loadingPolicy(policy), variables(), soundPlayback(&soundEngine),
           modelCacheKey(definition->cacheKey + "|" + selectedSetupOptions.appearanceKey),
           sharedDefinition(definition), assets(&manager), placement(configuredPlacement),
           modelOffsetZ(configuredModelOffsetZ), setupOptions(std::move(selectedSetupOptions)),
-          openGLGeometryEnabled(configuredOpenGLGeometryEnabled),
           wheelsFromOde(parseEnabledFlag(openbus::getEnvironment("OPENBUS_WHEELS_FROM_ODE"))) {
         TraceScope constructionTrace("startup", "Vehicle::Vehicle.initialize");
         textureScale = configuredTextureScale;
@@ -906,22 +841,6 @@ struct Vehicle {
 
     ~Vehicle();
 
-    void applyInteriorLightMaterial(const Batch& batch,
-                                    openbus::rendering::ModelMaterial& material) const;
-    void applyPassengerInteriorLights(openbus::rendering::ModelMaterial& material) const;
-
-    void drawBatch(Batch& batch, double alpha, bool forceUntextured = false,
-                   const std::array<double, 3>* overrideColor = nullptr, int alphaModeOverride = -1,
-                   bool forceDepthTest = false, GLuint transparentIndexBuffer = 0,
-                   double visibilityFade = 1.0, bool forceNoDepthWrite = false);
-
-    GLuint sortTransparentBatch(Batch& batch, const DisplayPart& part, std::size_t batchIndex);
-
-    void draw(RenderViewContext context, VehicleRenderPass renderPass = VehicleRenderPass::All,
-              const Matrix4* groundShadowTransform = nullptr,
-              double minimumObjectViewportFraction = 0.0);
-    static DrawProfileStats consumeDrawProfileStats();
-
     bool areObjectsLoaded() const;
 
     bool areTexturesLoaded() const;
@@ -955,39 +874,12 @@ struct Vehicle {
 
     static double parseDouble(const std::string& value, double fallback);
 
-    GLuint uploadTexture(const std::filesystem::path& path, const Image& image);
-
-    GLuint uploadCompressedTexture(const std::filesystem::path& path, const gli::texture& image,
-                                   bool& textureArray, std::size_t& textureArrayLayers);
-
-    GLuint uploadCompressedDds(const std::filesystem::path& path, const CompressedDds& image);
-
-    bool uploadTextureCacheEntry(const std::shared_ptr<TextureCacheEntry>& entry);
-
     static std::filesystem::path findTexture(const std::filesystem::path& root,
                                              const std::string& name);
 
     std::shared_ptr<TextureCacheEntry> textureEntry(Batch& batch);
 
-    void ensureAuxiliaryTexture(Batch& batch, AuxiliaryTexture& auxiliary);
-
-    void updateFreeTexture(Batch& batch);
-
-    void uploadDynamicTexture(const ScriptRuntime::ScriptTextureSnapshot& snapshot, GLuint& texture,
-                              int& width, int& height, std::uint64_t& revision, GLenum wrapS,
-                              GLenum wrapT);
-
     void startTextureRequest(const std::shared_ptr<TextureCacheEntry>& entry);
-
-    void ensureTexture(Batch& batch, bool visible = true);
-
-    void ensureMaterialTexture(MaterialTextureSource& source, bool visible = true);
-
-    void ensureEnvironmentTexture(Batch& batch, bool visible = true);
-
-    void drawEnvironmentMap(Batch& batch, double alpha);
-
-    void drawEnhancedLights(DisplayPart& part);
 
     void preloadTextures();
 

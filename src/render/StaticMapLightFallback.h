@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/CoreRenderer.h"
+#include "render/MapLighting.h"
 
 #include <cstddef>
 #include <optional>

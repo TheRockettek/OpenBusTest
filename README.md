@@ -3,9 +3,8 @@
 OpenBus is a C++ bus simulator prototype built on the [Open Dynamics Engine
 (ODE)](https://www.ode.org/). It combines fixed-step bus physics with a
 Diligent Vulkan production renderer and partial OMSI map rendering. Legacy
-OpenGL renderer code remains in shared modules and opt-in probes; it is not the
-production presentation path. This is a prototype, not a fully OMSI-compatible
-simulator.
+OpenGL renderer code and dependencies have been removed. This is a prototype,
+not a fully OMSI-compatible simulator.
 
 ## Compatibility and validation status
 
@@ -122,12 +121,11 @@ per-tile `.map.<index>.dds` alpha masks to subsequent `[groundtex]` layers. Set
 `OPENBUS_MAP_GROUNDTEX` to a zero-based `[groundtex]` index to preview that
 texture uniformly, bypassing per-tile masks. Detail-layer and seasonal selection
 remain unsupported. Terrain, road, and scenery geometry and their window-owned
-GPU textures/buffers are created only for that active window. On a tile
-crossing, a background worker builds and uploads a complete replacement window
-using a GLFW shared OpenGL context; the current window remains drawable until
-the replacement is ready, then its GPU resources are released. If shared-context
-creation fails, loading falls back to the synchronous path. Terrain and roads
-then use distance/frustum rejection, scenery uses spatial chunks and
+GPU resources are retained only for that active window. CPU tile preparation
+runs asynchronously, and Diligent Vulkan resources are published on the render
+thread as work completes; no shared graphics context or synchronous OpenGL
+fallback is used. Terrain and roads use distance/frustum rejection, scenery
+uses spatial chunks and
 per-instance culling, and `[visible]` is checked per model part. Scenery
 runtimes are initialized/ticked only while their source tile is active; their
 per-placement script state survives window reloads. Scripts are not paused
@@ -201,8 +199,8 @@ substantial resources. The `run.bat` testing launcher defaults it to `10.0`, and
 `profile.bat` sets it to `100` for denser profiling traffic; `run.bat` respects
 a value already set in the environment; set it to `1.0` for normal scheduled
 density. Pedestrian `.hum` and model CFG parsing, mesh parsing, and texture
-decoding also use workers. OpenGL uploads and script initialization remain on
-the main/render thread. Road vehicles and buses wait in an inactive queue until
+decoding also use workers. Diligent Vulkan uploads and script initialization
+remain on the main/render thread. Road vehicles and buses wait in an inactive queue until
 their model and scripts are ready. Road traffic may be admitted at clear,
 off-screen interior positions on connected lanes; scheduled buses remain
 restricted to connected endpoints or their authored timetable origins. Candidate
@@ -503,7 +501,7 @@ The engine is split into one static library per module (see
 | `src/scripting` | `openbus_scripting` | Script runtime (native bytecode and Lua backends), script textures | config, assets, osc/Lua (private) |
 | `src/audio` | `openbus_audio` | OpenAL sound engine and vehicle sound banks | config |
 | `src/input` | `openbus_input` | Keyboard/vehicle key bindings | core, GLFW |
-| `src/render` | `openbus_render` | Shared render services and legacy OpenGL renderer; `render/map` also provides map-scene data consumed by the Diligent production renderer | assets, config, map, physics, scripting |
+| `src/render` | `openbus_render` | Shared renderer services and CPU map-scene preparation consumed by the Diligent production renderer | assets, config, map, physics, scripting |
 | `src/app` | `OpenBus` executable | Entry point, render loop (`RenderLoop*.cpp`), HUD and per-vehicle rendering in `app/vehicle` | all modules |
 
 Large subsystems keep their public header small and place implementation details
@@ -511,8 +509,9 @@ in an internal header (`*Internal.h` / `*Impl.h`) shared by focused translation
 units:
 
 - `app/RenderLoop*.cpp`: lifecycle, input/camera, simulation/scripts, drawing.
-- `render/map/MapSceneLoader.*`: map scene construction (terrain, scenery
-  assets, tile content); `MapRendererDraw.cpp`: per-frame map drawing.
+- `render/map/MapSceneLoader.*`: CPU map scene construction (terrain, scenery
+  assets, tile content); Diligent map submission lives in the app bridge and
+  frame renderer.
 - `scripting/Script{RuntimeImpl,Textures,NativeBackend,LuaBindings}.cpp`:
   runtime core, script textures, native OSC backend and Lua bindings.
 
@@ -526,8 +525,7 @@ from engine modules.
 - zlib
 - libtiff
 - ODE
-- GLFW; OpenGL is still needed by legacy renderer probes/backends, but the
-  production `OpenBus.exe` does not link or import the OpenGL system library
+- GLFW for windowing and input (the game creates a no-API Vulkan window)
 - OpenAL
 - Lua 5.1 on Linux (Windows uses the bundled Lua 5.1 runtime)
 - libcurl development files on Linux (Windows uses WinHTTP)
@@ -842,8 +840,8 @@ cmake --build <build-directory> --target check-probes --parallel 12
 
 The target builds probe dependencies before running tests, including probe
 variants registered with CTest. GPU probes may be reported as skipped when their
-required graphics context is unavailable. The opt-in bgfx lighting preview is a
-developer tool, not part of the automated test suite.
+required graphics context is unavailable. The former bgfx lighting preview was
+retired during the Diligent migration.
 
 ## Linting
 
@@ -1440,15 +1438,6 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
   inverse-square tails beyond their configured radius; tails from sources not
   selected by the tile index are not evaluated. The configured scenery-light
   limit may further restrict the selected set.
-- `OPENBUS_VEHICLE_SPOTLIGHT_TILE_CULLING=1` enables experimental screen-space
-  tile masks for vehicle spotlights. Dense or unsupported masks fall back to
-  the global light loop without removing lights. This is disabled by default:
-  the tested night scenes have not shown a reliable performance benefit.
-  With it enabled, `OPENBUS_VEHICLE_SPOTLIGHT_GPU_CULLING=1` experimentally
-  assigns the CPU-projected bounds to masks using OpenGL 4.3 compute; unsupported
-  contexts, capacity limits, or dispatch failures use CPU-built masks. This
-  path also defaults to off and does not cull scenery lights. See
-  [the lighting baseline](Docs/LIGHTING_SCALING_BASELINE.md) for measurements.
 - Mirror transparency is rendered by default, including in the run/profile
   launchers, which preserve an explicitly supplied value. Set
   `OPENBUS_REFLECTION_TRANSPARENT=0` to render opaque geometry only and reduce
@@ -1506,53 +1495,10 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
   for comparable frame-time percentiles. Raw trace files include an
   `openbusTraceConfig` object with the main-thread frame stride, minimum scope
   duration, and event cap used for the capture.
-- The legacy OpenGL renderer supports `OPENBUS_GPU_TIMING=1` for asynchronous
-  timer-query diagnostics. This setting does not instrument the production
-  Diligent Vulkan renderer.
-  Separate `LIGHTING_UPLOAD` lines report the number of buffer replacements
-  and bytes submitted for vehicle lights, map view lists, and static map
-  sources over each interval, including reflection views. They also report
-  the number of setter calls and the total and maximum lights selected per
-  call. Upload sizes are not measured GPU bandwidth, and selected counts are
-  not per-fragment evaluation counts. Unchanged view-space light buffers are
-  reused; a different camera or light state can require another upload. With
-  CPU tracing enabled, `lighting` scopes
-  report scenery-light preparation and player and AI spotlight preparation
-  separately; the vehicle scope also includes shared selection work.
-  Set `OPENBUS_GPU_TIMING_SAMPLE_EVERY_N_FRAMES=5` to sample fewer frames in
-  high-FPS profiling; this setting is independent of CPU trace sampling. As
-  with CPU tracing, increase the stride roughly with FPS to keep a similar
-  samples-per-second rate.
-  Apply the same coprime-stride guidance to periodic reflection refreshes. The
-  rendering benchmark inherits both variables from its launch environment and,
-  when enabled, exports each logged interval to
-  `render_benchmark_gpu_timing.csv`. For benchmark runs, use `--gpu-timing` or
-  `--gpu-timing-sample-every-n-frames 5`; the latter also enables timing and
-  overrides the inherited GPU sample stride.
-- `OpenBusLightingBenchmark` is a synthetic scenery-light microbenchmark, not a
-  game-scene benchmark. Build it with
-  `cmake --build build-benchmark-ninja --target OpenBusLightingBenchmark`, then
-  run `build-benchmark-ninja\OpenBusLightingBenchmark.exe --lights 3000
-  --width 320 --height 180 --warmup 10 --frames 40`. It reports actual
-  framebuffer dimensions, submitted and selected counts, CPU static-view
-  preparation and initial setter time, upload bytes, and mean/p95 GPU draw
-  time. `--storage direct` selects
-  the direct buffer instead of the default persistent static-light path.
-  Add `--vehicle-lights 100` to include synthetic moving spotlights;
-  `--move-vehicles 0` keeps them stationary. Moving-light setter timings are
-  reported separately. Use `--layout sparse` to spread the sources over a
-  larger area; the default is `--layout dense`.
-  Timer results are read synchronously for the synthetic draw and moving-light
-  GPU update; they are not representative of normal asynchronous frame
-  execution or isolated lighting-only shader time. Spotlights are not connected
-  to AI scheduling. The benchmark does not include reflections, shadows,
-  actual scene registration, or real map view-selection costs. See
-  [the lighting baseline](Docs/LIGHTING_SCALING_BASELINE.md) for measurements
-  and limitations.
 - CPU traces include texture-upload scopes for vehicle, map, dynamic script/text,
-  and reflection-target uploads. These measure render-thread time around GL
-  resource calls, not GPU execution; use the GPU timer queries above or a GPU
-  capture tool to measure execution on the device.
+  and reflection-target uploads. These measure CPU time spent preparing and
+  submitting resources, not GPU execution; use a GPU capture tool to measure
+  execution on the device.
 - Set `OPENBUS_TRACE_TRAFFIC_DETAIL=1` while tracing to split individual traffic
   lookahead samples into curve/speed-limit and clearance scopes. This can
   produce many events and add profiling overhead; leave it unset for normal
@@ -1572,8 +1518,7 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
   listener and moving-loop velocity estimates. Velocities are reset after long
   frame gaps and capped to avoid pitch spikes on camera/position teleports.
 - Production model geometry is uploaded to Diligent Vulkan resources and drawn
-  through the Diligent scene renderer. Legacy OpenGL model-draw code remains
-  only in shared renderer code and legacy probes.
+  through the Diligent scene renderer.
 - Window and door glass remains material-driven in the VBO path; the temporary
   flat glass fallback is no longer used for normal model materials.
 - Normal MAN DL05 wheel meshes are removed from the static model pass and
@@ -1596,7 +1541,7 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
 - When `MAN_DL05/Model/DL05.cfg` is available, the highest-detail `[LOD] 0.25`
   model block is rendered with driver-viewpoint mesh filtering
 - OBJ texture coordinates follow the converter's existing V-axis conversion plus
-  the final OpenGL image-origin correction;
+  the final texture image-origin correction;
 - MAN DL05 OBJ lateral coordinates are mirrored into the simulator convention so
   the modeled right-side exit remains on the vehicle's right
 - TGA, BMP, PNG/JPEG, TIFF, and DXT1/DXT5 DDS
@@ -1694,13 +1639,6 @@ execution times: driver backpressure can appear in a GL call or in
 children distinguish overlay work, swap/presentation waits, and the explicit
 frame-rate cap. Compare whole `main` frame times rather than treating a shorter
 draw scope as an equal FPS gain.
-Set `OPENBUS_GL_FINISH_BEFORE_SWAP=1` to add
-`RenderLoop::endFrame.glFinishBeforeSwap` immediately before presentation. Its
-duration measures time waiting for queued GPU work; the following
-`RenderLoop::endFrame.present` duration then measures swap/presentation after
-that work has completed. This forces CPU/GPU synchronization and changes normal
-frame pacing, so use it only as a diagnostic; `profile.bat` enables it.
-
 `RenderLoop::updatePlayerVariables` includes passenger service, audio, scripts,
 and traffic work as well as player variables. Its child scopes separate waiting
 position refresh, passenger service and nearest-stop lookup, passenger mass,
@@ -1751,27 +1689,16 @@ actor movement includes following and obstacle projection, route lookahead,
 junction admission, swept movement, and reservations. Use these nested spans in
 Perfetto to find which part dominates vehicle movement time.
 
-Vehicle batch tracing separates `Vehicle::drawBatch.prepareAndSubmit` into
-`Vehicle::drawBatch.prepareMaterial` and `Vehicle::drawBatch.submit`. These are
-high-volume scopes: use them in a short targeted capture, and raise
-`OPENBUS_TRACE_MIN_US` to reduce recorded short events when a broad overview is
-more useful. This threshold filters saved events but does not skip the timer
-reads at scope entry and exit.
+The Diligent scene trace separates opaque and transparent map-tile, map-scenery,
+vehicle, and human passes, as well as transmap depth prepass and main-view
+composition. These CPU scopes help distinguish scene preparation/submission
+costs; they are not GPU timings.
 
-`RenderPrimitives::drawGround.roadFeatureMeshBuild` separates road-feature CPU
-geometry generation from surface and line draws. The existing
-`CoreRenderer::drawPrimitives.upload` scopes appear within those draw spans,
-allowing the streamed buffer uploads to be compared with the rebuild cost.
-These scopes run with the rendered ground passes; capture them briefly when
-investigating road features.
-
-Reflection tracing has separate setup, per-target visibility/resize/clear/draw,
-and restore spans. The viewport comes from the app-owned framebuffer dimensions,
-so this path does not query `GL_VIEWPORT`. To reduce mirror work and its related
-per-target trace events at higher frame rates, increase
+Reflection work is grouped under
+`RenderLoop::drawDiligentScene.reflections`. To reduce mirror work at higher
+frame rates, increase
 `OPENBUS_REFLECTION_INTERVAL` or set `OPENBUS_REFLECTION_MAX_FPS`; unlike trace
-sampling, this also makes mirror images update less often. The outer
-`ReflectionRenderer::render` scope still occurs each main frame.
+sampling, this also makes mirror images update less often.
 
 AI traffic uses moving occupancy rather than fixed-distance blocks: following
 targets account for leader speed, braking distance, and time headway, while
@@ -1859,14 +1786,9 @@ also included in `render_benchmark_runs.csv`. Percentiles use linear
 interpolation over the sorted frame-time samples. Skipped runs remain in the run
 and frame-time summary files with a status and reason but no timing metrics. Use
 `--require-exact-resolution` to return a failure status if any run is clamped.
-Pass `--finish-before-swap` for a separate diagnostic run: it calls `glFinish`
-before every swap, so the trace separates queued-GPU completion wait from CPU
-swap/presentation wait. This forces synchronization and changes normal pacing;
-it is not a GPU timer query or a measure of per-pass GPU execution. Benchmark
-runs always record every main frame even if
+Benchmark runs always record every main frame even if
 `OPENBUS_TRACE_SAMPLE_EVERY_N_FRAMES` is set in the parent environment. The run
-and frame-time CSVs include `FinishBeforeSwap` so diagnostic runs remain
-distinguishable.
+and frame-time CSVs report measured frame summaries.
 Set `OPENBUS_MAP_AI_HOUR=23` in the parent environment to benchmark at night.
 Set `OPENBUS_BENCHMARK_CAPTURE_DIR` to a directory to capture the standard
 views once after warmup and before measurement. Captures overwrite existing
@@ -1905,18 +1827,6 @@ scenes can incur substantial shadow-rendering overhead; see
 `--trace-min-duration-us` can raise the trace scope threshold when a detailed
 trace would otherwise hit the event cap; the selected threshold is recorded
 with the benchmark results.
-When `OPENBUS_GPU_TIMING=1` is set, `render_benchmark_gpu_timing.csv` contains
-one row per logged GPU timing interval, with separate main-view and reflection
-sample counts, average/maximum durations, and dropped-query counts. Run, scope,
-frame, and frame-time CSVs record the GPU timing status and sample stride.
-`--gpu-timing` enables timer queries; `--gpu-timing-sample-every-n-frames N`
-also enables them and samples every N main frames (1-10,000), independently of
-the full-frame CPU trace.
-`render_benchmark_lighting_upload.csv` records each logged `LIGHTING_UPLOAD`
-interval in log order, including per-category candidate counts, upload volumes,
-tile occupancy and fallback reasons. Intervals can include startup, warmup and
-reflection views; they are not restricted to measured frames. Fields absent in
-older logs are left blank.
 Use `--reflection-interval N`, `--texture-scale 0.5`, and
 `--no-material-batching` to compare those configurations; all settings are
 recorded in the run, frame-time, scope, and frame CSVs. Texture scale must be
@@ -1924,9 +1834,8 @@ between `0.25` and `1.0`; material batching is enabled by default.
 The `*_frames.csv` file records one row per main-frame or selected
 renderer-scope event, including timestamp, inclusive duration, and self time.
 Nested calls stay separate so reflection draws are not accidentally summed into
-a misleading per-frame total. High-volume `Vehicle::drawBatch.prepareAndSubmit`
-events are included only when they last at least 0.1 ms, keeping normal batch
-submissions from overwhelming the report.
+a misleading per-frame total. The selected frame scopes include the Diligent
+scene passes and frame-renderer callback.
 
 The `*_scopes.csv` file groups Chrome trace scopes by phase and reports
 occurrence count, summed inclusive elapsed wall time, summed self time, average,

@@ -280,12 +280,11 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
                name == "getarrbustimediff") {
         int arrivalIndex = -1;
         const bool validIndex = popNonnegativeIndex(arrivalIndex);
-        const bool hasArrivalProvider =
-            localState.get("openbus_arrival_board_attached") > 0.5F;
+        const bool hasArrivalProvider = localState.get("openbus_arrival_board_attached") > 0.5F;
         const float arrivalCount = localState.get("openbus_arrival_count");
-        const bool hasArrival =
-            validIndex && hasArrivalProvider && std::isfinite(arrivalCount) &&
-            arrivalCount > 0.0F && static_cast<float>(arrivalIndex) < arrivalCount;
+        const bool hasArrival = validIndex && hasArrivalProvider && std::isfinite(arrivalCount) &&
+                                arrivalCount > 0.0F &&
+                                static_cast<float>(arrivalIndex) < arrivalCount;
         if (!hasArrivalProvider) {
             warnUnavailableMacro(name);
         }
@@ -297,9 +296,9 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
             stringStack.push_back(hasArrival ? localState.getString(key) : std::string{});
         } else {
             const float seconds =
-                hasArrival ? localState.get("openbus_arrival_seconds_" +
-                                            std::to_string(arrivalIndex))
-                           : 0.0F;
+                hasArrival
+                    ? localState.get("openbus_arrival_seconds_" + std::to_string(arrivalIndex))
+                    : 0.0F;
             pushNumber(std::isfinite(seconds) ? seconds : 0.0F);
         }
     } else if (name == "getheightabovepoint") {

@@ -92,9 +92,6 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     DiligentFrameRenderer(const DiligentFrameRenderer&) = delete;
     DiligentFrameRenderer& operator=(const DiligentFrameRenderer&) = delete;
 
-    [[nodiscard]] RendererBackend backend() const noexcept override {
-        return RendererBackend::Diligent;
-    }
     [[nodiscard]] Diligent::IRenderDevice& device() const noexcept;
     [[nodiscard]] Diligent::IDeviceContext& immediateContext() const noexcept;
     [[nodiscard]] Diligent::ITextureView& fallbackTexture() const;

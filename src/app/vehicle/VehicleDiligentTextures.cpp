@@ -32,7 +32,7 @@ bool Vehicle::prepareDiligentTextureRequests() {
 
     for (DisplayPart& part : displayLists) {
         for (Batch& batch : part.batches) {
-            updateMaterialChange(batch, false);
+            updateMaterialChange(batch);
 
             if (batch.materialTextures.empty()) {
                 if ((!batch.textureName.empty() || !batch.texturePath.empty()) &&

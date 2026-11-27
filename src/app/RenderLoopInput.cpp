@@ -1,7 +1,6 @@
 // Per-frame input polling, camera control and driver input accessors.
 
 #include "app/RenderLoopInternal.h"
-#include "app/ImGuiLayer.h"
 #include "app/SteamPresence.h"
 #include "render/RendererFramePresenter.h"
 

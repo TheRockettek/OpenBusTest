@@ -113,13 +113,6 @@ sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
     return shared;
 }
 
-void applyVehiclePlacement(const VehiclePlacement& placement) {
-    translate(placement.position[0], placement.position[1], placement.position[2]);
-    rotate(placement.yawDegrees, 0.0, 0.0, 1.0);
-    rotate(-placement.pitchDegrees, 0.0, 1.0, 0.0);
-    rotate(placement.rollDegrees, 1.0, 0.0, 0.0);
-}
-
 void selectRuntimeRegistration(VehicleConfig& configuration, const VehiclePlacement& placement) {
     if (const char* overrideValue = openbus::getEnvironment("OPENBUS_REGISTRATION");
         overrideValue != nullptr && *overrideValue != '\0') {

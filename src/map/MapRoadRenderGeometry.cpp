@@ -81,8 +81,7 @@ prepareMapRoadRenderBatches(int tileX, int tileY, const MapCoordinates& coordina
         }
         const std::optional<double> cantHalfWidth = mapSplineProfileCantHalfWidth(profile);
         const std::string profileKey = openbus::pathToUtf8(input.profilePath.lexically_normal());
-        for (std::size_t sectionIndex = 0; sectionIndex < profile.sections.size();
-             ++sectionIndex) {
+        for (std::size_t sectionIndex = 0; sectionIndex < profile.sections.size(); ++sectionIndex) {
             const MapSplineProfileSection& section = profile.sections[sectionIndex];
             if (section.points.size() < 2 || section.textureIndex < 0 ||
                 static_cast<std::size_t>(section.textureIndex) >= profile.textures.size()) {

@@ -402,16 +402,6 @@ Vehicle::~Vehicle() {
         soundBank.stopAll(*soundPlayback);
     }
     joinTextureWorkers();
-    const auto deleteBuffers = [](const std::vector<DisplayPart>& parts) {
-        for (const DisplayPart& part : parts) {
-            for (const Batch& batch : part.batches) {
-                if (batch.buffer && !batch.bufferTracked) {
-                    openbus::rendering::deleteRendererBuffers(1, &batch.buffer);
-                }
-            }
-        }
-    };
-    deleteBuffers(displayLists);
 #ifdef _WIN32
     if (comInitialized) {
         CoUninitialize();

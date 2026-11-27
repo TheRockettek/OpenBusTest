@@ -138,8 +138,8 @@ orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
 // streaming, and submit draws in the correct passes and order.
 class DiligentSceneryAsset final {
   public:
-    using TextureProvider =
-        std::function<std::shared_ptr<DiligentTexture2D>(const std::filesystem::path&, const Image&)>;
+    using TextureProvider = std::function<std::shared_ptr<DiligentTexture2D>(
+        const std::filesystem::path&, const Image&)>;
 
     DiligentSceneryAsset(Diligent::IRenderDevice& device, const PreparedSceneryAsset& prepared,
                          bool generateMipmaps = false, double textureScale = 1.0,

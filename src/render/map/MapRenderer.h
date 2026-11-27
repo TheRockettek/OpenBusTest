@@ -35,7 +35,6 @@ namespace openbus::rendering {
 class MapSceneLoader;
 class AssetRequestManager;
 struct HumanGaitParameters;
-struct ModelMaterial;
 
 struct HumanSeatPose {
     double seatHeight = 0.0;
@@ -153,7 +152,7 @@ class MapRenderer {
                 double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                 const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                 AssetRequestManager& assetRequests, bool prepareInitialWindowAsync = false,
-                bool enableOpenGLUploads = true, int activeTileRadius = 2);
+                int activeTileRadius = 2);
     ~MapRenderer();
 
     MapRenderer(const MapRenderer&) = delete;
@@ -243,11 +242,6 @@ class MapRenderer {
         double laneOffsetMagnitudeMeters, std::optional<std::string> driverModelPath = std::nullopt,
         std::optional<int> pathTypeCode = std::nullopt, std::size_t laneSelector = 0) const;
     void loadHumanTrafficModel(const std::filesystem::path& humanConfigPath);
-    void drawHumanTrafficActor(const std::filesystem::path& humanConfigPath,
-                               const openbus::map::MapTrafficPose& pose, double gaitPhaseRadians,
-                               double gaitWeight, std::optional<HumanSeatPose> seat = std::nullopt,
-                               const ModelMaterial* passengerLighting = nullptr,
-                               MotionObjectKey motionObject = {}) const;
     // Returns no source while model or texture preparation is still pending.
     std::optional<HumanTrafficRenderSource>
     humanTrafficRenderSource(const std::filesystem::path& humanConfigPath);
@@ -261,22 +255,17 @@ class MapRenderer {
     std::size_t updateTrafficActors(double elapsedSeconds);
     const std::vector<openbus::map::MapTrafficActor>& trafficActors() const;
     std::optional<double> terrainHeightAt(double worldX, double worldY) const;
-    void draw(bool renderTypeFourOnly = false, double minimumObjectViewportFraction = 0.0,
-              bool shadowPass = false) const;
-    // Called after every view has drawn, including reflections.
-    void finishFrame() const;
 
   private:
     friend class MapSceneLoader;
 
     void initializeActiveScripts();
-    bool finishHumanTrafficModelLoad(const std::string& cacheKey, bool uploadOpenGl = true) const;
+    bool finishHumanTrafficModelLoad(const std::string& cacheKey) const;
     void loadHumanTrafficModelNow(const std::filesystem::path& humanConfigPath,
                                   const std::filesystem::path& modelConfigPath,
                                   const ModelConfig& configuration, const HumanGaitParameters& gait,
                                   const std::optional<HumanJoints>& joints,
-                                  const std::optional<double>& seatHeight,
-                                  bool uploadOpenGl = true) const;
+                                  const std::optional<double>& seatHeight) const;
 
     openbus::map::MapDefinition mapDefinition_;
     std::size_t groundTextureIndex_ = 0;

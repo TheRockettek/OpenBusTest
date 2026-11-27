@@ -1,4 +1,5 @@
-#include "render/RendererReflection.h"
+#include "render/ReflectionSettings.h"
+#include "render/ReflectionTextureIndex.h"
 
 #include <cstdlib>
 #include <iostream>

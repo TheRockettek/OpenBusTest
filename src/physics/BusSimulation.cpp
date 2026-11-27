@@ -1305,8 +1305,7 @@ void BusSimulation::updateTogether(BusSimulation& first, const BusStepInput& fir
     if (firstImpl.accumulator >= firstImpl.fixedStep) {
         firstImpl.dropped = true;
         secondImpl.dropped = true;
-        const double remainder =
-            std::fmod(firstImpl.accumulator, firstImpl.fixedStep);
+        const double remainder = std::fmod(firstImpl.accumulator, firstImpl.fixedStep);
         const double droppedSeconds = firstImpl.accumulator - remainder;
         if (!firstImpl.dropReported || !secondImpl.dropReported) {
             simulationLog.Warning(

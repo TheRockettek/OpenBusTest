@@ -33,8 +33,6 @@ void Vehicle::prepareVisiblePartLists(RenderViewContext context) {
     variableVisibleParts.resize(displayLists.size());
     visibleClickablePartIndices.clear();
     visibleOpaquePickPartIndices.clear();
-    indirectCandidatePartIndices.clear();
-    indirectCandidatePartIndices.reserve(displayLists.size());
 
     for (std::size_t partIndex = 0; partIndex < displayLists.size(); ++partIndex) {
         const DisplayPart& part = displayLists[partIndex];
@@ -44,9 +42,6 @@ void Vehicle::prepareVisiblePartLists(RenderViewContext context) {
         variableVisibleParts[partIndex] = visible;
         if (!visible) {
             continue;
-        }
-        if (!part.batches.empty()) {
-            indirectCandidatePartIndices.push_back(partIndex);
         }
         if (!openbus::rendering::viewpointMatches(part.viewpoint, context)) {
             continue;
@@ -59,20 +54,6 @@ void Vehicle::prepareVisiblePartLists(RenderViewContext context) {
             visibleOpaquePickPartIndices.push_back(partIndex);
         }
     }
-}
-
-void Vehicle::prepareFrameVisibility(RenderViewContext context, int viewportWidth,
-                                     int viewportHeight, double minimumObjectViewportFraction,
-                                     std::optional<ViewFrustum>* sharedFrustum) {
-    TraceScope trace("render", "Vehicle::prepareFrameVisibility");
-    ++materialSelectionGeneration;
-    prepareVisiblePartLists(context);
-    const auto& modelView = openbus::rendering::modelViewMatrix();
-    const auto& projection = openbus::rendering::projectionMatrix();
-    std::optional<ViewFrustum> localFrustum;
-    auto& frustum = sharedFrustum != nullptr ? *sharedFrustum : localFrustum;
-    prepareReflectionVisibility(context, viewportWidth, viewportHeight,
-                                minimumObjectViewportFraction, modelView, projection, &frustum);
 }
 
 void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewportWidth,
@@ -204,7 +185,6 @@ void Vehicle::rebuildDisplayOrder() {
                      [](const DisplayPart& first, const DisplayPart& second) {
                          return first.transparent < second.transparent;
                      });
-    ++clickableStateRevision;
     for (DisplayPart& part : displayLists) {
         part.pickOccluder =
             std::any_of(part.batches.begin(), part.batches.end(), [](const Batch& batch) {

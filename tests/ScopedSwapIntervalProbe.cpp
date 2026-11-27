@@ -9,10 +9,6 @@ namespace {
 
 class ProbePresenter final : public openbus::rendering::RendererFramePresenter {
   public:
-    [[nodiscard]] openbus::rendering::RendererBackend backend() const noexcept override {
-        return openbus::rendering::RendererBackend::OpenGL;
-    }
-
     void resize(std::uint32_t, std::uint32_t) override {}
 
     [[nodiscard]] bool isSuspended() const noexcept override {

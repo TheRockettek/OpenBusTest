@@ -320,8 +320,8 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 if (!decision.isHuman && decision.stateIndex < trafficFleet_.vehicles.size()) {
                     TrafficVehicleState& state = trafficFleet_.vehicles[decision.stateIndex];
                     if (!state.isBus() && !state.populationEnabled &&
-                        decision.generation == state.workerGeneration &&
-                        decision.searchedSpawn && !decision.spawnLocation) {
+                        decision.generation == state.workerGeneration && decision.searchedSpawn &&
+                        !decision.spawnLocation) {
                         state.spawnAdmissionWaitSeconds += trafficInputElapsedSeconds;
                     }
                 }

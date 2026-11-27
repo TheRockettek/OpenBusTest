@@ -2248,8 +2248,8 @@ int main() {
                                 queueAdditionalMapRoadTraffic();
                             }
                         }
-                        updateCollisionStreaming(simulation->positionX(),
-                                                 simulation->positionY(), loadedTiles);
+                        updateCollisionStreaming(simulation->positionX(), simulation->positionY(),
+                                                 loadedTiles);
                         updateArticulatedRearPlacement();
                         renderer.updateMapPoleStates(world->mapPoleStates());
                         const std::size_t collisionTileCount = collisionStreamer->loadedTileCount();

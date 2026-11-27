@@ -41,10 +41,6 @@ option(OPENBUS_ENABLE_PERF_TRACE
        "Compile performance tracing instrumentation"
        OFF)
 
-option(OPENBUS_BUILD_BGFX_LIGHTING_PROBE
-    "Build the opt-in bgfx OpenGL/GLSL lighting preview"
-    OFF)
-
 option(OPENBUS_BUILD_VULKAN_PROBE
     "Build an opt-in Vulkan swapchain smoke probe"
     OFF)
@@ -85,16 +81,6 @@ include(FetchContent)
 find_package(ODE CONFIG QUIET)
 find_package(glfw3 CONFIG QUIET)
 find_package(OpenAL CONFIG REQUIRED)
-
-if(OPENBUS_BUILD_BGFX_LIGHTING_PROBE)
-    if(NOT WIN32)
-        message(FATAL_ERROR "The bgfx lighting probe currently uses GLFW's Win32 native handle.")
-    endif()
-    find_package(bgfx CONFIG REQUIRED)
-    if(NOT TARGET bgfx::shaderc)
-        message(FATAL_ERROR "bgfx was found without its tools feature; bgfx::shaderc is required.")
-    endif()
-endif()
 
 if(TARGET glfw3::glfw AND NOT TARGET glfw)
     add_library(OpenBus::GLFW ALIAS glfw3::glfw)
@@ -232,12 +218,6 @@ target_include_directories(openbus_imgui_core PUBLIC
 target_compile_definitions(openbus_imgui_core PRIVATE GLFW_INCLUDE_NONE)
 target_link_libraries(openbus_imgui_core PUBLIC OpenBus::GLFW)
 
-add_library(openbus_imgui STATIC
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp
-)
-target_compile_definitions(openbus_imgui PRIVATE GLFW_INCLUDE_NONE)
-target_link_libraries(openbus_imgui PUBLIC openbus_imgui_core OpenGL::GL)
-
 if(NOT TARGET glfw)
     message(FATAL_ERROR
         "GLFW was not found and could not be fetched automatically. "
@@ -245,7 +225,6 @@ if(NOT TARGET glfw)
         "or CMAKE_PREFIX_PATH to a GLFW installation.")
 endif()
 
-find_package(OpenGL REQUIRED)
 find_package(ZLIB REQUIRED)
 find_package(TIFF REQUIRED)
 

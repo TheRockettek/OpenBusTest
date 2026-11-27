@@ -6,7 +6,6 @@
 #include "core/Utf8Path.h"
 #include "map/MapSceneryPlacement.h"
 #include "render/CameraMath.h"
-#include "render/ComputeCulling.h"
 #include "render/MatrixMath.h"
 #include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentSceneryAsset.h"
