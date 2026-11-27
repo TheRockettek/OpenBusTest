@@ -29,7 +29,7 @@ class DiligentReflectionTarget final {
     void bind(Diligent::IDeviceContext& context) const;
     void clear(Diligent::IDeviceContext& context,
                const std::array<float, 4>& color = {0.0F, 0.0F, 0.0F, 1.0F},
-               float depth = 1.0F) const;
+               float depth = 0.0F) const;
 
     [[nodiscard]] Diligent::Uint32 size() const noexcept;
     [[nodiscard]] Diligent::TEXTURE_FORMAT colorFormat() const noexcept;

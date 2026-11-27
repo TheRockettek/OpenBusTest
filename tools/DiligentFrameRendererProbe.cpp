@@ -145,7 +145,7 @@ void verifyAlphaOnlyVehicleSampling(Diligent::IRenderDevice& device,
     context.SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     const float clear[] = {0.0F, 0.0F, 0.0F, 1.0F};
     context.ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 1.0F, 0,
+    context.ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0F, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     const Viewport viewport{0.0F, 0.0F, static_cast<float>(size), static_cast<float>(size)};
     context.SetViewports(1, &viewport, 0, 0);
@@ -241,9 +241,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         diligentReflectionView.projection, {0.0, 0.0, -reflectionNearPlane, 1.0});
     const auto farClip = transformPoint(
         diligentReflectionView.projection, {0.0, 0.0, -reflectionFarPlane, 1.0});
-    require(std::abs(nearClip[2] / nearClip[3]) < 1e-9 &&
-                std::abs(farClip[2] / farClip[3] - 1.0) < 1e-9,
-            "Diligent reflection projection did not map OpenGL depth into [0, 1]");
+    require(std::abs(nearClip[2] / nearClip[3] - 1.0) < 1e-9 &&
+                std::abs(farClip[2] / farClip[3]) < 1e-9,
+            "Diligent reflection projection did not map near/far depth for reverse-Z");
     require(diligentReflectionView.projection[5] == glReflectionView.projection[5] &&
                 diligentReflectionView.viewportWidth == glReflectionView.viewportWidth &&
                 diligentReflectionView.viewportHeight == glReflectionView.viewportHeight &&
@@ -294,8 +294,8 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         transformPoint(poseCamera.projection, {0.0, 0.0, -10000.0, 1.0});
     require(std::abs(poseOrigin[0]) < 1e-9 && std::abs(poseOrigin[1]) < 1e-9 &&
                 std::abs(poseOrigin[2]) < 1e-9 && std::abs(poseForward[2] + 1.0) < 1e-9 &&
-                std::abs(poseNearClip[2] / poseNearClip[3]) < 1e-9 &&
-                std::abs(poseFarClip[2] / poseFarClip[3] - 1.0) < 1e-9 &&
+                std::abs(poseNearClip[2] / poseNearClip[3] - 1.0) < 1e-9 &&
+                std::abs(poseFarClip[2] / poseFarClip[3]) < 1e-9 &&
                 poseCamera.viewportWidth == 320 && poseCamera.viewportHeight == 240,
             "Backend-neutral camera pose did not produce a valid Diligent view");
 

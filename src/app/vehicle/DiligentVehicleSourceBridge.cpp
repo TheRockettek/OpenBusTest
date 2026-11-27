@@ -82,7 +82,7 @@ buildDiligentVehicleViewGroupTransforms(std::span<const DiligentVehicleViewGroup
         throw std::invalid_argument("Diligent auxiliary vehicle view matrices must be finite");
     }
 
-    const ViewFrustum frustum = buildViewFrustum(projection);
+    const ViewFrustum frustum = buildReversedZViewFrustum(projection);
     std::vector<DiligentVehicleGroupTransform> transforms;
     transforms.reserve(groups.size());
     std::unordered_set<std::size_t> groupIds;

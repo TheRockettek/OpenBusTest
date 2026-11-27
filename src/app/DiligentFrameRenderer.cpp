@@ -1217,7 +1217,7 @@ bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
                      [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Diligent view-space sphere exceeds numeric range");
     }
-    return !sphereOutsideFrustum(buildViewFrustum(frameData().currentProjection), center,
+    return !sphereOutsideFrustum(buildReversedZViewFrustum(frameData().currentProjection), center,
                                  viewRadius);
 }
 
@@ -1553,7 +1553,8 @@ DiligentHumanDrawResult DiligentFrameRenderer::drawHumanPlacement(
                      [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Diligent human placement bounds exceed numeric range");
     }
-    if (sphereOutsideFrustum(buildViewFrustum(frame.currentProjection), center, viewRadius)) {
+    if (sphereOutsideFrustum(buildReversedZViewFrustum(frame.currentProjection), center,
+                             viewRadius)) {
         DiligentHumanDrawResult result;
         result.culled = true;
         return result;

@@ -324,7 +324,7 @@ struct DiligentWeatherPrecipitation::Impl {
             info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
             info.GraphicsPipeline.DepthStencilDesc.DepthEnable = True;
             info.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = False;
-            info.GraphicsPipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_LESS_EQUAL;
+            info.GraphicsPipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_GREATER_EQUAL;
             auto& colorBlend = info.GraphicsPipeline.BlendDesc.RenderTargets[0];
             colorBlend.BlendEnable = True;
             colorBlend.SrcBlend = BLEND_FACTOR_SRC_ALPHA;

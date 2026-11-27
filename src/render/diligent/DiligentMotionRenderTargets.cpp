@@ -54,12 +54,12 @@ OutputLinear resolveSamples(float4 position, out uint nearest) {
     uint width, height, count;
     DepthSamples.GetDimensions(width, height, count);
     float4 color = 0.0;
-    float depth = 1.0;
+    float depth = 0.0;
     nearest = 0;
     for (uint i = 0; i < count; ++i) {
         color += ColorSamples.Load(pixel, i);
         float sampleDepth = DepthSamples.Load(pixel, i);
-        if (sampleDepth < depth) {
+        if (sampleDepth > depth) {
             depth = sampleDepth;
             nearest = i;
         }

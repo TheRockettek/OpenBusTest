@@ -313,7 +313,7 @@ drawDiligentHumanAssetInView(const DiligentHumanAsset& asset, DiligentTexturedMe
                      [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Diligent secondary-view human bounds exceed numeric range");
     }
-    if (sphereOutsideFrustum(buildViewFrustum(projection), center, viewRadius)) {
+    if (sphereOutsideFrustum(buildReversedZViewFrustum(projection), center, viewRadius)) {
         DiligentHumanDrawResult result;
         result.culled = true;
         return result;

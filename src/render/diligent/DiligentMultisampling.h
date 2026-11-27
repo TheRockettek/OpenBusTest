@@ -46,7 +46,7 @@ class DiligentMultisampleTargets final {
                 Diligent::Uint32 height);
     void bind(Diligent::IDeviceContext& context) const;
     void clear(Diligent::IDeviceContext& context, const std::array<float, 4>& color,
-               float depth = 1.0F) const;
+               float depth = 0.0F) const;
     // Unbinds attachments and resolves color to the single-sample shader-resource view.
     void resolve(Diligent::IDeviceContext& context) const;
     [[nodiscard]] Diligent::ITextureView& resolvedColor() const;

@@ -1181,7 +1181,7 @@ isDiligentMapSceneryPlacementVisibleInView(const DiligentMapSceneryPlacement& pl
         throw std::invalid_argument("Diligent secondary-view scenery bounds exceed numeric range");
     }
     return !openbus::rendering::sphereOutsideFrustum(
-        openbus::rendering::buildViewFrustum(projection), center, viewRadius);
+        openbus::rendering::buildReversedZViewFrustum(projection), center, viewRadius);
 }
 
 inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPlacementsInView(

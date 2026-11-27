@@ -49,13 +49,10 @@ std::array<double, 4> transformPoint(const Matrix4& matrix, const std::array<dou
     return result;
 }
 
-ViewFrustum buildViewFrustum(const Matrix4& projection) {
-    const std::array<std::array<double, 4>, 6> planeSigns = {{{{1.0, 0.0, 0.0, 1.0}},
-                                                              {{-1.0, 0.0, 0.0, 1.0}},
-                                                              {{0.0, 1.0, 0.0, 1.0}},
-                                                              {{0.0, -1.0, 0.0, 1.0}},
-                                                              {{0.0, 0.0, 1.0, 1.0}},
-                                                              {{0.0, 0.0, -1.0, 1.0}}}};
+namespace {
+
+ViewFrustum extractViewFrustum(const Matrix4& projection,
+                               const std::array<std::array<double, 4>, 6>& planeSigns) {
     ViewFrustum frustum;
     for (std::size_t plane = 0; plane < planeSigns.size(); ++plane) {
         double lengthSquared = 0.0;
@@ -72,6 +69,28 @@ ViewFrustum buildViewFrustum(const Matrix4& projection) {
         frustum.planeLengths[plane] = std::sqrt(lengthSquared);
     }
     return frustum;
+}
+
+} // namespace
+
+ViewFrustum buildViewFrustum(const Matrix4& projection) {
+    constexpr std::array<std::array<double, 4>, 6> planeSigns = {{{1.0, 0.0, 0.0, 1.0},
+                                                                  {-1.0, 0.0, 0.0, 1.0},
+                                                                  {0.0, 1.0, 0.0, 1.0},
+                                                                  {0.0, -1.0, 0.0, 1.0},
+                                                                  {0.0, 0.0, 1.0, 1.0},
+                                                                  {0.0, 0.0, -1.0, 1.0}}};
+    return extractViewFrustum(projection, planeSigns);
+}
+
+ViewFrustum buildReversedZViewFrustum(const Matrix4& projection) {
+    constexpr std::array<std::array<double, 4>, 6> planeSigns = {{{1.0, 0.0, 0.0, 1.0},
+                                                                  {-1.0, 0.0, 0.0, 1.0},
+                                                                  {0.0, 1.0, 0.0, 1.0},
+                                                                  {0.0, -1.0, 0.0, 1.0},
+                                                                  {0.0, 0.0, -1.0, 1.0},
+                                                                  {0.0, 0.0, 1.0, 0.0}}};
+    return extractViewFrustum(projection, planeSigns);
 }
 
 bool sphereOutsideFrustum(const ViewFrustum& frustum, const std::array<double, 4>& eye,

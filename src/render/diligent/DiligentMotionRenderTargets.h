@@ -30,10 +30,10 @@ class DiligentMotionRenderTargets final {
     void resize(Diligent::IDeviceContext& immediateContext, Diligent::Uint32 width,
                 Diligent::Uint32 height);
     void bind(Diligent::IDeviceContext& context) const;
-    // Clears motion, validity, and optional linear depth to zero; depth-stencil to clearDepth.
+    // Clears motion, validity, and optional linear depth to zero; reversed depth to clearDepth.
     void clear(Diligent::IDeviceContext& context,
                const std::array<float, 4>& clearColor = {0.0F, 0.0F, 0.0F, 1.0F},
-               float clearDepth = 1.0F) const;
+               float clearDepth = 0.0F) const;
     // For MSAA, average color and select all metadata and depth from the nearest
     // depth sample. Single-sample targets need no resolve. Call after scene draws.
     void resolve(Diligent::IDeviceContext& context) const;

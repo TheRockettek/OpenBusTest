@@ -157,6 +157,7 @@ struct DiligentPrimitiveRenderer::Impl {
         info.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
         info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
         info.GraphicsPipeline.DepthStencilDesc.DepthEnable = depthFormat != TEX_FORMAT_UNKNOWN;
+        info.GraphicsPipeline.DepthStencilDesc.DepthFunc = COMPARISON_FUNC_GREATER;
         info.GraphicsPipeline.InputLayout.LayoutElements = elements;
         info.GraphicsPipeline.InputLayout.NumElements = 2;
         info.pVS = vertexShader;

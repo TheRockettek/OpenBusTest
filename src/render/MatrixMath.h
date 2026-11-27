@@ -28,6 +28,8 @@ struct ViewFrustum {
 
 [[nodiscard]] ViewFrustum buildViewFrustum(const Matrix4& projection);
 
+[[nodiscard]] ViewFrustum buildReversedZViewFrustum(const Matrix4& projection);
+
 [[nodiscard]] bool sphereOutsideFrustum(const ViewFrustum& frustum,
                                         const std::array<double, 4>& eye, double radius);
 

@@ -1,3 +1,4 @@
+#include "app/DiligentCameraBridge.h"
 #include "render/CameraMath.h"
 #include "render/MatrixMath.h"
 
@@ -63,6 +64,24 @@ int main() {
     if (std::abs(ndcDepth(-0.1) + 1.0) > 1.0e-9 ||
         std::abs(ndcDepth(-10000.0) - 1.0) > 1.0e-9) {
         std::cerr << "Camera projection does not preserve the OpenGL near/far depth convention\n";
+        return 1;
+    }
+    const auto diligentProjection =
+        openbus::app::convertOpenGLProjectionToDiligent(projection);
+    const auto diligentNearClip =
+        openbus::rendering::transformPoint(diligentProjection, {0.0, 0.0, -0.1, 1.0});
+    const auto diligentFarClip =
+        openbus::rendering::transformPoint(diligentProjection, {0.0, 0.0, -10000.0, 1.0});
+    const auto reversedFrustum =
+        openbus::rendering::buildReversedZViewFrustum(diligentProjection);
+    if (std::abs(diligentNearClip[2] / diligentNearClip[3] - 1.0) > 1.0e-9 ||
+        std::abs(diligentFarClip[2] / diligentFarClip[3]) > 1.0e-9 ||
+        openbus::rendering::sphereOutsideFrustum(reversedFrustum, {0.0, 0.0, -10.0, 1.0}, 0.0) ||
+        !openbus::rendering::sphereOutsideFrustum(reversedFrustum, {0.0, 0.0, -0.05, 1.0},
+                                                  0.0) ||
+        !openbus::rendering::sphereOutsideFrustum(reversedFrustum, {0.0, 0.0, -10001.0, 1.0},
+                                                  0.0)) {
+        std::cerr << "Diligent reversed-Z projection or frustum is inconsistent\n";
         return 1;
     }
     const auto exteriorProjection =
