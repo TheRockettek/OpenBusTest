@@ -1,5 +1,6 @@
 #include "map/MapRoadRenderGeometry.h"
 
+#include <algorithm>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -801,6 +802,9 @@ void runRenderBatchPreparationProbe() {
     section.textureIndex = 0;
     section.points = {{-2.0, 0.0, 0.0, 0.0}, {2.0, 0.0, 1.0, 0.0}};
     profile.sections.push_back(section);
+    MapSplineProfileSection reverseSection = section;
+    std::reverse(reverseSection.points.begin(), reverseSection.points.end());
+    profile.sections.push_back(reverseSection);
 
     MapSplinePlacement firstSpline;
     firstSpline.geometryValid = true;
@@ -819,6 +823,13 @@ void runRenderBatchPreparationProbe() {
             "missing road textures retain usable untextured geometry");
     require(road.vertices.size() >= 8 && road.indices.size() >= 12,
             "render batch contains geometry from both splines");
+    const auto centerline = tessellateMapSpline(0.0, 0.0, 0.0, firstSpline.length, 0.0);
+    const auto expectedSection = buildMapRoadSectionGeometry(firstSpline, centerline, section);
+    require(road.vertices.size() == expectedSection.vertices.size() * 4 &&
+                road.indices.size() == expectedSection.indices.size() * 4,
+            "reverse duplicate profile strips remain available to both renderers");
+    require(road.twoSidedLighting,
+            "deduplicated reverse strips retain two-sided lighting for the surface");
     requireNear(road.minY, 0.0, "render batch tracks its minimum world-space Y");
     requireNear(road.maxY, 30.0, "render batch tracks its maximum world-space Y");
 

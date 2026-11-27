@@ -2052,6 +2052,12 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::TextWrapped("Scales decoded map textures at upload. GPU texture storage falls "
                                "with pixel count, but decoded source images remain cached in CPU "
                                "memory.");
+            ImGui::SliderInt("Map chunk radius", &preferences.mapChunkRadius, 0, 5);
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            ImGui::TextWrapped(
+                "Loads map tiles within this many tile rows and columns around the player. "
+                "Radius 2 means up to a 5x5 tile window; increasing it uses more memory.");
             ImGui::Checkbox("Generate mipmaps for decoded textures",
                             &preferences.generateTextureMipmaps);
             ImGui::SameLine();

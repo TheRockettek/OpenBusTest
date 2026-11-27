@@ -84,13 +84,7 @@ float ScriptRuntime::Impl::heightAbovePoint(float x, float y, float z) {
 }
 
 void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
-    const auto popFloats = [this](std::size_t count) {
-        while (count-- > 0 && !floatStack.empty()) {
-            floatStack.pop_back();
-        }
-    };
     const auto pushNumber = [this](float value) { floatStack.push_back(value); };
-    const auto pushString = [this] { stringStack.emplace_back(); };
     const auto indexedName = [](const char* prefix, int index) {
         return std::string(prefix) + std::to_string(index);
     };
@@ -282,10 +276,32 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
                                                 hofData.globalStrings.size()
                                   ? hofData.globalStrings[static_cast<std::size_t>(stringIndex)]
                                   : std::string{});
-    } else if (name == "getarrbusline" || name == "getarrbusterminus") {
-        popFloats(1);
-        warnUnavailableMacro(name);
-        pushString();
+    } else if (name == "getarrbusline" || name == "getarrbusterminus" ||
+               name == "getarrbustimediff") {
+        int arrivalIndex = -1;
+        const bool validIndex = popNonnegativeIndex(arrivalIndex);
+        const bool hasArrivalProvider =
+            localState.get("openbus_arrival_board_attached") > 0.5F;
+        const float arrivalCount = localState.get("openbus_arrival_count");
+        const bool hasArrival =
+            validIndex && hasArrivalProvider && std::isfinite(arrivalCount) &&
+            arrivalCount > 0.0F && static_cast<float>(arrivalIndex) < arrivalCount;
+        if (!hasArrivalProvider) {
+            warnUnavailableMacro(name);
+        }
+        if (name == "getarrbusline" || name == "getarrbusterminus") {
+            const std::string key =
+                std::string(name == "getarrbusline" ? "openbus_arrival_line_"
+                                                    : "openbus_arrival_terminus_") +
+                std::to_string(arrivalIndex);
+            stringStack.push_back(hasArrival ? localState.getString(key) : std::string{});
+        } else {
+            const float seconds =
+                hasArrival ? localState.get("openbus_arrival_seconds_" +
+                                            std::to_string(arrivalIndex))
+                           : 0.0F;
+            pushNumber(std::isfinite(seconds) ? seconds : 0.0F);
+        }
     } else if (name == "getheightabovepoint") {
         const float z = nativePopFloat();
         const float y = nativePopFloat();
@@ -312,10 +328,6 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         const char* prefix = name == "getttbusstoparr" ? "tt_busstop_arr_" : "tt_busstop_dep_";
         const float time = validIndex ? localState.get(indexedName(prefix, stopIndex)) : 0.0F;
         pushNumber(std::isfinite(time) ? time : 0.0F);
-    } else if (name == "getarrbustimediff") {
-        popFloats(1);
-        warnUnavailableMacro(name);
-        pushNumber(0.0);
     } else if (name == "stnewtex") {
         int index = -1;
         if (floatToInt(nativePopFloat(), index) && validTextureIndex(index)) {

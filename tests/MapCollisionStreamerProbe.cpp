@@ -200,6 +200,19 @@ void runProbe() {
         "negative world positions should use floor-based tile selection");
     updateUntilSettled(-0.01, 5.0, {{-1, 0}}, 1,
                        "collision residency must follow geometry changes without center movement");
+    streamer.setRadius(0);
+    updateUntilSettled(905.0, 5.0, mapTileCoordinates, 1,
+                       "shrinking the collision radius must unload non-player chunks");
+    streamer.setRadius(2);
+    updateUntilSettled(905.0, 5.0, mapTileCoordinates, 3,
+                       "increasing the collision radius must load nearby chunks without restart");
+    bool rejectedInvalidRadius = false;
+    try {
+        streamer.setRadius(6);
+    } catch (const std::invalid_argument&) {
+        rejectedInvalidRadius = true;
+    }
+    require(rejectedInvalidRadius, "collision streaming must reject out-of-range radii");
     openbus::probe::removeProbeDirectory(root);
 }
 

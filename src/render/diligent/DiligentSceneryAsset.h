@@ -8,6 +8,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <functional>
 #include <vector>
 
 namespace Diligent {
@@ -137,8 +138,12 @@ orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
 // streaming, and submit draws in the correct passes and order.
 class DiligentSceneryAsset final {
   public:
+    using TextureProvider =
+        std::function<std::shared_ptr<DiligentTexture2D>(const std::filesystem::path&, const Image&)>;
+
     DiligentSceneryAsset(Diligent::IRenderDevice& device, const PreparedSceneryAsset& prepared,
-                         bool generateMipmaps = false, double textureScale = 1.0);
+                         bool generateMipmaps = false, double textureScale = 1.0,
+                         TextureProvider textureProvider = {});
 
     [[nodiscard]] std::span<const DiligentSceneryBatch> batches() const noexcept;
     [[nodiscard]] std::span<const DiligentSceneryTreeBatch> trees() const noexcept;

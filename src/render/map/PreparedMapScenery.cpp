@@ -4,6 +4,7 @@
 #include "assets/XLoader.h"
 #include "config/ModelConfigLoader.h"
 #include "core/AssetPath.h"
+#include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "map/MapSceneryGeometry.h"
 #include "map/SceneryMaterialBinding.h"
@@ -122,6 +123,7 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             return;
         }
         auto image = textureImages.getOrDecode(key, [&texturePath] {
+            textureLog.Trace("Reading scenery image: " + openbus::pathToUtf8(texturePath));
             auto decoded = std::make_shared<Image>();
             if (!TextureLoader::readImage(texturePath, *decoded)) {
                 throw std::runtime_error("Could not decode scenery texture: " +

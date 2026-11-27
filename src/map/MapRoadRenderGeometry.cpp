@@ -36,6 +36,26 @@ std::filesystem::path findSplineTexture(const std::filesystem::path& profilePath
     return {};
 }
 
+bool isReverseDuplicate(const MapSplineProfileSection& section,
+                        const MapSplineProfileSection& candidate) {
+    if (section.textureIndex != candidate.textureIndex ||
+        section.scaleTextureByLength != candidate.scaleTextureByLength ||
+        section.points.size() < 2 || section.points.size() != candidate.points.size()) {
+        return false;
+    }
+    for (std::size_t index = 0; index < section.points.size(); ++index) {
+        const MapSplineProfilePoint& point = section.points[index];
+        const MapSplineProfilePoint& reversed =
+            candidate.points[candidate.points.size() - index - 1];
+        if (point.lateral != reversed.lateral || point.height != reversed.height ||
+            point.textureU != reversed.textureU ||
+            point.textureVPerMeter != reversed.textureVPerMeter) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 std::map<std::string, RoadMeshGeometry>
@@ -61,11 +81,19 @@ prepareMapRoadRenderBatches(int tileX, int tileY, const MapCoordinates& coordina
         }
         const std::optional<double> cantHalfWidth = mapSplineProfileCantHalfWidth(profile);
         const std::string profileKey = openbus::pathToUtf8(input.profilePath.lexically_normal());
-        for (const MapSplineProfileSection& section : profile.sections) {
+        for (std::size_t sectionIndex = 0; sectionIndex < profile.sections.size();
+             ++sectionIndex) {
+            const MapSplineProfileSection& section = profile.sections[sectionIndex];
             if (section.points.size() < 2 || section.textureIndex < 0 ||
                 static_cast<std::size_t>(section.textureIndex) >= profile.textures.size()) {
                 continue;
             }
+            const bool reverseDuplicate =
+                std::any_of(profile.sections.begin(),
+                            profile.sections.begin() + static_cast<std::ptrdiff_t>(sectionIndex),
+                            [&](const MapSplineProfileSection& candidate) {
+                                return isReverseDuplicate(section, candidate);
+                            });
             const std::string& textureName =
                 profile.textures[static_cast<std::size_t>(section.textureIndex)];
             const std::filesystem::path texturePath =
@@ -88,6 +116,9 @@ prepareMapRoadRenderBatches(int tileX, int tileY, const MapCoordinates& coordina
                 road.tileX = tileX;
                 road.tileY = tileY;
                 road.alphaMode = alphaMode;
+            }
+            if (reverseDuplicate) {
+                road.twoSidedLighting = true;
             }
             appendMapRoadProfile(road, spline, centerline, section, input.joins, cantHalfWidth,
                                  coordinates);

@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentImGuiRenderer.h"
 
+#include "core/Logger.h"
 #include "render/diligent/DiligentRenderUtils.h"
 #include "render/diligent/DiligentTexture2D.h"
 
@@ -23,6 +24,8 @@
 
 namespace openbus::rendering {
 namespace {
+
+Logger guiLog("Diligent ImGui");
 
 constexpr char vertexSource[] = R"(
 cbuffer GuiTransform { float4 ScaleOffset; };
@@ -80,6 +83,7 @@ struct DiligentImGuiRenderer::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> indices;
     std::size_t vertexCapacity = 0;
     std::size_t indexCapacity = 0;
+    bool bufferMapFailureReported = false;
     std::unique_ptr<DiligentTexture2D> fontTexture;
     std::unordered_map<ImTextureID, Diligent::RefCntAutoPtr<Diligent::ITextureView>> textures;
     ImTextureID nextId = fontId + 1;
@@ -296,8 +300,16 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
     const auto upload = [&](IBuffer& buffer, bool vertexData) {
         void* mapped = nullptr;
         context.MapBuffer(&buffer, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-        require(mapped != nullptr, vertexData ? "Failed to map Diligent ImGui vertex buffer"
-                                              : "Failed to map Diligent ImGui index buffer");
+        if (mapped == nullptr) {
+            if (!impl_->bufferMapFailureReported) {
+                guiLog.Warning(vertexData ? "Could not map the ImGui vertex buffer; skipping UI "
+                                            "for this frame"
+                                          : "Could not map the ImGui index buffer; skipping UI "
+                                            "for this frame");
+                impl_->bufferMapFailureReported = true;
+            }
+            return false;
+        }
         auto* output = static_cast<std::byte*>(mapped);
         for (const ImDrawList* list : drawData.CmdLists) {
             const auto bytes =
@@ -312,9 +324,11 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
             }
         }
         context.UnmapBuffer(&buffer, MAP_WRITE);
+        return true;
     };
-    upload(*impl_->vertices, true);
-    upload(*impl_->indices, false);
+    if (!upload(*impl_->vertices, true) || !upload(*impl_->indices, false)) {
+        return;
+    }
     const float sx = 2.0F / drawData.DisplaySize.x;
     const float sy = -2.0F / drawData.DisplaySize.y;
     const std::array<float, 4> matrix{sx, sy, -1.0F - sx * drawData.DisplayPos.x,
@@ -325,9 +339,16 @@ void DiligentImGuiRenderer::render(Diligent::IDeviceContext& context, const ImDr
     }
     void* mapped = nullptr;
     context.MapBuffer(impl_->transform, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
-    require(mapped != nullptr, "Failed to map Diligent ImGui transform");
+    if (mapped == nullptr) {
+        if (!impl_->bufferMapFailureReported) {
+            guiLog.Warning("Could not map the ImGui transform buffer; skipping UI for this frame");
+            impl_->bufferMapFailureReported = true;
+        }
+        return;
+    }
     std::memcpy(mapped, matrix.data(), sizeof(matrix));
     context.UnmapBuffer(impl_->transform, MAP_WRITE);
+    impl_->bufferMapFailureReported = false;
     const auto setupState = [&]() {
         ITextureView* targetView = &destination;
         context.SetRenderTargets(1, &targetView, nullptr,

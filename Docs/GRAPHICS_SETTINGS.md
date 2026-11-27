@@ -47,6 +47,9 @@ mode = off
 [rendering]
 scale = 1.0
 
+[streaming]
+map_chunk_radius = 2
+
 [advanced]
 vehicle_frustum_culling = true
 ```
@@ -69,10 +72,26 @@ vehicle_frustum_culling = true
 | `textures.generate_mipmaps` | Generate mipmaps for decoded static vehicle and map textures | Live after saving |
 | `textures.map_texture_scale` | Map texture resolution factor, `0.25`–`1.0` | Live after saving |
 | `textures.vehicle_texture_scale` | Vehicle texture resolution factor, `0.25`–`1.0` | Live after saving |
+| `streaming.map_chunk_radius` | Number of map tiles kept in each direction around the player, `0`–`5`; radius `2` is up to a `5x5` tile window | Live after saving |
 | `lighting.scenery_light_limit` | Maximum scenery lights affecting active map tiles; `0` is unlimited, otherwise `1`–`16384` nearest lights | Live after saving |
 | `antialiasing.mode` | `off`, `fxaa`, `msaa` or `smaa` | Live after saving |
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
+
+Map render content and collision data stream around the player. The radius is measured in map
+tiles on each axis (a square/Chebyshev window): the default radius `2` keeps up to `5x5` tiles
+active, with inactive tile content evicted as the player moves. Changing the radius in either
+Graphics page and saving updates both render and collision streaming immediately.
+Scenery resources are requested from the player's tile outward and published incrementally to
+avoid concentrating a whole window's GPU uploads into one frame. A smaller radius can reduce
+streaming and texture-memory pressure further.
+When retained scenery resources are still queued or being published, the in-game HUD shows the
+remaining scenery asset and seasonal-texture count in the bottom-right corner; the indicator
+disappears when the active window has no remaining work.
+While scenery resources are loading, the log reports queued, preparing, ready-to-upload, and
+cached asset/texture counts every ten seconds, along with texture-cache usage and image-decode
+counts. For per-file asset and image paths, set `OPENBUS_LOG_LEVEL=TRACE` before starting OpenBus;
+trace logging can produce a large log on maps with many scenery assets.
 
 Exterior and on-foot camera views use a 0.2 m near plane to improve depth precision on distant
 surfaces; interior vehicle views retain the 0.1 m near plane to avoid clipping nearby cockpit
@@ -151,6 +170,11 @@ Map texture scaling downsamples decoded map images with area averaging before GP
 are decoded before upload. It reduces GPU texture storage but not the CPU-side decoded-image cache,
 and may increase map load time due to the extra resampling work. Updated map assets are uploaded in
 the background while the existing textures remain in use.
+
+The Diligent scenery texture cache targets 90% of the selected discrete GPU's device-local memory
+capacity. If Diligent does not report it, Vulkan heap information is queried; the 4 GiB fallback is
+used only when neither source can provide a usable value. This is a capacity estimate, not a live
+free-memory query, so other rendering resources share the remaining VRAM.
 
 The renderer environment-variable inventory also contains developer and experimental controls,
 including occlusion-query experiments, benchmark/capture settings, and verbose asset diagnostics.

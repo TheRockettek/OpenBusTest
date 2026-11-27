@@ -4,6 +4,8 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <stdexcept>
 
 namespace gli {
 class texture;
@@ -17,8 +19,19 @@ struct ITextureView;
 
 namespace openbus::rendering {
 
+class DiligentTextureCreationError final : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+
 namespace diligent_detail {
 void validateTextureScale(double scale);
+[[nodiscard]] std::size_t estimateRgbaTextureBytes(int width, int height, double scale,
+                                                   bool generateMipmaps);
+[[nodiscard]] std::optional<double> selectRgbaTextureScale(int width, int height,
+                                                           double preferredScale,
+                                                           bool generateMipmaps,
+                                                           std::size_t availableBytes);
 Image downsampleTextureMip(const Image& source);
 } // namespace diligent_detail
 
@@ -46,6 +59,8 @@ class DiligentTexture2D {
                                                                  double textureScale = 1.0);
 
     [[nodiscard]] Diligent::ITextureView& shaderResourceView() const;
+    [[nodiscard]] std::size_t estimatedGpuBytes() const noexcept;
+    [[nodiscard]] double effectiveTextureScale() const noexcept;
 
   private:
     struct Impl;

@@ -354,6 +354,9 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         "${diligentcore_SOURCE_DIR}/Platforms/Win32/interface"
         "${diligentcore_SOURCE_DIR}/Primitives/interface"
     )
+    target_include_directories(openbus_diligent_render SYSTEM PRIVATE
+        "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include"
+    )
     target_include_directories(openbus_diligent_render PRIVATE
         "${CMAKE_CURRENT_BINARY_DIR}/generated"
         "${OPENBUS_SMAA_ROOT}/Textures"

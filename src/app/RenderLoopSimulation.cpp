@@ -2227,6 +2227,64 @@ void RenderLoop::updateScripts() {
     }
 
     if (mapRenderer_ != nullptr) {
+        std::vector<openbus::rendering::MapSceneryArrival> sceneryArrivals;
+        for (const auto& trafficVehicle : trafficFleet_.vehicles) {
+            if (!trafficVehicle.isBus() || !trafficVehicle.bus ||
+                !trafficVehicle.bus->scheduledTripActive ||
+                trafficVehicle.bus->scheduledServiceCancelled) {
+                continue;
+            }
+            const auto& bus = *trafficVehicle.bus;
+            const auto& stops = bus.passengerStops;
+            if (bus.nextPassengerStopIndex >= stops.size()) {
+                continue;
+            }
+
+            const auto& actor = trafficVehicle.actor;
+            double speed = actor.speedMetersPerSecond;
+            if (!std::isfinite(speed) || speed <= 0.1) {
+                speed = actor.targetSpeedMetersPerSecond;
+            }
+            if (!std::isfinite(speed) || speed <= 0.1) {
+                speed = actor.cruiseSpeedMetersPerSecond;
+            }
+            if (!std::isfinite(speed) || speed <= 0.1 ||
+                !std::isfinite(actor.distanceMeters)) {
+                continue;
+            }
+
+            double dwellBeforeArrival = 0.0;
+            std::size_t firstStopIndex = bus.nextPassengerStopIndex;
+            if (bus.passengerStopArrived) {
+                const double dwell =
+                    trafficVehicle.vehicle != nullptr && trafficVehicle.vehicle->passengers
+                        ? trafficVehicle.vehicle->passengers->service.remainingDwellSeconds()
+                        : stops[firstStopIndex].dwellSeconds;
+                if (std::isfinite(dwell) && dwell > 0.0) {
+                    dwellBeforeArrival = dwell;
+                }
+                ++firstStopIndex;
+            }
+            for (std::size_t stopIndex = firstStopIndex; stopIndex < stops.size(); ++stopIndex) {
+                const auto& stop = stops[stopIndex];
+                if (stop.stopId <= 0 || !std::isfinite(stop.routeDistanceMeters) ||
+                    stop.routeDistanceMeters + 0.05 < actor.distanceMeters) {
+                    continue;
+                }
+                const double secondsUntilArrival =
+                    dwellBeforeArrival +
+                    std::max(0.0, stop.routeDistanceMeters - actor.distanceMeters) / speed;
+                if (std::isfinite(secondsUntilArrival)) {
+                    sceneryArrivals.push_back({stop.stopId, bus.timetableLineName,
+                                               bus.timetableDestinationName,
+                                               secondsUntilArrival});
+                }
+                if (std::isfinite(stop.dwellSeconds) && stop.dwellSeconds > 0.0) {
+                    dwellBeforeArrival += stop.dwellSeconds;
+                }
+            }
+        }
+        mapRenderer_->updateSceneryArrivals(sceneryArrivals);
         const double sceneryScriptTimeStep = 1.0 / sceneryScriptRateHz_;
         const ScriptTickSchedule scenerySchedule =
             scheduleScriptTicks(sceneryScriptAccumulator_, frameTimeStep_, sceneryScriptTimeStep);

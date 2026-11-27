@@ -1,6 +1,7 @@
 #include "render/diligent/DiligentTexture2D.h"
 
 #include "assets/TextureAssetLoader.h"
+#include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "render/diligent/DiligentTextureCompression.h"
 
@@ -16,6 +17,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -25,6 +27,46 @@ void diligent_detail::validateTextureScale(double scale) {
     if (!std::isfinite(scale) || scale < 0.25 || scale > 1.0) {
         throw std::invalid_argument("Diligent texture scale must be between 0.25 and 1.0");
     }
+}
+
+std::size_t diligent_detail::estimateRgbaTextureBytes(int width, int height, double scale,
+                                                      bool generateMipmaps) {
+    validateTextureScale(scale);
+    if (width <= 0 || height <= 0) {
+        throw std::invalid_argument("RGBA texture dimensions must be positive");
+    }
+    int scaledWidth = std::max(1, static_cast<int>(std::lround(width * scale)));
+    int scaledHeight = std::max(1, static_cast<int>(std::lround(height * scale)));
+    std::size_t totalBytes = 0;
+    while (true) {
+        std::size_t levelBytes = 0;
+        if (!checkedTextureBufferSize(static_cast<std::size_t>(scaledWidth),
+                                      static_cast<std::size_t>(scaledHeight), 4, levelBytes) ||
+            totalBytes > std::numeric_limits<std::size_t>::max() - levelBytes) {
+            throw std::length_error("RGBA texture byte estimate exceeds the supported range");
+        }
+        totalBytes += levelBytes;
+        if (!generateMipmaps || (scaledWidth == 1 && scaledHeight == 1)) {
+            return totalBytes;
+        }
+        scaledWidth = std::max(1, scaledWidth / 2);
+        scaledHeight = std::max(1, scaledHeight / 2);
+    }
+}
+
+std::optional<double> diligent_detail::selectRgbaTextureScale(int width, int height,
+                                                              double preferredScale,
+                                                              bool generateMipmaps,
+                                                              std::size_t availableBytes) {
+    validateTextureScale(preferredScale);
+    double scale = preferredScale;
+    while (estimateRgbaTextureBytes(width, height, scale, generateMipmaps) > availableBytes) {
+        if (scale <= 0.25) {
+            return std::nullopt;
+        }
+        scale = std::max(0.25, scale * 0.5);
+    }
+    return scale;
 }
 
 Image diligent_detail::downsampleTextureMip(const Image& source) {
@@ -101,6 +143,8 @@ struct DiligentTexture2D::Impl {
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> shaderResource;
+    std::size_t gpuBytes = 0;
+    double effectiveScale = 1.0;
 
     Impl(Diligent::IRenderDevice& renderDevice, const Image& image, bool generateMipmaps,
          double textureScale)
@@ -113,63 +157,84 @@ struct DiligentTexture2D::Impl {
             image.rgba.size() != expectedBytes) {
             throw std::invalid_argument("Diligent texture requires a valid decoded RGBA image");
         }
-        Image scaledImage;
-        const Image* baseImage = &image;
-        if (textureScale != 1.0) {
-            if (!TextureLoader::scaleImage(image, textureScale, scaledImage)) {
-                throw std::runtime_error("Failed to scale decoded Diligent texture");
-            }
-            baseImage = &scaledImage;
-        }
-        Diligent::TextureDesc desc;
-        desc.Name = "OpenBus decoded RGBA texture";
-        desc.Type = Diligent::RESOURCE_DIM_TEX_2D;
-        desc.Width = static_cast<Diligent::Uint32>(baseImage->width);
-        desc.Height = static_cast<Diligent::Uint32>(baseImage->height);
-        std::vector<Image> mipImages;
-        if (generateMipmaps) {
-            std::size_t maximumMipLevels = 1;
-            for (int dimension = std::max(baseImage->width, baseImage->height); dimension > 1;
-                 dimension >>= 1) {
-                ++maximumMipLevels;
-            }
-            mipImages.reserve(maximumMipLevels - 1);
-            std::size_t totalBytes = baseImage->rgba.size();
-            const Image* previous = baseImage;
-            while (previous->width > 1 || previous->height > 1) {
-                Image mip = diligent_detail::downsampleTextureMip(*previous);
-                if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
-                    throw std::length_error(
-                        "Diligent generated mip chain exceeds the upload limit");
+        double uploadScale = textureScale;
+        while (true) {
+            Image scaledImage;
+            const Image* baseImage = &image;
+            if (uploadScale != 1.0) {
+                if (!TextureLoader::scaleImage(image, uploadScale, scaledImage)) {
+                    throw std::runtime_error("Failed to scale decoded Diligent texture");
                 }
-                totalBytes += mip.rgba.size();
-                mipImages.push_back(std::move(mip));
-                previous = &mipImages.back();
+                baseImage = &scaledImage;
             }
-        }
-        desc.MipLevels = static_cast<Diligent::Uint32>(mipImages.size() + 1);
-        desc.Format = Diligent::TEX_FORMAT_RGBA8_UNORM;
-        desc.Usage = Diligent::USAGE_IMMUTABLE;
-        desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
+            Diligent::TextureDesc desc;
+            desc.Name = "OpenBus decoded RGBA texture";
+            desc.Type = Diligent::RESOURCE_DIM_TEX_2D;
+            desc.Width = static_cast<Diligent::Uint32>(baseImage->width);
+            desc.Height = static_cast<Diligent::Uint32>(baseImage->height);
+            std::vector<Image> mipImages;
+            if (generateMipmaps) {
+                std::size_t maximumMipLevels = 1;
+                for (int dimension = std::max(baseImage->width, baseImage->height);
+                     dimension > 1; dimension >>= 1) {
+                    ++maximumMipLevels;
+                }
+                mipImages.reserve(maximumMipLevels - 1);
+                std::size_t totalBytes = baseImage->rgba.size();
+                const Image* previous = baseImage;
+                while (previous->width > 1 || previous->height > 1) {
+                    Image mip = diligent_detail::downsampleTextureMip(*previous);
+                    if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
+                        throw std::length_error(
+                            "Diligent generated mip chain exceeds the upload limit");
+                    }
+                    totalBytes += mip.rgba.size();
+                    mipImages.push_back(std::move(mip));
+                    previous = &mipImages.back();
+                }
+            }
+            desc.MipLevels = static_cast<Diligent::Uint32>(mipImages.size() + 1);
+            desc.Format = Diligent::TEX_FORMAT_RGBA8_UNORM;
+            desc.Usage = Diligent::USAGE_IMMUTABLE;
+            desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
 
-        std::vector<Diligent::TextureSubResData> subresources;
-        subresources.reserve(mipImages.size() + 1);
-        const auto appendSubresource = [&](const Image& mip) {
-            Diligent::TextureSubResData subresource;
-            subresource.pData = mip.rgba.data();
-            subresource.Stride = static_cast<Diligent::Uint32>(mip.width) * 4;
-            subresources.push_back(subresource);
-        };
-        appendSubresource(*baseImage);
-        for (const Image& mip : mipImages) {
-            appendSubresource(mip);
-        }
-        Diligent::TextureData data;
-        data.pSubResources = subresources.data();
-        data.NumSubresources = static_cast<Diligent::Uint32>(subresources.size());
-        renderDevice.CreateTexture(desc, &data, &texture);
-        if (!texture) {
-            throw std::runtime_error("Failed to create Diligent RGBA texture");
+            std::vector<Diligent::TextureSubResData> subresources;
+            subresources.reserve(mipImages.size() + 1);
+            const auto appendSubresource = [&](const Image& mip) {
+                Diligent::TextureSubResData subresource;
+                subresource.pData = mip.rgba.data();
+                subresource.Stride = static_cast<Diligent::Uint32>(mip.width) * 4;
+                subresources.push_back(subresource);
+            };
+            appendSubresource(*baseImage);
+            for (const Image& mip : mipImages) {
+                appendSubresource(mip);
+            }
+            Diligent::TextureData data;
+            data.pSubResources = subresources.data();
+            data.NumSubresources = static_cast<Diligent::Uint32>(subresources.size());
+            renderDevice.CreateTexture(desc, &data, &texture);
+            if (texture) {
+                gpuBytes = baseImage->rgba.size();
+                for (const Image& mip : mipImages) {
+                    gpuBytes += mip.rgba.size();
+                }
+                effectiveScale = uploadScale;
+                break;
+            }
+            if (uploadScale <= 0.25) {
+                throw DiligentTextureCreationError(
+                    "Failed to create Diligent RGBA texture (" +
+                    std::to_string(baseImage->width) + "x" + std::to_string(baseImage->height) +
+                    ", " + std::to_string(mipImages.size() + 1) + " mip levels)");
+            }
+            const double reducedScale = std::max(0.25, uploadScale * 0.5);
+            textureLog.Warning(
+                "Diligent RGBA texture allocation failed for " +
+                std::to_string(baseImage->width) + "x" + std::to_string(baseImage->height) +
+                " at scale " + std::to_string(uploadScale) + "; retrying at scale " +
+                std::to_string(reducedScale));
+            uploadScale = reducedScale;
         }
         shaderResource = texture->GetDefaultView(Diligent::TEXTURE_VIEW_SHADER_RESOURCE);
         if (!shaderResource) {
@@ -514,23 +579,42 @@ std::unique_ptr<DiligentTexture2D> DiligentTexture2D::load(Diligent::IRenderDevi
         throw std::runtime_error("Failed to load Diligent texture asset: " +
                                  openbus::pathToUtf8(path));
     }
-    if (asset.compressedDds) {
-        return std::make_unique<DiligentTexture2D>(device, *asset.compressedDds, textureScale);
+    try {
+        if (asset.compressedDds) {
+            return std::make_unique<DiligentTexture2D>(device, *asset.compressedDds,
+                                                       textureScale);
+        }
+        if (asset.compressedTexture) {
+            return std::make_unique<DiligentTexture2D>(device, *asset.compressedTexture,
+                                                       textureScale);
+        }
+        if (asset.image.width <= 0 || asset.image.height <= 0 || asset.image.rgba.empty()) {
+            throw std::runtime_error(
+                "Texture loader returned no supported image data for Diligent");
+        }
+        return std::make_unique<DiligentTexture2D>(device, asset.image, generateMipmaps,
+                                                   textureScale);
+    } catch (const std::runtime_error& error) {
+        throw std::runtime_error("Diligent texture asset " + openbus::pathToUtf8(path) + ": " +
+                                 error.what());
+    } catch (const std::logic_error& error) {
+        throw std::logic_error("Diligent texture asset " + openbus::pathToUtf8(path) + ": " +
+                               error.what());
     }
-    if (asset.compressedTexture) {
-        return std::make_unique<DiligentTexture2D>(device, *asset.compressedTexture, textureScale);
-    }
-    if (asset.image.width <= 0 || asset.image.height <= 0 || asset.image.rgba.empty()) {
-        throw std::runtime_error("Texture loader returned no supported image data for Diligent: " +
-                                 openbus::pathToUtf8(path));
-    }
-    return std::make_unique<DiligentTexture2D>(device, asset.image, generateMipmaps, textureScale);
 }
 
 DiligentTexture2D::~DiligentTexture2D() = default;
 
 Diligent::ITextureView& DiligentTexture2D::shaderResourceView() const {
     return *impl_->shaderResource;
+}
+
+std::size_t DiligentTexture2D::estimatedGpuBytes() const noexcept {
+    return impl_->gpuBytes;
+}
+
+double DiligentTexture2D::effectiveTextureScale() const noexcept {
+    return impl_->effectiveScale;
 }
 
 Diligent::IRenderDevice& DiligentTexture2D::owningDevice() const {

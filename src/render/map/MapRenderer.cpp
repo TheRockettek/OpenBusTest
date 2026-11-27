@@ -11,6 +11,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
+#include <cstdint>
+#include <stdexcept>
 
 namespace openbus::rendering {
 namespace map_detail {
@@ -106,10 +109,14 @@ MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t cen
                          double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                          const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                          AssetRequestManager& assetRequests, bool prepareInitialWindowAsync,
-                         bool enableOpenGLUploads)
+                         bool enableOpenGLUploads, int activeTileRadius)
     : mapDefinition_(map), groundTextureIndex_(groundTextureIndex), impl_(std::make_unique<Impl>()),
       scriptsEnabled_(!prepareInitialWindowAsync), asyncInitialLoad_(prepareInitialWindowAsync) {
     TraceScope trace("map", "MapRenderer::MapRenderer");
+    if (activeTileRadius < 0 || activeTileRadius > MAX_MAP_ACTIVE_TILE_RADIUS) {
+        throw std::invalid_argument("Map active tile radius must be between 0 and 5");
+    }
+    impl_->activeTileRadius = activeTileRadius;
     assetRequests_ = &assetRequests;
     impl_->simulationState = &simulationState;
     impl_->openGLResourcesEnabled = enableOpenGLUploads;
@@ -152,11 +159,27 @@ double MapRenderer::tileSize() const noexcept {
 }
 
 int MapRenderer::activeTileRadius() const noexcept {
-    return MAP_ACTIVE_TILE_RADIUS;
+    return impl_->activeTileRadius;
+}
+
+void MapRenderer::setActiveTileRadius(int radius) {
+    if (radius < 0 || radius > MAX_MAP_ACTIVE_TILE_RADIUS) {
+        throw std::invalid_argument("Map active tile radius must be between 0 and 5");
+    }
+    if (impl_->activeTileRadius == radius) {
+        return;
+    }
+    impl_->activeTileRadius = radius;
+    impl_->requestedCenterTile.reset();
 }
 
 const MapSceneryAssetSources& MapRenderer::activeSceneryAssetSources() const {
-    if (impl_->activeSceneryAssetSourcesCached) {
+    if (impl_->activeSceneryAssetSourcesCached && !initialWindowReady()) {
+        return impl_->activeSceneryAssetSourcesCache;
+    }
+    const std::size_t seasonIndex = activeTreeSeason();
+    if (impl_->activeSceneryAssetSourcesCached &&
+        impl_->activeSceneryAssetSourcesSeasonIndex == seasonIndex) {
         return impl_->activeSceneryAssetSourcesCache;
     }
     MapSceneryAssetSources& sources = impl_->activeSceneryAssetSourcesCache;
@@ -164,6 +187,7 @@ const MapSceneryAssetSources& MapRenderer::activeSceneryAssetSources() const {
     sources.seasonalTextures.clear();
     if (!initialWindowReady()) {
         impl_->activeSceneryAssetSourcesCached = true;
+        impl_->activeSceneryAssetSourcesSeasonIndex.reset();
         return sources;
     }
 
@@ -178,7 +202,37 @@ const MapSceneryAssetSources& MapRenderer::activeSceneryAssetSources() const {
 #endif
         return key;
     };
-    for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
+    const auto retainSeasonalTexture = [&](const auto& paths) {
+        if (seasonIndex >= paths.size()) {
+            throw std::invalid_argument("Map scenery season index is out of range");
+        }
+        const auto addPath = [&](std::size_t index) {
+            const std::filesystem::path& path = paths[index];
+            if (!path.empty() && seasonalTextureKeys.insert(normalizeKey(path)).second) {
+                sources.seasonalTextures.push_back(path.lexically_normal());
+            }
+        };
+        if (seasonIndex == 4) {
+            addPath(4);
+            addPath(3);
+        } else {
+            addPath(seasonIndex);
+        }
+    };
+    auto orderedTileCoordinates = impl_->activeTileCoordinates;
+    if (impl_->activeCenterTile.has_value()) {
+        const auto center = *impl_->activeCenterTile;
+        const auto distanceFromCenter = [center](const auto& coordinate) {
+            const auto deltaX = static_cast<std::int64_t>(coordinate.first) - center.first;
+            const auto deltaY = static_cast<std::int64_t>(coordinate.second) - center.second;
+            return std::max(std::llabs(deltaX), std::llabs(deltaY));
+        };
+        std::stable_sort(orderedTileCoordinates.begin(), orderedTileCoordinates.end(),
+                         [&](const auto& left, const auto& right) {
+                             return distanceFromCenter(left) < distanceFromCenter(right);
+                         });
+    }
+    for (const auto& [tileX, tileY] : orderedTileCoordinates) {
         const auto references = impl_->sceneryInstancesBySourceTile.find(tileKey(tileX, tileY));
         if (references == impl_->sceneryInstancesBySourceTile.end()) {
             continue;
@@ -205,14 +259,11 @@ const MapSceneryAssetSources& MapRenderer::activeSceneryAssetSources() const {
             if (!batch.seasonalSceneryTextures) {
                 continue;
             }
-            for (const std::filesystem::path& path : batch.seasonalSceneryTextures->paths) {
-                if (!path.empty() && seasonalTextureKeys.insert(normalizeKey(path)).second) {
-                    sources.seasonalTextures.push_back(path.lexically_normal());
-                }
-            }
+            retainSeasonalTexture(batch.seasonalSceneryTextures->paths);
         }
     }
     impl_->activeSceneryAssetSourcesCached = true;
+    impl_->activeSceneryAssetSourcesSeasonIndex = seasonIndex;
     return sources;
 }
 
@@ -315,6 +366,43 @@ bool MapRenderer::initialWindowReady() const noexcept {
     return impl_->activeCenterTile.has_value();
 }
 
+void MapRenderer::updateSceneryArrivals(const std::vector<MapSceneryArrival>& arrivals) {
+    std::unordered_map<int, std::vector<const MapSceneryArrival*>> arrivalsByStop;
+    for (const MapSceneryArrival& arrival : arrivals) {
+        if (arrival.stopId <= 0 || !std::isfinite(arrival.secondsUntilArrival) ||
+            arrival.secondsUntilArrival < 0.0) {
+            throw std::invalid_argument("Scenery arrival data contains an invalid stop or ETA");
+        }
+        arrivalsByStop[arrival.stopId].push_back(&arrival);
+    }
+    for (auto& [stopId, stopArrivals] : arrivalsByStop) {
+        (void)stopId;
+        std::stable_sort(stopArrivals.begin(), stopArrivals.end(),
+                         [](const MapSceneryArrival* first, const MapSceneryArrival* second) {
+                             return first->secondsUntilArrival < second->secondsUntilArrival;
+                         });
+    }
+
+    for (const std::size_t stateIndex : impl_->activeSceneryScriptStateIndices) {
+        Impl::SceneryScriptState& scriptState = *impl_->sceneryScriptStates[stateIndex];
+        const bool hasParentStop = scriptState.variableParentId.has_value();
+        const auto stop = hasParentStop ? arrivalsByStop.find(*scriptState.variableParentId)
+                                        : arrivalsByStop.end();
+        const std::size_t count = stop == arrivalsByStop.end() ? 0 : stop->second.size();
+        scriptState.variables.set("openbus_arrival_board_attached", hasParentStop ? 1.0F : 0.0F);
+        scriptState.variables.set("openbus_arrival_count", static_cast<float>(count));
+        for (std::size_t index = 0; index < count; ++index) {
+            const MapSceneryArrival& arrival = *stop->second[index];
+            const std::string suffix = std::to_string(index);
+            scriptState.variables.setString("openbus_arrival_line_" + suffix, arrival.line);
+            scriptState.variables.setString("openbus_arrival_terminus_" + suffix,
+                                            arrival.terminus);
+            scriptState.variables.set("openbus_arrival_seconds_" + suffix,
+                                      static_cast<float>(arrival.secondsUntilArrival));
+        }
+    }
+}
+
 void MapRenderer::updateScripts() {
     TraceScope trace("script", "MapRenderer::updateScripts");
     initializeActiveScripts();
@@ -385,7 +473,7 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
     const openbus::map::MapTileCoordinate center{centerX, centerY};
     if (impl_->requestedCenterTile != center) {
         impl_->requestedTileCoordinates = openbus::map::selectMapTilesWithinRadius(
-            impl_->mapTileCoordinates, worldX, worldY, MAP_ACTIVE_TILE_RADIUS,
+            impl_->mapTileCoordinates, worldX, worldY, impl_->activeTileRadius,
             impl_->coordinates.tileSize);
         impl_->requestedCenterTile = center;
     }
@@ -404,13 +492,15 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
         return;
     }
     const bool centerChanged = impl_->activeCenterTile != impl_->requestedCenterTile;
-    if (!centerChanged && loadStatus != MapSceneLoader::TileLoadStatus::Updated) {
+    const bool activeWindowChanged =
+        centerChanged || impl_->activeTileCoordinates != impl_->requestedTileCoordinates;
+    if (!activeWindowChanged && loadStatus != MapSceneLoader::TileLoadStatus::Updated) {
         return;
     }
     impl_->activeSceneryAssetSourcesCached = false;
     impl_->activeSceneryPlacementsCached = false;
     ++impl_->trafficDebugGeometryRevision;
-    if (centerChanged) {
+    if (activeWindowChanged) {
         impl_->activeTileCoordinates = impl_->requestedTileCoordinates;
         impl_->activeTileKeys.clear();
         impl_->activeTileKeys.reserve(impl_->activeTileCoordinates.size());
@@ -504,7 +594,7 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
     }
     gameLog.Log("Map active render window: center=" + tileLabel(centerX, centerY) +
                 ", active tiles=" + std::to_string(impl_->activeTileCoordinates.size()) +
-                ", radius=" + std::to_string(MAP_ACTIVE_TILE_RADIUS) + " tiles.");
+                ", radius=" + std::to_string(impl_->activeTileRadius) + " tiles.");
 }
 
 void MapRenderer::updatePoleStates(const std::vector<MapPoleState>& states) {

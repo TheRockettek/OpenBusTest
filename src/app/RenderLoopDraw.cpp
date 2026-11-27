@@ -523,6 +523,32 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                            const std::vector<LightDebugSource>& lightSources,
                                            const std::array<double, 3>& sunDirection,
                                            double ambientIntensity, double diffuseIntensity) {
+    if (imguiEnabled_) {
+        const auto* diligentRenderer =
+            dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+        const std::size_t remainingResources =
+            diligentRenderer != nullptr ? diligentRenderer->remainingSceneryResourceCount() : 0;
+        if (remainingResources > 0) {
+            const std::string label =
+                "Loading scenery: " + std::to_string(remainingResources) + " remaining";
+            const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
+            const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+            constexpr float horizontalPadding = 10.0F;
+            constexpr float verticalPadding = 6.0F;
+            constexpr float margin = 16.0F;
+            const ImVec2 topLeft(
+                std::max(0.0F, displaySize.x - textSize.x - horizontalPadding * 2.0F - margin),
+                std::max(0.0F, displaySize.y - textSize.y - verticalPadding * 2.0F - margin));
+            const ImVec2 bottomRight(topLeft.x + textSize.x + horizontalPadding * 2.0F,
+                                     topLeft.y + textSize.y + verticalPadding * 2.0F);
+            ImDrawList& drawList = *ImGui::GetForegroundDrawList();
+            drawList.AddRectFilled(topLeft, bottomRight, IM_COL32(0, 0, 0, 180), 4.0F);
+            drawList.AddText(
+                ImVec2(topLeft.x + horizontalPadding, topLeft.y + verticalPadding),
+                IM_COL32(255, 255, 255, 255), label.c_str());
+        }
+    }
+
     if (previousTrafficSplineDebugOverlayState_ && !trafficSplineDebugOverlay_) {
         trafficDebugHotVehicle_ = nullptr;
         trafficDebugHotHoldSeconds_ = 0.0;
@@ -812,8 +838,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                             const auto color = pathType == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
                                                    ? humanRgb
                                                    : trafficPriorityDebugColor(priority);
-                            const std::size_t sampleCount = static_cast<std::size_t>(
-                                std::clamp(std::ceil(splineLength / 2.0), 1.0, 2048.0));
+                            const std::size_t sampleCount =
+                                openbus::app::trafficDebugSplineSampleCount(splineLength);
                             std::optional<openbus::map::MapTrafficPose> previousPose =
                                 openbus::map::sampleMapTrafficRoute(pathRoute, 0.0, 0.0);
                             std::optional<std::array<double, 3>> labelPosition;
@@ -1620,6 +1646,9 @@ void RenderLoop::endFrame() {
         auto graphicsOptions = openbus::app::makeDiligentGraphicsOptions(preferences);
         graphicsOptions.verticalSync = vsyncEnabled_;
         diligentRenderer->applyGraphicsOptions(graphicsOptions);
+        if (mapRenderer_ != nullptr) {
+            mapRenderer_->setActiveTileRadius(preferences.mapChunkRadius);
+        }
 
         const bool mipmapsChanged =
             activeGraphicsPreferences_.generateTextureMipmaps != preferences.generateTextureMipmaps;

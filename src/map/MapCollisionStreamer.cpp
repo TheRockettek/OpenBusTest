@@ -236,6 +236,14 @@ MapCollisionStreamer::MapCollisionStreamer(const MapDefinition& map,
 
 MapCollisionStreamer::~MapCollisionStreamer() = default;
 
+void MapCollisionStreamer::setRadius(int radius) {
+    if (radius < 0 || radius > 5) {
+        throw std::invalid_argument("Map collision radius must be between 0 and 5");
+    }
+    loadRadius_ = radius;
+    unloadRadius_ = radius;
+}
+
 void MapCollisionStreamer::update(double worldX, double worldY,
                                   const std::vector<MapTileCoordinate>& loadedGeometryTiles) {
     const int centerX = mapWorldTile(worldX, map_.coordinates.tileSize);

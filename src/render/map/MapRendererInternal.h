@@ -64,7 +64,8 @@ namespace map_detail {
 
 inline constexpr std::size_t MAX_SKIP_EXAMPLES = 3;
 inline constexpr double MAP_VISIBILITY_RADIUS_METERS = 10000.0;
-inline constexpr int MAP_ACTIVE_TILE_RADIUS = 2;
+inline constexpr int DEFAULT_MAP_ACTIVE_TILE_RADIUS = 2;
+inline constexpr int MAX_MAP_ACTIVE_TILE_RADIUS = 5;
 inline constexpr double MAP_VISIBILITY_RADIUS_SQUARED =
     MAP_VISIBILITY_RADIUS_METERS * MAP_VISIBILITY_RADIUS_METERS;
 
@@ -363,6 +364,7 @@ struct MapRenderer::Impl {
     std::unordered_map<std::uint64_t, std::vector<SceneryInstanceReference>>
         sceneryInstancesBySourceTile;
     mutable bool activeSceneryAssetSourcesCached = false;
+    mutable std::optional<std::size_t> activeSceneryAssetSourcesSeasonIndex;
     mutable MapSceneryAssetSources activeSceneryAssetSourcesCache;
     mutable bool activeSceneryPlacementsCached = false;
     mutable std::vector<MapSceneryPlacementSnapshot> activeSceneryPlacementsCache;
@@ -416,6 +418,7 @@ struct MapRenderer::Impl {
     bool occlusionQueryAllocationLogged = false;
     bool occlusionProxyFailureLogged = false;
     std::vector<openbus::map::MapTileCoordinate> mapTileCoordinates;
+    int activeTileRadius = DEFAULT_MAP_ACTIVE_TILE_RADIUS;
     std::vector<openbus::map::MapTileCoordinate> activeTileCoordinates;
     std::vector<openbus::map::MapTileCoordinate> requestedTileCoordinates;
     std::unordered_set<std::uint64_t> activeTileKeys;

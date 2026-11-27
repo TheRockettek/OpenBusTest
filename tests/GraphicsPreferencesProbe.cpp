@@ -47,6 +47,8 @@ int main() {
         require(empty.values == GraphicsPreferences{}, "missing INI must use defaults");
         require(empty.values.sceneryLightLimit == 0,
                 "scenery lights must remain unlimited by default");
+        require(empty.values.mapChunkRadius == 2,
+                "map streaming must default to a two-tile radius");
         write(path, "\xEF\xBB\xBF; retained comment\n[display]\nmode = exclusive\nwidth = 2560\n"
                     "height = 1440\nrefresh_rate = 144\nmonitor = 1\nvsync = false\nfps_cap = 60\n"
                     "future_option = keep\n[unknown]\nkey = value\n"
@@ -55,6 +57,7 @@ int main() {
                     "[lighting]\nscenery_light_limit = 128\n"
                     "[antialiasing]\nmode = smaa\n"
                     "[rendering]\nscale = 2.0\n"
+                    "[streaming]\nmap_chunk_radius = 3\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
                     "[debug]\ntemporal_view = motion_magnitude\n");
         auto file = loadGraphicsPreferences(path);
@@ -67,6 +70,7 @@ int main() {
                     file.values.vehicleTextureScale == 0.5 &&
                     file.values.antiAliasingMode == "smaa" &&
                     file.values.renderScale == 2.0 &&
+                    file.values.mapChunkRadius == 3 &&
                     !file.values.vehicleFrustumCulling &&
                     !file.values.vsync && file.values.fpsCap == 60.0 &&
                     file.values.temporalDebugView == "motion_magnitude",
@@ -103,12 +107,14 @@ int main() {
         externalValues.renderScale = 0.5;
         externalValues.vehicleFrustumCulling = false;
         externalValues.temporalDebugView = "linear_depth";
+        externalValues.mapChunkRadius = 4;
         editedValues.width = 1280;
         editedValues.fpsCap = 75.0;
         editedValues.vehicleTextureScale = 0.75;
         editedValues.renderScale = 0.85;
         editedValues.vehicleFrustumCulling = true;
         editedValues.temporalDebugView = "motion_vectors";
+        editedValues.mapChunkRadius = 1;
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -118,16 +124,18 @@ int main() {
                     merged.vehicleTextureScale == 0.75 &&
                     merged.antiAliasingMode == "off" && merged.fpsCap == 75.0 &&
                     merged.renderScale == 0.85 && merged.vehicleFrustumCulling &&
+                    merged.mapChunkRadius == 1 &&
                     merged.temporalDebugView == "motion_vectors",
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;
         changedValues.generateTextureMipmaps = false;
         changedValues.mapTextureScale = 0.5;
         changedValues.sceneryLightLimit = 1024;
+        changedValues.mapChunkRadius = 0;
         const auto editedMerge =
             mergeGraphicsPreferences(file.values, changedValues, file.values);
         require(!editedMerge.generateTextureMipmaps && editedMerge.mapTextureScale == 0.5 &&
-                    editedMerge.sceneryLightLimit == 1024,
+                    editedMerge.sceneryLightLimit == 1024 && editedMerge.mapChunkRadius == 0,
                 "edited texture and lighting preferences must be saved");
         file.values.fpsCap = std::numeric_limits<double>::quiet_NaN();
         bool rejected = false;
@@ -157,6 +165,9 @@ int main() {
                                           "[display]\nvsync = true\nvsync = false\n",
                                           "[reflections]\nsize = 400\n",
                                           "[debug]\ntemporal_view = unknown\n",
+                                          "[streaming]\nmap_chunk_radius = -1\n",
+                                          "[streaming]\nmap_chunk_radius = 2.5\n",
+                                          "[streaming]\nmap_chunk_radius = 6\n",
                                           "[visibility]\nmain_minimum_object_percent = 101\n",
                                           "[display\nfps_cap = 60\n"}) {
             write(path, invalid);

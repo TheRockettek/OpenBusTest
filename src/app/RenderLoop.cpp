@@ -1814,10 +1814,12 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
             map, static_cast<std::size_t>(map.entryPoints[spawnEntryPointIndex].tileIndex),
             map.entryPoints[spawnEntryPointIndex].placement.position[0],
             map.entryPoints[spawnEntryPointIndex].placement.position[1], groundTextureIndex,
-            omsiRoot, simulationState_, *assetRequestManager_, prepareInitialWindowAsync, false);
+            omsiRoot, simulationState_, *assetRequestManager_, prepareInitialWindowAsync, false,
+            activeGraphicsPreferences_.mapChunkRadius);
     } else if (!prepareInitialWindowAsync) {
         mapRenderer_->enableScripts();
     }
+    mapRenderer_->setActiveTileRadius(activeGraphicsPreferences_.mapChunkRadius);
     const auto resolveMapAsset =
         [&](const std::string& configuredPath,
             std::string_view assetName) -> std::optional<std::filesystem::path> {
@@ -1891,6 +1893,11 @@ void RenderLoop::updateMapStreaming(double worldX, double worldY) {
 #endif
         mapRenderer_->updateStreaming(worldX, worldY);
     }
+}
+
+int RenderLoop::activeMapTileRadius() const noexcept {
+    return mapRenderer_ == nullptr ? activeGraphicsPreferences_.mapChunkRadius
+                                   : mapRenderer_->activeTileRadius();
 }
 
 void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {

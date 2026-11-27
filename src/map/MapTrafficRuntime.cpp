@@ -910,6 +910,10 @@ bool MapPassengerServiceRuntime::dwelling() const noexcept {
     return dwelling_;
 }
 
+double MapPassengerServiceRuntime::remainingDwellSeconds() const noexcept {
+    return dwellRemainingSeconds_;
+}
+
 int MapPassengerServiceRuntime::currentStopId() const noexcept {
     return currentStopId_;
 }

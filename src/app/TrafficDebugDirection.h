@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <optional>
 #include <utility>
 
@@ -28,6 +29,16 @@ inline map::MapTrafficRoute trafficDebugSplineRoute(const map::MapTrafficRouteSe
     route.totalLength = source.spline.placement.length;
     route.cumulativeEndDistances.push_back(route.totalLength);
     return route;
+}
+
+inline std::size_t trafficDebugSplineSampleCount(double splineLength) noexcept {
+    if (!std::isfinite(splineLength) || splineLength <= 0.0) {
+        return 0;
+    }
+    constexpr double sampleSpacingMeters = 0.5;
+    constexpr double maximumSamples = 8192.0;
+    return static_cast<std::size_t>(
+        std::clamp(std::ceil(splineLength / sampleSpacingMeters), 1.0, maximumSamples));
 }
 
 inline std::optional<std::array<std::array<double, 3>, 6>>

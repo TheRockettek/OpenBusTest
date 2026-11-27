@@ -272,6 +272,7 @@ class RenderLoop {
                 bool prepareInitialWindowAsync = false);
     void showStartupStatus(const std::string& status);
     void updateMapStreaming(double worldX, double worldY);
+    [[nodiscard]] int activeMapTileRadius() const noexcept;
     bool initialMapWindowReady() const noexcept;
     void updateMapPoleStates(const std::vector<MapPoleState>& states);
     std::vector<std::pair<int, int>> loadedMapTiles() const;

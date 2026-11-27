@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 21> keys = {"display.mode",
+constexpr std::array<std::string_view, 22> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -48,7 +48,8 @@ constexpr std::array<std::string_view, 21> keys = {"display.mode",
                                                    "textures.generate_mipmaps",
                                                    "textures.map_texture_scale",
                                                    "lighting.scenery_light_limit",
-                                                   "debug.temporal_view"};
+                                                   "debug.temporal_view",
+                                                   "streaming.map_chunk_radius"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -171,6 +172,11 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
                 "scenery light limit must be zero or an integer from 1 to 16384");
         }
         preferences.sceneryLightLimit = static_cast<int>(number);
+    } else if (key == keys[21]) {
+        if (number < 0.0 || number > 5.0 || std::floor(number) != number) {
+            throw std::invalid_argument("map chunk radius must be an integer from 0 to 5");
+        }
+        preferences.mapChunkRadius = static_cast<int>(number);
     } else {
         if (number < 0.0 || number > 100.0) {
             throw std::invalid_argument("object size percentage must be between 0 and 100");
@@ -226,6 +232,8 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         stream << preferences.sceneryLightLimit;
     if (key == keys[20])
         stream << preferences.temporalDebugView;
+    if (key == keys[21])
+        stream << preferences.mapChunkRadius;
     return stream.str();
 }
 
@@ -388,6 +396,8 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.minimumObjectSizeMirrorsPercent = edited.minimumObjectSizeMirrorsPercent;
     if (edited.temporalDebugView != baseline.temporalDebugView)
         disk.temporalDebugView = edited.temporalDebugView;
+    if (edited.mapChunkRadius != baseline.mapChunkRadius)
+        disk.mapChunkRadius = edited.mapChunkRadius;
     return disk;
 }
 

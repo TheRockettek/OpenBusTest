@@ -375,6 +375,7 @@ class MapPassengerServiceRuntime {
                  const MapPassengerBoardingSelection* selectedPassenger = nullptr,
                  bool requireSelectedPassenger = false, bool pauseDwellTimer = false);
     bool dwelling() const noexcept;
+    double remainingDwellSeconds() const noexcept;
     int currentStopId() const noexcept;
     bool boardingPassenger() const noexcept;
     bool canStartBoardingPassenger() const noexcept;

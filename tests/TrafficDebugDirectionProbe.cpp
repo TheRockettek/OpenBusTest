@@ -94,6 +94,12 @@ int main(int argc, char** argv) {
         source.splineDistanceAtRouteStartMeters = 5.0;
         const openbus::map::MapSplinePathOffset north{0, 1.625, 0.1, false, false};
         const openbus::map::MapSplinePathOffset south{1, -1.625, 0.1, true, false};
+        require(openbus::app::trafficDebugSplineSampleCount(20.0) == 40,
+                "F2 route overlay samples curved splines at half-meter intervals");
+        require(openbus::app::trafficDebugSplineSampleCount(10000.0) == 8192,
+                "F2 route overlay bounds samples for long splines");
+        require(openbus::app::trafficDebugSplineSampleCount(0.0) == 0,
+                "F2 route overlay rejects invalid spline lengths");
         checkPath(source, north, 1.625, 1.0);
         checkPath(source, south, -1.625, -1.0);
         openbus::map::MapSplineProfile profile;

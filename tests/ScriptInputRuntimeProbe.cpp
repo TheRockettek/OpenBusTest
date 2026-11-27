@@ -440,6 +440,27 @@ bool checkSceneryPlaceholders(const VehicleConfig& configuration, const char* ba
             }
         }
     }
+    local.set("openbus_arrival_board_attached", 1.0F);
+    local.set("openbus_arrival_count", 2.0F);
+    local.setString("openbus_arrival_line_0", "42");
+    local.setString("openbus_arrival_terminus_0", "Market Street");
+    local.set("openbus_arrival_seconds_0", 48.5F);
+    local.setString("openbus_arrival_line_1", "17");
+    local.setString("openbus_arrival_terminus_1", "Harbor");
+    local.set("openbus_arrival_seconds_1", 96.25F);
+    runtime.invokeEntryPoint("trigger_arrival_provider");
+    if (!runtime.errors().empty() || local.get("arrival_provider_time_result") != 96.25F ||
+        local.get("arrival_provider_time_sentinel") != 219.25F ||
+        local.get("arrival_provider_missing_time") != 0.0F ||
+        local.get("arrival_provider_missing_time_sentinel") != 123.0F ||
+        local.get("arrival_provider_line_sentinel") != 123.0F ||
+        local.get("arrival_provider_terminus_sentinel") != 123.0F ||
+        local.getString("arrival_provider_line") != "42" ||
+        local.getString("arrival_provider_terminus") != "Harbor" ||
+        !local.getString("arrival_provider_missing_line").empty()) {
+        std::cerr << backend << ": arrival-board provider result or stack mismatch\n";
+        return false;
+    }
     const std::size_t errorsBeforeOutOfKindMacro = runtime.errors().size();
     runtime.invokeEntryPoint("trigger_out_of_kind_macro");
     if (runtime.errors().size() != errorsBeforeOutOfKindMacro + 1 ||
@@ -718,6 +739,16 @@ int main() {
                   "$length (S.L.arrival_line_length) $+ (S.$.arrival_line_combined)\n"
                   "(L.$.lookup_ident) 123 1 (M.V.getarrbusterminus) (S.L.arrival_terminus_sentinel) "
                   "$length (S.L.arrival_terminus_length) $+ (S.$.arrival_terminus_combined)\n{end}\n"
+                  "{trigger:arrival_provider}\n"
+                  "123 1 (M.V.getarrbustimediff) (S.L.arrival_provider_time_result) + "
+                  "(S.L.arrival_provider_time_sentinel)\n"
+                  "123 2 (M.V.getarrbustimediff) (S.L.arrival_provider_missing_time) + "
+                  "(S.L.arrival_provider_missing_time_sentinel)\n"
+                  "123 0 (M.V.getarrbusline) (S.L.arrival_provider_line_sentinel) "
+                  "(S.$.arrival_provider_line)\n"
+                  "123 1 (M.V.getarrbusterminus) (S.L.arrival_provider_terminus_sentinel) "
+                  "(S.$.arrival_provider_terminus)\n"
+                  "123 2 (M.V.getarrbusline) (S.$.arrival_provider_missing_line)\n{end}\n"
                   "{trigger:out_of_kind_macro}\n"
                   "(M.V.getttlinestring) (S.$.out_of_kind_result)\n"
                   "1 (S.L.out_of_kind_followup)\n{end}\n"

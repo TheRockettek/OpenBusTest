@@ -175,6 +175,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
         std::vector<Diligent::ITextureView*>& textBatchTextures);
     std::size_t retainMapSceneryRuntimeTextures(std::span<const std::uint64_t> motionObjectIds);
     std::size_t publishReadySceneryAssets();
+    [[nodiscard]] std::size_t remainingSceneryResourceCount() const noexcept;
     // Evicts scenery assets/textures not needed by the next streamed scene window.
     // Call outside scene submission and do not retain returned asset pointers across this call.
     std::size_t retainSceneryAssets(

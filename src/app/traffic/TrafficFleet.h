@@ -55,6 +55,7 @@ struct TrafficVehicleState {
     bool deadlockRemovalCommitted = false;
     std::optional<std::size_t> activeSpawnCandidateIndex;
     std::vector<std::size_t> rejectedSpawnCandidateIndices;
+    double spawnAdmissionWaitSeconds = 0.0;
     double spawnedAtDistanceMeters = 0.0;
     double wheelTravelDistanceMeters = 0.0;
     double previousWheelRouteDistanceMeters = 0.0;

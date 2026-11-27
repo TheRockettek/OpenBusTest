@@ -173,6 +173,8 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
         }
         batch.material = source.material;
         batch.material.alphaMode = roadAlphaMode(geometry.alphaMode);
+        batch.material.twoSidedLighting =
+            batch.material.twoSidedLighting || geometry.twoSidedLighting;
         roadBatches.push_back(std::move(batch));
     }
 }

@@ -16,6 +16,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -115,6 +116,13 @@ struct TrafficSignalHeadDebugInfo {
     std::optional<int> phase;
 };
 
+struct MapSceneryArrival {
+    int stopId = 0;
+    std::string line;
+    std::string terminus;
+    double secondsUntilArrival = 0.0;
+};
+
 struct TrafficPathDebugSegment {
     std::vector<std::array<double, 3>> points;
     double pathTypeCode = 0.0;
@@ -145,13 +153,14 @@ class MapRenderer {
                 double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                 const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                 AssetRequestManager& assetRequests, bool prepareInitialWindowAsync = false,
-                bool enableOpenGLUploads = true);
+                bool enableOpenGLUploads = true, int activeTileRadius = 2);
     ~MapRenderer();
 
     MapRenderer(const MapRenderer&) = delete;
     MapRenderer& operator=(const MapRenderer&) = delete;
 
     void updateScripts();
+    void updateSceneryArrivals(const std::vector<MapSceneryArrival>& arrivals);
     void updateStreaming(double worldX, double worldY);
     void enableScripts();
     bool initialWindowReady() const noexcept;
@@ -159,6 +168,7 @@ class MapRenderer {
     bool leftHandTraffic() const noexcept;
     double tileSize() const noexcept;
     [[nodiscard]] int activeTileRadius() const noexcept;
+    void setActiveTileRadius(int radius);
     [[nodiscard]] const MapSceneryAssetSources& activeSceneryAssetSources() const;
     [[nodiscard]] const std::vector<MapSceneryPlacementSnapshot>& activeSceneryPlacements() const;
     [[nodiscard]] const openbus::map::MapDefinition& mapDefinition() const noexcept;

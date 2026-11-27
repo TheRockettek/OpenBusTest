@@ -476,6 +476,15 @@ returns the signed difference in seconds between simulation time and the
 timetable's expected time at the AI bus's current route position. `GetTTTerminusIndex` returns the zero-based index of the last mapped stop on
 the AI bus's route, or `-1` when the route has no mapped stops.
 
+Scenery `GetArrBusLine`, `GetArrBusTerminus`, and `GetArrBusTimeDiff` read the
+arrival queue for the scenery script's parent stop. Queue entries are ordered
+by estimated arrival time and expose scheduled buses' line and destination.
+The time difference is currently an estimate from remaining route distance,
+available bus speed, remaining dwell at the current stop, and configured dwell
+at intervening stops; exact OMSI ETA semantics are not verified. If the scenery
+script has no parent stop, the runtime returns the documented empty/zero result
+and warns once per macro.
+
 The vehicle route and depot macros read the selected `hof_file` from the loaded
 HOF data: termini come from `[addterminus]`/`[addterminus_list]`, bus stops from
 `[addbusstop]`/`[addbusstop_list]`, routes and their stop lists from
@@ -496,15 +505,6 @@ with OMSI's exact random sequence is not verified.
 live chassis pose and raycasts downward against the active static collision
 world, including streamed map geometry. It returns zero and logs once when no
 ground surface is available.
-
-Macros whose host data source is not currently exposed are:
-
-- `GetArrBusLine`, `GetArrBusTerminus`, and `GetArrBusTimeDiff`: scenery script
- runtimes do not currently receive parent bus-stop arrival queues.
-
-These macros consume their documented operands and return an empty string or
-zero when their host data source is unavailable. The runtime logs that missing
-provider once per macro.
 
 Both backends preserve the top string when `(S.$...)` stores it, matching the
 stack behavior of numeric stores; a cross-backend probe covers chained stores.

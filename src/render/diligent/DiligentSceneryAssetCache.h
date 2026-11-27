@@ -3,6 +3,7 @@
 #include "render/diligent/DiligentSceneryAsset.h"
 #include "render/map/SharedMapTextureImages.h"
 
+#include <chrono>
 #include <cstddef>
 #include <deque>
 #include <filesystem>
@@ -48,6 +49,9 @@ class DiligentSceneryAssetCache final {
     [[nodiscard]] const DiligentTexture2D*
     seasonalTexture(const std::filesystem::path& texturePath) const;
     [[nodiscard]] std::size_t assetCount() const noexcept;
+    [[nodiscard]] std::size_t remainingResourceCount() const noexcept;
+    [[nodiscard]] std::size_t residentTextureBytes() const noexcept;
+    [[nodiscard]] std::size_t textureBudgetBytes() const noexcept;
 
   private:
     struct Request {
@@ -61,20 +65,46 @@ class DiligentSceneryAssetCache final {
         std::filesystem::path path;
     };
 
+    struct PendingSeasonalTexture {
+        std::filesystem::path path;
+        std::future<std::shared_ptr<Image>> decoded;
+    };
+
+    struct PendingAssetPreparation {
+        std::filesystem::path configPath;
+        std::future<PreparedSceneryAsset> preparation;
+    };
+
+    struct SharedTextureEntry {
+        std::weak_ptr<DiligentTexture2D> texture;
+        std::size_t estimatedBytes = 0;
+    };
+
     [[nodiscard]] static std::string makeKey(const std::filesystem::path& configPath,
                                              const std::filesystem::path& omsiRoot);
     [[nodiscard]] static std::string makeTextureKey(const std::filesystem::path& texturePath);
+    [[nodiscard]] static std::string makeGpuTextureKey(const std::filesystem::path& texturePath,
+                                                       bool generateMipmaps, double textureScale);
     std::size_t scheduleQueued();
     std::size_t scheduleSeasonalTextures();
+    void logProgressIfDue();
+    void pruneUnusedTextures();
+    std::shared_ptr<DiligentTexture2D> getOrCreateTexture(const std::filesystem::path& path,
+                                                          const Image& image);
 
     Diligent::IRenderDevice& device_;
     bool generateMipmaps_;
     double textureScale_;
+    std::size_t textureBudgetBytes_ = 0;
+    std::size_t residentTextureBytes_ = 0;
     SharedMapTextureImages textureImages_;
     std::unordered_map<std::string, std::unique_ptr<DiligentSceneryAsset>> assets_;
     std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> seasonalTextures_;
-    std::unordered_map<std::string, std::future<PreparedSceneryAsset>> pending_;
-    std::unordered_map<std::string, std::future<std::shared_ptr<Image>>> pendingSeasonalTextures_;
+    std::unordered_map<std::string, SharedTextureEntry> sharedTextures_;
+    std::unordered_map<std::string, PendingAssetPreparation> pending_;
+    std::unordered_map<std::string, PendingSeasonalTexture> pendingSeasonalTextures_;
+    std::deque<std::string> pendingOrder_;
+    std::deque<std::string> pendingSeasonalTextureOrder_;
     std::deque<Request> queued_;
     std::unordered_set<std::string> queuedKeys_;
     std::deque<SeasonalTextureRequest> queuedSeasonalTextures_;
@@ -84,6 +114,11 @@ class DiligentSceneryAssetCache final {
     std::unordered_set<std::string> retainedSeasonalTextureKeys_;
     std::unordered_set<std::string> staleAssetKeys_;
     std::unordered_set<std::string> staleSeasonalTextureKeys_;
+    std::unordered_set<std::string> incompleteAssetKeys_;
+    std::unordered_map<std::string, std::size_t> incompleteAssetRetryBytes_;
+    std::unordered_map<std::string, std::size_t> incompleteSeasonalTextureRetryBytes_;
+    std::chrono::steady_clock::time_point nextProgressLog_{};
+    bool loadingWasActive_ = false;
 };
 
 } // namespace openbus::rendering

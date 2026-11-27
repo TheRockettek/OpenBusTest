@@ -1065,14 +1065,16 @@ struct BusSimulation::Impl {
         }
         if (accumulator >= fixedStep) {
             dropped = true;
+            const double remainder = std::fmod(accumulator, fixedStep);
+            const double droppedSeconds = accumulator - remainder;
             if (!dropReported) {
                 simulationLog.Warning(
                     "Dropped accumulated simulation time after exceeding catch-up "
                     "limit. Dropped seconds: " +
-                    std::to_string(elapsedSeconds));
+                    std::to_string(droppedSeconds));
                 dropReported = true;
             }
-            accumulator = std::fmod(accumulator, fixedStep);
+            accumulator = remainder;
         } else {
             dropReported = false;
         }
@@ -1303,16 +1305,19 @@ void BusSimulation::updateTogether(BusSimulation& first, const BusStepInput& fir
     if (firstImpl.accumulator >= firstImpl.fixedStep) {
         firstImpl.dropped = true;
         secondImpl.dropped = true;
+        const double remainder =
+            std::fmod(firstImpl.accumulator, firstImpl.fixedStep);
+        const double droppedSeconds = firstImpl.accumulator - remainder;
         if (!firstImpl.dropReported || !secondImpl.dropReported) {
             simulationLog.Warning(
                 "Dropped accumulated articulated simulation time after exceeding catch-up "
                 "limit. Dropped seconds: " +
-                std::to_string(elapsedSeconds));
+                std::to_string(droppedSeconds));
         }
         firstImpl.dropReported = true;
         secondImpl.dropReported = true;
-        firstImpl.accumulator = std::fmod(firstImpl.accumulator, firstImpl.fixedStep);
-        secondImpl.accumulator = std::fmod(secondImpl.accumulator, secondImpl.fixedStep);
+        firstImpl.accumulator = remainder;
+        secondImpl.accumulator = remainder;
     } else {
         firstImpl.dropReported = false;
         secondImpl.dropReported = false;

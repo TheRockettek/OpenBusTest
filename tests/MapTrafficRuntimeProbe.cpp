@@ -312,9 +312,12 @@ void verifyPassengerDoorGating() {
     service.setWaitingPassengers(10, 1);
     require(service.arrive({.stopId = 10, .dwellSeconds = 1.5, .nextStopId = 20}),
             "door-gating fixture starts passenger service");
+    require(service.remainingDwellSeconds() == 1.5,
+            "passenger service exposes its initial remaining dwell time");
     service.advance(0.75, false, true);
     require(service.waitingPassengers(10) == 1 && service.onboardPassengerCount() == 0 &&
-                service.passengerStopRequestSequence() == 0,
+                service.passengerStopRequestSequence() == 0 &&
+                service.remainingDwellSeconds() == 0.75,
             "closed entry doors prevent boarding and stop requests");
     service.advance(0.75, true, true);
     require(service.waitingPassengers(10) == 0 && service.onboardPassengerCount() == 1 &&

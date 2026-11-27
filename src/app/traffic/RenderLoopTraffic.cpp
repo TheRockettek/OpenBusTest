@@ -317,6 +317,14 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 if (decision.stateIndex < decisionsByState.size()) {
                     decisionsByState[decision.stateIndex] = decision;
                 }
+                if (!decision.isHuman && decision.stateIndex < trafficFleet_.vehicles.size()) {
+                    TrafficVehicleState& state = trafficFleet_.vehicles[decision.stateIndex];
+                    if (!state.isBus() && !state.populationEnabled &&
+                        decision.generation == state.workerGeneration &&
+                        decision.searchedSpawn && !decision.spawnLocation) {
+                        state.spawnAdmissionWaitSeconds += trafficInputElapsedSeconds;
+                    }
+                }
             }
         }
     }
@@ -764,7 +772,9 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                         }
                     }
                 }
-                if (hasUsableActiveCandidate) {
+                constexpr double blockedSpawnRouteRetrySeconds = 2.0;
+                if (hasUsableActiveCandidate &&
+                    state.spawnAdmissionWaitSeconds < blockedSpawnRouteRetrySeconds) {
                     continue;
                 }
                 const MapTrafficVehicleFilter filter{state.actor.vehicleType,
@@ -798,6 +808,7 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 state.spawnCandidates =
                     std::make_shared<const std::vector<MapTrafficSpawnCandidate>>(
                         std::move(candidates));
+                state.spawnAdmissionWaitSeconds = 0.0;
                 state.rejectedSpawnCandidateIndices.clear();
                 state.activeSpawnCandidateIndex.reset();
                 state.cachedPose.reset();
@@ -1131,6 +1142,9 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                     state.spawnCandidates ? *state.spawnCandidates : noSpawnCandidates,
                     state.rejectedSpawnCandidateIndices, *admissionContext, occupied, departureDue);
                 if (!proposal) {
+                    if (!state.isBus() && decision->spawn && decision->spawnLocation) {
+                        state.spawnAdmissionWaitSeconds += trafficInputElapsedSeconds;
+                    }
                     if (!state.isBus() || !departureDue) {
                         continue;
                     }
@@ -1162,6 +1176,7 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 state.previousWheelRouteDistanceMeters = state.actor.distanceMeters;
                 state.wheelRouteDistanceInitialized = true;
                 state.populationEnabled = true;
+                state.spawnAdmissionWaitSeconds = 0.0;
                 ++state.workerGeneration;
                 state.lastProgressDistanceMeters = state.actor.distanceMeters;
                 state.spawnedAtDistanceMeters = state.actor.distanceMeters;

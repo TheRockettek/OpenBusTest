@@ -26,6 +26,7 @@ class MapCollisionStreamer {
 
     void update(double worldX, double worldY,
                 const std::vector<MapTileCoordinate>& loadedGeometryTiles);
+    void setRadius(int radius);
     void waitForPendingBuilds();
     void waitForTileCollision(double worldX, double worldY,
                               const std::vector<MapTileCoordinate>& loadedGeometryTiles);

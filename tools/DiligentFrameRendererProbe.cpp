@@ -3264,6 +3264,18 @@ int main() {
     try {
         runDiligentDebugViewPreferenceProbe();
         runHumanPoseSubobjectHistoryProbe();
+        using openbus::rendering::diligent_detail::estimateRgbaTextureBytes;
+        using openbus::rendering::diligent_detail::selectRgbaTextureScale;
+        constexpr std::size_t fullMipBytes = 22369620;
+        constexpr std::size_t halfScaleMipBytes = 5592404;
+        require(estimateRgbaTextureBytes(2048, 2048, 1.0, true) == fullMipBytes,
+                "2048 RGBA texture mip estimate is incorrect");
+        require(estimateRgbaTextureBytes(2048, 2048, 1.0, false) == 16777216,
+                "2048 RGBA texture base-level estimate is incorrect");
+        require(selectRgbaTextureScale(2048, 2048, 1.0, true, halfScaleMipBytes) == 0.5,
+                "scenery texture budget did not select the expected reduced scale");
+        require(!selectRgbaTextureScale(2048, 2048, 1.0, true, 1).has_value(),
+                "scenery texture budget accepted a texture larger than available memory");
     } catch (const std::exception& error) {
         std::cerr << "Diligent human pose history probe failed: " << error.what() << '\n';
         return 1;

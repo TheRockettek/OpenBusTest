@@ -1088,7 +1088,15 @@ int main() {
                     std::make_unique<BusSimulation>(*world, configuration, busPlacement, 60.0, 8);
                 simulation->setFrozen(!benchmarkMode);
                 auto collisionStreamer = std::make_unique<openbus::map::MapCollisionStreamer>(
-                    mapDefinition, omsiRootPath(), *world, 2, 2, std::move(preloadedTerrainTiles));
+                    mapDefinition, omsiRootPath(), *world, renderer.activeMapTileRadius(),
+                    renderer.activeMapTileRadius(), std::move(preloadedTerrainTiles));
+                const auto updateCollisionStreaming =
+                    [&renderer, &collisionStreamer](
+                        double worldX, double worldY,
+                        const std::vector<std::pair<int, int>>& loadedGeometryTiles) {
+                        collisionStreamer->setRadius(renderer.activeMapTileRadius());
+                        collisionStreamer->update(worldX, worldY, loadedGeometryTiles);
+                    };
                 simulationTrace.finish();
 
                 const std::string metarStation = environmentValue("OPENBUS_METAR_STATION");
@@ -1155,8 +1163,8 @@ int main() {
                 {
                     openbus::rendering::TraceScope scheduleCollisionTrace(
                         "startup", "main.scheduleSpawnCollision");
-                    collisionStreamer->update(busPlacement.position[0], busPlacement.position[1],
-                                              spawnLoadedGeometryTiles);
+                    updateCollisionStreaming(busPlacement.position[0], busPlacement.position[1],
+                                             spawnLoadedGeometryTiles);
                 }
                 applicationLog.Log(
                     "Map collision streaming scheduled with spawn terrain already active; "
@@ -2240,8 +2248,8 @@ int main() {
                                 queueAdditionalMapRoadTraffic();
                             }
                         }
-                        collisionStreamer->update(simulation->positionX(), simulation->positionY(),
-                                                  loadedTiles);
+                        updateCollisionStreaming(simulation->positionX(),
+                                                 simulation->positionY(), loadedTiles);
                         updateArticulatedRearPlacement();
                         renderer.updateMapPoleStates(world->mapPoleStates());
                         const std::size_t collisionTileCount = collisionStreamer->loadedTileCount();
@@ -2382,9 +2390,9 @@ int main() {
                                 const std::vector<std::pair<int, int>> teleportGeometryTiles =
                                     waitForMapGeometry(teleportRequest->position[0],
                                                        teleportRequest->position[1]);
-                                collisionStreamer->update(teleportRequest->position[0],
-                                                          teleportRequest->position[1],
-                                                          teleportGeometryTiles);
+                                updateCollisionStreaming(teleportRequest->position[0],
+                                                         teleportRequest->position[1],
+                                                         teleportGeometryTiles);
                                 collisionStreamer->waitForTileCollision(
                                     teleportRequest->position[0], teleportRequest->position[1],
                                     teleportGeometryTiles);
@@ -2471,8 +2479,8 @@ int main() {
                                 loadBusConfiguration(playerBusConfigPath, playerModelConfig);
                             const std::vector<std::pair<int, int>> removalGeometryTiles =
                                 waitForMapGeometry(placement.position[0], placement.position[1]);
-                            collisionStreamer->update(placement.position[0], placement.position[1],
-                                                      removalGeometryTiles);
+                            updateCollisionStreaming(placement.position[0], placement.position[1],
+                                                     removalGeometryTiles);
                             collisionStreamer->waitForTileCollision(
                                 placement.position[0], placement.position[1], removalGeometryTiles);
 
@@ -2505,9 +2513,9 @@ int main() {
                                 const std::vector<std::pair<int, int>> spawnGeometryTiles =
                                     waitForMapGeometry(spawnRequest->placement.position[0],
                                                        spawnRequest->placement.position[1]);
-                                collisionStreamer->update(spawnRequest->placement.position[0],
-                                                          spawnRequest->placement.position[1],
-                                                          spawnGeometryTiles);
+                                updateCollisionStreaming(spawnRequest->placement.position[0],
+                                                         spawnRequest->placement.position[1],
+                                                         spawnGeometryTiles);
                                 collisionStreamer->waitForTileCollision(
                                     spawnRequest->placement.position[0],
                                     spawnRequest->placement.position[1], spawnGeometryTiles);
@@ -2643,8 +2651,8 @@ int main() {
                                     queueAdditionalMapRoadTraffic();
                                 }
                             }
-                            collisionStreamer->update(streamingPosition[0], streamingPosition[1],
-                                                      loadedTiles);
+                            updateCollisionStreaming(streamingPosition[0], streamingPosition[1],
+                                                     loadedTiles);
                             updateArticulatedRearPlacement();
                             renderer.updateMapPoleStates(world->mapPoleStates());
                             const std::size_t collisionTileCount =

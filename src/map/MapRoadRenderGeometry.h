@@ -27,6 +27,7 @@ struct RoadMeshGeometry {
     int tileY = 0;
     int alphaMode = 0;
     bool textured = false;
+    bool twoSidedLighting = false;
     bool supportsMoisture = false;
     bool weatherClassified = false;
 };

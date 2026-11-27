@@ -822,6 +822,10 @@ std::size_t DiligentFrameRenderer::publishReadySceneryAssets() {
     return impl_->sceneryAssets.publishReady();
 }
 
+std::size_t DiligentFrameRenderer::remainingSceneryResourceCount() const noexcept {
+    return impl_->sceneryAssets.remainingResourceCount();
+}
+
 std::size_t DiligentFrameRenderer::retainSceneryAssets(
     std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
     std::span<const std::filesystem::path> seasonalTextures) {
