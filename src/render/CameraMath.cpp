@@ -51,15 +51,18 @@ void setPerspective(double width, double height, double fieldOfView) {
     cachedProjectionMatrix = makePerspectiveMatrix(width, height, fieldOfView);
 }
 
-Matrix4 makePerspectiveMatrix(double width, double height, double fieldOfView) {
+Matrix4 makePerspectiveMatrix(double width, double height, double fieldOfView, double nearPlane) {
     if (!std::isfinite(width) || !std::isfinite(height) || !std::isfinite(fieldOfView) ||
-        width <= 0.0 || height <= 0.0 || fieldOfView <= 0.0 || fieldOfView >= 180.0) {
+        width <= 0.0 || height <= 0.0 || fieldOfView <= 0.0 || fieldOfView >= 180.0 ||
+        !std::isfinite(nearPlane) || nearPlane <= 0.0) {
         throw std::invalid_argument("Perspective dimensions and field of view are invalid");
     }
 
     const double aspect = width / height;
-    const double nearPlane = 0.1;
     const double farPlane = CAMERA_FAR_PLANE;
+    if (nearPlane >= farPlane) {
+        throw std::invalid_argument("Perspective near plane must be closer than the far plane");
+    }
     const double fov = fieldOfView * 3.141592653589793 / 180.0;
     const double top = nearPlane * std::tan(fov * 0.5);
     const double right = top * aspect;

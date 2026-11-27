@@ -2029,9 +2029,13 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         "render", "RenderLoop::drawDiligentScene.cameraAndVehicleVisibility");
     const BodyPose chassis = simulation.chassisPose();
     const auto view = buildCameraViewMatrix(simulation, chassis);
+    const double cameraNearPlane =
+        playerVehicle_ == nullptr || isExteriorView()
+            ? openbus::rendering::EXTERIOR_CAMERA_NEAR_PLANE_METERS
+            : openbus::rendering::CAMERA_NEAR_PLANE_METERS;
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
-        currentFieldOfView());
+        currentFieldOfView(), cameraNearPlane);
     const auto mainCameraPose = openbus::rendering::cameraPoseFromViewMatrix(view);
     const std::array<double, 3> cameraPosition = mainCameraPose.position;
     lastMainCameraPose_ = {mainCameraPose.position,
@@ -3362,7 +3366,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                     openbus::rendering::makePerspectiveMatrix(
                                         static_cast<double>(reflectionWidth),
                                         static_cast<double>(reflectionHeight),
-                                        currentFieldOfView());
+                                        currentFieldOfView(), cameraNearPlane);
                                 const std::array<double, 3> reflectionCameraPosition = {
                                     -(reflectionView[0] * reflectionView[12] +
                                       reflectionView[1] * reflectionView[13] +

@@ -74,6 +74,10 @@ vehicle_frustum_culling = true
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
 
+Exterior and on-foot camera views use a 0.2 m near plane to improve depth precision on distant
+surfaces; interior vehicle views retain the 0.1 m near plane to avoid clipping nearby cockpit
+geometry. The 10 km far plane is unchanged.
+
 Existing environment variables override the corresponding INI setting:
 `OPENBUS_VSYNC`, `OPENBUS_FPS_CAP`, `OPENBUS_REFLECTION_SIZE`,
 `OPENBUS_REFLECTION_INTERVAL`, `OPENBUS_REFLECTION_MAX_FPS`,

@@ -65,6 +65,24 @@ int main() {
         std::cerr << "Camera projection does not preserve the OpenGL near/far depth convention\n";
         return 1;
     }
+    const auto exteriorProjection =
+        openbus::rendering::makePerspectiveMatrix(1280.0, 720.0, 60.0,
+                                                  openbus::rendering::EXTERIOR_CAMERA_NEAR_PLANE_METERS);
+    const auto exteriorNdcDepth = [&](double viewSpaceZ) {
+        const double clipZ = exteriorProjection[10] * viewSpaceZ + exteriorProjection[14];
+        const double clipW = exteriorProjection[11] * viewSpaceZ;
+        return clipZ / clipW;
+    };
+    const double defaultDepthSpan =
+        std::abs(ndcDepth(-1000.0) - ndcDepth(-1001.0));
+    const double exteriorDepthSpan =
+        std::abs(exteriorNdcDepth(-1000.0) - exteriorNdcDepth(-1001.0));
+    if (std::abs(exteriorNdcDepth(-0.2) + 1.0) > 1.0e-9 ||
+        std::abs(exteriorNdcDepth(-10000.0) - 1.0) > 1.0e-9 ||
+        exteriorDepthSpan < defaultDepthSpan * 1.99) {
+        std::cerr << "Exterior camera projection did not improve distant depth precision\n";
+        return 1;
+    }
     const auto cameraView = openbus::rendering::makeLookDirectionMatrix(
         {4.0, -7.0, 3.0}, {0.3, 0.8, -0.5}, {0.2, 0.1, 1.0});
     const auto recoveredCamera =
