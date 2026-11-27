@@ -25,6 +25,7 @@
 #include "config/VehicleConfigLoader.h"
 #include "config/VehicleCatalog.h"
 #include "config/WeatherPresetLoader.h"
+#include "app/vehicle/BusOverrides.h"
 #include "app/vehicle/VehiclePreferences.h"
 #include "core/Viewpoint.h"
 #include "core/Variables.h"
@@ -88,6 +89,7 @@ struct VehicleSetupOptions {
     std::optional<double> initialOdometerMetres;
     std::filesystem::path depotPath;
     std::string depotName;
+    std::shared_ptr<const openbus::app::BusOverrideRecord> busOverride;
 };
 
 enum class RenderBenchmarkPhase {
@@ -315,6 +317,10 @@ class RenderLoop {
         bool active = true;
         std::string label;
     };
+    struct BusOverrideWorldGizmoDelta {
+        std::array<double, 3> translation = {};
+        std::array<double, 3> rotationDegrees = {};
+    };
 
     static void scrollCallback(GLFWwindow* window, double xOffset, double yOffset);
     bool isExteriorView() const;
@@ -346,6 +352,20 @@ class RenderLoop {
     void previewDisplaySettings();
     void revertDisplaySettingsPreview();
     void drawDebugMenuUi();
+    void drawBusOverridesUi(const BusSimulation& simulation,
+                            const openbus::rendering::Matrix4& viewProjection);
+    BusOverrideWorldGizmoDelta
+    drawBusOverrideWorldGizmo(const openbus::rendering::Matrix4& viewProjection,
+                              const std::string& itemId, const std::array<double, 3>& anchor,
+                              const std::array<std::array<double, 3>, 3>& axes, int mode,
+                              std::array<bool, 3> rotationAxes, bool editable);
+    void openBusOverridesEditor();
+    void closeBusOverridesEditor(bool resumeGame);
+    openbus::app::BusOverrideIdentity busOverrideIdentity(const Vehicle& vehicle) const;
+    void applyBusOverrideCameras(const openbus::app::BusOverrideRecord& record);
+    void applyCurrentBusOverrides();
+    void saveBusOverridesDraft();
+    void revertBusOverridesDraft();
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     void initializeDiligentBackend();
     void drawDiligentDebugOverlays(const BusSimulation& simulation, const World& world,
@@ -471,11 +491,39 @@ class RenderLoop {
     std::filesystem::path vehicleOdometerPreferencesPath_ = "OpenBus_odometer_preferences.txt";
     bool vehicleOdometerPreferencesLoaded_ = true;
     std::string vehicleOdometerPreferencesError_;
+    openbus::app::BusOverrides busOverrides_;
+    openbus::app::BusOverrides savedBusOverrides_;
+    std::filesystem::path busOverridesPath_;
+    bool busOverridesLoaded_ = true;
+    bool busOverridesDirty_ = false;
+    bool busOverridesEditorOpen_ = false;
+    int busOverridesScopeSelection_ = 0;
+    std::string busOverridesSelectedItem_;
+    std::string busOverridesWorldGizmoItem_;
+    std::array<double, 3> busOverridesWorldGizmoPosition_ = {};
+    std::array<std::array<double, 3>, 3> busOverridesWorldGizmoAxes_ = {};
+    bool busOverridesWorldGizmoPositionValid_ = false;
+    bool busOverridesWorldGizmoDragging_ = false;
+    int busOverridesWorldGizmoDragMode_ = -1;
+    int busOverridesWorldGizmoDragAxis_ = -1;
+    int busOverridesWorldGizmoMode_ = 0;
+    bool busOverridesCameraStateSaved_ = false;
+    bool busOverridesPreviousFreeCameraEnabled_ = false;
+    openbus::rendering::FreeCameraPose busOverridesPreviousFreeCameraPose_{};
+    int busOverridesPreviousCameraView_ = 0;
+    bool busOverridesResetConfirmationOpen_ = false;
+    bool busOverridesResetAllRequested_ = false;
+    std::string busOverridesStatus_;
+    bool busOverridesStatusIsError_ = false;
+    std::unordered_map<std::string, bool> temporaryBusLightEnabled_;
     std::chrono::steady_clock::time_point lastOdometerPreferenceSave_ =
         std::chrono::steady_clock::now();
     double cameraYaw_ = -2.3;
     double cameraPitch_ = 0.45;
     double fieldOfViewOffset_ = 0.0;
+    double defaultFieldOfViewDegrees_ = 60.0;
+    double minimumFieldOfViewDegrees_ = 20.0;
+    double maximumFieldOfViewDegrees_ = 120.0;
     double viewLookYaw_ = 0.0;
     double viewLookPitch_ = 0.0;
     double lastStatsTitleTime_ = 0.0;
@@ -541,6 +589,7 @@ class RenderLoop {
     std::uint64_t lightingFrameIndex_ = 0;
     struct DiligentSpotlightShadowSlot {
         std::uint64_t vehicleId = 0;
+        std::size_t sourceIndex = 0;
         double selection = -1.0;
         std::uint64_t lastUpdateFrame = 0;
         std::optional<openbus::rendering::SpotlightShadowCamera> camera;

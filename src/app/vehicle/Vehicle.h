@@ -225,6 +225,12 @@ struct Vehicle {
         double numericValue = 0.0;
     };
 
+    struct InteriorLightCopy {
+        std::string id;
+        std::size_t sourceIndex = 0;
+        ModelInteriorLight light;
+    };
+
     struct Batch {
         struct TransparentSortCacheEntry {
             std::array<double, 3> depthAxis = {};
@@ -369,6 +375,7 @@ struct Vehicle {
     struct DisplayPart {
         struct EnhancedLightBatch {
             std::size_t lightIndex = 0;
+            std::string sourceId;
             Batch batch;
             double currentBrightness = 0.0;
             bool brightnessInitialized = false;
@@ -453,9 +460,14 @@ struct Vehicle {
     bool deferredInitializationStarted = false;
     std::vector<ModelInteriorLight> interiorLights;
     std::vector<InteriorLightController> interiorLightControllers;
+    std::vector<InteriorLightCopy> interiorLightCopies;
     std::vector<ModelEnhancedLight> enhancedLights;
     std::vector<InteriorLightController> enhancedLightControllers;
     std::vector<ModelSpotlight> spotlights;
+    std::vector<std::string> spotlightSourceIds;
+    std::vector<std::size_t> spotlightCopySourceIndices;
+    std::unordered_set<std::string> disabledBusLightSourceIds;
+    std::unordered_map<std::string, bool> temporaryBusLightEnabled;
     struct AiSpotlightCache {
         openbus::rendering::VehicleSpotlight worldLight;
         std::array<double, 3> rootPosition = {};
@@ -628,6 +640,20 @@ struct Vehicle {
                              const openbus::rendering::Matrix4& projection) const;
 
     bool handleMouseClick(const std::string& eventName);
+    void applyBusOverrides(const openbus::app::BusOverrideRecord& record);
+    [[nodiscard]] std::optional<bool> busLightTemporaryOverride(const std::string& sourceId) const {
+        const auto temporary = temporaryBusLightEnabled.find(sourceId);
+        if (temporary == temporaryBusLightEnabled.end()) {
+            return std::nullopt;
+        }
+        return temporary->second;
+    }
+    [[nodiscard]] bool busLightEnabled(const std::string& sourceId) const {
+        if (const auto temporary = busLightTemporaryOverride(sourceId)) {
+            return *temporary;
+        }
+        return !disabledBusLightSourceIds.contains(sourceId);
+    }
 
     void joinTextureWorkers();
     DeferredTrafficInitializationStep finishDeferredTrafficInitialization();
@@ -870,6 +896,9 @@ struct Vehicle {
             cacheSharedDisplayLists();
         } else {
             loggedAllObjectsLoaded = true;
+        }
+        if (setupOptions.busOverride) {
+            applyBusOverrides(*setupOptions.busOverride);
         }
         // Suppress sound callbacks caused by scripts settling initial state.
         soundEventsEnabled = true;

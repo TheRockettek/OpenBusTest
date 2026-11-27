@@ -283,6 +283,202 @@ ImU32 trafficSignalPhaseColor(std::optional<int> phase) {
 
 } // namespace
 
+RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
+    const openbus::rendering::Matrix4& viewProjection, const std::string& itemId,
+    const std::array<double, 3>& anchor, const std::array<std::array<double, 3>, 3>& axes, int mode,
+    std::array<bool, 3> rotationAxes, bool editable) {
+    BusOverrideWorldGizmoDelta result;
+    if (!imguiEnabled_ || !busOverridesEditorOpen_ || itemId.empty()) {
+        return result;
+    }
+
+    if (busOverridesWorldGizmoItem_ != itemId) {
+        busOverridesWorldGizmoItem_ = itemId;
+        busOverridesWorldGizmoDragging_ = false;
+        busOverridesWorldGizmoDragMode_ = -1;
+        busOverridesWorldGizmoDragAxis_ = -1;
+    }
+
+    const ImGuiIO& io = ImGui::GetIO();
+    const ImVec2 displaySize = io.DisplaySize;
+    const auto center = projectDebugOverlayPoint(viewProjection, anchor, displaySize);
+    const auto clipCenter =
+        openbus::rendering::transformPoint(viewProjection, {anchor[0], anchor[1], anchor[2], 1.0});
+    if (!center || !std::isfinite(clipCenter[3]) || clipCenter[3] <= 1.0e-6) {
+        busOverridesWorldGizmoDragging_ = false;
+        busOverridesWorldGizmoDragMode_ = -1;
+        busOverridesWorldGizmoDragAxis_ = -1;
+        return result;
+    }
+
+    const double worldLength = std::clamp(clipCenter[3] * 0.1, 0.15, 2.5);
+    const ImU32 axisColors[] = {IM_COL32(245, 70, 70, 255), IM_COL32(80, 235, 110, 255),
+                                IM_COL32(80, 145, 255, 255)};
+    const ImU32 mutedAxisColors[] = {IM_COL32(130, 75, 75, 190), IM_COL32(70, 125, 80, 190),
+                                     IM_COL32(70, 90, 135, 190)};
+    const ImU32 centerColor = IM_COL32(255, 255, 255, 235);
+    ImDrawList* drawList = ImGui::GetBackgroundDrawList();
+    drawList->AddCircleFilled(*center, 5.0F, centerColor);
+
+    const auto distanceToSegment = [](const ImVec2& point, const ImVec2& start, const ImVec2& end) {
+        const float dx = end.x - start.x;
+        const float dy = end.y - start.y;
+        const float lengthSquared = dx * dx + dy * dy;
+        if (lengthSquared <= 1.0e-6F) {
+            return std::hypot(point.x - start.x, point.y - start.y);
+        }
+        const float fraction = std::clamp(
+            ((point.x - start.x) * dx + (point.y - start.y) * dy) / lengthSquared, 0.0F, 1.0F);
+        return std::hypot(point.x - (start.x + fraction * dx), point.y - (start.y + fraction * dy));
+    };
+
+    const bool mouseOverUi =
+        ImGui::IsAnyItemHovered() || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
+    int hoveredAxis = -1;
+    float hoveredDistance = 11.0F;
+    std::array<ImVec2, 3> projectedEndpoints = {};
+    std::array<float, 3> projectedAxisLengths = {};
+    if (mode == 0) {
+        for (std::size_t axis = 0; axis < axes.size(); ++axis) {
+            const std::array<double, 3> endpoint = {anchor[0] + axes[axis][0] * worldLength,
+                                                    anchor[1] + axes[axis][1] * worldLength,
+                                                    anchor[2] + axes[axis][2] * worldLength};
+            const auto projectedEndpoint =
+                projectDebugOverlayPoint(viewProjection, endpoint, displaySize);
+            if (!projectedEndpoint) {
+                continue;
+            }
+            projectedEndpoints[axis] = *projectedEndpoint;
+            projectedAxisLengths[axis] =
+                std::hypot(projectedEndpoint->x - center->x, projectedEndpoint->y - center->y);
+            const ImU32 color = editable ? axisColors[axis] : mutedAxisColors[axis];
+            drawList->AddLine(*center, *projectedEndpoint, color, 3.0F);
+            drawDebugOverlayArrow(*drawList, *center, *projectedEndpoint, color);
+            drawList->AddCircleFilled(*projectedEndpoint, 6.0F, color);
+            drawList->AddText(ImVec2(projectedEndpoint->x + 8.0F, projectedEndpoint->y - 7.0F),
+                              color,
+                              axis == 0   ? "X"
+                              : axis == 1 ? "Y"
+                                          : "Z");
+            const float distance = distanceToSegment(io.MousePos, *center, *projectedEndpoint);
+            if (distance < hoveredDistance) {
+                hoveredDistance = distance;
+                hoveredAxis = static_cast<int>(axis);
+            }
+        }
+    } else {
+        static constexpr std::array<std::array<std::size_t, 2>, 3> ringAxes = {
+            std::array<std::size_t, 2>{1, 2}, std::array<std::size_t, 2>{2, 0},
+            std::array<std::size_t, 2>{0, 1}};
+        constexpr std::size_t ringSegments = 48;
+        const double ringRadius = worldLength * 0.75;
+        for (std::size_t axis = 0; axis < ringAxes.size(); ++axis) {
+            if (!rotationAxes[axis]) {
+                continue;
+            }
+            std::optional<ImVec2> previous;
+            for (std::size_t segment = 0; segment <= ringSegments; ++segment) {
+                const double angle = 2.0 * std::numbers::pi * static_cast<double>(segment) /
+                                     static_cast<double>(ringSegments);
+                const std::size_t firstBasis = ringAxes[axis][0];
+                const std::size_t secondBasis = ringAxes[axis][1];
+                const std::array<double, 3> point = {
+                    anchor[0] + ringRadius * (axes[firstBasis][0] * std::cos(angle) +
+                                              axes[secondBasis][0] * std::sin(angle)),
+                    anchor[1] + ringRadius * (axes[firstBasis][1] * std::cos(angle) +
+                                              axes[secondBasis][1] * std::sin(angle)),
+                    anchor[2] + ringRadius * (axes[firstBasis][2] * std::cos(angle) +
+                                              axes[secondBasis][2] * std::sin(angle))};
+                const auto projected = projectDebugOverlayPoint(viewProjection, point, displaySize);
+                if (previous && projected) {
+                    drawList->AddLine(*previous, *projected,
+                                      editable ? axisColors[axis] : mutedAxisColors[axis], 2.0F);
+                    const float distance = distanceToSegment(io.MousePos, *previous, *projected);
+                    if (distance < hoveredDistance) {
+                        hoveredDistance = distance;
+                        hoveredAxis = static_cast<int>(axis);
+                    }
+                }
+                previous = projected;
+            }
+        }
+    }
+
+    if (editable && !mouseOverUi && hoveredAxis >= 0 &&
+        ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        busOverridesWorldGizmoDragging_ = true;
+        busOverridesWorldGizmoDragMode_ = mode;
+        busOverridesWorldGizmoDragAxis_ = hoveredAxis;
+    }
+    if (busOverridesWorldGizmoDragging_ && busOverridesWorldGizmoDragMode_ == mode &&
+        busOverridesWorldGizmoDragAxis_ >= 0 &&
+        busOverridesWorldGizmoDragAxis_ < static_cast<int>(axes.size())) {
+        const std::size_t axis = static_cast<std::size_t>(busOverridesWorldGizmoDragAxis_);
+        if (!io.MouseDown[ImGuiMouseButton_Left]) {
+            busOverridesWorldGizmoDragging_ = false;
+            busOverridesWorldGizmoDragMode_ = -1;
+            busOverridesWorldGizmoDragAxis_ = -1;
+        } else if (editable) {
+            if (mode == 0) {
+                const float axisLength = projectedAxisLengths[axis];
+                if (axisLength > 1.0F) {
+                    const ImVec2 direction((projectedEndpoints[axis].x - center->x) / axisLength,
+                                           (projectedEndpoints[axis].y - center->y) / axisLength);
+                    const double localDelta =
+                        (io.MouseDelta.x * direction.x + io.MouseDelta.y * direction.y) *
+                        worldLength / axisLength;
+                    result.translation[axis] = localDelta;
+                }
+            } else {
+                static constexpr std::array<std::array<std::size_t, 2>, 3> ringAxes = {
+                    std::array<std::size_t, 2>{1, 2}, std::array<std::size_t, 2>{2, 0},
+                    std::array<std::size_t, 2>{0, 1}};
+                const std::size_t firstBasis = ringAxes[axis][0];
+                const std::size_t secondBasis = ringAxes[axis][1];
+                const double ringRadius = worldLength * 0.75;
+                const auto firstPoint =
+                    projectDebugOverlayPoint(viewProjection,
+                                             {anchor[0] + axes[firstBasis][0] * ringRadius,
+                                              anchor[1] + axes[firstBasis][1] * ringRadius,
+                                              anchor[2] + axes[firstBasis][2] * ringRadius},
+                                             displaySize);
+                const auto secondPoint =
+                    projectDebugOverlayPoint(viewProjection,
+                                             {anchor[0] + axes[secondBasis][0] * ringRadius,
+                                              anchor[1] + axes[secondBasis][1] * ringRadius,
+                                              anchor[2] + axes[secondBasis][2] * ringRadius},
+                                             displaySize);
+                if (firstPoint && secondPoint) {
+                    const double determinant =
+                        (firstPoint->x - center->x) * (secondPoint->y - center->y) -
+                        (firstPoint->y - center->y) * (secondPoint->x - center->x);
+                    if (std::abs(determinant) > 1.0e-5) {
+                        const ImVec2 previous(io.MousePos.x - io.MouseDelta.x,
+                                              io.MousePos.y - io.MouseDelta.y);
+                        double angleDelta =
+                            std::atan2(io.MousePos.y - center->y, io.MousePos.x - center->x) -
+                            std::atan2(previous.y - center->y, previous.x - center->x);
+                        if (angleDelta > std::numbers::pi) {
+                            angleDelta -= 2.0 * std::numbers::pi;
+                        } else if (angleDelta < -std::numbers::pi) {
+                            angleDelta += 2.0 * std::numbers::pi;
+                        }
+                        result.rotationDegrees[axis] = angleDelta *
+                                                       (determinant < 0.0 ? -1.0 : 1.0) * 180.0 /
+                                                       std::numbers::pi;
+                    }
+                }
+            }
+        }
+    }
+    if (busOverridesWorldGizmoDragging_) {
+        gameMouseInputCaptured_ = true;
+    } else if (editable && !mouseOverUi && hoveredAxis >= 0) {
+        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    }
+    return result;
+}
+
 std::optional<openbus::map::MapTrafficPose>
 RenderLoop::passengerQueuePose(int stopId, std::size_t queueSlot) const {
     if (mapRenderer_ == nullptr) {
@@ -338,9 +534,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         }
     }
     previousTrafficSplineDebugOverlayState_ = trafficSplineDebugOverlay_;
-    if (!imguiEnabled_ || (!clickableDebugOverlay_ && !collisionDebugOverlay_ &&
-                           !tileBoundaryDebugOverlay_ && !trafficSplineDebugOverlay_ &&
-                           !lightSourceDebugOverlay_)) {
+    if (!imguiEnabled_ ||
+        (!clickableDebugOverlay_ && !collisionDebugOverlay_ && !tileBoundaryDebugOverlay_ &&
+         !trafficSplineDebugOverlay_ && !lightSourceDebugOverlay_)) {
         return;
     }
 
@@ -1259,8 +1455,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             }
             return IM_COL32(255, 255, 255, 235);
         };
-        const auto normalize = [](const std::array<double, 3>& vector)
-            -> std::optional<std::array<double, 3>> {
+        const auto normalize =
+            [](const std::array<double, 3>& vector) -> std::optional<std::array<double, 3>> {
             const double length = std::hypot(vector[0], vector[1], vector[2]);
             if (!std::isfinite(length) || length <= 1e-8) {
                 return std::nullopt;
@@ -1283,7 +1479,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         const auto drawArrow = [&](const std::array<double, 3>& start,
                                    const std::array<double, 3>& end, ImU32 color) {
             drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color);
-            const auto projectedStart = projectDebugOverlayPoint(viewProjection, start, displaySize);
+            const auto projectedStart =
+                projectDebugOverlayPoint(viewProjection, start, displaySize);
             const auto projectedEnd = projectDebugOverlayPoint(viewProjection, end, displaySize);
             if (projectedStart && projectedEnd) {
                 drawDebugOverlayArrow(drawList, *projectedStart, *projectedEnd, color);
@@ -1300,19 +1497,17 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             }
             ++visibleCounts[index];
             const ImU32 color = colorFor(source.kind);
-            const auto projected = projectDebugOverlayPoint(viewProjection, source.position,
-                                                             displaySize);
+            const auto projected =
+                projectDebugOverlayPoint(viewProjection, source.position, displaySize);
             if (projected) {
                 drawList.AddCircleFilled(*projected, 4.0F, color);
-                if (!source.label.empty() &&
-                    source.kind != LightDebugSource::Kind::Scenery) {
+                if (!source.label.empty() && source.kind != LightDebugSource::Kind::Scenery) {
                     drawList.AddText(ImVec2(projected->x + 5.0F, projected->y - 7.0F), color,
                                      source.label.c_str());
                 }
             }
 
-            if (source.kind == LightDebugSource::Kind::VehicleSpotlight &&
-                source.hasDirection) {
+            if (source.kind == LightDebugSource::Kind::VehicleSpotlight && source.hasDirection) {
                 const auto direction = normalize(source.direction);
                 if (!direction) {
                     continue;
@@ -1322,9 +1517,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 const auto end = addScaled(source.position, *direction, length);
                 drawArrow(source.position, end, color);
 
-                const auto reference =
-                    std::abs((*direction)[2]) < 0.9 ? std::array<double, 3>{0.0, 0.0, 1.0}
-                                                     : std::array<double, 3>{0.0, 1.0, 0.0};
+                const auto reference = std::abs((*direction)[2]) < 0.9
+                                           ? std::array<double, 3>{0.0, 0.0, 1.0}
+                                           : std::array<double, 3>{0.0, 1.0, 0.0};
                 const auto right = normalize(cross(*direction, reference));
                 if (!right || source.outerAngleDegrees <= 0.0) {
                     continue;
@@ -1333,14 +1528,13 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 if (!up) {
                     continue;
                 }
-                const double angle = std::clamp(source.outerAngleDegrees, 0.0, 85.0) *
-                                     std::numbers::pi / 180.0;
+                const double angle =
+                    std::clamp(source.outerAngleDegrees, 0.0, 85.0) * std::numbers::pi / 180.0;
                 const double radius = length * std::tan(angle);
                 constexpr std::size_t coneSegments = 12;
                 std::array<std::array<double, 3>, coneSegments> ring = {};
                 for (std::size_t segment = 0; segment < coneSegments; ++segment) {
-                    const double phase = 2.0 * std::numbers::pi *
-                                         static_cast<double>(segment) /
+                    const double phase = 2.0 * std::numbers::pi * static_cast<double>(segment) /
                                          static_cast<double>(coneSegments);
                     std::array<double, 3> radial = {
                         (*right)[0] * std::cos(phase) + (*up)[0] * std::sin(phase),
@@ -1349,9 +1543,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     ring[segment] = addScaled(end, radial, radius);
                     drawDebugOverlayLine(drawList, viewProjection, displaySize, source.position,
                                          ring[segment], color, 1.0F);
-                    drawDebugOverlayLine(
-                        drawList, viewProjection, displaySize, ring[segment],
-                        ring[(segment + 1) % coneSegments], color, 1.0F);
+                    drawDebugOverlayLine(drawList, viewProjection, displaySize, ring[segment],
+                                         ring[(segment + 1) % coneSegments], color, 1.0F);
                 }
             } else if (source.hasDirection) {
                 const auto direction = normalize(source.direction);
@@ -1386,18 +1579,16 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         addOverlayLabel(lightSummary.str().c_str(), IM_COL32(255, 255, 255, 235));
 
         std::ostringstream environmentSummary;
-        environmentSummary << "Environment: sun direction (" << std::fixed
-                           << std::setprecision(2) << sunDirection[0] << ", "
-                           << sunDirection[1] << ", " << sunDirection[2] << "), ambient "
-                           << ambientIntensity << ", directional " << diffuseIntensity;
+        environmentSummary << "Environment: sun direction (" << std::fixed << std::setprecision(2)
+                           << sunDirection[0] << ", " << sunDirection[1] << ", " << sunDirection[2]
+                           << "), ambient " << ambientIntensity << ", directional "
+                           << diffuseIntensity;
         addOverlayLabel(environmentSummary.str().c_str(), IM_COL32(255, 225, 90, 235));
 
-        const auto sunInView =
-            openbus::rendering::transformPoint(view, {sunDirection[0], sunDirection[1],
-                                                       sunDirection[2], 0.0});
+        const auto sunInView = openbus::rendering::transformPoint(
+            view, {sunDirection[0], sunDirection[1], sunDirection[2], 0.0});
         std::array<double, 2> sunScreenDirection = {sunInView[0], -sunInView[1]};
-        const double sunScreenLength =
-            std::hypot(sunScreenDirection[0], sunScreenDirection[1]);
+        const double sunScreenLength = std::hypot(sunScreenDirection[0], sunScreenDirection[1]);
         if (sunScreenLength > 1e-8 && std::isfinite(sunScreenLength)) {
             sunScreenDirection[0] /= sunScreenLength;
             sunScreenDirection[1] /= sunScreenLength;

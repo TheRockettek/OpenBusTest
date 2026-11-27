@@ -1186,6 +1186,19 @@ duplicate type labels. Weather settings populate the shared `PrecipType`,
 `PrecipRate`, `Weather_Temperature`, and `Weather_AbsHum` system variables
 before scripts run. This does not yet load OMSI map weather schedules or render
 independent windshield effects or snow accumulation on scenery.
+
+### Bus overrides
+
+With a player or parked bus available, open **Esc > Bus Overrides** to adjust
+that vehicle's lights, reflection/driver cameras, and default/minimum/maximum
+field of view. Light transforms and persistent enable/disable state can be
+saved, and light copies can be moved or removed. Temporary light toggles last
+only for the current session. Overrides are stored in
+`%APPDATA%\OpenBus\bus_overrides.json` on Windows (or the user's XDG config
+directory on Linux/macOS). Choose whether an override applies to the model,
+the selected bus configuration, or the appearance. The most-specific matching
+record is applied whole; records do not merge. Unsaved edits can be reverted.
+
 Vehicle-authored scripts can maintain per-vehicle `Cabinair_Temp`,
 `Cabinair_AbsHum`, `Cabinair_RelHum` and window-wetness variables using these
 weather inputs and `Timegap`; their behavior depends on the bus scripts and

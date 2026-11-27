@@ -5,29 +5,31 @@
 
 namespace {
 
-template <typename IncludeLight>
+template <typename IncludeLight, typename ForceOn>
 void populateInteriorLightMaterial(openbus::rendering::ModelMaterial& material,
                                    const std::vector<ModelInteriorLight>& lights,
                                    const std::vector<Vehicle::InteriorLightController>& controllers,
+                                   const std::vector<Vehicle::InteriorLightCopy>& copies,
                                    const Variables& variables, const Matrix4& rootModelView,
-                                   IncludeLight includeLight) {
+                                   IncludeLight includeLight, ForceOn forceOn) {
     material.interiorLightCount = 0;
     material.interiorLightViewPositions = {};
     material.interiorLightColors = {};
     material.interiorLightStrengths = {};
-    for (std::size_t index = 0; index < lights.size(); ++index) {
-        if (!includeLight(index) || index >= controllers.size() ||
-            material.interiorLightCount >=
-                static_cast<int>(openbus::rendering::MAX_INTERIOR_LIGHTS)) {
-            continue;
+    const auto appendLight = [&](const ModelInteriorLight& light,
+                                 const Vehicle::InteriorLightController& controller, bool included,
+                                 bool forceOn) {
+        if (!included || material.interiorLightCount >=
+                             static_cast<int>(openbus::rendering::MAX_INTERIOR_LIGHTS)) {
+            return;
         }
-        const ModelInteriorLight& light = lights[index];
-        const Vehicle::InteriorLightController& controller = controllers[index];
-        const double brightness = std::max(
-            0.0, controller.isNumeric ? controller.numericValue : variables.get(light.controller));
+        const double brightness =
+            forceOn ? 1.0
+                    : std::max(0.0, controller.isNumeric ? controller.numericValue
+                                                         : variables.get(light.controller));
         const double strength = brightness * std::max(0.0, light.intensity);
         if (strength <= 0.0) {
-            continue;
+            return;
         }
         const int outputIndex = material.interiorLightCount++;
         for (std::size_t channel = 0; channel < 3; ++channel) {
@@ -40,6 +42,20 @@ void populateInteriorLightMaterial(openbus::rendering::ModelMaterial& material,
                                                             static_cast<float>(viewPosition[1]),
                                                             static_cast<float>(viewPosition[2])};
         material.interiorLightStrengths[outputIndex] = static_cast<float>(strength);
+    };
+    for (std::size_t index = 0; index < lights.size(); ++index) {
+        if (index >= controllers.size()) {
+            continue;
+        }
+        appendLight(lights[index], controllers[index], includeLight(index), forceOn(index));
+    }
+    for (std::size_t index = 0; index < copies.size(); ++index) {
+        const Vehicle::InteriorLightCopy& copy = copies[index];
+        if (copy.sourceIndex >= controllers.size()) {
+            continue;
+        }
+        appendLight(copy.light, controllers[copy.sourceIndex], includeLight(lights.size() + index),
+                    forceOn(lights.size() + index));
     }
     material.useInteriorLight = material.interiorLightCount > 0;
 }
@@ -175,14 +191,51 @@ float Vehicle::alphaScale(const Batch& batch) const {
 void Vehicle::applyInteriorLightMaterial(const Batch& batch,
                                          openbus::rendering::ModelMaterial& material) const {
     populateInteriorLightMaterial(
-        material, interiorLights, interiorLightControllers, variables, interiorLightRootModelView,
-        [&batch](std::size_t index) {
-            return std::find(batch.interiorLightIndexes.begin(), batch.interiorLightIndexes.end(),
-                             static_cast<int>(index)) != batch.interiorLightIndexes.end();
+        material, interiorLights, interiorLightControllers, interiorLightCopies, variables,
+        interiorLightRootModelView,
+        [this, &batch](std::size_t index) {
+            if (index < interiorLights.size()) {
+                return busLightEnabled(openbus::app::busOverrideLightId("interior", index)) &&
+                       std::find(batch.interiorLightIndexes.begin(),
+                                 batch.interiorLightIndexes.end(),
+                                 static_cast<int>(index)) != batch.interiorLightIndexes.end();
+            }
+            const InteriorLightCopy& copy = interiorLightCopies.at(index - interiorLights.size());
+            return busLightEnabled(copy.id) &&
+                   std::find(batch.interiorLightIndexes.begin(), batch.interiorLightIndexes.end(),
+                             static_cast<int>(copy.sourceIndex)) !=
+                       batch.interiorLightIndexes.end();
+        },
+        [this](std::size_t index) {
+            if (index < interiorLights.size()) {
+                return busLightTemporaryOverride(
+                           openbus::app::busOverrideLightId("interior", index))
+                    .value_or(false);
+            }
+            return busLightTemporaryOverride(
+                       interiorLightCopies.at(index - interiorLights.size()).id)
+                .value_or(false);
         });
 }
 
 void Vehicle::applyPassengerInteriorLights(openbus::rendering::ModelMaterial& material) const {
-    populateInteriorLightMaterial(material, interiorLights, interiorLightControllers, variables,
-                                  interiorLightRootModelView, [](std::size_t) { return true; });
+    populateInteriorLightMaterial(
+        material, interiorLights, interiorLightControllers, interiorLightCopies, variables,
+        interiorLightRootModelView,
+        [this](std::size_t index) {
+            if (index < interiorLights.size()) {
+                return busLightEnabled(openbus::app::busOverrideLightId("interior", index));
+            }
+            return busLightEnabled(interiorLightCopies.at(index - interiorLights.size()).id);
+        },
+        [this](std::size_t index) {
+            if (index < interiorLights.size()) {
+                return busLightTemporaryOverride(
+                           openbus::app::busOverrideLightId("interior", index))
+                    .value_or(false);
+            }
+            return busLightTemporaryOverride(
+                       interiorLightCopies.at(index - interiorLights.size()).id)
+                .value_or(false);
+        });
 }

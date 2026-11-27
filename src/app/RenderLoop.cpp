@@ -162,6 +162,16 @@ RenderLoop::RenderLoop(int width, int height, const char* title,
         gameLog.Warning("Vehicle odometer preferences were not loaded: " +
                         vehicleOdometerPreferencesError_);
     }
+    try {
+        busOverridesPath_ = openbus::app::busOverridesPreferencesPath();
+        busOverrides_ = openbus::app::loadBusOverrides(busOverridesPath_);
+        savedBusOverrides_ = busOverrides_;
+    } catch (const std::exception& error) {
+        busOverridesLoaded_ = false;
+        busOverridesStatus_ = error.what();
+        busOverridesStatusIsError_ = true;
+        gameLog.Warning("Bus Overrides were not loaded: " + busOverridesStatus_);
+    }
     simulationState_.sharedVariables().setSoundAvailable(soundEngine_.isAvailable());
     if (const char* diagnostics = openbus::getEnvironment("OPENBUS_SCRIPT_DIAGNOSTICS")) {
         drivetrainDiagnosticsEnabled_ = std::string(diagnostics) == "1";
@@ -575,6 +585,152 @@ void RenderLoop::persistPlayerOdometer(bool force) {
     }
 }
 
+openbus::app::BusOverrideIdentity RenderLoop::busOverrideIdentity(const Vehicle& vehicle) const {
+    openbus::app::BusOverrideIdentity identity;
+    if (vehicle.sharedDefinition) {
+        if (!vehicle.sharedDefinition->modelConfigPath.empty()) {
+            identity.modelKey =
+                openbus::app::busOverridePathKey(vehicle.sharedDefinition->modelConfigPath);
+        }
+        if (!vehicle.sharedDefinition->vehicleConfiguration.sourcePath.empty()) {
+            identity.busConfigurationKey = openbus::app::busOverridePathKey(
+                vehicle.sharedDefinition->vehicleConfiguration.sourcePath);
+        }
+    }
+    identity.appearanceKey = vehicle.setupOptions.appearanceKey;
+    return identity;
+}
+
+void RenderLoop::applyBusOverrideCameras(const openbus::app::BusOverrideRecord& record) {
+    defaultFieldOfViewDegrees_ = openbus::app::DEFAULT_FIELD_OF_VIEW;
+    minimumFieldOfViewDegrees_ = openbus::app::MIN_FIELD_OF_VIEW;
+    maximumFieldOfViewDegrees_ = openbus::app::MAX_FIELD_OF_VIEW;
+    if (record.fieldOfView.defaultDegrees) {
+        defaultFieldOfViewDegrees_ = *record.fieldOfView.defaultDegrees;
+    }
+    if (record.fieldOfView.minimumDegrees) {
+        minimumFieldOfViewDegrees_ = *record.fieldOfView.minimumDegrees;
+    }
+    if (record.fieldOfView.maximumDegrees) {
+        maximumFieldOfViewDegrees_ = *record.fieldOfView.maximumDegrees;
+    }
+    for (std::size_t index = 0; index < vehicleCameras_.size(); ++index) {
+        const VehicleCamera& baseCamera = vehicleCameras_[index];
+        const auto found = record.cameras.find(
+            openbus::app::busOverrideCameraId(baseCamera, index, vehicleCameras_));
+        if (found == record.cameras.end()) {
+            continue;
+        }
+        VehicleCamera& camera = vehicleCameras_[index];
+        for (std::size_t axis = 0; axis < camera.position.size(); ++axis) {
+            camera.position[axis] += found->second.positionOffset[axis];
+        }
+        camera.pan += found->second.panOffsetDegrees;
+        camera.tilt += found->second.tiltOffsetDegrees;
+        camera.orbitDistance =
+            std::max(0.0, camera.orbitDistance + found->second.orbitDistanceOffset);
+        if (found->second.fieldOfView) {
+            camera.fieldOfView = *found->second.fieldOfView;
+        }
+    }
+}
+
+void RenderLoop::applyCurrentBusOverrides() {
+    if (playerVehicle_ == nullptr || !playerVehicle_->sharedDefinition) {
+        return;
+    }
+    const openbus::app::BusOverrideIdentity identity = busOverrideIdentity(*playerVehicle_);
+    const openbus::app::BusOverrideRecord* record =
+        openbus::app::findBusOverride(busOverrides_, identity);
+    if (record != nullptr) {
+        playerVehicle_->applyBusOverrides(*record);
+        playerVehicle_->setupOptions.busOverride =
+            std::make_shared<const openbus::app::BusOverrideRecord>(*record);
+    } else {
+        playerVehicle_->applyBusOverrides({});
+        playerVehicle_->setupOptions.busOverride.reset();
+    }
+
+    playerVehicle_->temporaryBusLightEnabled.clear();
+    const std::string previewPrefix = std::to_string(playerVehicle_->motionObjectId) + "|";
+    for (const auto& [key, enabled] : temporaryBusLightEnabled_) {
+        if (key.rfind(previewPrefix, 0) == 0) {
+            playerVehicle_->temporaryBusLightEnabled.emplace(key.substr(previewPrefix.size()),
+                                                             enabled);
+        }
+    }
+
+    vehicleCameras_.clear();
+    const auto& cameras = playerVehicle_->sharedDefinition->vehicleConfiguration.cameras;
+    for (const VehicleCamera& camera : cameras) {
+        if (camera.kind == VehicleCameraKind::Driver ||
+            camera.kind == VehicleCameraKind::Passenger ||
+            camera.kind == VehicleCameraKind::Reflexion ||
+            camera.kind == VehicleCameraKind::Reflexion2) {
+            vehicleCameras_.push_back(camera);
+        }
+    }
+    defaultFieldOfViewDegrees_ = openbus::app::DEFAULT_FIELD_OF_VIEW;
+    minimumFieldOfViewDegrees_ = openbus::app::MIN_FIELD_OF_VIEW;
+    maximumFieldOfViewDegrees_ = openbus::app::MAX_FIELD_OF_VIEW;
+    if (record != nullptr) {
+        applyBusOverrideCameras(*record);
+    }
+}
+
+void RenderLoop::saveBusOverridesDraft() {
+    if (!busOverridesLoaded_) {
+        throw std::runtime_error(
+            "Bus Overrides cannot be saved because the settings file did not load");
+    }
+    openbus::app::saveBusOverrides(busOverridesPath_, busOverrides_);
+    savedBusOverrides_ = busOverrides_;
+    busOverridesDirty_ = false;
+    busOverridesStatus_ = "Bus Overrides saved.";
+    busOverridesStatusIsError_ = false;
+}
+
+void RenderLoop::revertBusOverridesDraft() {
+    if (!busOverridesLoaded_) {
+        throw std::runtime_error(
+            "Bus Overrides cannot be reverted because the settings file did not load");
+    }
+    busOverrides_ = savedBusOverrides_;
+    busOverridesDirty_ = false;
+    applyCurrentBusOverrides();
+    busOverridesStatus_ = "Unsaved Bus Overrides reverted.";
+    busOverridesStatusIsError_ = false;
+}
+
+void RenderLoop::openBusOverridesEditor() {
+    if (!busOverridesEditorOpen_) {
+        busOverridesPreviousFreeCameraEnabled_ = freeCameraEnabled_;
+        busOverridesPreviousFreeCameraPose_ = freeCameraPose_;
+        busOverridesPreviousCameraView_ = cameraView_;
+        busOverridesCameraStateSaved_ = true;
+    }
+    busOverridesEditorOpen_ = true;
+    pauseMenuOpen_ = false;
+    setPausedState(true);
+}
+
+void RenderLoop::closeBusOverridesEditor(bool resumeGame) {
+    busOverridesEditorOpen_ = false;
+    busOverridesWorldGizmoPositionValid_ = false;
+    busOverridesWorldGizmoDragging_ = false;
+    busOverridesWorldGizmoDragMode_ = -1;
+    busOverridesWorldGizmoDragAxis_ = -1;
+    busOverridesWorldGizmoItem_.clear();
+    if (busOverridesCameraStateSaved_) {
+        freeCameraEnabled_ = busOverridesPreviousFreeCameraEnabled_;
+        freeCameraPose_ = busOverridesPreviousFreeCameraPose_;
+        cameraView_ = busOverridesPreviousCameraView_;
+        busOverridesCameraStateSaved_ = false;
+    }
+    pauseMenuOpen_ = !resumeGame;
+    setPausedState(!resumeGame);
+}
+
 Vehicle* RenderLoop::AddVehicle(const std::filesystem::path& vehicleConfigPath,
                                 const std::filesystem::path& modelConfigPath,
                                 const VehiclePlacement& placement, ModelLoadingPolicy loadingPolicy,
@@ -600,6 +756,18 @@ Vehicle* RenderLoop::AddVehicle(const std::filesystem::path& vehicleConfigPath,
     }
     const VehicleConfig& vehicleConfiguration = definition->vehicleConfiguration;
     setupOptions.vehicleConfigurationPath = resolvedVehicleConfigPath;
+    const openbus::app::BusOverrideIdentity overrideIdentity{
+        openbus::app::busOverridePathKey(definition->modelConfigPath),
+        openbus::app::busOverridePathKey(vehicleConfiguration.sourcePath),
+        setupOptions.appearanceKey};
+    const openbus::app::BusOverrideRecord* overrideRecord =
+        openbus::app::findBusOverride(busOverrides_, overrideIdentity);
+    if (overrideRecord != nullptr) {
+        setupOptions.busOverride =
+            std::make_shared<const openbus::app::BusOverrideRecord>(*overrideRecord);
+    } else {
+        setupOptions.busOverride.reset();
+    }
     if (!isAiVehicle && configurePlayerView) {
         vehicleCameras_.clear();
         trafficReflectionViewsByIndex_.clear();
@@ -611,6 +779,12 @@ Vehicle* RenderLoop::AddVehicle(const std::filesystem::path& vehicleConfigPath,
                 camera.kind == VehicleCameraKind::Reflexion2) {
                 vehicleCameras_.push_back(camera);
             }
+        }
+        defaultFieldOfViewDegrees_ = openbus::app::DEFAULT_FIELD_OF_VIEW;
+        minimumFieldOfViewDegrees_ = openbus::app::MIN_FIELD_OF_VIEW;
+        maximumFieldOfViewDegrees_ = openbus::app::MAX_FIELD_OF_VIEW;
+        if (overrideRecord != nullptr) {
+            applyBusOverrideCameras(*overrideRecord);
         }
         vehicleScheduleViews_ = vehicleConfiguration.scheduleViews;
         vehicleTicketSellingViews_ = vehicleConfiguration.ticketSellingViews;
@@ -766,6 +940,17 @@ bool RenderLoop::AddTrafficVehicle(
         definition = sharedVehicleDefinition(resolvedConfig, modelConfig, configKind);
     }
     const auto& configuration = definition->vehicleConfiguration;
+    VehicleSetupOptions trafficSetupOptions;
+    trafficSetupOptions.vehicleConfigurationPath = resolvedConfig;
+    const openbus::app::BusOverrideIdentity trafficOverrideIdentity{
+        openbus::app::busOverridePathKey(definition->modelConfigPath),
+        openbus::app::busOverridePathKey(configuration.sourcePath),
+        {}};
+    if (const auto* record =
+            openbus::app::findBusOverride(busOverrides_, trafficOverrideIdentity)) {
+        trafficSetupOptions.busOverride =
+            std::make_shared<const openbus::app::BusOverrideRecord>(*record);
+    }
     if (!configuration.hasBoundingBox || configuration.boundingBox[0] <= 0.0 ||
         configuration.boundingBox[1] <= 0.0) {
         throw std::runtime_error("Map traffic requires a valid vehicle bounding box: " +
@@ -1033,6 +1218,15 @@ bool RenderLoop::AddTrafficVehicle(
                     frontBusConfiguration, configuredPlacement, rearBusConfiguration);
                 VehicleSetupOptions rearSetupOptions;
                 rearSetupOptions.vehicleConfigurationPath = rearConfigPath;
+                const openbus::app::BusOverrideIdentity rearOverrideIdentity{
+                    openbus::app::busOverridePathKey(rearDefinition->modelConfigPath),
+                    openbus::app::busOverridePathKey(rearVehicleConfiguration.sourcePath),
+                    {}};
+                if (const auto* record =
+                        openbus::app::findBusOverride(busOverrides_, rearOverrideIdentity)) {
+                    rearSetupOptions.busOverride =
+                        std::make_shared<const openbus::app::BusOverrideRecord>(*record);
+                }
                 const double rearModelOffsetZ =
                     -rearDefinition->vehicleConfiguration.centerOfGravityHeight;
                 trafficState.pendingCoupledVehicle = assetRequests->submit(
@@ -1057,12 +1251,14 @@ bool RenderLoop::AddTrafficVehicle(
     std::future<std::unique_ptr<Vehicle>> pendingVehicle = assetRequests->submit(
         [definition, configuredPlacement, modelOffsetZ, loadingPolicy, assetRequests,
          simulationState, soundEngine, soundViewpoint, isBus,
+         trafficSetupOptions = std::move(trafficSetupOptions),
          vehicleTextureScale = activeGraphicsPreferences_.vehicleTextureScale,
-         vehicleFrustumCulling = activeGraphicsPreferences_.vehicleFrustumCulling] {
-            return std::make_unique<Vehicle>(
-                definition, configuredPlacement, modelOffsetZ, loadingPolicy, *assetRequests,
-                *simulationState, *soundEngine, *soundViewpoint, true, true, VehicleSetupOptions{},
-                isBus, vehicleTextureScale, vehicleFrustumCulling, false);
+         vehicleFrustumCulling = activeGraphicsPreferences_.vehicleFrustumCulling]() mutable {
+            return std::make_unique<Vehicle>(definition, configuredPlacement, modelOffsetZ,
+                                             loadingPolicy, *assetRequests, *simulationState,
+                                             *soundEngine, *soundViewpoint, true, true,
+                                             std::move(trafficSetupOptions), isBus,
+                                             vehicleTextureScale, vehicleFrustumCulling, false);
         });
     trafficState.pendingVehicle = std::move(pendingVehicle);
     trafficFleet_.vehicles.push_back(std::move(trafficState));
@@ -1371,7 +1567,8 @@ void RenderLoop::ConfigureDayNight(double latitudeDegrees) {
 }
 
 void RenderLoop::SetPlayerVehicle(Vehicle* model) {
-    if (model != playerVehicle_) {
+    const bool changedVehicle = model != playerVehicle_;
+    if (changedVehicle) {
         persistPlayerOdometer(true);
         if (model != nullptr) {
             if (!model->setupOptions.vehicleConfigurationPath.empty()) {
@@ -1385,6 +1582,32 @@ void RenderLoop::SetPlayerVehicle(Vehicle* model) {
     playerTimetableCatalog_.invalidate();
     playerVehicle_ = model;
     if (playerVehicle_ != nullptr) {
+        if (changedVehicle) {
+            applyCurrentBusOverrides();
+            const int standardDriverCamera =
+                playerVehicle_->sharedDefinition->vehicleConfiguration.standardDriverCamera;
+            int driverIndex = 0;
+            int selectedCamera = -1;
+            for (std::size_t index = 0; index < vehicleCameras_.size(); ++index) {
+                if (vehicleCameras_[index].kind != VehicleCameraKind::Driver) {
+                    continue;
+                }
+                if (driverIndex == standardDriverCamera) {
+                    selectedCamera = static_cast<int>(index);
+                    break;
+                }
+                ++driverIndex;
+            }
+            cameraView_ =
+                selectedCamera >= 0 ? selectedCamera + 1 : (vehicleCameras_.empty() ? 0 : 1);
+            reflectionReferenceCamera_ = selectedCamera;
+            for (std::size_t index = 0;
+                 reflectionReferenceCamera_ < 0 && index < vehicleCameras_.size(); ++index) {
+                if (vehicleCameras_[index].kind == VehicleCameraKind::Driver) {
+                    reflectionReferenceCamera_ = static_cast<int>(index);
+                }
+            }
+        }
         mapBusVehicle_ = playerVehicle_;
         playerPassengerServiceEnabled_ = true;
         freeCameraEnabled_ = false;
@@ -1393,6 +1616,11 @@ void RenderLoop::SetPlayerVehicle(Vehicle* model) {
             glfwGetCursorPos(window_, &previousCursorX_, &previousCursorY_);
         }
         playerVehicle_->initializePlayerSystems();
+    } else if (changedVehicle) {
+        vehicleCameras_.clear();
+        defaultFieldOfViewDegrees_ = openbus::app::DEFAULT_FIELD_OF_VIEW;
+        minimumFieldOfViewDegrees_ = openbus::app::MIN_FIELD_OF_VIEW;
+        maximumFieldOfViewDegrees_ = openbus::app::MAX_FIELD_OF_VIEW;
     }
 }
 
@@ -2065,8 +2293,11 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 double selection = -1.0;
                 double distance = 0.0;
                 bool player = false;
+                std::size_t sourceIndex = 0;
             };
-            std::unordered_map<std::uint64_t, DiligentSpotlightSource> diligentSpotlightSources;
+            std::unordered_map<std::uint64_t,
+                               std::unordered_map<std::size_t, DiligentSpotlightSource>>
+                diligentSpotlightSources;
             diligentSpotlightSources.reserve(vehicles_.size());
             openbus::rendering::TraceScope vehiclePreparationTrace(
                 "render", "RenderLoop::drawDiligentScene.prepareVehicleDrawStates");
@@ -2086,8 +2317,19 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     const double spotlightSelection = vehicle->variables.get("spot_select");
                     const auto spotlightStatus = openbus::app::vehicle::spotlightSelectionStatus(
                         vehicle->spotlights.size(), spotlightSelection);
+                    const std::size_t selectedSpotlightIndex =
+                        spotlightStatus == openbus::app::vehicle::SpotlightStatus::Active
+                            ? static_cast<std::size_t>(std::nearbyint(spotlightSelection))
+                            : std::numeric_limits<std::size_t>::max();
                     if (lightSourceDebugOverlay_) {
                         for (std::size_t index = 0; index < vehicle->spotlights.size(); ++index) {
+                            const std::string sourceId =
+                                index < vehicle->spotlightSourceIds.size()
+                                    ? vehicle->spotlightSourceIds[index]
+                                    : openbus::app::busOverrideLightId("spotlight", index);
+                            if (!vehicle->busLightEnabled(sourceId)) {
+                                continue;
+                            }
                             openbus::rendering::VehicleSpotlight worldSpotlight;
                             if (openbus::app::vehicle::makeSpotlight(
                                     vehicle->spotlights, static_cast<double>(index), worldTransform,
@@ -2102,9 +2344,16 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             source.range = worldSpotlight.range;
                             source.outerAngleDegrees = worldSpotlight.outerAngleDegrees;
                             source.hasDirection = true;
-                            source.active =
+                            const bool selectedByController =
                                 spotlightStatus == openbus::app::vehicle::SpotlightStatus::Active &&
-                                std::nearbyint(spotlightSelection) == static_cast<double>(index);
+                                (selectedSpotlightIndex == index ||
+                                 (index < vehicle->spotlightCopySourceIndices.size() &&
+                                  vehicle->spotlightCopySourceIndices[index] ==
+                                      selectedSpotlightIndex));
+                            const bool forcedOn =
+                                vehicle->busLightTemporaryOverride(sourceId).value_or(false);
+                            source.active = (selectedByController || forcedOn) &&
+                                            vehicle->busLightEnabled(sourceId);
                             source.label = "V" + std::to_string(vehicle->motionObjectId) + " S" +
                                            std::to_string(index);
                             lightDebugSources.push_back(std::move(source));
@@ -2115,12 +2364,37 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         gameLog.Warning(
                             "Ignoring invalid vehicle spotlight selection or parameters");
                         vehicle->invalidSpotlightLogged = true;
-                    } else if (spotlightStatus == openbus::app::vehicle::SpotlightStatus::Active) {
-                        openbus::rendering::VehicleSpotlight spotlight;
-                        openbus::rendering::VehicleSpotlight worldSpotlight;
-                        if (openbus::app::vehicle::makeSpotlight(
-                                vehicle->spotlights, spotlightSelection, modelView, spotlight) ==
-                            openbus::app::vehicle::SpotlightStatus::Active) {
+                    }
+                    {
+                        for (std::size_t index = 0; index < vehicle->spotlights.size(); ++index) {
+                            const bool selectedByController =
+                                spotlightStatus == openbus::app::vehicle::SpotlightStatus::Active &&
+                                (index == selectedSpotlightIndex ||
+                                 (index < vehicle->spotlightCopySourceIndices.size() &&
+                                  vehicle->spotlightCopySourceIndices[index] ==
+                                      selectedSpotlightIndex));
+                            const std::string sourceId =
+                                index < vehicle->spotlightSourceIds.size()
+                                    ? vehicle->spotlightSourceIds[index]
+                                    : openbus::app::busOverrideLightId("spotlight", index);
+                            const bool forcedOn =
+                                vehicle->busLightTemporaryOverride(sourceId).value_or(false);
+                            if ((!selectedByController && !forcedOn) ||
+                                !vehicle->busLightEnabled(sourceId)) {
+                                continue;
+                            }
+                            openbus::rendering::VehicleSpotlight spotlight;
+                            openbus::rendering::VehicleSpotlight worldSpotlight;
+                            if (openbus::app::vehicle::makeSpotlight(
+                                    vehicle->spotlights, static_cast<double>(index), modelView,
+                                    spotlight) != openbus::app::vehicle::SpotlightStatus::Active) {
+                                if (!vehicle->invalidSpotlightLogged) {
+                                    gameLog.Warning("Ignoring invalid vehicle spotlight selection "
+                                                    "or parameters");
+                                    vehicle->invalidSpotlightLogged = true;
+                                }
+                                continue;
+                            }
                             const std::array<double, 4> lightCenter = {spotlight.position[0],
                                                                        spotlight.position[1],
                                                                        spotlight.position[2], 1.0};
@@ -2128,30 +2402,27 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                     spotlightFrustum, lightCenter, spotlight.range * 4.0)) {
                                 vehicleSpotlightCandidates.push_back(
                                     {spotlight, vehicle.get() == playerVehicle_, 0.0,
-                                     vehicle->motionObjectId});
+                                     vehicle->motionObjectId, index});
                                 if (openbus::app::vehicle::makeSpotlight(
-                                        vehicle->spotlights, spotlightSelection,
+                                        vehicle->spotlights, static_cast<double>(index),
                                         vehicleWorldTransform(*vehicle), worldSpotlight) ==
                                     openbus::app::vehicle::SpotlightStatus::Active) {
-                                    diligentSpotlightSources.insert_or_assign(
-                                        vehicle->motionObjectId,
-                                        DiligentSpotlightSource{worldSpotlight, spotlightSelection,
-                                                                std::hypot(spotlight.position[0],
-                                                                           spotlight.position[1],
-                                                                           spotlight.position[2]),
-                                                                vehicle.get() == playerVehicle_});
+                                    diligentSpotlightSources[vehicle->motionObjectId]
+                                        .insert_or_assign(
+                                            index, DiligentSpotlightSource{
+                                                       worldSpotlight, spotlightSelection,
+                                                       std::hypot(spotlight.position[0],
+                                                                  spotlight.position[1],
+                                                                  spotlight.position[2]),
+                                                       vehicle.get() == playerVehicle_, index});
                                 }
                             }
-                        } else if (!vehicle->invalidSpotlightLogged) {
-                            gameLog.Warning(
-                                "Ignoring invalid vehicle spotlight selection or parameters");
-                            vehicle->invalidSpotlightLogged = true;
                         }
                     }
                 }
                 if (lightSourceDebugOverlay_) {
-                    for (std::size_t lightIndex = 0;
-                         lightIndex < vehicle->interiorLights.size(); ++lightIndex) {
+                    for (std::size_t lightIndex = 0; lightIndex < vehicle->interiorLights.size();
+                         ++lightIndex) {
                         const auto& light = vehicle->interiorLights[lightIndex];
                         const double controllerValue =
                             lightIndex < vehicle->interiorLightControllers.size() &&
@@ -2164,10 +2435,41 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         LightDebugSource source;
                         source.kind = LightDebugSource::Kind::Interior;
                         source.position = {position[0], position[1], position[2]};
-                        source.active = std::isfinite(controllerValue) && controllerValue > 0.0 &&
-                                        light.intensity > 0.0;
+                        source.active =
+                            (vehicle
+                                 ->busLightTemporaryOverride(
+                                     openbus::app::busOverrideLightId("interior", lightIndex))
+                                 .value_or(false) ||
+                             (std::isfinite(controllerValue) && controllerValue > 0.0)) &&
+                            light.intensity > 0.0 &&
+                            vehicle->busLightEnabled(
+                                openbus::app::busOverrideLightId("interior", lightIndex));
                         source.label = "V" + std::to_string(vehicle->motionObjectId) + " I" +
                                        std::to_string(lightIndex);
+                        lightDebugSources.push_back(std::move(source));
+                    }
+                    for (const Vehicle::InteriorLightCopy& copy : vehicle->interiorLightCopies) {
+                        if (copy.sourceIndex >= vehicle->interiorLightControllers.size()) {
+                            continue;
+                        }
+                        const ModelInteriorLight& light = copy.light;
+                        const auto& controller =
+                            vehicle->interiorLightControllers[copy.sourceIndex];
+                        const double controllerValue =
+                            controller.isNumeric ? controller.numericValue
+                                                 : vehicle->variables.get(light.controller);
+                        const auto position = openbus::rendering::transformPoint(
+                            worldTransform,
+                            {light.position[1], -light.position[0], light.position[2], 1.0});
+                        LightDebugSource source;
+                        source.kind = LightDebugSource::Kind::Interior;
+                        source.position = {position[0], position[1], position[2]};
+                        source.active =
+                            (vehicle->busLightTemporaryOverride(copy.id).value_or(false) ||
+                             (std::isfinite(controllerValue) && controllerValue > 0.0)) &&
+                            light.intensity > 0.0 && vehicle->busLightEnabled(copy.id);
+                        source.label =
+                            "V" + std::to_string(vehicle->motionObjectId) + " " + copy.id;
                         lightDebugSources.push_back(std::move(source));
                     }
 
@@ -2195,11 +2497,13 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             LightDebugSource source;
                             source.kind = LightDebugSource::Kind::Enhanced;
                             source.position = {position[0], position[1], position[2]};
-                            source.active = std::isfinite(lightBatch.currentBrightness) &&
-                                            lightBatch.currentBrightness > 0.001;
-                            source.label =
-                                "V" + std::to_string(vehicle->motionObjectId) + " E" +
-                                std::to_string(lightBatch.lightIndex);
+                            source.active = (vehicle->busLightTemporaryOverride(lightBatch.sourceId)
+                                                 .value_or(false) ||
+                                             (std::isfinite(lightBatch.currentBrightness) &&
+                                              lightBatch.currentBrightness > 0.001)) &&
+                                            vehicle->busLightEnabled(lightBatch.sourceId);
+                            source.label = "V" + std::to_string(vehicle->motionObjectId) + " E" +
+                                           std::to_string(lightBatch.lightIndex);
                             if (light.enhanced && parameters.size() >= 6) {
                                 const auto direction = openbus::rendering::transformPoint(
                                     partToWorld,
@@ -2245,18 +2549,26 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                  index < vehicleSpotlights.size() && index < diligentSpotlightShadowSlots_.size();
                  ++index) {
                 auto& slot = diligentSpotlightShadowSlots_[index];
-                const auto source =
+                const auto vehicleSources =
                     diligentSpotlightSources.find(vehicleSpotlightCandidates[index].vehicleId);
-                if (source == diligentSpotlightSources.end()) {
+                if (vehicleSources == diligentSpotlightSources.end()) {
+                    slot = {};
+                    continue;
+                }
+                const auto source =
+                    vehicleSources->second.find(vehicleSpotlightCandidates[index].sourceIndex);
+                if (source == vehicleSources->second.end()) {
                     slot = {};
                     continue;
                 }
                 const DiligentSpotlightSource& selected = source->second;
                 if (slot.vehicleId != vehicleSpotlightCandidates[index].vehicleId ||
+                    slot.sourceIndex != vehicleSpotlightCandidates[index].sourceIndex ||
                     openbus::app::vehicle::spotlightSelectionChanged(slot.selection,
                                                                      selected.selection)) {
                     slot = {};
                     slot.vehicleId = vehicleSpotlightCandidates[index].vehicleId;
+                    slot.sourceIndex = vehicleSpotlightCandidates[index].sourceIndex;
                     slot.selection = selected.selection;
                 }
                 const int interval = selected.player
@@ -2285,9 +2597,14 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     break;
                 }
                 auto& slot = diligentSpotlightShadowSlots_[due.slot];
-                const auto source =
+                const auto vehicleSources =
                     diligentSpotlightSources.find(vehicleSpotlightCandidates[due.slot].vehicleId);
-                if (source == diligentSpotlightSources.end()) {
+                if (vehicleSources == diligentSpotlightSources.end()) {
+                    continue;
+                }
+                const auto source =
+                    vehicleSources->second.find(vehicleSpotlightCandidates[due.slot].sourceIndex);
+                if (source == vehicleSources->second.end()) {
                     continue;
                 }
                 const auto shadowCamera =
@@ -3354,6 +3671,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 drawOnFootUi();
                 drawPlayerTimetableUi();
                 drawPauseMenuUi();
+                drawBusOverridesUi(simulation,
+                                   openbus::rendering::multiplyMatrix4(projection, view));
                 drawDebugMenuUi();
             }
             overlayTrace.finish();

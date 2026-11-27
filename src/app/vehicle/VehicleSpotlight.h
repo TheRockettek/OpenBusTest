@@ -65,6 +65,7 @@ struct SpotlightCandidate {
     bool player = false;
     double viewDistance = 0.0;
     std::uint64_t vehicleId = 0;
+    std::size_t sourceIndex = 0;
 };
 
 inline std::vector<openbus::rendering::VehicleSpotlight>

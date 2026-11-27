@@ -803,10 +803,16 @@ void Vehicle::drawEnhancedLights(DisplayPart& part) {
             lightBatch.lightIndex >= enhancedLightControllers.size()) {
             continue;
         }
+        if (!busLightEnabled(lightBatch.sourceId)) {
+            continue;
+        }
         const ModelEnhancedLight& light = enhancedLights[lightBatch.lightIndex];
         const std::vector<double>& parameters = light.parameters;
         const std::size_t requiredParameters = light.enhanced ? 22 : 11;
-        if (parameters.size() < requiredParameters || lightBatch.currentBrightness <= 0.0) {
+        const double brightness = busLightTemporaryOverride(lightBatch.sourceId).value_or(false)
+                                      ? 1.0
+                                      : lightBatch.currentBrightness;
+        if (parameters.size() < requiredParameters || brightness <= 0.0) {
             continue;
         }
         const std::size_t sizeIndex = light.enhanced ? 14 : 6;
@@ -962,8 +968,8 @@ void Vehicle::drawEnhancedLights(DisplayPart& part) {
         batch.emissionColor = {1.0, 1.0, 1.0};
 
         openbus::rendering::setModelViewMatrix(openbus::rendering::identityMatrix());
-        drawBatch(batch, std::clamp(lightBatch.currentBrightness * coneBrightness, 0.0, 1.0), false,
-                  nullptr, 2, true, 0, part.visibilityFade, true);
+        drawBatch(batch, std::clamp(brightness * coneBrightness, 0.0, 1.0), false, nullptr, 2, true,
+                  0, part.visibilityFade, true);
         openbus::rendering::setModelViewMatrix(partModelView);
     }
 }

@@ -1,6 +1,7 @@
 // Vehicle lifecycle, scripting and simulation state synchronisation.
 
 #include "app/vehicle/Vehicle.h"
+#include "app/vehicle/BusOverrides.h"
 #include "app/vehicle/PassengerRequestVariables.h"
 #include "app/vehicle/VehicleMaterialSelection.h"
 
@@ -109,6 +110,145 @@ void Vehicle::updateScripts(bool isAiVehicle) {
     openbus::app::vehicle::synchronizePassengerDoorOpenVariables(variables);
 }
 
+void Vehicle::applyBusOverrides(const openbus::app::BusOverrideRecord& record) {
+    if (!sharedDefinition) {
+        throw std::logic_error("Cannot apply Bus Overrides without a shared vehicle definition");
+    }
+
+    const auto& base = sharedDefinition->modelConfiguration;
+    interiorLights = base.interiorLights;
+    enhancedLights = base.enhancedLights;
+    spotlights = base.spotlights;
+    interiorLightCopies.clear();
+    disabledBusLightSourceIds.clear();
+
+    const auto rebuildControllers = [](const auto& lights, auto& controllers) {
+        controllers.clear();
+        controllers.reserve(lights.size());
+        for (const auto& light : lights) {
+            char* parsedEnd = nullptr;
+            const double numericValue = std::strtod(light.controller.c_str(), &parsedEnd);
+            controllers.push_back(
+                {parsedEnd != light.controller.c_str() && *parsedEnd == '\0', numericValue});
+        }
+    };
+    rebuildControllers(interiorLights, interiorLightControllers);
+    rebuildControllers(enhancedLights, enhancedLightControllers);
+
+    spotlightSourceIds.clear();
+    spotlightCopySourceIndices.clear();
+    spotlightSourceIds.reserve(spotlights.size());
+    spotlightCopySourceIndices.reserve(spotlights.size());
+    for (std::size_t index = 0; index < spotlights.size(); ++index) {
+        spotlightSourceIds.push_back(openbus::app::busOverrideLightId("spotlight", index));
+        spotlightCopySourceIndices.push_back(std::numeric_limits<std::size_t>::max());
+    }
+
+    for (DisplayPart& part : displayLists) {
+        part.enhancedLightBatches.erase(
+            std::remove_if(part.enhancedLightBatches.begin(), part.enhancedLightBatches.end(),
+                           [](const DisplayPart::EnhancedLightBatch& batch) {
+                               return batch.sourceId.rfind("copy:", 0) == 0;
+                           }),
+            part.enhancedLightBatches.end());
+        part.enhancedLightIndexes.erase(
+            std::remove_if(part.enhancedLightIndexes.begin(), part.enhancedLightIndexes.end(),
+                           [&](std::size_t index) { return index >= base.enhancedLights.size(); }),
+            part.enhancedLightIndexes.end());
+        for (DisplayPart::EnhancedLightBatch& batch : part.enhancedLightBatches) {
+            batch.sourceId = openbus::app::busOverrideLightId("enhanced", batch.lightIndex);
+        }
+    }
+
+    for (const auto& [id, pose] : record.lights) {
+        const std::size_t separator = id.find(':');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        const std::string kind = id.substr(0, separator);
+        std::size_t index = 0;
+        const char* const first = id.data() + separator + 1;
+        const char* const last = id.data() + id.size();
+        const auto [parsed, error] = std::from_chars(first, last, index);
+        if (error != std::errc{} || parsed != last) {
+            continue;
+        }
+
+        if (kind == "interior" && index < interiorLights.size()) {
+            openbus::app::applyBusLightPoseOverride(interiorLights[index], pose);
+        } else if (kind == "enhanced" && index < enhancedLights.size()) {
+            openbus::app::applyBusLightPoseOverride(enhancedLights[index], pose);
+        } else if (kind == "spotlight" && index < spotlights.size()) {
+            openbus::app::applyBusLightPoseOverride(spotlights[index], pose);
+        } else {
+            continue;
+        }
+        if (!pose.enabled) {
+            disabledBusLightSourceIds.insert(id);
+        }
+    }
+
+    for (const openbus::app::BusLightCopyOverride& copy : record.copies) {
+        const std::size_t separator = copy.sourceId.find(':');
+        if (separator == std::string::npos) {
+            continue;
+        }
+        const std::string kind = copy.sourceId.substr(0, separator);
+        std::size_t sourceIndex = 0;
+        const char* const first = copy.sourceId.data() + separator + 1;
+        const char* const last = copy.sourceId.data() + copy.sourceId.size();
+        const auto [parsed, error] = std::from_chars(first, last, sourceIndex);
+        if (error != std::errc{} || parsed != last) {
+            continue;
+        }
+        if (kind == "interior" && sourceIndex < interiorLights.size()) {
+            InteriorLightCopy runtimeCopy;
+            runtimeCopy.id = copy.id;
+            runtimeCopy.sourceIndex = sourceIndex;
+            runtimeCopy.light = interiorLights[sourceIndex];
+            openbus::app::applyBusLightPoseOverride(runtimeCopy.light, copy.pose);
+            interiorLightCopies.push_back(std::move(runtimeCopy));
+        } else if (kind == "enhanced" && sourceIndex < base.enhancedLights.size()) {
+            const std::size_t copyIndex = enhancedLights.size();
+            ModelEnhancedLight runtimeCopy = enhancedLights[sourceIndex];
+            openbus::app::applyBusLightPoseOverride(runtimeCopy, copy.pose);
+            enhancedLights.push_back(std::move(runtimeCopy));
+            enhancedLightControllers.push_back(enhancedLightControllers[sourceIndex]);
+            for (DisplayPart& part : displayLists) {
+                std::vector<DisplayPart::EnhancedLightBatch> newBatches;
+                for (const DisplayPart::EnhancedLightBatch& sourceBatch :
+                     part.enhancedLightBatches) {
+                    if (sourceBatch.lightIndex != sourceIndex ||
+                        sourceBatch.sourceId !=
+                            openbus::app::busOverrideLightId("enhanced", sourceIndex)) {
+                        continue;
+                    }
+                    DisplayPart::EnhancedLightBatch copyBatch = sourceBatch;
+                    copyBatch.lightIndex = copyIndex;
+                    copyBatch.sourceId = copy.id;
+                    newBatches.push_back(std::move(copyBatch));
+                }
+                if (!newBatches.empty()) {
+                    part.enhancedLightIndexes.push_back(copyIndex);
+                    part.enhancedLightBatches.insert(part.enhancedLightBatches.end(),
+                                                     newBatches.begin(), newBatches.end());
+                }
+            }
+        } else if (kind == "spotlight" && sourceIndex < base.spotlights.size()) {
+            ModelSpotlight runtimeCopy = spotlights[sourceIndex];
+            openbus::app::applyBusLightPoseOverride(runtimeCopy, copy.pose);
+            spotlights.push_back(std::move(runtimeCopy));
+            spotlightSourceIds.push_back(copy.id);
+            spotlightCopySourceIndices.push_back(sourceIndex);
+        } else {
+            continue;
+        }
+        if (!copy.pose.enabled) {
+            disabledBusLightSourceIds.insert(copy.id);
+        }
+    }
+}
+
 Vehicle::DeferredTrafficInitializationStep Vehicle::finishDeferredTrafficInitialization() {
     if (!deferredInitializationStarted) {
         if (!deferredDefinition) {
@@ -122,6 +262,9 @@ Vehicle::DeferredTrafficInitializationStep Vehicle::finishDeferredTrafficInitial
                 gameLog.Error("Lua script error: " + error);
             }
             load(*definition);
+            if (setupOptions.busOverride) {
+                applyBusOverrides(*setupOptions.busOverride);
+            }
         }
         {
             TraceScope scriptsTrace("traffic", "deferredTraffic.initializeScripts");
@@ -176,6 +319,9 @@ Vehicle::DeferredTrafficInitializationStep Vehicle::finishDeferredTrafficInitial
     {
         TraceScope cacheTrace("traffic", "deferredTraffic.cacheSharedDisplayLists");
         cacheSharedDisplayLists();
+    }
+    if (setupOptions.busOverride) {
+        applyBusOverrides(*setupOptions.busOverride);
     }
     soundEventsEnabled = true;
     return DeferredTrafficInitializationStep::Complete;

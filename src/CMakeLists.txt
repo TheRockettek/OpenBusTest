@@ -205,6 +205,13 @@ openbus_add_module(openbus_audio
         OpenAL::OpenAL
 )
 
+openbus_add_module(openbus_bus_overrides
+    SOURCES
+        app/vehicle/BusOverrides.cpp
+    DEPENDS
+        openbus_config
+)
+
 openbus_add_module(openbus_input
     SOURCES
         input/VehicleInputBindings.cpp
@@ -446,6 +453,7 @@ add_executable(OpenBus
 openbus_apply_project_settings(OpenBus)
 target_link_libraries(OpenBus PRIVATE
     openbus_audio
+    openbus_bus_overrides
     openbus_input
     openbus_map
     openbus_physics

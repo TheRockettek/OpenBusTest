@@ -567,6 +567,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
         }
         DisplayPart::EnhancedLightBatch lightBatch;
         lightBatch.lightIndex = lightIndex;
+        lightBatch.sourceId = openbus::app::busOverrideLightId("enhanced", lightIndex);
         lightBatch.batch.baseTextureName =
             light.textureName.empty() ? "Texture/light.bmp" : light.textureName;
         lightBatch.batch.textureName = lightBatch.batch.baseTextureName;

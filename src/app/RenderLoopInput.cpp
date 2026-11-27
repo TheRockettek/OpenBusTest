@@ -106,8 +106,9 @@ double RenderLoop::currentFieldOfView() const {
     const VehicleCamera* camera = currentVehicleCamera();
     const double baseFieldOfView = camera != nullptr && camera->fieldOfView > 0.0
                                        ? camera->fieldOfView
-                                       : DEFAULT_FIELD_OF_VIEW;
-    return std::clamp(baseFieldOfView + fieldOfViewOffset_, MIN_FIELD_OF_VIEW, MAX_FIELD_OF_VIEW);
+                                       : defaultFieldOfViewDegrees_;
+    return std::clamp(baseFieldOfView + fieldOfViewOffset_, minimumFieldOfViewDegrees_,
+                      maximumFieldOfViewDegrees_);
 }
 
 void RenderLoop::beginFrame(double fixedTimeStep) {
@@ -165,7 +166,8 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
         !imguiEnabled_ || !uiWantsKeyboard || pauseMenuOpen_ || debugMenuOpen_;
     const bool gameKeyboardAvailable = !imguiEnabled_ || (!uiWantsKeyboard && !uiWantsText);
     const bool gameKeyboardCaptured = !gameKeyboardAvailable;
-    gameMouseInputCaptured_ = imguiEnabled_ && ImGui::GetIO().WantCaptureMouse;
+    gameMouseInputCaptured_ = (imguiEnabled_ && ImGui::GetIO().WantCaptureMouse) ||
+                              (busOverridesEditorOpen_ && busOverridesWorldGizmoDragging_);
     if (gameKeyboardCaptured && !gameKeyboardInputCaptured_ && playerVehicle_ != nullptr &&
         playerVehicle_->scripts) {
         const auto& bindings = vehicleKeyBindings();
@@ -201,10 +203,13 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     const bool pauseMenuTogglePressed = glfwGetKey(window_, GLFW_KEY_ESCAPE) == GLFW_PRESS;
     if (fixedTimeStep < 0.0 && keyboardAvailable && pauseMenuTogglePressed &&
         !previousPauseMenuToggleState_) {
-        if (debugMenuOpen_) {
+        if (busOverridesEditorOpen_) {
+            closeBusOverridesEditor(false);
+        } else if (debugMenuOpen_) {
             debugMenuOpen_ = false;
         } else if (pauseMenuOpen_) {
             pauseMenuOpen_ = false;
+            busOverridesEditorOpen_ = false;
             setPausedState(false);
         } else {
             pauseMenuOpen_ = true;
@@ -217,8 +222,12 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     if (fixedTimeStep < 0.0 && keyboardAvailable && gameKeyboardAvailable && pauseTogglePressed &&
         !previousPauseToggleState_) {
         const bool resume = paused_;
-        setPausedState(!paused_);
-        if (resume) {
+        if (resume && busOverridesEditorOpen_) {
+            closeBusOverridesEditor(true);
+        } else {
+            setPausedState(!paused_);
+        }
+        if (resume && !busOverridesEditorOpen_) {
             pauseMenuOpen_ = false;
         }
     }
