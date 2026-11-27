@@ -149,6 +149,8 @@ openbus_add_probe(OpenBusVehicleTextureResolverProbe VehicleTextureResolverProbe
 openbus_add_probe(OpenBusPreparedMapTexturesProbe PreparedMapTexturesProbe.cpp LIBS openbus_assets)
 openbus_add_probe(OpenBusPreparedTerrainTexturePathsProbe PreparedTerrainTexturePathsProbe.cpp
     LIBS openbus_assets)
+openbus_add_probe(OpenBusPreparedSceneryDecodeProbe PreparedSceneryDecodeProbe.cpp
+    LIBS openbus_scenery_preparation)
 openbus_add_probe(OpenBusSharedMapTextureImagesProbe SharedMapTextureImagesProbe.cpp
     LIBS openbus_assets Threads::Threads)
 openbus_add_probe(OpenBusO3DLoaderProbe O3DLoaderProbe.cpp LIBS openbus_assets

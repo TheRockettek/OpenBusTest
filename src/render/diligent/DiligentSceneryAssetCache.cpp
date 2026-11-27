@@ -313,7 +313,7 @@ std::size_t DiligentSceneryAssetCache::scheduleSeasonalTextures() {
                                              openbus::pathToUtf8(path));
                 }
                 const std::string imageKey = openbus::pathToUtf8(path.lexically_normal());
-                return textureImages_.getOrDecode(imageKey, [&path] {
+                return textureImages_.getOrDecode(imageKey, path, [&path] {
                     textureLog.Trace("Reading Diligent seasonal scenery image: " +
                                      openbus::pathToUtf8(path));
                     auto image = std::make_shared<Image>();
@@ -487,7 +487,14 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
                std::to_string(residentMiB) + "/" + std::to_string(budgetMiB) +
                " MiB; image decodes " + std::to_string(imageStats.decodeAttempts) +
                ", shared image uses " + std::to_string(imageStats.sharedImageUses) +
-               ", incomplete assets " + std::to_string(incompleteAssetKeys_.size());
+               ", decoded-image cache " +
+               std::to_string(imageStats.cachedImageCount) + " images / " +
+               std::to_string(imageStats.cachedImageBytes / (1024U * 1024U)) +
+               "/" +
+               std::to_string(SharedMapTextureImages::defaultImageCacheBudgetBytes /
+                              (1024U * 1024U)) +
+               " MiB (evictions " + std::to_string(imageStats.imageCacheEvictions) +
+               "), incomplete assets " + std::to_string(incompleteAssetKeys_.size());
 
     std::size_t listedAssets = 0;
     for (const std::string& key : pendingOrder_) {
@@ -553,6 +560,17 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
 std::size_t DiligentSceneryAssetCache::retain(
     std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
     std::span<const std::filesystem::path> seasonalTextures) {
+    const bool sameAssets =
+        assets.size() == retainedAssetPaths_.size() &&
+        std::equal(assets.begin(), assets.end(), retainedAssetPaths_.begin());
+    const bool sameTextures =
+        seasonalTextures.size() == retainedSeasonalTexturePaths_.size() &&
+        std::equal(seasonalTextures.begin(), seasonalTextures.end(),
+                   retainedSeasonalTexturePaths_.begin());
+    if (retentionEnabled_ && sameAssets && sameTextures) {
+        return 0;
+    }
+
     std::unordered_set<std::string> retainedAssets;
     retainedAssets.reserve(assets.size());
     for (const auto& [configPath, omsiRoot] : assets) {
@@ -567,6 +585,8 @@ std::size_t DiligentSceneryAssetCache::retain(
     retentionEnabled_ = true;
     retainedAssetKeys_ = std::move(retainedAssets);
     retainedSeasonalTextureKeys_ = std::move(retainedTextures);
+    retainedAssetPaths_.assign(assets.begin(), assets.end());
+    retainedSeasonalTexturePaths_.assign(seasonalTextures.begin(), seasonalTextures.end());
     std::size_t removed = 0;
     for (auto asset = assets_.begin(); asset != assets_.end();) {
         if (retainedAssetKeys_.contains(asset->first)) {

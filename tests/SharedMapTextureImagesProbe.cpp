@@ -73,13 +73,66 @@ void checkSharedImage() {
             "Shared image had an unexpected size");
     std::weak_ptr<Image> lifetime = images.front();
     images.clear();
-    require(lifetime.expired(), "Sharing index retained an unused image");
+    require(!lifetime.expired() && cache.stats().cachedImageBytes == 4 * 1024 * 1024,
+            "Bounded image cache did not retain a recent decoded image");
     auto reloaded = cache.getOrDecode("shared", [&] {
         ++decodes;
         return makeImage();
     });
-    require(reloaded && decodes == 2, "Expired image was not decoded again");
-    std::cout << "Eight requests: one 4194304-byte image instead of eight copies\n";
+    require(reloaded == lifetime.lock() && decodes == 1,
+            "Cached image was decoded again after its callers released it");
+    std::cout << "Eight requests: one 4194304-byte image, retained within the cache budget\n";
+}
+
+void checkBoundedImageCacheEviction() {
+    constexpr std::size_t imageBytes = 4 * 1024 * 1024;
+    SharedMapTextureImages cache(imageBytes);
+    auto first = cache.getOrDecode("first", [] { return makeImage(); });
+    std::weak_ptr<Image> firstLifetime = first;
+    first.reset();
+    auto second = cache.getOrDecode("second", [] { return makeImage(); });
+    require(second && cache.stats().cachedImageBytes == imageBytes &&
+                cache.stats().cachedImageCount == 1 &&
+                cache.stats().imageCacheEvictions == 1,
+            "Image cache exceeded its byte budget or did not evict the least-recent image");
+    require(firstLifetime.expired(), "Evicted image remained strongly retained");
+    int firstDecodes = 0;
+    auto decodedAgain = cache.getOrDecode("first", [&] {
+        ++firstDecodes;
+        return makeImage();
+    });
+    require(decodedAgain && firstDecodes == 1,
+            "Evicted image was not decoded again on a later request");
+}
+
+void checkSourceVersionInvalidation() {
+    const auto root = openbus::probe::makeProbeDirectory("openbus-image-cache-version", false);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { openbus::probe::removeProbeDirectory(path); }
+    } cleanup{root};
+    const auto source = root / "texture.bin";
+    {
+        std::ofstream file(source, std::ios::binary);
+        file.put('a');
+        require(static_cast<bool>(file), "Could not write initial texture source");
+    }
+
+    SharedMapTextureImages cache;
+    int decodes = 0;
+    const auto decode = [&] {
+        ++decodes;
+        return makeImage();
+    };
+    auto first = cache.getOrDecode("texture", source, decode);
+    {
+        std::ofstream file(source, std::ios::binary | std::ios::trunc);
+        file.write("changed", 7);
+        require(static_cast<bool>(file), "Could not update texture source");
+    }
+    auto changed = cache.getOrDecode("texture", source, decode);
+    require(first != changed && decodes == 2,
+            "Changed source file reused a decoded image from an earlier version");
 }
 
 void checkIndependentDecodes() {
@@ -181,6 +234,8 @@ void checkSeasonalPathSharing() {
 int main() {
     try {
         checkSharedImage();
+        checkBoundedImageCacheEviction();
+        checkSourceVersionInvalidation();
         checkIndependentDecodes();
         checkFailureRetry();
         checkCleanupPreservesLiveImages();

@@ -139,7 +139,8 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
         PreparedSceneryAsset prepared;
         auto preparation = preparedSceneryAssetConfigs.find(cacheKey);
         if (preparation == preparedSceneryAssetConfigs.end()) {
-            prepared = prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_);
+            prepared = prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_,
+                                           impl_->openGLResourcesEnabled);
         } else {
             prepared = std::move(*preparation->second);
             preparedSceneryAssetConfigs.erase(preparation);

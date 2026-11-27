@@ -58,7 +58,8 @@ PreparedSceneryMesh prepareSceneryMesh(const std::filesystem::path& meshPath);
 
 PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath,
                                          const std::filesystem::path& omsiRootPath,
-                                         SharedMapTextureImages& textureImages) {
+                                         SharedMapTextureImages& textureImages,
+                                         bool decodeImages) {
     PreparedSceneryAsset prepared;
     prepared.objectConfiguration = loadSceneryObjectFile(configPath);
     prepared.modelConfigPath = resolveSceneryObjectModelConfigPath(prepared.objectConfiguration);
@@ -117,12 +118,15 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             prepared.resolvedTexturePaths.try_emplace(textureName, texturePath);
             return;
         }
-        const std::string key = openbus::pathToUtf8(texturePath.lexically_normal());
-        if (prepared.decodedTextures.contains(key)) {
-            prepared.resolvedTexturePaths.try_emplace(textureName, texturePath);
+        prepared.resolvedTexturePaths.try_emplace(textureName, texturePath);
+        if (!decodeImages) {
             return;
         }
-        auto image = textureImages.getOrDecode(key, [&texturePath] {
+        const std::string key = openbus::pathToUtf8(texturePath.lexically_normal());
+        if (prepared.decodedTextures.contains(key)) {
+            return;
+        }
+        auto image = textureImages.getOrDecode(key, texturePath, [&texturePath] {
             textureLog.Trace("Reading scenery image: " + openbus::pathToUtf8(texturePath));
             auto decoded = std::make_shared<Image>();
             if (!TextureLoader::readImage(texturePath, *decoded)) {
@@ -132,7 +136,6 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             return decoded;
         });
         prepared.decodedTextures.emplace(key, std::move(image));
-        prepared.resolvedTexturePaths.try_emplace(textureName, texturePath);
     };
     const auto decodeOptionalTexture = [&](const std::string& textureName) {
         if (prepared.auxiliaryTexturePreparationErrors.contains(textureName)) {

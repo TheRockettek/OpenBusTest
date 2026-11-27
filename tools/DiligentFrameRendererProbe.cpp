@@ -3125,6 +3125,8 @@ void runDiligentScriptTextureProbe(GLFWwindow& window) {
     const std::array<std::uint64_t, 1> retainedScenery = {7101};
     require(renderer.retainMapSceneryRuntimeTextures(retainedScenery) == 0,
             "Diligent frame host evicted a retained scenery script texture cache");
+    require(renderer.retainMapSceneryRuntimeTextures(retainedScenery) == 0,
+            "Diligent frame host changed runtime texture retention for an unchanged active set");
     bool zeroRetainedSceneryIdRejected = false;
     const std::array<std::uint64_t, 1> zeroSceneryId = {0};
     try {

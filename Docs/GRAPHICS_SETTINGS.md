@@ -89,9 +89,12 @@ When retained scenery resources are still queued or being published, the in-game
 remaining scenery asset and seasonal-texture count in the bottom-right corner; the indicator
 disappears when the active window has no remaining work.
 While scenery resources are loading, the log reports queued, preparing, ready-to-upload, and
-cached asset/texture counts every ten seconds, along with texture-cache usage and image-decode
-counts. For per-file asset and image paths, set `OPENBUS_LOG_LEVEL=TRACE` before starting OpenBus;
-trace logging can produce a large log on maps with many scenery assets.
+cached asset/texture counts every ten seconds, along with GPU texture-cache usage and decoded
+image-cache usage, hits, and evictions. Decoded images are retained in a bounded 128 MiB
+per-cache LRU to reuse recently loaded textures without holding the map's entire decoded image
+set in system memory. File size and modification time are part of the decoded-image cache key.
+For per-file asset and image paths, set `OPENBUS_LOG_LEVEL=TRACE` before starting OpenBus; trace
+logging can produce a large log on maps with many scenery assets.
 
 Exterior and on-foot camera views use a 0.2 m near plane to improve depth precision on distant
 surfaces; interior vehicle views retain the 0.1 m near plane to avoid clipping nearby cockpit

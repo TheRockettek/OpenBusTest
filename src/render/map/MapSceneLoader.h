@@ -161,7 +161,8 @@ class MapSceneLoader {
                                             int tileY,
                                             const openbus::map::MapCoordinates& coordinates,
                                             bool hasWaterMarker,
-                                            const std::filesystem::path& waterPath);
+                                            const std::filesystem::path& waterPath,
+                                            bool decodeImages);
     std::vector<std::string> collectTileSceneryAssets(const openbus::map::MapTileData& tile);
     void requestTileSceneryAssets(const std::vector<std::string>& assetKeys,
                                   std::uint64_t tileKeyValue);

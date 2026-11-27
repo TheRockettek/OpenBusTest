@@ -81,9 +81,12 @@ struct PreparedSceneryAsset {
     std::exception_ptr preparationError;
 };
 
-// CPU-only preparation; images and geometry are never uploaded to a graphics API.
+// CPU-only preparation; images and geometry are never uploaded to a graphics API. When the
+// renderer loads textures independently, decodeImages can be disabled while retaining resolved
+// texture paths and prepared geometry.
 [[nodiscard]] PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath,
                                                        const std::filesystem::path& omsiRoot,
-                                                       SharedMapTextureImages& textureImages);
+                                                       SharedMapTextureImages& textureImages,
+                                                       bool decodeImages = true);
 
 } // namespace openbus::rendering

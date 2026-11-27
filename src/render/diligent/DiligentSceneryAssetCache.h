@@ -14,6 +14,7 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include <vector>
 
 namespace Diligent {
 struct IRenderDevice;
@@ -112,6 +113,8 @@ class DiligentSceneryAssetCache final {
     bool retentionEnabled_ = false;
     std::unordered_set<std::string> retainedAssetKeys_;
     std::unordered_set<std::string> retainedSeasonalTextureKeys_;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>> retainedAssetPaths_;
+    std::vector<std::filesystem::path> retainedSeasonalTexturePaths_;
     std::unordered_set<std::string> staleAssetKeys_;
     std::unordered_set<std::string> staleSeasonalTextureKeys_;
     std::unordered_set<std::string> incompleteAssetKeys_;

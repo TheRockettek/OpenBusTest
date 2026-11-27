@@ -32,6 +32,7 @@
 #include <cmath>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -136,6 +137,29 @@ struct DiligentFrameRenderer::Impl {
         std::unordered_map<std::size_t, FreeTexturePath> freeTexturePaths;
     };
 
+    struct FreeTexturePathKey {
+        std::filesystem::path objectRoot;
+        std::filesystem::path modelRoot;
+        std::filesystem::path omsiRoot;
+        std::string textureName;
+
+        bool operator==(const FreeTexturePathKey&) const = default;
+    };
+
+    struct FreeTexturePathKeyHash {
+        std::size_t operator()(const FreeTexturePathKey& key) const noexcept {
+            std::size_t seed = std::hash<std::string>{}(key.textureName);
+            const auto combine = [&seed](const std::filesystem::path& path) {
+                seed ^= std::hash<std::filesystem::path>{}(path) + 0x9e3779b9U + (seed << 6U) +
+                        (seed >> 2U);
+            };
+            combine(key.objectRoot);
+            combine(key.modelRoot);
+            combine(key.omsiRoot);
+            return seed;
+        }
+    };
+
     DiligentVulkanFrame frame;
     DiligentMultisamplingSelection multisamplingSelection;
     std::unique_ptr<DiligentTexture2D> fallbackTexture;
@@ -153,6 +177,10 @@ struct DiligentFrameRenderer::Impl {
     double reflectionMaximumFrameRate = 0.0;
     std::unordered_map<std::uint64_t, VehicleAssetRecord> vehicleAssets;
     std::unordered_map<std::uint64_t, MapSceneryRuntimeTextureRecord> mapSceneryRuntimeTextures;
+    std::unordered_map<FreeTexturePathKey, std::filesystem::path, FreeTexturePathKeyHash>
+        resolvedMapSceneryFreeTexturePaths;
+    std::vector<std::uint64_t> retainedMapSceneryRuntimeTextureIds;
+    bool hasRetainedMapSceneryRuntimeTextureIds = false;
     std::unordered_map<std::string, HumanAssetRecord> humanAssets;
     std::unique_ptr<DiligentMapTileSet> mapTiles;
     std::optional<openbus::map::MapCoordinates> mapCoordinates;
@@ -664,8 +692,19 @@ std::filesystem::path DiligentFrameRenderer::resolveMapSceneryFreeTexturePath(
     resolved.objectRoot = normalizedObjectRoot;
     resolved.modelRoot = normalizedModelRoot;
     resolved.omsiRoot = normalizedOmsiRoot;
-    resolved.resolvedPath = openbus::assets::findSceneryTexture(
-        normalizedObjectRoot, normalizedModelRoot, normalizedOmsiRoot, textureName);
+    const Impl::FreeTexturePathKey sharedKey{normalizedObjectRoot, normalizedModelRoot,
+                                              normalizedOmsiRoot, textureName};
+    const auto sharedPath = impl_->resolvedMapSceneryFreeTexturePaths.find(sharedKey);
+    if (sharedPath != impl_->resolvedMapSceneryFreeTexturePaths.end()) {
+        resolved.resolvedPath = sharedPath->second;
+    } else {
+        resolved.resolvedPath = openbus::assets::findSceneryTexture(
+            normalizedObjectRoot, normalizedModelRoot, normalizedOmsiRoot, textureName);
+        if (impl_->resolvedMapSceneryFreeTexturePaths.size() >= 4096) {
+            impl_->resolvedMapSceneryFreeTexturePaths.clear();
+        }
+        impl_->resolvedMapSceneryFreeTexturePaths.emplace(sharedKey, resolved.resolvedPath);
+    }
     record.freeTexturePaths.insert_or_assign(batchIndex, std::move(resolved));
     return record.freeTexturePaths.at(batchIndex).resolvedPath;
 }
@@ -793,6 +832,12 @@ std::size_t DiligentFrameRenderer::retainMapSceneryRuntimeTextures(
         throw std::logic_error(
             "Cannot evict Diligent map scenery runtime textures during scene drawing");
     }
+    if (impl_->hasRetainedMapSceneryRuntimeTextureIds &&
+        motionObjectIds.size() == impl_->retainedMapSceneryRuntimeTextureIds.size() &&
+        std::equal(motionObjectIds.begin(), motionObjectIds.end(),
+                   impl_->retainedMapSceneryRuntimeTextureIds.begin())) {
+        return 0;
+    }
     std::unordered_set<std::uint64_t> retained;
     retained.reserve(motionObjectIds.size());
     for (const std::uint64_t objectId : motionObjectIds) {
@@ -812,6 +857,9 @@ std::size_t DiligentFrameRenderer::retainMapSceneryRuntimeTextures(
             ++record;
         }
     }
+    impl_->retainedMapSceneryRuntimeTextureIds.assign(motionObjectIds.begin(),
+                                                       motionObjectIds.end());
+    impl_->hasRetainedMapSceneryRuntimeTextureIds = true;
     return removed;
 }
 
