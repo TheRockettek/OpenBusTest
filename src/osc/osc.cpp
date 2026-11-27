@@ -1471,11 +1471,11 @@ class BytecodeCompiler {
             if (is_entry_block(peek())) {
                 return;
             }
-            if (is("end") || is("else") || (stopAtEndif && is("endif"))) {
+            if (is("end") || (stopAtEndif && (is("else") || is("endif")))) {
                 return;
             }
-            if (is("endif")) {
-                // A stray legacy {endif} must not terminate the containing macro/frame.
+            if (is("else") || is("endif")) {
+                // Legacy scripts can contain unmatched conditional delimiters.
                 consume();
                 continue;
             }
@@ -1501,6 +1501,9 @@ class BytecodeCompiler {
                     compileBody(code, true);
                     if (is("endif")) {
                         consume();
+                    } else if (is("end") || peek().type == TT::Eof) {
+                        std::cerr << "Warning: missing {endif} before block end at line "
+                                  << peek().line << "; closing the conditional implicitly\n";
                     } else if (is_entry_block(peek())) {
                         std::cerr << "Warning: new block {" << peek().val << "} at line "
                                   << peek().line
@@ -1512,6 +1515,10 @@ class BytecodeCompiler {
                 } else if (is("endif")) {
                     consume();
                     code[falseJump].index = static_cast<int>(code.size());
+                } else if (is("end") || peek().type == TT::Eof) {
+                    code[falseJump].index = static_cast<int>(code.size());
+                    std::cerr << "Warning: missing {endif} before block end at line "
+                              << peek().line << "; closing the conditional implicitly\n";
                 } else if (is_entry_block(peek())) {
                     code[falseJump].index = static_cast<int>(code.size());
                     std::cerr << "Warning: new block {" << peek().val << "} at line " << peek().line

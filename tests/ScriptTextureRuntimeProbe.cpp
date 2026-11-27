@@ -477,6 +477,59 @@ int main() {
         std::cerr << "Lua conversion did not emit the recovered macro declaration and call\n";
         return 1;
     }
+    const std::filesystem::path unmatchedElseScript = root / "unmatched_else.osc";
+    {
+        std::ofstream unmatchedElseSource(unmatchedElseScript);
+        unmatchedElseSource << "{macro:legacy_else}\n"
+                               "1 (S.L.before_unmatched_else)\n"
+                               "{else}\n"
+                               "2 (S.L.after_unmatched_else)\n"
+                               "{endif}\n"
+                               "{end}\n";
+    }
+    OscProgram unmatchedElseProgram;
+    std::string unmatchedElseError;
+    if (!compileOscToBytecode(unmatchedElseScript, unmatchedElseProgram, unmatchedElseError)) {
+        std::cerr << "unmatched legacy conditional delimiters stopped OSC compilation: "
+                  << unmatchedElseError << "\n";
+        return 1;
+    }
+    const auto& unmatchedElseCode = unmatchedElseProgram.functions.at("macro_legacy_else");
+    if (unmatchedElseCode.size() != 4 ||
+        unmatchedElseCode[1].name != "before_unmatched_else" ||
+        unmatchedElseCode[3].name != "after_unmatched_else") {
+        std::cerr << "OSC code after unmatched legacy conditional delimiters was not compiled\n";
+        return 1;
+    }
+
+    const std::filesystem::path missingEndifScript = root / "missing_endif.osc";
+    {
+        std::ofstream missingEndifSource(missingEndifScript);
+        missingEndifSource << "{macro:legacy_conditional}\n"
+                              "1\n"
+                              "{if}\n"
+                              "2 (S.L.conditional_body)\n"
+                              "{end}\n"
+                              "{macro:following_block}\n"
+                              "{end}\n";
+    }
+    OscProgram missingEndifProgram;
+    std::string missingEndifError;
+    if (!compileOscToBytecode(missingEndifScript, missingEndifProgram, missingEndifError) ||
+        missingEndifProgram.functions.find("macro_following_block") ==
+            missingEndifProgram.functions.end()) {
+        std::cerr << "missing {endif} before a block end stopped OSC compilation: "
+                  << missingEndifError << "\n";
+        return 1;
+    }
+    const auto& missingEndifCode = missingEndifProgram.functions.at("macro_legacy_conditional");
+    if (missingEndifCode.size() != 4 ||
+        missingEndifCode[1].opcode != OscOpcode::JumpIfFalse ||
+        missingEndifCode[1].index != static_cast<int>(missingEndifCode.size())) {
+        std::cerr << "implicit {endif} recovery did not close the conditional jump correctly\n";
+        return 1;
+    }
+
     for (const char* backend : {"native", "lua"}) {
         if (!setScriptBackend(backend)) {
             return 1;

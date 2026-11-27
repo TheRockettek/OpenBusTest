@@ -107,12 +107,29 @@ double projectedSortDepth(const Matrix4& viewProjection,
     return depth;
 }
 
-std::string
-terrainSourceSignature(const std::filesystem::path& mapRoot, const std::filesystem::path& omsiRoot,
-                       const openbus::map::MapTileReference& tile,
-                       std::span<const openbus::map::GroundTextureDefinition> groundTextures,
-                       std::size_t baseGroundTextureIndex,
-                       const openbus::map::MapRoadConnectionIndex* roadConnections) {
+std::string groundTextureSignature(
+    std::span<const openbus::map::GroundTextureDefinition> groundTextures) {
+    std::string signature;
+    const auto append = [&signature](const std::string& value) {
+        signature += std::to_string(value.size());
+        signature.push_back(':');
+        signature += value;
+    };
+    for (const openbus::map::GroundTextureDefinition& groundTexture : groundTextures) {
+        append(groundTexture.texturePath);
+        append(groundTexture.detailTexturePath);
+        for (const std::string& parameter : groundTexture.parameters) {
+            append(parameter);
+        }
+    }
+    return signature;
+}
+
+std::string terrainSourceSignature(
+    const std::filesystem::path& mapRoot, const std::filesystem::path& omsiRoot,
+    const openbus::map::MapTileReference& tile, const std::string& groundTexturesSignature,
+    std::size_t baseGroundTextureIndex,
+    const openbus::map::MapRoadConnectionIndex* roadConnections) {
     std::string signature;
     const auto append = [&signature](const std::string& value) {
         signature += std::to_string(value.size());
@@ -137,13 +154,7 @@ terrainSourceSignature(const std::filesystem::path& mapRoot, const std::filesyst
         }
         append(std::to_string(roadConnections->sourceSignature()));
     }
-    for (const openbus::map::GroundTextureDefinition& groundTexture : groundTextures) {
-        append(groundTexture.texturePath);
-        append(groundTexture.detailTexturePath);
-        for (const std::string& parameter : groundTexture.parameters) {
-            append(parameter);
-        }
-    }
+    signature += groundTexturesSignature;
     for (const openbus::map::MapGroundTextureSidecar& sidecar : tile.groundTextureSidecars) {
         append(sidecar.ordinalSuffix);
         appendPath(sidecar.path);
@@ -220,8 +231,9 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
     PreparedTerrainTile prepared;
     prepared.tileX = tile.x;
     prepared.tileY = tile.y;
-    prepared.sourceSignature = terrainSourceSignature(mapRoot, omsiRoot, tile, groundTextures,
-                                                      baseGroundTextureIndex, roadConnections);
+    prepared.sourceSignature = terrainSourceSignature(
+        mapRoot, omsiRoot, tile, groundTextureSignature(groundTextures), baseGroundTextureIndex,
+        roadConnections);
     prepared.geometry = openbus::map::prepareMapTerrainMesh(grid, coordinates.tileSize);
     const float inverseIntervals = 1.0F / static_cast<float>(grid.intervals);
     prepared.terrainLayers.reserve(tile.groundTextureSidecars.size() + 1);
@@ -410,12 +422,14 @@ std::size_t DiligentMapTileSet::updateTerrainWindow(
                                                  coordinates_.tileSize);
     std::vector<std::pair<openbus::map::MapTileCoordinate, std::string>> requestedSignatures;
     requestedSignatures.reserve(selected.size());
+    const std::string groundTexturesSignature = groundTextureSignature(map.groundTextures);
     for (const openbus::map::MapTileCoordinate& coordinate : selected) {
         const openbus::map::MapTileReference& tile = *references.at(coordinate);
         if (tile.hasTerrainFile) {
             requestedSignatures.emplace_back(
-                coordinate, terrainSourceSignature(map.rootPath, omsiRoot, tile, map.groundTextures,
-                                                   baseGroundTextureIndex, roadConnections.get()));
+                coordinate, terrainSourceSignature(map.rootPath, omsiRoot, tile,
+                                                   groundTexturesSignature, baseGroundTextureIndex,
+                                                   roadConnections.get()));
         }
     }
     for (auto failure = terrainPreparationFailures_.begin();
@@ -442,7 +456,7 @@ std::size_t DiligentMapTileSet::updateTerrainWindow(
             continue;
         }
         const std::string sourceSignature =
-            terrainSourceSignature(map.rootPath, omsiRoot, tile, map.groundTextures,
+            terrainSourceSignature(map.rootPath, omsiRoot, tile, groundTexturesSignature,
                                    baseGroundTextureIndex, roadConnections.get());
         const auto loadedSignature = terrainSourceSignatures_.find(coordinate);
         if (tiles_.contains(coordinate) && (loadedSignature == terrainSourceSignatures_.end() ||
@@ -486,9 +500,8 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
     const std::vector<openbus::map::MapTileCoordinate> selected =
         openbus::map::selectMapTilesWithinRadius(mapCoordinates, worldX, worldY, radius,
                                                  coordinates_.tileSize);
-    const auto groundTextures =
-        std::make_shared<const std::vector<openbus::map::GroundTextureDefinition>>(
-            map.groundTextures);
+    const std::string groundTexturesSignature = groundTextureSignature(map.groundTextures);
+    std::shared_ptr<const std::vector<openbus::map::GroundTextureDefinition>> groundTextures;
 
     queuedTerrainTiles_.clear();
     std::vector<std::pair<openbus::map::MapTileCoordinate, std::string>> requestedSignatures;
@@ -501,7 +514,7 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
             continue;
         }
         std::string sourceSignature =
-            terrainSourceSignature(map.rootPath, omsiRoot, tile, *groundTextures,
+            terrainSourceSignature(map.rootPath, omsiRoot, tile, groundTexturesSignature,
                                    baseGroundTextureIndex, roadConnections.get());
         requestedSignatures.emplace_back(coordinate, sourceSignature);
         const auto loadedSignature = terrainSourceSignatures_.find(coordinate);
@@ -513,6 +526,11 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
         if (pending != pendingTerrainTiles_.end() &&
             pending->second.sourceSignature == sourceSignature) {
             continue;
+        }
+        if (!groundTextures) {
+            groundTextures =
+                std::make_shared<const std::vector<openbus::map::GroundTextureDefinition>>(
+                    map.groundTextures);
         }
         queuedTerrainTiles_.push_back({coordinate, std::move(sourceSignature), map.coordinates,
                                        map.rootPath, tile, omsiRoot, groundTextures,

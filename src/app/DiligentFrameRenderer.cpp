@@ -192,6 +192,8 @@ struct DiligentFrameRenderer::Impl {
     bool sceneActive = false;
     bool reflectionPassActive = false;
     bool uiActive = false;
+    std::optional<Matrix4> cachedVisibilityProjection;
+    std::optional<ViewFrustum> cachedVisibilityFrustum;
     std::optional<DiligentSceneEnvironment> activeEnvironment;
     std::optional<std::filesystem::path> capturePath;
     MotionHistory* activeMotionHistory = nullptr;
@@ -1269,8 +1271,13 @@ bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
                      [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Diligent view-space sphere exceeds numeric range");
     }
-    return !sphereOutsideFrustum(buildReversedZViewFrustum(frameData().currentProjection), center,
-                                 viewRadius);
+    const Matrix4& projection = frameData().currentProjection;
+    if (!impl_->cachedVisibilityProjection || !impl_->cachedVisibilityFrustum ||
+        *impl_->cachedVisibilityProjection != projection) {
+        impl_->cachedVisibilityFrustum = buildReversedZViewFrustum(projection);
+        impl_->cachedVisibilityProjection = projection;
+    }
+    return !sphereOutsideFrustum(*impl_->cachedVisibilityFrustum, center, viewRadius);
 }
 
 void DiligentFrameRenderer::prepareVehicleAsset(std::uint64_t vehicleObjectId,
