@@ -239,50 +239,6 @@ std::filesystem::path findFontPath(const std::filesystem::path& sourcePath,
     return {};
 }
 
-bool captureFontSearchDirectories(
-    const std::filesystem::path& sourcePath,
-    std::vector<ScriptFontSearchDirectoryStamp>& directories) {
-    directories.clear();
-    std::filesystem::path sourceDirectory = sourcePath.parent_path();
-    while (!sourceDirectory.empty()) {
-        const std::filesystem::path fontDirectory = sourceDirectory / "Fonts";
-        std::error_code error;
-        const std::filesystem::file_time_type modified =
-            std::filesystem::last_write_time(fontDirectory, error);
-        const bool exists = !error;
-        if (error && error != std::errc::no_such_file_or_directory &&
-            error != std::errc::not_a_directory) {
-            return false;
-        }
-        directories.push_back({fontDirectory, modified, exists});
-        const std::filesystem::path parentDirectory = sourceDirectory.parent_path();
-        if (parentDirectory == sourceDirectory) {
-            break;
-        }
-        sourceDirectory = parentDirectory;
-    }
-    return true;
-}
-
-bool fontSearchDirectoriesUnchanged(
-    const std::filesystem::path& sourcePath,
-    const std::vector<ScriptFontSearchDirectoryStamp>& cachedDirectories) {
-    std::vector<ScriptFontSearchDirectoryStamp> currentDirectories;
-    if (!captureFontSearchDirectories(sourcePath, currentDirectories) ||
-        currentDirectories.size() != cachedDirectories.size()) {
-        return false;
-    }
-    for (std::size_t index = 0; index < cachedDirectories.size(); ++index) {
-        const auto& cached = cachedDirectories[index];
-        const auto& current = currentDirectories[index];
-        if (cached.path != current.path || cached.exists != current.exists ||
-            (cached.exists && cached.modified != current.modified)) {
-            return false;
-        }
-    }
-    return true;
-}
-
 bool decodeUtf8Codepoint(const std::string& value, std::size_t offset, std::uint32_t& codepoint,
                          std::size_t& sequenceLength) {
     if (offset >= value.size()) {
@@ -776,21 +732,10 @@ ScriptRuntime::Impl::loadFont(const std::string& requestedName) {
     const std::string name = lower(requestedName);
     const auto cached = fonts.find(name);
     if (cached != fonts.end()) {
-        if (cached->second != nullptr) {
+        if (cached->second != nullptr || missingFonts.find(name) != missingFonts.end()) {
             return cached->second;
         }
-        const auto missingSearch = missingFontSearchDirectories.find(name);
-        if (missingSearch != missingFontSearchDirectories.end()) {
-            const auto timeSinceValidation =
-                std::chrono::steady_clock::now() - missingSearch->second.lastValidated;
-            if (timeSinceValidation < std::chrono::seconds(1) &&
-                fontSearchDirectoriesUnchanged(configuration.sourcePath,
-                                               missingSearch->second.directories)) {
-                return nullptr;
-            }
-        }
         fonts.erase(cached);
-        missingFontSearchDirectories.erase(name);
     }
     struct ProcessFontCache {
         std::mutex mutex;
@@ -840,12 +785,7 @@ ScriptRuntime::Impl::loadFont(const std::string& requestedName) {
     }
     if (fontPath.empty()) {
         fonts.emplace(name, nullptr);
-        std::vector<ScriptFontSearchDirectoryStamp> searchDirectories;
-        if (captureFontSearchDirectories(configuration.sourcePath, searchDirectories)) {
-            missingFontSearchDirectories.insert_or_assign(
-                name, ScriptMissingFontSearchCache{std::move(searchDirectories),
-                                                   std::chrono::steady_clock::now()});
-        }
+        missingFonts.insert(name);
         return nullptr;
     }
     const std::string fileKey = cacheKey(fontPath);

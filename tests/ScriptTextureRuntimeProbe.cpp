@@ -336,8 +336,8 @@ bool checkAuthoredScriptDrawing(const std::filesystem::path& root) {
         }
     }
     missingFontRuntime.invokeEntryPoint("trigger_lookup_missing_font");
-    if (missingFontVariables.get("missing_font_index") < 0.0F) {
-        std::cerr << "a cached missing font lookup did not refresh after the font directory changed\n";
+    if (missingFontVariables.get("missing_font_index") != -1.0F) {
+        std::cerr << "a cached missing font lookup unexpectedly refreshed during one runtime\n";
         return false;
     }
     Variables refreshedFontVariables(ScriptObjectKind::Vehicle);
@@ -2008,9 +2008,8 @@ int main() {
     ScriptRuntime::ScriptTextureSnapshot loadedSecond;
     if (!runtime.copyTextTexture(18, loadedFirst) ||
         !runtime.copyTextTexture(19, loadedSecond) ||
-        loadedFirst.revision <= missingFirst.revision ||
-        loadedSecond.revision <= missingSecond.revision) {
-        std::cerr << "newly available font was not applied to all shared text textures\n";
+        loadedFirst.pixels != missingFirst.pixels || loadedSecond.pixels != missingSecond.pixels) {
+        std::cerr << "newly available font changed cached fallback textures during one runtime\n";
         return 1;
     }
     std::ofstream retryFont(fonts / "retry.oft");

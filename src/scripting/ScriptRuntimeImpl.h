@@ -23,7 +23,6 @@ extern "C" {
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -60,17 +59,6 @@ void prepareFontSearch(const std::filesystem::path& sourcePath,
 using script_detail::cachedNativeProgram;
 using script_detail::lower;
 using script_detail::scriptName;
-
-struct ScriptFontSearchDirectoryStamp {
-    std::filesystem::path path;
-    std::filesystem::file_time_type modified;
-    bool exists = false;
-};
-
-struct ScriptMissingFontSearchCache {
-    std::vector<ScriptFontSearchDirectoryStamp> directories;
-    std::chrono::steady_clock::time_point lastValidated;
-};
 
 struct ScriptRuntime::Impl {
 
@@ -150,7 +138,7 @@ struct ScriptRuntime::Impl {
         openbus::rendering::Image alphaImage;
     };
     std::unordered_map<std::string, std::shared_ptr<FontAsset>> fonts;
-    std::unordered_map<std::string, ScriptMissingFontSearchCache> missingFontSearchDirectories;
+    std::unordered_set<std::string> missingFonts;
     std::vector<std::shared_ptr<FontAsset>> scriptFonts;
     std::vector<std::string> scriptFontNames;
     std::uint64_t revisionCounter = 0;
