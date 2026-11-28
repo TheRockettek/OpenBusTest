@@ -127,10 +127,16 @@ class Tokenizer {
             if (c == '{') {
                 ++pos;
                 std::string kw;
-                while (!at_end() && src[pos] != '}')
+                while (!at_end() && src[pos] != '}') {
+                    if (src[pos] == '\n')
+                        ++line;
                     kw += src[pos++];
-                if (!at_end())
-                    ++pos;
+                }
+                if (at_end()) {
+                    throw std::runtime_error("Unterminated OSC block keyword at line " +
+                                             std::to_string(l));
+                }
+                ++pos;
                 // Lowercase keywords and identifier-bearing block names while parsing.
                 std::string lkw = kw;
                 for (char& ch : lkw)
@@ -154,8 +160,14 @@ class Tokenizer {
                             cmd += src[pos];
                         ++pos;
                     } else {
+                        if (src[pos] == '\n')
+                            ++line;
                         cmd += src[pos++];
                     }
+                }
+                if (depth != 0) {
+                    throw std::runtime_error("Unterminated OSC command at line " +
+                                             std::to_string(l));
                 }
                 for (std::size_t index = 0; index < cmd.size(); ++index) {
                     if (index >= 4) {
@@ -186,8 +198,11 @@ class Tokenizer {
                         ++line;
                     s += src[pos++];
                 }
-                if (!at_end())
-                    ++pos;
+                if (at_end()) {
+                    throw std::runtime_error("Unterminated OSC string at line " +
+                                             std::to_string(l));
+                }
+                ++pos;
                 toks.push_back({TT::String, s, l});
                 continue;
             }
@@ -197,20 +212,46 @@ class Tokenizer {
             bool is_num =
                 std::isdigit((unsigned char)c) ||
                 (c == '.' && pos + 1 < src.size() && std::isdigit((unsigned char)src[pos + 1])) ||
-                (c == '-' && pos + 1 < src.size() && std::isdigit((unsigned char)src[pos + 1]));
+                (c == '-' && pos + 1 < src.size() &&
+                 (std::isdigit((unsigned char)src[pos + 1]) ||
+                  (src[pos + 1] == '.' && pos + 2 < src.size() &&
+                   std::isdigit((unsigned char)src[pos + 2]))));
             if (is_num) {
                 std::string num;
                 if (c == '-')
                     num += src[pos++];
-                while (!at_end() && (std::isdigit((unsigned char)src[pos]) || src[pos] == '.'))
+                bool hasDigits = false;
+                while (!at_end() && std::isdigit((unsigned char)src[pos])) {
+                    hasDigits = true;
                     num += src[pos++];
+                }
+                if (!at_end() && src[pos] == '.') {
+                    num += src[pos++];
+                    while (!at_end() && std::isdigit((unsigned char)src[pos])) {
+                        hasDigits = true;
+                        num += src[pos++];
+                    }
+                }
+                if (!hasDigits) {
+                    throw std::runtime_error("Invalid OSC number at line " + std::to_string(l));
+                }
                 // scientific notation
                 if (!at_end() && (src[pos] == 'e' || src[pos] == 'E')) {
                     num += src[pos++];
                     if (!at_end() && (src[pos] == '+' || src[pos] == '-'))
                         num += src[pos++];
-                    while (!at_end() && std::isdigit((unsigned char)src[pos]))
+                    bool hasExponentDigits = false;
+                    while (!at_end() && std::isdigit((unsigned char)src[pos])) {
+                        hasExponentDigits = true;
                         num += src[pos++];
+                    }
+                    if (!hasExponentDigits) {
+                        throw std::runtime_error("Invalid OSC number at line " +
+                                                 std::to_string(l));
+                    }
+                }
+                if (!at_end() && src[pos] == '.') {
+                    throw std::runtime_error("Invalid OSC number at line " + std::to_string(l));
                 }
                 toks.push_back({TT::Number, num, l});
                 continue;

@@ -29,6 +29,36 @@ bool setScriptBackend(const char* backend) {
 #endif
 }
 
+bool checkMalformedOscInput(const std::filesystem::path& root, const std::string& name,
+                            const std::string& source, const std::string& expectedError) {
+    const auto path = root / (name + ".osc");
+    {
+        std::ofstream output(path, std::ios::binary);
+        output << source;
+        if (!output) {
+            std::cerr << "could not write malformed OSC fixture " << path << '\n';
+            return false;
+        }
+    }
+
+    OscProgram program;
+    std::string error;
+    if (compileOscToBytecode(path, program, error) ||
+        error.find(expectedError) == std::string::npos) {
+        std::cerr << "OSC bytecode compiler did not report " << expectedError << ": " << error
+                  << '\n';
+        return false;
+    }
+    error.clear();
+    if (convertOscToLua(path, generatedLuaPath(path), error) ||
+        error.find(expectedError) == std::string::npos) {
+        std::cerr << "OSC Lua converter did not report " << expectedError << ": " << error
+                  << '\n';
+        return false;
+    }
+    return true;
+}
+
 std::string readTextFile(const std::filesystem::path& path) {
     std::ifstream input(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
@@ -261,6 +291,71 @@ bool checkAuthoredScriptDrawing(const std::filesystem::path& root) {
             }
         }
     }
+    if (!setScriptBackend("native")) {
+        return false;
+    }
+    const auto missingFontScript = root / "negative_font_cache.osc";
+    {
+        std::ofstream source(missingFontScript);
+        source << "{init}\n"
+                  "\"LateFontProbe\" (M.V.GetFontIndex) (S.L.missing_font_index)\n"
+                  "{end}\n"
+                  "{trigger:lookup_missing_font}\n"
+                  "\"LateFontProbe\" (M.V.GetFontIndex) (S.L.missing_font_index)\n"
+                  "{end}\n";
+    }
+    std::string missingFontError;
+    if (!convertOscToLua(missingFontScript, generatedLuaPath(missingFontScript),
+                         missingFontError)) {
+        std::cerr << "could not convert negative font cache fixture: " << missingFontError << '\n';
+        return false;
+    }
+    VehicleConfig missingFontConfig;
+    missingFontConfig.sourcePath = root / "drawing.bus";
+    missingFontConfig.scripts.push_back(missingFontScript.filename().string());
+    Variables missingFontVariables(ScriptObjectKind::Vehicle);
+    SimulationState missingFontSimulation;
+    ScriptRuntime missingFontRuntime(missingFontConfig, missingFontVariables,
+                                     missingFontSimulation);
+    missingFontRuntime.initialize();
+    if (!missingFontRuntime.valid() || missingFontVariables.get("missing_font_index") != -1.0F) {
+        std::cerr << "missing font lookup did not return the missing-font sentinel\n";
+        return false;
+    }
+    for (int repeat = 0; repeat < 16; ++repeat) {
+        missingFontRuntime.invokeEntryPoint("trigger_lookup_missing_font");
+    }
+    const auto lateFontPath = root / "Fonts" / "late_font_probe.oft";
+    {
+        std::ofstream lateFont(lateFontPath);
+        lateFont << "[newfont]\nLateFontProbe\nprobe.bmp\nprobe_alpha.bmp\n2\n0\n"
+                    "[char]\nA\n0\n2\n0\n";
+        if (!lateFont) {
+            std::cerr << "could not create the late font definition\n";
+            return false;
+        }
+    }
+    missingFontRuntime.invokeEntryPoint("trigger_lookup_missing_font");
+    if (missingFontVariables.get("missing_font_index") < 0.0F) {
+        std::cerr << "a cached missing font lookup did not refresh after the font directory changed\n";
+        return false;
+    }
+    Variables refreshedFontVariables(ScriptObjectKind::Vehicle);
+    SimulationState refreshedFontSimulation;
+    ScriptRuntime refreshedFontRuntime(missingFontConfig, refreshedFontVariables,
+                                       refreshedFontSimulation);
+    refreshedFontRuntime.initialize();
+    std::error_code removeFontError;
+    std::filesystem::remove(lateFontPath, removeFontError);
+    if (!refreshedFontRuntime.valid() || refreshedFontVariables.get("missing_font_index") < 0.0F ||
+        removeFontError) {
+        std::cerr << "a new runtime did not discover a newly available font";
+        if (removeFontError) {
+            std::cerr << ": " << removeFontError.message();
+        }
+        std::cerr << '\n';
+        return false;
+    }
     const auto distinctDirectory = root / "distinct_vehicle";
     const auto distinctFonts = distinctDirectory / "Fonts";
     std::filesystem::create_directories(distinctFonts);
@@ -300,6 +395,31 @@ int main() {
     const std::filesystem::path root =
         openbus::probe::makeProbeDirectory("openbus_script_texture_probe");
     std::filesystem::create_directories(root);
+    if (!checkMalformedOscInput(root, "bad_number", "{init}\n1..2\n{end}\n",
+                                 "Invalid OSC number at line 2") ||
+        !checkMalformedOscInput(root, "unclosed_command", "{init}\n(S.L.value\n{end}\n",
+                                 "Unterminated OSC command at line 2") ||
+        !checkMalformedOscInput(root, "unclosed_string", "{init}\n\"unfinished\n{end}\n",
+                                 "Unterminated OSC string at line 2") ||
+        !checkMalformedOscInput(root, "unclosed_block", "{init",
+                                 "Unterminated OSC block keyword at line 1")) {
+        openbus::probe::removeProbeDirectory(root);
+        return 1;
+    }
+    const auto validNumberScript = root / "valid_numbers.osc";
+    {
+        std::ofstream source(validNumberScript, std::ios::binary);
+        source << "{init}\n-.5 1.2e-3 + (S.L.number)\n{end}\n";
+    }
+    OscProgram validNumberProgram;
+    std::string validNumberError;
+    if (!compileOscToBytecode(validNumberScript, validNumberProgram, validNumberError) ||
+        !convertOscToLua(validNumberScript, generatedLuaPath(validNumberScript),
+                         validNumberError)) {
+        std::cerr << "valid OSC decimal/scientific literals failed: " << validNumberError << '\n';
+        openbus::probe::removeProbeDirectory(root);
+        return 1;
+    }
     const std::filesystem::path fonts = root / "Fonts";
     std::filesystem::create_directories(fonts);
     writeTestBmp(fonts / "probe.bmp", 4, 2, {255, 255, 80, 80, 255, 255, 80, 80});

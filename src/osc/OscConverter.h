@@ -6,7 +6,7 @@
 #include <unordered_map>
 #include <vector>
 
-inline constexpr char kOscConverterVersion[] = "16";
+inline constexpr char kOscConverterVersion[] = "17";
 inline constexpr std::size_t kOscRegisterCount = 10;
 
 enum class OscOpcode {
