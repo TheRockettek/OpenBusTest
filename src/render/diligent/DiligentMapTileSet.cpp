@@ -107,8 +107,8 @@ double projectedSortDepth(const Matrix4& viewProjection,
     return depth;
 }
 
-std::string groundTextureSignature(
-    std::span<const openbus::map::GroundTextureDefinition> groundTextures) {
+std::string
+groundTextureSignature(std::span<const openbus::map::GroundTextureDefinition> groundTextures) {
     std::string signature;
     const auto append = [&signature](const std::string& value) {
         signature += std::to_string(value.size());
@@ -125,11 +125,12 @@ std::string groundTextureSignature(
     return signature;
 }
 
-std::string terrainSourceSignature(
-    const std::filesystem::path& mapRoot, const std::filesystem::path& omsiRoot,
-    const openbus::map::MapTileReference& tile, const std::string& groundTexturesSignature,
-    std::size_t baseGroundTextureIndex,
-    const openbus::map::MapRoadConnectionIndex* roadConnections) {
+std::string terrainSourceSignature(const std::filesystem::path& mapRoot,
+                                   const std::filesystem::path& omsiRoot,
+                                   const openbus::map::MapTileReference& tile,
+                                   const std::string& groundTexturesSignature,
+                                   std::size_t baseGroundTextureIndex,
+                                   const openbus::map::MapRoadConnectionIndex* roadConnections) {
     std::string signature;
     const auto append = [&signature](const std::string& value) {
         signature += std::to_string(value.size());
@@ -231,9 +232,9 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
     PreparedTerrainTile prepared;
     prepared.tileX = tile.x;
     prepared.tileY = tile.y;
-    prepared.sourceSignature = terrainSourceSignature(
-        mapRoot, omsiRoot, tile, groundTextureSignature(groundTextures), baseGroundTextureIndex,
-        roadConnections);
+    prepared.sourceSignature =
+        terrainSourceSignature(mapRoot, omsiRoot, tile, groundTextureSignature(groundTextures),
+                               baseGroundTextureIndex, roadConnections);
     prepared.geometry = openbus::map::prepareMapTerrainMesh(grid, coordinates.tileSize);
     const float inverseIntervals = 1.0F / static_cast<float>(grid.intervals);
     prepared.terrainLayers.reserve(tile.groundTextureSidecars.size() + 1);
@@ -427,9 +428,9 @@ std::size_t DiligentMapTileSet::updateTerrainWindow(
         const openbus::map::MapTileReference& tile = *references.at(coordinate);
         if (tile.hasTerrainFile) {
             requestedSignatures.emplace_back(
-                coordinate, terrainSourceSignature(map.rootPath, omsiRoot, tile,
-                                                   groundTexturesSignature, baseGroundTextureIndex,
-                                                   roadConnections.get()));
+                coordinate,
+                terrainSourceSignature(map.rootPath, omsiRoot, tile, groundTexturesSignature,
+                                       baseGroundTextureIndex, roadConnections.get()));
         }
     }
     for (auto failure = terrainPreparationFailures_.begin();

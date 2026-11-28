@@ -1517,8 +1517,8 @@ class BytecodeCompiler {
                     code[falseJump].index = static_cast<int>(code.size());
                 } else if (is("end") || peek().type == TT::Eof) {
                     code[falseJump].index = static_cast<int>(code.size());
-                    std::cerr << "Warning: missing {endif} before block end at line "
-                              << peek().line << "; closing the conditional implicitly\n";
+                    std::cerr << "Warning: missing {endif} before block end at line " << peek().line
+                              << "; closing the conditional implicitly\n";
                 } else if (is_entry_block(peek())) {
                     code[falseJump].index = static_cast<int>(code.size());
                     std::cerr << "Warning: new block {" << peek().val << "} at line " << peek().line

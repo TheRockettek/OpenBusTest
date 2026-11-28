@@ -60,6 +60,18 @@ bool DiligentSceneryBatch::drawOpaque(DiligentTexturedMeshRenderer& renderer,
                     modelViewProjection, draw, lighting, motion);
 }
 
+bool DiligentSceneryBatch::drawOpaqueInstanced(
+    DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
+    Diligent::ITextureView& fallbackWhite, std::span<const DiligentMeshInstanceTransform> instances,
+    const DiligentSceneryOpaqueDraw& draw, const DiligentLightingParameters& lighting,
+    const DiligentMotionParameters* motion) const {
+    if (instances.empty()) {
+        throw std::invalid_argument("Diligent opaque scenery instancing requires instances");
+    }
+    return drawPass(DiligentSceneryPass::Opaque, renderer, context, fallbackWhite,
+                    instances.front().modelViewProjection, draw, lighting, motion, instances);
+}
+
 bool DiligentSceneryBatch::drawTransparent(DiligentTexturedMeshRenderer& renderer,
                                            Diligent::IDeviceContext& context,
                                            Diligent::ITextureView& fallbackWhite,
@@ -83,7 +95,8 @@ bool DiligentSceneryBatch::drawPass(
     DiligentSceneryPass pass, DiligentTexturedMeshRenderer& renderer,
     Diligent::IDeviceContext& context, Diligent::ITextureView& fallbackWhite,
     const Matrix4& modelViewProjection, const DiligentSceneryOpaqueDraw& draw,
-    const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion) const {
+    const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion,
+    std::span<const DiligentMeshInstanceTransform> instances) const {
     const auto& batch = source.batch;
     if (!std::isfinite(draw.visibilityFade) || draw.visibilityFade < 0.0F ||
         draw.visibilityFade > 1.0F) {
@@ -237,7 +250,10 @@ bool DiligentSceneryBatch::drawPass(
         base = &fallbackWhite;
     }
     auto* normal = textureView(textures.bumpmap);
-    if (motion != nullptr) {
+    if (!instances.empty()) {
+        renderer.drawInstanced(context, *mesh, *base, instances, motion, material, lighting,
+                               normal);
+    } else if (motion != nullptr) {
         renderer.drawMotion(context, *mesh, *base, modelViewProjection, *motion, material, lighting,
                             normal);
     } else {

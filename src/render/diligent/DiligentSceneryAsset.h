@@ -79,6 +79,13 @@ struct DiligentSceneryBatch {
                     const DiligentSceneryOpaqueDraw& draw,
                     const DiligentLightingParameters& lighting = {},
                     const DiligentMotionParameters* motion = nullptr) const;
+    bool drawOpaqueInstanced(DiligentTexturedMeshRenderer& renderer,
+                             Diligent::IDeviceContext& context,
+                             Diligent::ITextureView& fallbackWhite,
+                             std::span<const DiligentMeshInstanceTransform> instances,
+                             const DiligentSceneryOpaqueDraw& draw,
+                             const DiligentLightingParameters& lighting = {},
+                             const DiligentMotionParameters* motion = nullptr) const;
     bool drawTransparent(DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
                          Diligent::ITextureView& fallbackWhite, const Matrix4& modelViewProjection,
                          const DiligentSceneryOpaqueDraw& draw,
@@ -96,7 +103,8 @@ struct DiligentSceneryBatch {
                   Diligent::IDeviceContext& context, Diligent::ITextureView& fallbackWhite,
                   const Matrix4& modelViewProjection, const DiligentSceneryOpaqueDraw& draw,
                   const DiligentLightingParameters& lighting,
-                  const DiligentMotionParameters* motion) const;
+                  const DiligentMotionParameters* motion,
+                  std::span<const DiligentMeshInstanceTransform> instances = {}) const;
 };
 
 struct DiligentSceneryTreeBatch {

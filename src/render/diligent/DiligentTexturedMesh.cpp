@@ -95,6 +95,15 @@ struct VertexOutput
     float3 Normal : TEXCOORD5;
     float3 ViewPosition : TEXCOORD6;
 };
+struct SceneryInstanceTransform
+{
+    float4 CurrentRows[4];
+    float4 PreviousRows[4];
+    float4 ViewRows[4];
+    float4 NormalRows[4];
+    float4 Motion;
+};
+StructuredBuffer<SceneryInstanceTransform> SceneryInstances;
 VertexOutput transformVertex(VertexInput input, float3 currentPosition,
                              float3 previousPosition, float3 currentNormal)
 {
@@ -121,6 +130,34 @@ VertexOutput transformVertex(VertexInput input, float3 currentPosition,
 VertexOutput main(VertexInput input)
 {
     return transformVertex(input, input.Position, input.Position, input.Normal);
+}
+VertexOutput mainInstanced(VertexInput input, uint instanceIndex : SV_InstanceID)
+{
+    SceneryInstanceTransform instance = SceneryInstances[instanceIndex];
+    float4 position = float4(input.Position, 1.0);
+    float4 normal = float4(input.Normal, 0.0);
+    VertexOutput output;
+    output.Position = float4(dot(instance.CurrentRows[0], position),
+                             dot(instance.CurrentRows[1], position),
+                             dot(instance.CurrentRows[2], position),
+                             dot(instance.CurrentRows[3], position));
+    output.CurrentClipPosition = output.Position;
+    output.PreviousClipPosition =
+        float4(dot(instance.PreviousRows[0], position),
+               dot(instance.PreviousRows[1], position),
+               dot(instance.PreviousRows[2], position),
+               dot(instance.PreviousRows[3], position));
+    output.ViewPosition =
+        float3(dot(instance.ViewRows[0], position), dot(instance.ViewRows[1], position),
+               dot(instance.ViewRows[2], position));
+    output.TexCoord = input.TexCoord;
+    output.Color = input.Color;
+    output.Viewport = MotionViewport;
+    output.Motion = float4(instance.Motion.x, MotionParameters.yzw);
+    output.Normal = float3(dot(instance.NormalRows[0], normal),
+                           dot(instance.NormalRows[1], normal),
+                           dot(instance.NormalRows[2], normal));
+    return output;
 }
 struct SkinVertexInput
 {
@@ -966,6 +1003,15 @@ struct alignas(16) DiligentGpuSpotLight {
 };
 static_assert(sizeof(DiligentGpuSpotLight) == 36 * sizeof(float));
 
+struct alignas(16) DiligentGpuSceneryInstance {
+    std::array<float, 16> currentRows = {};
+    std::array<float, 16> previousRows = {};
+    std::array<float, 16> viewRows = {};
+    std::array<float, 16> normalRows = {};
+    std::array<float, 4> motion = {};
+};
+static_assert(sizeof(DiligentGpuSceneryInstance) == 17 * 4 * sizeof(float));
+
 template <typename Element> class DiligentDynamicStructuredBuffer {
   public:
     explicit DiligentDynamicStructuredBuffer(const char* name) : name_(name) {}
@@ -1205,12 +1251,16 @@ struct DiligentTexturedMeshRenderer::Impl {
         Diligent::IShaderResourceVariable* textTextureVariable = nullptr;
         Diligent::IShaderResourceVariable* pointLightVariable = nullptr;
         Diligent::IShaderResourceVariable* spotLightVariable = nullptr;
+        Diligent::IShaderResourceVariable* sceneryInstancesVariable = nullptr;
     };
 
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
     std::unordered_map<std::size_t, Pipeline> pipelines;
     std::unordered_map<std::size_t, Pipeline> motionPipelines;
+    std::unordered_map<std::size_t, Pipeline> instancedPipelines;
+    std::unordered_map<std::size_t, Pipeline> instancedMotionPipelines;
     Diligent::RefCntAutoPtr<Diligent::IShader> vertexShader;
+    Diligent::RefCntAutoPtr<Diligent::IShader> instancedVertexShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVertexShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> pixelShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> motionPixelShader;
@@ -1240,6 +1290,8 @@ struct DiligentTexturedMeshRenderer::Impl {
         "OpenBus dynamic view-space point lights"};
     DiligentDynamicStructuredBuffer<DiligentGpuSpotLight> spotLightBuffer{
         "OpenBus dynamic view-space spot lights"};
+    DiligentDynamicStructuredBuffer<DiligentGpuSceneryInstance> sceneryInstanceBuffer{
+        "OpenBus dynamic opaque scenery instances"};
     Diligent::Uint32 pointLightCount = 0;
     Diligent::Uint32 spotLightCount = 0;
     Diligent::RefCntAutoPtr<Diligent::ITexture> fallback2DTexture;
@@ -1300,6 +1352,9 @@ struct DiligentTexturedMeshRenderer::Impl {
         }
         vertexShader = diligent_detail::createShader(
             renderDevice, SHADER_TYPE_VERTEX, "OpenBus textured mesh VS", vertexSource, true);
+        instancedVertexShader = diligent_detail::createShader(renderDevice, SHADER_TYPE_VERTEX,
+                                                              "OpenBus instanced scenery VS",
+                                                              vertexSource, true, "mainInstanced");
         skinnedVertexShader = diligent_detail::createShader(renderDevice, SHADER_TYPE_VERTEX,
                                                             "OpenBus skinned mesh VS", vertexSource,
                                                             true, "mainSkinned");
@@ -1487,8 +1542,12 @@ struct DiligentTexturedMeshRenderer::Impl {
         return std::min(requestedAnisotropy, maximumAnisotropy);
     }
 
-    Pipeline& pipelineFor(const DiligentMaterialState& materialState, bool motion, bool skinned) {
+    Pipeline& pipelineFor(const DiligentMaterialState& materialState, bool motion, bool skinned,
+                          bool instanced = false) {
         using namespace Diligent;
+        if (instanced && skinned) {
+            throw std::invalid_argument("Diligent scenery instancing does not support skinning");
+        }
         const auto [uIndex, addressU] = textureAddress(materialState.addressU);
         const auto [vIndex, addressV] = textureAddress(materialState.addressV);
         const Uint32 anisotropy = selectedAnisotropy(materialState);
@@ -1518,7 +1577,9 @@ struct DiligentTexturedMeshRenderer::Impl {
             (materialState.nearestTextTexture ? 64U : 0U) |
             (materialState.alphaMode == DiligentAlphaMode::Cutout ? 128U : 0U);
         const std::size_t variant = baseVariant * anisotropyLevels.size() + anisotropyIndex;
-        Pipeline& cached = motion ? motionPipelines[variant] : pipelines[variant];
+        auto& pipelineCache = instanced ? (motion ? instancedMotionPipelines : instancedPipelines)
+                                        : (motion ? motionPipelines : pipelines);
+        Pipeline& cached = pipelineCache[variant];
         if (cached.state) {
             return cached;
         }
@@ -1555,6 +1616,7 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "TextTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "PointLights", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "SpotLights", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_VERTEX, "SceneryInstances", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         };
         SamplerDesc auxiliarySampler;
         auxiliarySampler.AddressU = TEXTURE_ADDRESS_WRAP;
@@ -1612,11 +1674,14 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "TextTexture", textSampler},
         };
         GraphicsPipelineStateCreateInfo info;
-        info.PSODesc.Name =
-            motion ? "OpenBus textured mesh with motion data" : "OpenBus textured mesh";
+        info.PSODesc.Name = instanced ? (motion ? "OpenBus instanced scenery with motion data"
+                                                : "OpenBus instanced scenery")
+                                      : (motion ? "OpenBus textured mesh with motion data"
+                                                : "OpenBus textured mesh");
         info.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
         info.PSODesc.ResourceLayout.Variables = variables;
-        info.PSODesc.ResourceLayout.NumVariables = static_cast<Uint32>(std::size(variables));
+        info.PSODesc.ResourceLayout.NumVariables =
+            static_cast<Uint32>(std::size(variables) - (instanced ? 0 : 1));
         info.PSODesc.ResourceLayout.ImmutableSamplers = samplers;
         info.PSODesc.ResourceLayout.NumImmutableSamplers = static_cast<Uint32>(std::size(samplers));
         info.GraphicsPipeline.RTVFormats[0] = colorFormat;
@@ -1660,7 +1725,8 @@ struct DiligentTexturedMeshRenderer::Impl {
             blend.DestBlendAlpha = BLEND_FACTOR_INV_SRC_ALPHA;
             blend.BlendOpAlpha = BLEND_OPERATION_ADD;
         }
-        info.pVS = skinned ? skinnedVertexShader.RawPtr() : vertexShader.RawPtr();
+        info.pVS = skinned ? skinnedVertexShader.RawPtr()
+                           : (instanced ? instancedVertexShader.RawPtr() : vertexShader.RawPtr());
         info.pPS = motion ? motionPixelShader.RawPtr() : pixelShader.RawPtr();
 
         Pipeline created;
@@ -1719,6 +1785,10 @@ struct DiligentTexturedMeshRenderer::Impl {
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "PointLights");
         created.spotLightVariable =
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotLights");
+        if (instanced) {
+            created.sceneryInstancesVariable =
+                created.binding->GetVariableByName(SHADER_TYPE_VERTEX, "SceneryInstances");
+        }
         require(
             created.baseTextureVariable != nullptr && created.baseTextureArrayVariable != nullptr &&
                 std::all_of(
@@ -1730,7 +1800,8 @@ struct DiligentTexturedMeshRenderer::Impl {
                 created.transMapVariable != nullptr && created.detailMapVariable != nullptr &&
                 created.environmentVariable != nullptr && created.freeTextureVariable != nullptr &&
                 created.textTextureVariable != nullptr && created.pointLightVariable != nullptr &&
-                created.spotLightVariable != nullptr,
+                created.spotLightVariable != nullptr &&
+                (!instanced || created.sceneryInstancesVariable != nullptr),
             "Diligent model shader resource binding is missing");
         cached = std::move(created);
         return cached;
@@ -2161,13 +2232,16 @@ void DiligentTexturedMeshRenderer::drawImpl(
     Diligent::ITextureView& texture, bool textureArray, const Matrix4& modelViewProjection,
     DiligentMaterialState material, const DiligentLightingParameters& lighting,
     const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
-    const DiligentSkinDraw* skin) {
+    const DiligentSkinDraw* skin, std::span<const DiligentMeshInstanceTransform> instances) {
     using namespace Diligent;
     if (mesh.impl_->device.RawPtr() != impl_->device.RawPtr()) {
         throw std::invalid_argument("Diligent mesh belongs to a different device");
     }
     if (skin != nullptr && !mesh.impl_->skinWeights) {
         throw std::invalid_argument("Diligent skinned draw requires mesh skin weights");
+    }
+    if (!instances.empty() && (skin != nullptr || mesh.impl_->skinned)) {
+        throw std::invalid_argument("Diligent scenery instancing does not support skinned meshes");
     }
     if (motion != nullptr) {
         if (!impl_->motionEnabled) {
@@ -2259,6 +2333,29 @@ void DiligentTexturedMeshRenderer::drawImpl(
         motion != nullptr && motion->historyValid && (skin == nullptr || skin->previous != nullptr)
             ? 1.0F
             : 0.0F;
+    std::vector<DiligentGpuSceneryInstance> gpuInstances;
+    if (!instances.empty()) {
+        if (instances.size() > std::numeric_limits<Uint32>::max()) {
+            throw std::length_error("Diligent scenery instance count exceeds supported range");
+        }
+        gpuInstances.reserve(instances.size());
+        for (const DiligentMeshInstanceTransform& instance : instances) {
+            DiligentGpuSceneryInstance gpuInstance;
+            gpuInstance.currentRows =
+                diligent_detail::deviceNdcTransformRows(instance.modelViewProjection);
+            gpuInstance.previousRows =
+                motion != nullptr
+                    ? diligent_detail::deviceNdcTransformRows(instance.previousModelViewProjection)
+                    : gpuInstance.currentRows;
+            gpuInstance.viewRows = diligent_detail::matrixRows(instance.objectToView);
+            gpuInstance.normalRows = diligent_detail::matrixRows(instance.normalTransform);
+            gpuInstance.motion[0] = motion != nullptr && instance.motionHistoryValid ? 1.0F : 0.0F;
+            gpuInstances.push_back(gpuInstance);
+        }
+        impl_->sceneryInstanceBuffer.ensureCapacity(*impl_->device, gpuInstances.size());
+        impl_->sceneryInstanceBuffer.upload(context, gpuInstances,
+                                            "Failed to upload Diligent opaque scenery instances");
+    }
     const auto isFinite = [](auto value) { return std::isfinite(value); };
     if (!std::all_of(material.baseColor.begin(), material.baseColor.end(), isFinite) ||
         !std::all_of(material.textureScale.begin(), material.textureScale.end(), isFinite) ||
@@ -2459,7 +2556,8 @@ void DiligentTexturedMeshRenderer::drawImpl(
     }
     updateDynamicBuffer(context, *impl_->drawParameters, &drawParameters, sizeof(drawParameters),
                         "Failed to map Diligent model draw parameters");
-    auto& pipeline = impl_->pipelineFor(material, motion != nullptr, skin != nullptr);
+    auto& pipeline =
+        impl_->pipelineFor(material, motion != nullptr, skin != nullptr, !instances.empty());
     auto& binding = pipeline.binding;
     auto* textureVariable = pipeline.baseTextureVariable;
     auto* arrayVariable = pipeline.baseTextureArrayVariable;
@@ -2502,6 +2600,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
                                                          : impl_->fallback2DView.RawPtr());
     pointLightVariable->Set(impl_->pointLightBuffer.view());
     spotLightVariable->Set(impl_->spotLightBuffer.view());
+    if (!instances.empty()) {
+        pipeline.sceneryInstancesVariable->Set(impl_->sceneryInstanceBuffer.view());
+    }
     IBuffer* buffers[] = {mesh.impl_->vertices, mesh.impl_->skinWeights};
     context.SetVertexBuffers(0, skin != nullptr ? 2 : 1, buffers, nullptr,
                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
@@ -2513,10 +2614,16 @@ void DiligentTexturedMeshRenderer::drawImpl(
         DrawIndexedAttribs attributes;
         attributes.NumIndices = mesh.impl_->count;
         attributes.IndexType = VT_UINT32;
+        if (!instances.empty()) {
+            attributes.NumInstances = static_cast<Uint32>(instances.size());
+        }
         context.DrawIndexed(attributes);
     } else {
         DrawAttribs attributes;
         attributes.NumVertices = mesh.impl_->count;
+        if (!instances.empty()) {
+            attributes.NumInstances = static_cast<Uint32>(instances.size());
+        }
         context.Draw(attributes);
     }
 }
@@ -2533,6 +2640,27 @@ void DiligentTexturedMeshRenderer::draw(Diligent::IDeviceContext& context,
     }
     drawImpl(context, mesh, texture.shaderResourceView(), false, modelViewProjection, material,
              lighting, nullptr, normalMap);
+}
+
+void DiligentTexturedMeshRenderer::drawInstanced(
+    Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+    Diligent::ITextureView& texture, std::span<const DiligentMeshInstanceTransform> instances,
+    const DiligentMotionParameters* motion, DiligentMaterialState material,
+    const DiligentLightingParameters& lighting, Diligent::ITextureView* normalMap) {
+    if (instances.empty()) {
+        throw std::invalid_argument("Diligent instanced draw requires at least one instance");
+    }
+    const auto dimension = texture.GetDesc().TextureDim;
+    if (dimension != Diligent::RESOURCE_DIM_TEX_2D &&
+        dimension != Diligent::RESOURCE_DIM_TEX_2D_ARRAY) {
+        throw std::invalid_argument("Diligent instanced scenery requires a 2D texture view");
+    }
+    DiligentLightingParameters instanceLighting = lighting;
+    instanceLighting.objectToView = instances.front().objectToView;
+    instanceLighting.normalTransform = instances.front().normalTransform;
+    drawImpl(context, mesh, texture, dimension == Diligent::RESOURCE_DIM_TEX_2D_ARRAY,
+             instances.front().modelViewProjection, material, instanceLighting, motion, normalMap,
+             nullptr, instances);
 }
 
 void DiligentTexturedMeshRenderer::drawMotion(

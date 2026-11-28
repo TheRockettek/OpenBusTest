@@ -238,6 +238,15 @@ const std::vector<MapSceneryPlacementSnapshot>& MapRenderer::activeSceneryPlacem
     }
 
     std::unordered_map<std::uint64_t, std::size_t> placementByMotionId;
+    std::size_t placementReferenceCount = 0;
+    for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
+        const auto references = impl_->sceneryInstancesBySourceTile.find(tileKey(tileX, tileY));
+        if (references != impl_->sceneryInstancesBySourceTile.end()) {
+            placementReferenceCount += references->second.size();
+        }
+    }
+    placements.reserve(placementReferenceCount);
+    placementByMotionId.reserve(placementReferenceCount);
     for (const auto& [tileX, tileY] : impl_->activeTileCoordinates) {
         const auto references = impl_->sceneryInstancesBySourceTile.find(tileKey(tileX, tileY));
         if (references == impl_->sceneryInstancesBySourceTile.end()) {

@@ -65,6 +65,11 @@ class DiligentSceneryAsset;
 class DiligentSceneryAssetCache;
 class DiligentTexturedMeshRenderer;
 struct DiligentSceneryDrawResult;
+struct DiligentSceneryBatchInstance {
+    Matrix4 modelViewProjection = {};
+    Matrix4 modelView = {};
+    std::uint64_t motionObjectId = 0;
+};
 class DiligentHumanPoseHistory;
 class DiligentTexture2D;
 class DiligentMapTileSet;
@@ -218,6 +223,12 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                           const Matrix4& modelViewProjection, const DiligentSceneryOpaqueDraw& draw,
                           const DiligentLightingParameters& lighting = {},
                           const DiligentMotionParameters* motion = nullptr);
+    bool drawSceneryBatchInstances(const DiligentSceneryBatch& batch,
+                                   Diligent::ITextureView& fallbackTexture,
+                                   std::span<const DiligentSceneryBatchInstance> instances,
+                                   const DiligentSceneryOpaqueDraw& draw, std::uint64_t viewId,
+                                   bool geometryHistoryValid = true,
+                                   const DiligentLightingParameters& lighting = {});
     bool drawSceneryTreeBatch(const DiligentSceneryTreeBatch& batch,
                               Diligent::ITextureView& fallbackTexture,
                               const Matrix4& modelViewProjection,
@@ -230,7 +241,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
         const Matrix4& modelView, std::span<const DiligentSceneryOpaqueDraw> batchDraws,
         std::span<const DiligentSceneryOpaqueDraw> treeDraws, MotionObjectKey motionKey = {},
         bool geometryHistoryValid = true, const DiligentLightingParameters& lighting = {},
-        const ::Variables* variables = nullptr);
+        const ::Variables* variables = nullptr,
+        std::span<const std::size_t> instancedBatchIndices = {});
     DiligentSceneryDrawResult drawSceneryPlacement(
         const DiligentSceneryAsset& asset, const Matrix4& worldTransform, double boundingRadius,
         DiligentSceneryPass pass, Diligent::ITextureView& fallbackTexture,

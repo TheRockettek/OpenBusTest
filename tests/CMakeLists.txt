@@ -283,6 +283,9 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentSceneLightingProbe DiligentSceneLightingProbe.cpp
         LIBS openbus_diligent_render openbus_render)
     target_include_directories(OpenBusDiligentSceneLightingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+    openbus_add_probe(OpenBusDiligentMapSceneryPassProbe DiligentMapSceneryPassProbe.cpp
+        LIBS openbus_diligent_render openbus_render)
+    target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)

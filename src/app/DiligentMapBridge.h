@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <span>
 #include <stdexcept>
@@ -156,6 +157,37 @@ std::size_t drawDiligentMapTilesInView(
     const openbus::rendering::DiligentMapWeather* weather = nullptr);
 
 inline std::vector<std::size_t>
+orderDiligentMapSceneryPlacementIndices(std::span<const DiligentMapSceneryPlacement> placements,
+                                        std::span<const std::size_t> indices,
+                                        const openbus::rendering::Matrix4& view) {
+    std::vector<std::pair<double, std::size_t>> ordered;
+    ordered.reserve(indices.size());
+    for (const std::size_t index : indices) {
+        if (index >= placements.size()) {
+            throw std::out_of_range("Diligent map scenery placement index is out of range");
+        }
+        const DiligentMapSceneryPlacement& placement = placements[index];
+        const auto& position = placement.worldPosition;
+        const double depth =
+            view[2] * position[0] + view[6] * position[1] + view[10] * position[2] + view[14];
+        if (!std::isfinite(depth)) {
+            throw std::invalid_argument("Diligent map scenery placement has invalid view depth");
+        }
+        ordered.emplace_back(depth, index);
+    }
+    std::stable_sort(ordered.begin(), ordered.end(),
+                     [](const auto& left, const auto& right) { return left.first < right.first; });
+
+    std::vector<std::size_t> order;
+    order.reserve(ordered.size());
+    for (const auto& [depth, index] : ordered) {
+        static_cast<void>(depth);
+        order.push_back(index);
+    }
+    return order;
+}
+
+inline std::vector<std::size_t>
 orderDiligentMapSceneryPlacements(std::span<const DiligentMapSceneryPlacement> placements,
                                   const openbus::rendering::Matrix4& view,
                                   openbus::rendering::DiligentSceneryPass pass) {
@@ -167,22 +199,7 @@ orderDiligentMapSceneryPlacements(std::span<const DiligentMapSceneryPlacement> p
     if (pass != openbus::rendering::DiligentSceneryPass::Transparent) {
         return order;
     }
-
-    std::vector<double> viewDepths;
-    viewDepths.reserve(placements.size());
-    for (const DiligentMapSceneryPlacement& placement : placements) {
-        const auto& position = placement.worldPosition;
-        const double depth =
-            view[2] * position[0] + view[6] * position[1] + view[10] * position[2] + view[14];
-        if (!std::isfinite(depth)) {
-            throw std::invalid_argument("Diligent map scenery placement has invalid view depth");
-        }
-        viewDepths.push_back(depth);
-    }
-    std::stable_sort(order.begin(), order.end(), [&](std::size_t left, std::size_t right) {
-        return viewDepths[left] < viewDepths[right];
-    });
-    return order;
+    return orderDiligentMapSceneryPlacementIndices(placements, order, view);
 }
 
 // MapSource supplies mapDefinition(), omsiRoot(), baseGroundTextureIndex(), and
@@ -272,7 +289,8 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     activeAssets.reserve(sources.assets.size());
     openbus::rendering::TraceScope assetResolutionTrace(
         "map", "updateDiligentMapScenery.resolveActiveAssets");
-    for (const auto& [configPath, omsiRoot] : sources.assets) {
+    for (const auto& assetSource : sources.assets) {
+        const auto& [configPath, omsiRoot] = assetSource;
         ActiveAssetInfo info;
         info.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
         activeAssets.emplace(configPath, std::move(info));
@@ -322,7 +340,8 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     retainTrace.finish();
     openbus::rendering::TraceScope requestTrace("map", "updateDiligentMapScenery.requestResources");
     for (const auto& [configPath, omsiRoot] : sources.assets) {
-        update.requestedAssets += frameRenderer.requestSceneryAsset(configPath, omsiRoot) ? 1U : 0U;
+        const bool requested = frameRenderer.requestSceneryAsset(configPath, omsiRoot);
+        update.requestedAssets += requested ? 1U : 0U;
     }
     for (const std::filesystem::path& path : retainedTexturePaths) {
         update.requestedSeasonalTextures +=
@@ -332,12 +351,18 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     openbus::rendering::TraceScope publishTrace("map", "updateDiligentMapScenery.publishResources");
     update.publishedResources = frameRenderer.publishReadySceneryAssets();
     publishTrace.finish();
-    for (const auto& [configPath, omsiRoot] : sources.assets) {
-        const auto assetEntry = activeAssets.find(configPath);
-        if (assetEntry != activeAssets.end()) {
-            assetEntry->second.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
+    const bool resourcesPublished = update.publishedResources != 0U;
+    openbus::rendering::TraceScope refreshTrace("map",
+                                                "updateDiligentMapScenery.refreshPublishedAssets");
+    if (resourcesPublished) {
+        for (const auto& [configPath, omsiRoot] : sources.assets) {
+            const auto assetEntry = activeAssets.find(configPath);
+            if (assetEntry != activeAssets.end()) {
+                assetEntry->second.asset = frameRenderer.sceneryAsset(configPath, omsiRoot);
+            }
         }
     }
+    refreshTrace.finish();
     update.resolvedAssets.reserve(placementAssetInfos.size());
     for (std::size_t index = 0; index < placementAssetInfos.size(); ++index) {
         const ActiveAssetInfo* assetInfo = placementAssetInfos[index];
@@ -707,6 +732,51 @@ struct DiligentMapSceneryPreparedView {
     std::span<const DiligentMapSceneryPlacement> placements;
     openbus::rendering::Matrix4 view = {};
     std::vector<DiligentMapSceneryPreparedPlacement> preparedPlacements;
+    std::array<std::vector<std::size_t>, 3> eligiblePlacementIndices;
+};
+
+struct DiligentOpaqueSceneryBatchGroupKey {
+    const openbus::rendering::DiligentSceneryAsset* asset = nullptr;
+    std::size_t batchIndex = 0;
+    Diligent::ITextureView* seasonalTexture = nullptr;
+    Diligent::ITextureView* dynamicTexture = nullptr;
+    Diligent::ITextureView* textTexture = nullptr;
+    std::optional<double> weatherBrightness;
+    float visibilityFade = 1.0F;
+    std::optional<std::size_t> sceneryLodIndex;
+    bool reverseWinding = false;
+    const ModelMaterialState* selectedItem = nullptr;
+    float lightmapStrength = 0.0F;
+    float nightmapStrength = 0.0F;
+    std::optional<float> texcoordOffsetX;
+    std::optional<float> texcoordOffsetY;
+    double alphaScale = 1.0;
+
+    bool operator==(const DiligentOpaqueSceneryBatchGroupKey&) const = default;
+};
+
+struct DiligentOpaqueSceneryBatchGroupKeyHash {
+    std::size_t operator()(const DiligentOpaqueSceneryBatchGroupKey& key) const noexcept {
+        std::size_t seed = std::hash<const void*>{}(key.asset);
+        const auto combine = [&seed](std::size_t value) {
+            seed ^= value + 0x9e3779b9U + (seed << 6U) + (seed >> 2U);
+        };
+        combine(std::hash<std::size_t>{}(key.batchIndex));
+        combine(std::hash<Diligent::ITextureView*>{}(key.seasonalTexture));
+        combine(std::hash<Diligent::ITextureView*>{}(key.dynamicTexture));
+        combine(std::hash<Diligent::ITextureView*>{}(key.textTexture));
+        combine(std::hash<std::optional<double>>{}(key.weatherBrightness));
+        combine(std::hash<float>{}(key.visibilityFade));
+        combine(std::hash<std::optional<std::size_t>>{}(key.sceneryLodIndex));
+        combine(std::hash<bool>{}(key.reverseWinding));
+        combine(std::hash<const void*>{}(key.selectedItem));
+        combine(std::hash<float>{}(key.lightmapStrength));
+        combine(std::hash<float>{}(key.nightmapStrength));
+        combine(std::hash<std::optional<float>>{}(key.texcoordOffsetX));
+        combine(std::hash<std::optional<float>>{}(key.texcoordOffsetY));
+        combine(std::hash<double>{}(key.alphaScale));
+        return seed;
+    }
 };
 
 inline std::uint8_t
@@ -720,6 +790,39 @@ diligentMapSceneryPassMask(openbus::rendering::DiligentSceneryPass pass) noexcep
         return 4U;
     }
     return 0U;
+}
+
+inline std::size_t
+diligentMapSceneryPassIndex(openbus::rendering::DiligentSceneryPass pass) noexcept {
+    switch (pass) {
+    case openbus::rendering::DiligentSceneryPass::Opaque:
+        return 0;
+    case openbus::rendering::DiligentSceneryPass::Transparent:
+        return 1;
+    case openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass:
+        return 2;
+    }
+    return 3;
+}
+
+inline void
+appendDiligentMapSceneryPassIndices(std::array<std::vector<std::size_t>, 3>& indices,
+                                    std::size_t placementIndex,
+                                    const DiligentMapSceneryPreparedPlacement& prepared) {
+    if (prepared.status != DiligentMapSceneryPlacementDrawResult::Status::Submitted) {
+        return;
+    }
+    constexpr std::array passes = {
+        openbus::rendering::DiligentSceneryPass::Opaque,
+        openbus::rendering::DiligentSceneryPass::Transparent,
+        openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass,
+    };
+    for (const auto pass : passes) {
+        const std::size_t passIndex = diligentMapSceneryPassIndex(pass);
+        if ((prepared.eligiblePassMask & diligentMapSceneryPassMask(pass)) != 0U) {
+            indices[passIndex].push_back(placementIndex);
+        }
+    }
 }
 
 inline std::size_t
@@ -965,9 +1068,13 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
                           selectDiligentMapSceneryLod(*prepared.asset, prepared.modelView));
             drawStatesTrace.finish();
         }
+
         prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Submitted;
+        appendDiligentMapSceneryPassIndices(preparedView.eligiblePlacementIndices, index, prepared);
         preparedView.preparedPlacements.push_back(std::move(prepared));
     }
+    preparedView.eligiblePlacementIndices[1] = orderDiligentMapSceneryPlacementIndices(
+        preparedView.placements, preparedView.eligiblePlacementIndices[1], preparedView.view);
     return preparedView;
 }
 
@@ -976,25 +1083,129 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
     const DiligentMapSceneryPreparedView& preparedView,
     openbus::rendering::DiligentSceneryPass pass, Diligent::ITextureView& fallbackTexture,
     std::uint64_t viewId = 0, bool geometryHistoryValid = true,
-    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    bool collectResults = true) {
     if (preparedView.preparedPlacements.size() != preparedView.placements.size()) {
         throw std::invalid_argument(
             "Diligent map scenery prepared states do not match the placement count");
     }
     const std::uint8_t passMask = diligentMapSceneryPassMask(pass);
     std::vector<DiligentMapSceneryPlacementDrawResult> results;
-    results.reserve(preparedView.placements.size());
-    const auto drawPlacement = [&](std::size_t index) {
+    if (collectResults) {
+        results.reserve(preparedView.placements.size());
+    }
+    struct OpaqueBatchGroup {
+        DiligentOpaqueSceneryBatchGroupKey key;
+        std::size_t batchIndex = 0;
+        openbus::rendering::DiligentSceneryOpaqueDraw draw;
+        std::vector<openbus::rendering::DiligentSceneryBatchInstance> instances;
+        std::vector<std::size_t> placementIndices;
+    };
+    std::vector<OpaqueBatchGroup> opaqueBatchGroups;
+    std::unordered_map<DiligentOpaqueSceneryBatchGroupKey, std::size_t,
+                       DiligentOpaqueSceneryBatchGroupKeyHash>
+        opaqueBatchGroupLookup;
+    if (!collectResults && pass == openbus::rendering::DiligentSceneryPass::Opaque) {
+        const std::size_t passIndex = diligentMapSceneryPassIndex(pass);
+        const auto& placementIndices = preparedView.eligiblePlacementIndices[passIndex];
+        opaqueBatchGroupLookup.reserve(placementIndices.size());
+        for (const std::size_t placementIndex : placementIndices) {
+            const auto& placement = preparedView.placements[placementIndex];
+            const auto& prepared = preparedView.preparedPlacements[placementIndex];
+            if (prepared.asset == nullptr ||
+                prepared.status != DiligentMapSceneryPlacementDrawResult::Status::Submitted) {
+                continue;
+            }
+            const auto batches = prepared.asset->batches();
+            if (prepared.drawStates.batches.size() != batches.size()) {
+                throw std::invalid_argument(
+                    "Diligent scenery draw state count does not match the asset");
+            }
+            for (std::size_t batchIndex = 0; batchIndex < batches.size(); ++batchIndex) {
+                const auto& batch = batches[batchIndex];
+                const auto& source = batch.source.batch;
+                const auto& draw = prepared.drawStates.batches[batchIndex];
+                const ::Variables* selectedVariables =
+                    placement.variables != nullptr ? placement.variables : draw.variables;
+                const bool opaqueBatch =
+                    batch.mesh != nullptr && (source.alphaMode == 0 || source.alphaMode == 1) &&
+                    source.textTextureIndex < 0 && !source.noZwrite && !source.noZcheck &&
+                    draw.visibilityFade == 1.0F &&
+                    (!draw.sceneryLodIndex || source.sceneryLodIndex == *draw.sceneryLodIndex) &&
+                    (source.visibilityVariable.empty() ||
+                     (selectedVariables != nullptr
+                          ? selectedVariables->get(source.visibilityVariable)
+                          : 0.0F) == static_cast<float>(source.visibilityValue));
+                if (!opaqueBatch) {
+                    continue;
+                }
+                const auto runtime = batch.resolveRuntime(selectedVariables, draw.weatherBrightness);
+                DiligentOpaqueSceneryBatchGroupKey key;
+                key.asset = prepared.asset;
+                key.batchIndex = batchIndex;
+                key.seasonalTexture = draw.seasonalTexture;
+                key.dynamicTexture = draw.dynamicTexture;
+                key.textTexture = draw.textTexture;
+                key.weatherBrightness = draw.weatherBrightness;
+                key.visibilityFade = draw.visibilityFade;
+                key.sceneryLodIndex = draw.sceneryLodIndex;
+                key.reverseWinding = draw.reverseWinding;
+                key.selectedItem = runtime.selectedItem;
+                key.lightmapStrength = runtime.lightmapStrength;
+                key.nightmapStrength = runtime.nightmapStrength;
+                key.texcoordOffsetX = runtime.texcoordOffsetX;
+                key.texcoordOffsetY = runtime.texcoordOffsetY;
+                key.alphaScale = runtime.alphaScale;
+                const auto [entry, inserted] =
+                    opaqueBatchGroupLookup.emplace(key, opaqueBatchGroups.size());
+                if (inserted) {
+                    OpaqueBatchGroup group;
+                    group.key = key;
+                    group.batchIndex = batchIndex;
+                    group.draw = draw;
+                    group.draw.variables = selectedVariables;
+                    opaqueBatchGroups.push_back(std::move(group));
+                }
+                OpaqueBatchGroup& group = opaqueBatchGroups[entry->second];
+                group.instances.push_back(
+                    {prepared.modelViewProjection, prepared.modelView, placement.motionObjectId});
+                group.placementIndices.push_back(placementIndex);
+            }
+        }
+    }
+
+    std::unordered_map<std::size_t, std::vector<std::size_t>> instancedBatchesByPlacement;
+    for (const OpaqueBatchGroup& group : opaqueBatchGroups) {
+        if (group.instances.size() < 2) {
+            continue;
+        }
+        const auto batches = group.key.asset->batches();
+        if (frameRenderer.drawSceneryBatchInstances(batches[group.batchIndex], fallbackTexture,
+                                                    group.instances, group.draw, viewId,
+                                                    geometryHistoryValid, lighting)) {
+            for (const std::size_t placementIndex : group.placementIndices) {
+                instancedBatchesByPlacement[placementIndex].push_back(group.batchIndex);
+            }
+        }
+    }
+
+    const auto drawPlacement = [&](std::size_t index,
+                                   std::span<const std::size_t> instancedBatchIndices) {
         const DiligentMapSceneryPlacement& placement = preparedView.placements[index];
         const DiligentMapSceneryPreparedPlacement& prepared =
             preparedView.preparedPlacements[index];
         if (prepared.status == DiligentMapSceneryPlacementDrawResult::Status::AssetPending) {
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::AssetPending,
-                               std::nullopt});
+            if (collectResults) {
+                results.push_back({placement.motionObjectId,
+                                   DiligentMapSceneryPlacementDrawResult::Status::AssetPending,
+                                   std::nullopt});
+            }
             return;
         }
         if (prepared.status == DiligentMapSceneryPlacementDrawResult::Status::Culled) {
+            if (!collectResults) {
+                return;
+            }
             openbus::rendering::DiligentSceneryDrawResult drawResult;
             drawResult.culled = true;
             results.push_back({placement.motionObjectId,
@@ -1003,16 +1214,21 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
             return;
         }
         if (passMask == 0U || (prepared.eligiblePassMask & passMask) == 0U) {
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::Submitted,
-                               openbus::rendering::DiligentSceneryDrawResult{}});
+            if (collectResults) {
+                results.push_back({placement.motionObjectId,
+                                   DiligentMapSceneryPlacementDrawResult::Status::Submitted,
+                                   openbus::rendering::DiligentSceneryDrawResult{}});
+            }
             return;
         }
         if (prepared.status ==
             DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending) {
-            results.push_back({placement.motionObjectId,
-                               DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending,
-                               std::nullopt});
+            if (collectResults) {
+                results.push_back(
+                    {placement.motionObjectId,
+                     DiligentMapSceneryPlacementDrawResult::Status::RuntimeTexturePending,
+                     std::nullopt});
+            }
             return;
         }
         if (prepared.asset == nullptr) {
@@ -1026,26 +1242,40 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
         const auto drawResult = frameRenderer.drawSceneryAsset(
             *prepared.asset, pass, fallbackTexture, prepared.modelViewProjection,
             prepared.modelView, prepared.drawStates.batches, prepared.drawStates.trees,
-            {placement.motionObjectId, viewId}, geometryHistoryValid, lighting,
-            placement.variables);
+            {placement.motionObjectId, viewId}, geometryHistoryValid, lighting, placement.variables,
+            instancedBatchIndices);
         rendererDrawTrace.finish();
         placementDrawTrace.finish();
-        results.push_back({placement.motionObjectId,
-                           DiligentMapSceneryPlacementDrawResult::Status::Submitted, drawResult});
+        if (collectResults) {
+            results.push_back({placement.motionObjectId,
+                               DiligentMapSceneryPlacementDrawResult::Status::Submitted,
+                               drawResult});
+        }
     };
 
-    if (pass == openbus::rendering::DiligentSceneryPass::Transparent) {
+    if (!collectResults) {
+        const std::size_t passIndex = diligentMapSceneryPassIndex(pass);
+        if (passIndex >= preparedView.eligiblePlacementIndices.size()) {
+            return results;
+        }
+        for (const std::size_t index : preparedView.eligiblePlacementIndices[passIndex]) {
+            const auto skipped = instancedBatchesByPlacement.find(index);
+            drawPlacement(index, skipped == instancedBatchesByPlacement.end()
+                                     ? std::span<const std::size_t>{}
+                                     : std::span<const std::size_t>{skipped->second});
+        }
+    } else if (pass == openbus::rendering::DiligentSceneryPass::Transparent) {
         openbus::rendering::TraceScope orderTrace(
             "render", "drawDiligentMapSceneryPlacements.orderPlacements");
         const std::vector<std::size_t> order =
             orderDiligentMapSceneryPlacements(preparedView.placements, preparedView.view, pass);
         orderTrace.finish();
         for (const std::size_t index : order) {
-            drawPlacement(index);
+            drawPlacement(index, {});
         }
     } else {
         for (std::size_t index = 0; index < preparedView.placements.size(); ++index) {
-            drawPlacement(index);
+            drawPlacement(index, {});
         }
     }
     return results;

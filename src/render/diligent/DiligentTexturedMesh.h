@@ -235,6 +235,14 @@ struct DiligentMotionParameters {
                                                               const MotionTransform& transform);
 };
 
+struct DiligentMeshInstanceTransform {
+    Matrix4 modelViewProjection = {};
+    Matrix4 previousModelViewProjection = {};
+    Matrix4 objectToView = {};
+    Matrix4 normalTransform = {};
+    bool motionHistoryValid = false;
+};
+
 struct DiligentSkinDraw {
     const HumanBonePalette& current;
     // Omit when the previous rendered pose is unavailable; motion is then invalid.
@@ -322,6 +330,13 @@ class DiligentTexturedMeshRenderer {
                     const DiligentMotionParameters& motion, DiligentMaterialState material = {},
                     const DiligentLightingParameters& lighting = {},
                     Diligent::ITextureView* normalMap = nullptr);
+    void drawInstanced(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+                       Diligent::ITextureView& texture,
+                       std::span<const DiligentMeshInstanceTransform> instances,
+                       const DiligentMotionParameters* motion = nullptr,
+                       DiligentMaterialState material = {},
+                       const DiligentLightingParameters& lighting = {},
+                       Diligent::ITextureView* normalMap = nullptr);
     void drawSkinned(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
                      Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
                      const DiligentSkinDraw& skin, DiligentMaterialState material = {},
@@ -358,7 +373,8 @@ class DiligentTexturedMeshRenderer {
                   const Matrix4& modelViewProjection, DiligentMaterialState material,
                   const DiligentLightingParameters& lighting,
                   const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
-                  const DiligentSkinDraw* skin = nullptr);
+                  const DiligentSkinDraw* skin = nullptr,
+                  std::span<const DiligentMeshInstanceTransform> instances = {});
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

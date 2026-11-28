@@ -1027,6 +1027,61 @@ bool DiligentFrameRenderer::drawSceneryBatch(const DiligentSceneryBatch& batch,
     throw std::invalid_argument("Unknown Diligent scenery render pass");
 }
 
+bool DiligentFrameRenderer::drawSceneryBatchInstances(
+    const DiligentSceneryBatch& batch, Diligent::ITextureView& fallbackTexture,
+    std::span<const DiligentSceneryBatchInstance> instances, const DiligentSceneryOpaqueDraw& draw,
+    std::uint64_t viewId, bool geometryHistoryValid, const DiligentLightingParameters& lighting) {
+    impl_->requireActiveScene("Instanced scenery batch draw");
+    if (instances.size() < 2) {
+        return false;
+    }
+
+    try {
+        std::vector<DiligentMeshInstanceTransform> transforms;
+        transforms.reserve(instances.size());
+        std::optional<DiligentMotionParameters> motion;
+        const MotionDataFrame& frame = impl_->scene.frameData();
+        for (const DiligentSceneryBatchInstance& instance : instances) {
+            if (instance.motionObjectId == 0) {
+                throw std::invalid_argument(
+                    "Instanced Diligent scenery requires stable motion object identifiers");
+            }
+            DiligentMeshInstanceTransform transform;
+            transform.modelViewProjection = instance.modelViewProjection;
+            const DiligentLightingParameters objectLighting =
+                diligentLightingForObject(lighting, instance.modelView);
+            transform.objectToView = objectLighting.objectToView;
+            transform.normalTransform = objectLighting.normalTransform;
+            if (impl_->activeMotionHistory != nullptr) {
+                const MotionTransform previous = impl_->activeMotionHistory->previousModelView(
+                    instance.modelView, {instance.motionObjectId, viewId}, geometryHistoryValid);
+                const DiligentMotionParameters instanceMotion =
+                    DiligentMotionParameters::fromHistory(frame, previous);
+                transform.previousModelViewProjection = instanceMotion.previousModelViewProjection;
+                transform.motionHistoryValid = instanceMotion.historyValid;
+                if (!motion) {
+                    motion = instanceMotion;
+                }
+            } else {
+                transform.previousModelViewProjection = instance.modelViewProjection;
+            }
+            transforms.push_back(transform);
+        }
+        openbus::rendering::TraceScope submissionTrace(
+            "render", "DiligentFrameRenderer::drawSceneryBatchInstances.submit");
+        return batch.drawOpaqueInstanced(impl_->scene.meshes(), impl_->frame.immediateContext(),
+                                         fallbackTexture, transforms, draw, lighting,
+                                         motion ? &*motion : nullptr);
+    } catch (...) {
+        if (impl_->activeMotionHistory != nullptr) {
+            impl_->activeMotionHistory->invalidate();
+            impl_->activeMotionHistory = nullptr;
+            impl_->invalidateMotionHistoryOnNextFrame = true;
+        }
+        throw;
+    }
+}
+
 bool DiligentFrameRenderer::drawSceneryTreeBatch(const DiligentSceneryTreeBatch& batch,
                                                  Diligent::ITextureView& fallbackTexture,
                                                  const Matrix4& modelViewProjection,
@@ -1044,7 +1099,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
     const Matrix4& modelView, std::span<const DiligentSceneryOpaqueDraw> batchDraws,
     std::span<const DiligentSceneryOpaqueDraw> treeDraws, MotionObjectKey motionKey,
     bool geometryHistoryValid, const DiligentLightingParameters& lighting,
-    const ::Variables* variables) {
+    const ::Variables* variables, std::span<const std::size_t> instancedBatchIndices) {
     impl_->requireActiveScene("Scenery asset draw");
     const auto batches = asset.batches();
     const auto trees = asset.trees();
@@ -1081,6 +1136,10 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
         std::vector<std::size_t> order;
         order.reserve(batches.size());
         for (std::size_t index = 0; index < batches.size(); ++index) {
+            if (std::find(instancedBatchIndices.begin(), instancedBatchIndices.end(), index) !=
+                instancedBatchIndices.end()) {
+                continue;
+            }
             const auto& batch = batches[index].source.batch;
             const DiligentSceneryOpaqueDraw& draw = batchDraws[index];
             if (!std::isfinite(draw.visibilityFade) || draw.visibilityFade < 0.0F ||

@@ -3571,7 +3571,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 "render", "RenderLoop::drawDiligentScene.opaque.mapScenery");
             static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
                 renderer, preparedMainMapScenery, openbus::rendering::DiligentSceneryPass::Opaque,
-                fallbackTexture, 0, true, environment.lighting));
+                fallbackTexture, 0, true, environment.lighting, false));
             opaqueMapSceneryTrace.finish();
             openbus::rendering::TraceScope opaqueVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.vehicles");
@@ -3590,7 +3590,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
                 renderer, preparedMainMapScenery,
                 openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass, fallbackTexture, 0,
-                true, environment.lighting));
+                true, environment.lighting, false));
             transmapDepthTrace.finish();
             opaquePassTrace.finish();
             openbus::rendering::TraceScope transparentPassTrace(
@@ -3606,7 +3606,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(
                 renderer, preparedMainMapScenery,
                 openbus::rendering::DiligentSceneryPass::Transparent, fallbackTexture, 0, true,
-                environment.lighting));
+                environment.lighting, false));
             transparentMapSceneryTrace.finish();
             openbus::rendering::TraceScope transparentVehiclesTrace(
                 "render", "RenderLoop::drawDiligentScene.transparent.vehicles");
