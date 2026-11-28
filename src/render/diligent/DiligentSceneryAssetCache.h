@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <filesystem>
 #include <future>
@@ -53,6 +54,8 @@ class DiligentSceneryAssetCache final {
     [[nodiscard]] std::size_t remainingResourceCount() const noexcept;
     [[nodiscard]] std::size_t residentTextureBytes() const noexcept;
     [[nodiscard]] std::size_t textureBudgetBytes() const noexcept;
+    [[nodiscard]] std::uint64_t textureQualityRevision() const noexcept;
+    [[nodiscard]] bool hasIncompleteResources() const noexcept;
 
   private:
     struct Request {
@@ -98,6 +101,7 @@ class DiligentSceneryAssetCache final {
     double textureScale_;
     std::size_t textureBudgetBytes_ = 0;
     std::size_t residentTextureBytes_ = 0;
+    std::uint64_t textureQualityRevision_ = 0;
     SharedMapTextureImages textureImages_;
     std::unordered_map<std::string, std::unique_ptr<DiligentSceneryAsset>> assets_;
     std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> seasonalTextures_;

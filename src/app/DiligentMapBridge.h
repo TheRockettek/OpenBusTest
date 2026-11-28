@@ -71,6 +71,15 @@ struct DiligentMapSceneryPlacement {
     }
 };
 
+struct DiligentMapSceneryVariableStringState {
+    std::uint64_t motionObjectId = 0;
+    const ::Variables* variables = nullptr;
+    std::uint64_t identity = 0;
+    std::uint64_t revision = 0;
+
+    bool operator==(const DiligentMapSceneryVariableStringState&) const = default;
+};
+
 struct DiligentMapSceneryUpdate {
     std::size_t requestedAssets = 0;
     std::size_t requestedSeasonalTextures = 0;
@@ -82,6 +91,25 @@ struct DiligentMapSceneryUpdate {
     std::vector<std::pair<std::filesystem::path, std::filesystem::path>> resolvedAssetSources;
     std::unordered_map<std::filesystem::path, const openbus::rendering::DiligentSceneryAsset*>
         resolvedAssetsByPath;
+    std::vector<std::uint64_t> activeMotionObjectIds;
+    std::vector<std::filesystem::path> retainedTexturePaths;
+    std::vector<std::string> retainedTexturePathKeyStorage;
+    std::unordered_set<std::string_view> retainedTexturePathKeys;
+    std::vector<DiligentMapSceneryVariableStringState> freeTextureSelectionVariables;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>>
+        freeTextureSelectionAssetSources;
+    std::vector<std::filesystem::path> freeTextureSelectionSeasonalSources;
+    std::filesystem::path freeTextureSelectionOmsiRoot;
+    std::uint64_t freeTextureSelectionPlacementRevision = 0;
+    std::size_t freeTextureSelectionSeasonIndex = 0;
+    bool hasFreeTextureSelectionSnapshot = false;
+    std::vector<std::pair<std::filesystem::path, std::filesystem::path>>
+        requestedAssetSources;
+    std::vector<std::filesystem::path> requestedSeasonalTexturePaths;
+    std::size_t requestedResidentTextureBytes = 0;
+    std::uint64_t requestedTextureQualityRevision = 0;
+    bool requestedHasIncompleteResources = false;
+    bool hasSceneryRequestSnapshot = false;
     std::uint64_t placementSnapshotRevision = 0;
     std::size_t placementSnapshotSeasonIndex = 0;
     bool hasPlacementSnapshotRevision = false;
@@ -296,34 +324,11 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
         rebuildPlacementSnapshots || update.placements.size() != activePlacements.size();
     openbus::rendering::TraceScope placementTrace(
         "map", "updateDiligentMapScenery.collectPlacementsAndTextureSelections");
-    std::vector<std::uint64_t> activeMotionObjectIds;
-    activeMotionObjectIds.reserve(activePlacements.size());
-    std::vector<std::filesystem::path> retainedTexturePaths;
-    retainedTexturePaths.reserve(sources.seasonalTextures.size() + activePlacements.size());
-    std::vector<std::string> retainedTexturePathKeyStorage;
-    retainedTexturePathKeyStorage.reserve(sources.seasonalTextures.size());
-    std::unordered_set<std::string_view> retainedTexturePathKeys;
-    retainedTexturePathKeys.reserve(sources.seasonalTextures.size() + activePlacements.size());
-    const auto textureRetentionKey = [](const std::filesystem::path& path) {
-        std::string key = openbus::pathToUtf8(path.lexically_normal());
-#if defined(_WIN32) || defined(WIN32)
-        std::transform(key.begin(), key.end(), key.begin(), [](unsigned char character) {
-            return static_cast<char>(std::tolower(character));
-        });
-#endif
-        return key;
-    };
-    for (const std::filesystem::path& path : sources.seasonalTextures) {
-        retainedTexturePathKeyStorage.push_back(textureRetentionKey(path));
-        if (retainedTexturePathKeys.insert(retainedTexturePathKeyStorage.back()).second) {
-            retainedTexturePaths.push_back(path);
-        } else {
-            retainedTexturePathKeyStorage.pop_back();
-        }
-    }
     if (rebuildPlacementSnapshots) {
         update.placements.clear();
         update.placements.reserve(activePlacements.size());
+        update.activeMotionObjectIds.clear();
+        update.activeMotionObjectIds.reserve(activePlacements.size());
     }
 
     const bool assetSourcesChanged =
@@ -359,8 +364,8 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
             drawPlacement.assetRoot = &mapSource.omsiRoot();
             drawPlacement.scriptRuntime = placement.scriptRuntime;
             update.placements.push_back(std::move(drawPlacement));
+            update.activeMotionObjectIds.push_back(placement.motionObjectId);
         }
-        activeMotionObjectIds.push_back(placement.motionObjectId);
     }
     placementSnapshotTrace.finish();
     if (rebuildPlacementSnapshots) {
@@ -384,74 +389,163 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
         }
     }
 
-    openbus::rendering::TraceScope freeTextureSelectionTrace(
-        "map", "updateDiligentMapScenery.collectFreeTextureSelections");
-    for (std::size_t placementIndex = 0; placementIndex < activePlacements.size();
-         ++placementIndex) {
-        const auto& placement = activePlacements[placementIndex];
-        const auto* asset = update.resolvedAssets[placementIndex];
-        if (asset == nullptr || placement.variables == nullptr) {
-            continue;
+    bool reuseFreeTextureSelectionSnapshot = false;
+    if constexpr (requires { mapSource.activeSceneryPlacementsRevision(); }) {
+        reuseFreeTextureSelectionSnapshot =
+            update.hasFreeTextureSelectionSnapshot &&
+            update.freeTextureSelectionPlacementRevision == placementRevision &&
+            update.freeTextureSelectionSeasonIndex == seasonIndex &&
+            update.freeTextureSelectionAssetSources == sources.assets &&
+            update.freeTextureSelectionSeasonalSources == sources.seasonalTextures &&
+            update.freeTextureSelectionOmsiRoot == mapSource.omsiRoot() &&
+            update.freeTextureSelectionVariables.size() == activePlacements.size();
+        for (std::size_t index = 0;
+             reuseFreeTextureSelectionSnapshot && index < activePlacements.size(); ++index) {
+            const auto& placement = activePlacements[index];
+            const ::Variables* variables = placement.variables;
+            const DiligentMapSceneryVariableStringState currentState{
+                placement.motionObjectId, variables,
+                variables != nullptr ? variables->stringIdentity() : 0,
+                variables != nullptr ? variables->stringRevision() : 0};
+            reuseFreeTextureSelectionSnapshot =
+                update.freeTextureSelectionVariables[index] == currentState;
         }
-        const auto freeTextureBatchIndexes = asset->freeTextureBatchIndexes();
-        if (freeTextureBatchIndexes.empty()) {
-            continue;
+    }
+
+    if (!reuseFreeTextureSelectionSnapshot) {
+        openbus::rendering::TraceScope freeTextureSelectionTrace(
+            "map", "updateDiligentMapScenery.collectFreeTextureSelections");
+        auto& retainedTexturePaths = update.retainedTexturePaths;
+        auto& retainedTexturePathKeyStorage = update.retainedTexturePathKeyStorage;
+        auto& retainedTexturePathKeys = update.retainedTexturePathKeys;
+        retainedTexturePaths.clear();
+        retainedTexturePathKeyStorage.clear();
+        retainedTexturePathKeys.clear();
+        retainedTexturePaths.reserve(sources.seasonalTextures.size() + activePlacements.size());
+        retainedTexturePathKeyStorage.reserve(sources.seasonalTextures.size());
+        retainedTexturePathKeys.reserve(sources.seasonalTextures.size() + activePlacements.size());
+        const auto textureRetentionKey = [](const std::filesystem::path& path) {
+            std::string key = openbus::pathToUtf8(path.lexically_normal());
+#if defined(_WIN32) || defined(WIN32)
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char character) {
+                return static_cast<char>(std::tolower(character));
+            });
+#endif
+            return key;
+        };
+        for (const std::filesystem::path& path : sources.seasonalTextures) {
+            retainedTexturePathKeyStorage.push_back(textureRetentionKey(path));
+            if (retainedTexturePathKeys.insert(retainedTexturePathKeyStorage.back()).second) {
+                retainedTexturePaths.push_back(path);
+            } else {
+                retainedTexturePathKeyStorage.pop_back();
+            }
         }
-        if (frameRenderer.mapSceneryFreeTextureSelectionsCurrent(
-                placement.motionObjectId, *placement.variables, placement.configPath)) {
+
+        update.freeTextureSelectionVariables.clear();
+        update.freeTextureSelectionVariables.reserve(activePlacements.size());
+        for (std::size_t placementIndex = 0; placementIndex < activePlacements.size();
+             ++placementIndex) {
+            const auto& placement = activePlacements[placementIndex];
+            const ::Variables* variables = placement.variables;
+            update.freeTextureSelectionVariables.push_back(
+                {placement.motionObjectId, variables,
+                 variables != nullptr ? variables->stringIdentity() : 0,
+                 variables != nullptr ? variables->stringRevision() : 0});
+            const auto* asset = update.resolvedAssets[placementIndex];
+            if (asset == nullptr || variables == nullptr) {
+                continue;
+            }
+            const auto freeTextureBatchIndexes = asset->freeTextureBatchIndexes();
+            if (freeTextureBatchIndexes.empty()) {
+                continue;
+            }
+            if (frameRenderer.mapSceneryFreeTextureSelectionsCurrent(
+                    placement.motionObjectId, *variables, placement.configPath)) {
+                for (const std::size_t batchIndex : freeTextureBatchIndexes) {
+                    std::string_view retentionKey;
+                    const std::filesystem::path& texturePath =
+                        frameRenderer.cachedMapSceneryFreeTexturePath(
+                            placement.motionObjectId, batchIndex, &retentionKey);
+                    if (!texturePath.empty() &&
+                        retainedTexturePathKeys.insert(retentionKey).second) {
+                        retainedTexturePaths.push_back(texturePath);
+                    }
+                }
+                continue;
+            }
+            const auto batches = asset->batches();
             for (const std::size_t batchIndex : freeTextureBatchIndexes) {
+                const auto& batch = batches[batchIndex];
+                const auto& source = batch.source.batch;
+                const std::string_view selectedTexture =
+                    variables->getStringView(source.freeTextureVariable);
                 std::string_view retentionKey;
                 const std::filesystem::path& texturePath =
-                    frameRenderer.cachedMapSceneryFreeTexturePath(
-                        placement.motionObjectId, batchIndex, &retentionKey);
+                    frameRenderer.resolveMapSceneryFreeTexturePath(
+                        placement.motionObjectId, batchIndex, source.textureObjectRoot,
+                        source.textureModelRoot, mapSource.omsiRoot(), selectedTexture,
+                        &retentionKey);
                 if (!texturePath.empty() &&
                     retainedTexturePathKeys.insert(retentionKey).second) {
                     retainedTexturePaths.push_back(texturePath);
                 }
             }
-            continue;
+            frameRenderer.markMapSceneryFreeTextureSelectionsCurrent(
+                placement.motionObjectId, *variables, placement.configPath);
         }
-        const auto batches = asset->batches();
-        for (const std::size_t batchIndex : freeTextureBatchIndexes) {
-            const auto& batch = batches[batchIndex];
-            const auto& source = batch.source.batch;
-            const std::string_view selectedTexture =
-                placement.variables->getStringView(source.freeTextureVariable);
-            std::string_view retentionKey;
-            const std::filesystem::path& texturePath =
-                frameRenderer.resolveMapSceneryFreeTexturePath(
-                    placement.motionObjectId, batchIndex, source.textureObjectRoot,
-                    source.textureModelRoot, mapSource.omsiRoot(), selectedTexture,
-                    &retentionKey);
-            if (!texturePath.empty() &&
-                retainedTexturePathKeys.insert(retentionKey).second) {
-                retainedTexturePaths.push_back(texturePath);
-            }
-        }
-        frameRenderer.markMapSceneryFreeTextureSelectionsCurrent(
-            placement.motionObjectId, *placement.variables, placement.configPath);
+        update.freeTextureSelectionAssetSources = sources.assets;
+        update.freeTextureSelectionSeasonalSources = sources.seasonalTextures;
+        update.freeTextureSelectionOmsiRoot = mapSource.omsiRoot();
+        update.freeTextureSelectionPlacementRevision = placementRevision;
+        update.freeTextureSelectionSeasonIndex = seasonIndex;
+        update.hasFreeTextureSelectionSnapshot =
+            requires { mapSource.activeSceneryPlacementsRevision(); };
+        freeTextureSelectionTrace.finish();
     }
     placementTrace.finish();
     openbus::rendering::TraceScope retainTrace("map", "updateDiligentMapScenery.retainResources");
     update.removedRuntimeTextureCaches =
-        frameRenderer.retainMapSceneryRuntimeTextures(activeMotionObjectIds);
+        frameRenderer.retainMapSceneryRuntimeTextures(update.activeMotionObjectIds);
     update.removedResources =
-        frameRenderer.retainSceneryAssets(sources.assets, retainedTexturePaths);
+        frameRenderer.retainSceneryAssets(sources.assets, update.retainedTexturePaths);
     retainTrace.finish();
-    openbus::rendering::TraceScope requestTrace("map", "updateDiligentMapScenery.requestResources");
-    for (const auto& [configPath, omsiRoot] : sources.assets) {
-        const bool requested = frameRenderer.requestSceneryAsset(configPath, omsiRoot);
-        update.requestedAssets += requested ? 1U : 0U;
+    const std::size_t residentTextureBytes = frameRenderer.residentSceneryTextureBytes();
+    const std::uint64_t textureQualityRevision = frameRenderer.sceneryTextureQualityRevision();
+    const bool hasIncompleteResources = frameRenderer.hasIncompleteSceneryResources();
+    const bool requestSnapshotCurrent =
+        update.hasSceneryRequestSnapshot && update.requestedAssetSources == sources.assets &&
+        update.requestedSeasonalTexturePaths == update.retainedTexturePaths &&
+        update.requestedTextureQualityRevision == textureQualityRevision &&
+        update.requestedHasIncompleteResources == hasIncompleteResources &&
+        (!hasIncompleteResources ||
+         update.requestedResidentTextureBytes == residentTextureBytes);
+    if (!requestSnapshotCurrent) {
+        openbus::rendering::TraceScope requestTrace(
+            "map", "updateDiligentMapScenery.requestResources");
+        for (const auto& [configPath, omsiRoot] : sources.assets) {
+            const bool requested = frameRenderer.requestSceneryAsset(configPath, omsiRoot);
+            update.requestedAssets += requested ? 1U : 0U;
+        }
+        for (const std::filesystem::path& path : update.retainedTexturePaths) {
+            update.requestedSeasonalTextures +=
+                frameRenderer.requestSeasonalSceneryTexture(path) ? 1U : 0U;
+        }
+        update.requestedAssetSources = sources.assets;
+        update.requestedSeasonalTexturePaths = update.retainedTexturePaths;
+        update.requestedResidentTextureBytes = residentTextureBytes;
+        update.requestedTextureQualityRevision = textureQualityRevision;
+        update.requestedHasIncompleteResources = hasIncompleteResources;
+        update.hasSceneryRequestSnapshot = true;
+        requestTrace.finish();
     }
-    for (const std::filesystem::path& path : retainedTexturePaths) {
-        update.requestedSeasonalTextures +=
-            frameRenderer.requestSeasonalSceneryTexture(path) ? 1U : 0U;
-    }
-    requestTrace.finish();
     openbus::rendering::TraceScope publishTrace("map", "updateDiligentMapScenery.publishResources");
     update.publishedResources = frameRenderer.publishReadySceneryAssets();
     publishTrace.finish();
     const bool resourcesPublished = update.publishedResources != 0U;
+    if (resourcesPublished) {
+        update.hasFreeTextureSelectionSnapshot = false;
+    }
     openbus::rendering::TraceScope refreshTrace("map",
                                                 "updateDiligentMapScenery.refreshPublishedAssets");
     if (resourcesPublished) {

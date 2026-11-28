@@ -970,6 +970,18 @@ std::size_t DiligentFrameRenderer::remainingSceneryResourceCount() const noexcep
     return impl_->sceneryAssets.remainingResourceCount();
 }
 
+std::size_t DiligentFrameRenderer::residentSceneryTextureBytes() const noexcept {
+    return impl_->sceneryAssets.residentTextureBytes();
+}
+
+std::uint64_t DiligentFrameRenderer::sceneryTextureQualityRevision() const noexcept {
+    return impl_->sceneryAssets.textureQualityRevision();
+}
+
+bool DiligentFrameRenderer::hasIncompleteSceneryResources() const noexcept {
+    return impl_->sceneryAssets.hasIncompleteResources();
+}
+
 std::size_t DiligentFrameRenderer::retainSceneryAssets(
     std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
     std::span<const std::filesystem::path> seasonalTextures) {

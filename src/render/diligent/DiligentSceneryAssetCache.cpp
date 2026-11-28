@@ -532,6 +532,7 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
     }
     generateMipmaps_ = generateMipmaps;
     textureScale_ = textureScale;
+    ++textureQualityRevision_;
     for (const auto& [key, asset] : assets_) {
         (void)asset;
         staleAssetKeys_.insert(key);
@@ -657,6 +658,14 @@ std::size_t DiligentSceneryAssetCache::residentTextureBytes() const noexcept {
 
 std::size_t DiligentSceneryAssetCache::textureBudgetBytes() const noexcept {
     return textureBudgetBytes_;
+}
+
+std::uint64_t DiligentSceneryAssetCache::textureQualityRevision() const noexcept {
+    return textureQualityRevision_;
+}
+
+bool DiligentSceneryAssetCache::hasIncompleteResources() const noexcept {
+    return !incompleteAssetKeys_.empty() || !incompleteSeasonalTextureRetryBytes_.empty();
 }
 
 } // namespace openbus::rendering
