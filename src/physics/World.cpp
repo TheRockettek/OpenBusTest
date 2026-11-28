@@ -972,13 +972,13 @@ std::vector<StaticCollisionMesh> World::collisionDebugMeshes() const {
     meshes.reserve(impl_->terrainVertices.size() + impl_->staticMeshes.size() +
                    impl_->streamedTiles.size());
     for (std::size_t index = 0; index < impl_->terrainVertices.size(); ++index) {
-        meshes.push_back({impl_->terrainVertices[index], impl_->terrainIndices[index], {}});
+        meshes.push_back({impl_->terrainVertices[index], impl_->terrainIndices[index], {}, {}});
     }
     meshes.insert(meshes.end(), impl_->staticMeshes.begin(), impl_->staticMeshes.end());
     for (const auto& [key, tile] : impl_->streamedTiles) {
         static_cast<void>(key);
         for (std::size_t index = 0; index < tile.terrainVertices.size(); ++index) {
-            meshes.push_back({tile.terrainVertices[index], tile.terrainIndices[index], {}});
+            meshes.push_back({tile.terrainVertices[index], tile.terrainIndices[index], {}, {}});
         }
         meshes.insert(meshes.end(), tile.staticMeshes.begin(), tile.staticMeshes.end());
     }

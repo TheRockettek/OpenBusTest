@@ -89,18 +89,27 @@ MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t cen
     }
     impl_->omsiRoot = omsiRoot;
     impl_->coordinates = mapDefinition_.coordinates;
+    impl_->mapTileCoordinates.reserve(mapDefinition_.tiles.size());
     for (const auto& tile : mapDefinition_.tiles) {
+        impl_->mapTileCoordinates.emplace_back(tile.x, tile.y);
         const auto transform = mapDefinition_.coordinates.tile(tile.x, tile.y);
         impl_->sceneryProjectionRadiusScale =
             std::max({impl_->sceneryProjectionRadiusScale, transform.scaleX, transform.scaleY});
     }
+    const openbus::map::MapTileCoordinate initialCenter{
+        openbus::map::mapWorldTile(spawnWorldX, impl_->coordinates.tileSize),
+        openbus::map::mapWorldTile(spawnWorldY, impl_->coordinates.tileSize)};
+    impl_->requestedCenterTile = initialCenter;
+    impl_->requestedTileCoordinates = openbus::map::selectMapTilesWithinRadius(
+        impl_->mapTileCoordinates, spawnWorldX, spawnWorldY, impl_->activeTileRadius,
+        impl_->coordinates.tileSize);
     impl_->leftHandTraffic = mapDefinition_.metadata.hasLeftHandTraffic;
     sceneLoader_ =
         std::make_unique<MapSceneLoader>(mapDefinition_, centerTileIndex, groundTextureIndex,
                                          omsiRoot, *impl_, assetRequests, sceneryComplexityLimit);
     {
         TraceScope loadTrace("map", "MapRenderer.startSceneLoad");
-        sceneLoader_->load();
+        sceneLoader_->load(impl_->requestedTileCoordinates, initialCenter);
     }
     {
         TraceScope streamingTrace("map", "MapRenderer.initialStreaming");
@@ -336,7 +345,6 @@ MapRenderer::roadConnectionIndex() const noexcept {
 
 void MapRenderer::enableScripts() {
     scriptsEnabled_ = true;
-    initializeActiveScripts();
     impl_->activeSceneryPlacementsCached = false;
     ++impl_->activeSceneryPlacementsRevision;
 }
@@ -381,9 +389,13 @@ void MapRenderer::updateSceneryArrivals(const std::vector<MapSceneryArrival>& ar
     }
 }
 
+void MapRenderer::initializeScriptsForFrame() {
+    TraceScope trace("script", "MapRenderer::initializeScriptsForFrame");
+    initializeActiveScripts();
+}
+
 void MapRenderer::updateScripts() {
     TraceScope trace("script", "MapRenderer::updateScripts");
-    initializeActiveScripts();
     for (const std::size_t stateIndex : impl_->activeSceneryScriptStateIndices) {
         Impl::SceneryScriptState& scriptState = *impl_->sceneryScriptStates[stateIndex];
         if (!scriptState.runtime || !scriptState.runtimeInitialized) {
@@ -402,12 +414,18 @@ void MapRenderer::initializeActiveScripts() {
     if (!scriptsEnabled_) {
         return;
     }
+    constexpr std::size_t maxNewRuntimesPerFrame = 32;
+    std::size_t newRuntimes = 0;
+    bool createdRuntime = false;
     for (const std::size_t stateIndex : impl_->activeSceneryScriptStateIndices) {
         Impl::SceneryScriptState& scriptState = *impl_->sceneryScriptStates[stateIndex];
         if (!scriptState.definition || !scriptState.definition->hasRuntime) {
             continue;
         }
         if (!scriptState.runtime) {
+            if (newRuntimes == maxNewRuntimesPerFrame) {
+                continue;
+            }
             scriptState.runtime =
                 std::make_unique<ScriptRuntime>(scriptState.definition->configuration,
                                                 scriptState.variables, *impl_->simulationState);
@@ -415,6 +433,8 @@ void MapRenderer::initializeActiveScripts() {
             scriptState.runtime->configureTextTextures(scriptState.definition->textTextures,
                                                        scriptState.placementLabels);
             ++impl_->sceneryScriptRuntimeCount;
+            ++newRuntimes;
+            createdRuntime = true;
         }
         if (scriptState.runtimeInitialized) {
             continue;
@@ -426,6 +446,10 @@ void MapRenderer::initializeActiveScripts() {
         for (std::size_t index = previousErrorCount; index < errors.size(); ++index) {
             gameLog.Error("Scenery script initialization error: " + errors[index]);
         }
+    }
+    if (createdRuntime) {
+        impl_->activeSceneryPlacementsCached = false;
+        ++impl_->activeSceneryPlacementsRevision;
     }
 }
 
@@ -524,9 +548,6 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
     }
     if (asyncInitialLoad_ && !scriptsEnabled_ && impl_->activeCenterTile.has_value()) {
         scriptsEnabled_ = true;
-    }
-    if (scriptsEnabled_) {
-        initializeActiveScripts();
     }
     if (!loadSummaryLogged_) {
         sceneLoader_->logSummary();

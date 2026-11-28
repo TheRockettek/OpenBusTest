@@ -50,6 +50,7 @@ int main() {
         near(wheelDistance, 10.0);
         near(openbus::app::trafficPresentationTravel(99.0, 1.0, 100.0, 0.0), 2.0);
         near(openbus::app::trafficPresentationTravel(259.0, 21.0, 100.0, 20.0), 2.0);
+        near(openbus::app::trafficPresentationTravel(50.0, 49.0, 100.0, 0.0), 0.0);
         near(openbus::app::trafficPresentationTravel(20.0, 10.0, 100.0, std::nullopt), 0.0);
         near(openbus::app::trafficPresentationTravel(std::nextafter(20.0, 21.0), 20.0,
                                                      100.0, 0.0), 0.0);
@@ -65,6 +66,12 @@ int main() {
         presentation.retarget(2, {3.0, 0.0}, 1.0, 10.0, 100.0, 0.0);
         presentation.advance(1.0);
         near(presentation.sample().distanceMeters, 3.0);
+
+        presentation.reset(7, {50.0, 0.0});
+        if (!presentation.retarget(7, {49.0, 0.0}, 1.0, 100.0, 100.0, 0.0)) {
+            throw std::runtime_error("Small backward traffic correction did not snap");
+        }
+        near(presentation.sample().distanceMeters, 49.0);
 
         presentation.reset(2, {98.0, 0.0});
         presentation.retarget(2, {22.0, 0.0}, 1.0, 10.0, 100.0, 20.0);

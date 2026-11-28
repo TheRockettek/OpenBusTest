@@ -21,6 +21,7 @@
 
 #include <Graphics/GraphicsEngine/interface/SwapChain.h>
 #include <Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h>
+#include <imgui.h>
 
 #include <array>
 #include <cstddef>
@@ -115,6 +116,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void configureReflectionTargets(std::span<const Diligent::Uint32> sizes,
                                     std::uint64_t frameInterval = 1, double maximumFrameRate = 0.0);
     [[nodiscard]] const DiligentReflectionTarget& reflectionTarget(std::size_t index) const;
+    [[nodiscard]] std::size_t reflectionTargetCount() const noexcept;
+    [[nodiscard]] ImTextureID reflectionDebugTextureId(std::size_t index);
     // Returns false when not needed or throttled. Successful draws restore the active scene
     // attachments and viewport. The callback supplies the reflection camera and scene geometry.
     bool renderReflectionTarget(std::size_t index, std::uint64_t frameId, bool needed,

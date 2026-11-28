@@ -148,6 +148,9 @@ openbus_add_probe(OpenBusArticulatedStepProbe BusSimulationArticulatedStepProbe.
 # Map
 openbus_add_probe(OpenBusMapConfigProbe MapConfigLoaderProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusMapAssetValidationProbe MapAssetValidationProbe.cpp LIBS openbus_map)
+target_sources(OpenBusMapAssetValidationProbe PRIVATE
+    MapAssetValidationBaseProbe.cpp
+    MapAssetValidationScenariosProbe.cpp)
 openbus_add_probe(OpenBusMapBakeArchiveProbe MapBakeArchiveProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusMapBakeMapIndexProbe MapBakeMapIndexProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusMapBakeManifestProbe MapBakeManifestProbe.cpp LIBS openbus_map)
@@ -198,6 +201,12 @@ set_tests_properties(OpenBusMapSplineInspectionProbe PROPERTIES
     PASS_REGULAR_EXPRESSION "profile strips: 1, renderable: 1, fewer than two points: 0, invalid texture index: 0")
 openbus_add_probe(OpenBusMapTrafficRuntimeProbe MapTrafficRuntimeProbe.cpp LIBS openbus_map)
 target_sources(OpenBusMapTrafficRuntimeProbe PRIVATE
+    MapTrafficBenchmarkProbe.cpp
+    MapTrafficDrivingProbe.cpp
+    MapTrafficDrivingScenariosProbe.cpp
+    MapTrafficPassengerProbe.cpp
+    MapTrafficPassengerServiceProbe.cpp
+    MapTrafficRouteRulesProbe.cpp
     "${OPENBUS_SOURCE_ROOT}/app/traffic/PassengerNetwork.cpp"
     "${OPENBUS_SOURCE_ROOT}/app/traffic/PlayerTripPolicy.cpp"
     "${OPENBUS_SOURCE_ROOT}/app/traffic/PlayerTimetableController.cpp"

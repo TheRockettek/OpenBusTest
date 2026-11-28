@@ -5,6 +5,10 @@ project(OpenBus VERSION 0.1.0 LANGUAGES CXX)
 if(POLICY CMP0135)
     cmake_policy(SET CMP0135 NEW)
 endif()
+if(POLICY CMP0177)
+    cmake_policy(SET CMP0177 NEW)
+    set(CMAKE_POLICY_DEFAULT_CMP0177 NEW)
+endif()
 
 enable_testing()
 
@@ -146,6 +150,10 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     set(DILIGENT_NO_VULKAN OFF CACHE BOOL "" FORCE)
     set(DILIGENT_NO_WEBGPU ON CACHE BOOL "" FORCE)
     set(DILIGENT_NO_ARCHIVER ON CACHE BOOL "" FORCE)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        set(DILIGENT_MSVC_RELEASE_COMPILE_OPTIONS "" CACHE STRING
+            "MSVC release options are not valid for Clang-cl" FORCE)
+    endif()
 
     FetchContent_Declare(diligentcore
         GIT_REPOSITORY https://github.com/DiligentGraphics/DiligentCore.git
@@ -160,6 +168,25 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     unset(OPENBUS_PREVIOUS_POLICY_VERSION_MINIMUM)
     if(TARGET Diligent-GraphicsEngineVk-shared)
         set_property(TARGET Diligent-GraphicsEngineVk-shared PROPERTY EXCLUDE_FROM_ALL TRUE)
+    endif()
+    if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        if(TARGET Diligent-BuildSettings)
+            get_target_property(diligentBuildOptions Diligent-BuildSettings
+                INTERFACE_COMPILE_OPTIONS)
+            if(diligentBuildOptions)
+                list(FILTER diligentBuildOptions EXCLUDE REGEX "^/W4$|^/MP$")
+                if(CMAKE_CXX_COMPILER_VERSION VERSION_GREATER_EQUAL "23")
+                    # Diligent 2.5.6's Clang warning set floods newer Clang builds.
+                    list(FILTER diligentBuildOptions EXCLUDE REGEX "^-W")
+                endif()
+                set_property(TARGET Diligent-BuildSettings PROPERTY
+                    INTERFACE_COMPILE_OPTIONS "${diligentBuildOptions}")
+            endif()
+            target_compile_options(Diligent-BuildSettings INTERFACE
+                -Wno-c++98-compat
+                -Wno-c++98-compat-pedantic
+                -Wno-padded)
+        endif()
     endif()
 endif()
 

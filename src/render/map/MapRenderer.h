@@ -159,6 +159,8 @@ class MapRenderer {
     MapRenderer(const MapRenderer&) = delete;
     MapRenderer& operator=(const MapRenderer&) = delete;
 
+    // Call once per frame to cap newly initialized scenery runtimes.
+    void initializeScriptsForFrame();
     void updateScripts();
     void updateSceneryArrivals(const std::vector<MapSceneryArrival>& arrivals);
     void updateStreaming(double worldX, double worldY);

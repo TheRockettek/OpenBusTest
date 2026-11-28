@@ -16,6 +16,10 @@ int main() {
         !viewpointMatches(2, ViewpointContext::PlayerExterior) &&
         viewpointMatches(2, ViewpointContext::PlayerInterior) &&
         !viewpointMatches(2, ViewpointContext::NonPlayer) &&
+        viewpointMatches(1, ViewpointContext::PlayerReflection) &&
+        viewpointMatches(2, ViewpointContext::PlayerReflection) &&
+        !viewpointMatches(4, ViewpointContext::PlayerReflection) &&
+        viewpointMatches(5, ViewpointContext::PlayerReflection) &&
         !viewpointMatches(4, ViewpointContext::PlayerExterior) &&
         !viewpointMatches(4, ViewpointContext::PlayerInterior) &&
         viewpointMatches(4, ViewpointContext::NonPlayer) &&

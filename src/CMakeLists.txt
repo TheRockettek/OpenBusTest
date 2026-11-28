@@ -152,7 +152,10 @@ openbus_add_module(openbus_map
         map/MapBakeManifest.cpp
         map/MapCollisionBuilder.cpp
         map/MapCollisionStreamer.cpp
+        map/MapAiTrafficData.cpp
+        map/MapAiTrafficLoader.cpp
         map/MapConfigLoader.cpp
+        map/MapTileLoader.cpp
         map/MapRoadGeometry.cpp
         map/MapRoadRenderGeometry.cpp
         map/MapSceneryGeometry.cpp
@@ -160,6 +163,9 @@ openbus_add_module(openbus_map
         map/MapSceneryPlacement.cpp
         map/MapSplineGeometry.cpp
         map/MapSplineProfile.cpp
+        map/MapTrafficDrivingRuntime.cpp
+        map/MapTrafficPassengerRuntime.cpp
+        map/MapTrafficRouteRuntime.cpp
         map/MapTrafficRuntime.cpp
         map/MapWaterGeometry.cpp
         map/SceneryMaterialRuntime.cpp
@@ -422,10 +428,18 @@ add_executable(OpenBus
     app/MapTrafficWorker.cpp
     app/RenderLoop.cpp
     app/RenderLoopCamera.cpp
+    app/RenderLoopCapture.cpp
     app/RenderLoopDraw.cpp
     app/RenderLoopInput.cpp
+    app/RenderLoopLifecycle.cpp
+    app/RenderLoopMenuUi.cpp
+    app/RenderLoopOnFootUi.cpp
+    app/RenderLoopPlayerTimetableUi.cpp
+    app/RenderLoopScene.cpp
     app/RenderLoopSimulation.cpp
     app/RenderLoopSetup.cpp
+    app/RenderLoopStartupMenu.cpp
+    app/RenderLoopTraffic.cpp
     app/SteamPresence.cpp
     app/traffic/PassengerNetwork.cpp
     app/traffic/PlayerTimetable.cpp

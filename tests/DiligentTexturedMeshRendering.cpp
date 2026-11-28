@@ -79,6 +79,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     using namespace openbus::rendering;
     constexpr Uint32 size = 64;
 
+
     DiligentMotionRenderTargets motionTargets(device, 16, 8);
     require(motionTargets.width() == 16 && motionTargets.height() == 8 &&
                 motionTargets.hasLinearDepth() &&
@@ -3277,14 +3278,16 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     DiligentLightingParameters specularLighting;
     specularLighting.directionalEnabled = true;
     specularLighting.ambientIntensity = 0.0F;
-    specularLighting.diffuseColor = {0.0F, 0.0F, 0.0F};
-    specularLighting.diffuseIntensity = 1.0F;
+    specularLighting.diffuseColor = {1.0F, 1.0F, 1.0F};
+    specularLighting.diffuseIntensity = 0.42F;
+    specularLighting.lightDirectionView = {0.0F, 0.0F, 1.0F};
     DiligentMaterialState reflectiveMaterial;
     reflectiveMaterial.baseColor = {0.2F, 0.2F, 0.2F, 1.0F};
     reflectiveMaterial.specularColor = {0.5F, 0.5F, 0.5F};
     const auto specularFrontColor = readLitCenter(specularLighting, reflectiveMaterial);
-    require(specularFrontColor[0] >= 120 && specularFrontColor[1] >= 120 &&
-                specularFrontColor[2] >= 120,
+    require(specularFrontColor[0] >= 65 && specularFrontColor[0] <= 85 &&
+                specularFrontColor[1] >= 65 && specularFrontColor[1] <= 85 &&
+                specularFrontColor[2] >= 65 && specularFrontColor[2] <= 85,
             "Diligent material did not produce directional Blinn-Phong highlights");
     const auto normalMappedSpecularColor =
         readLitCenter(specularLighting, reflectiveMaterial, tangentXNormalView);
@@ -3292,10 +3295,25 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                      static_cast<int>(specularFrontColor[0])) <= 10,
             "Diligent normal mapping changed the production geometric-normal specular highlight");
     specularLighting.weatherBrightness = 0.5F;
+    specularLighting.diffuseIntensity = 0.21F;
     const auto halfWeatherSpecularColor = readLitCenter(specularLighting, reflectiveMaterial);
     require(halfWeatherSpecularColor[0] >= specularFrontColor[0] / 2 - 8 &&
                 halfWeatherSpecularColor[0] <= specularFrontColor[0] / 2 + 8,
             "Diligent specular intensity did not follow production weather brightness");
+    DiligentMaterialState twoSidedReflectiveMaterial = reflectiveMaterial;
+    twoSidedReflectiveMaterial.twoSidedLighting = true;
+    twoSidedReflectiveMaterial.specularPower = 1.0F;
+    specularLighting.weatherBrightness = 1.0F;
+    specularLighting.diffuseIntensity = 0.42F;
+    specularLighting.lightDirectionView = {0.8F, 0.0F, -0.6F};
+    const auto backlitTwoSidedSpecularColor =
+        readLitCenter(specularLighting, twoSidedReflectiveMaterial);
+    twoSidedReflectiveMaterial.specularColor = {0.0F, 0.0F, 0.0F};
+    const auto backlitTwoSidedDiffuseColor =
+        readLitCenter(specularLighting, twoSidedReflectiveMaterial);
+    require(std::abs(static_cast<int>(backlitTwoSidedSpecularColor[0]) -
+                     static_cast<int>(backlitTwoSidedDiffuseColor[0])) <= 2,
+            "Diligent two-sided material produced a highlight from the opposite side");
     specularLighting.weatherBrightness = 1.0F;
     specularLighting.lightDirectionView = {0.0F, 0.0F, -1.0F};
     const auto specularBackColor = readLitCenter(specularLighting, reflectiveMaterial);

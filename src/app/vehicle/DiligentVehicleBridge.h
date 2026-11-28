@@ -154,7 +154,9 @@ prepareDiligentVehicleAssets(std::span<Vehicle* const> vehicles,
     Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelView,
     const openbus::rendering::Matrix4& projection, openbus::rendering::ViewpointContext context,
     const openbus::rendering::DiligentLightingParameters& lighting = {},
-    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr,
+    openbus::rendering::DiligentVehicleRenderPass pass =
+        openbus::rendering::DiligentVehicleRenderPass::All);
 
 [[nodiscard]] std::size_t drawDiligentVehicleShadowLayer(
     openbus::rendering::DiligentFrameRenderer& frameRenderer,

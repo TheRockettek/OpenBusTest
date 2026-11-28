@@ -7,6 +7,18 @@
 
 namespace openbus::rendering {
 
+std::size_t MapSceneLoader::storeSceneryBatch(Impl::ModelBatch batch) {
+    if (!impl_->freeSceneryBatchIndexes.empty()) {
+        const std::size_t index = impl_->freeSceneryBatchIndexes.back();
+        impl_->freeSceneryBatchIndexes.pop_back();
+        impl_->sceneryBatches[index] = std::move(batch);
+        return index;
+    }
+    const std::size_t index = impl_->sceneryBatches.size();
+    impl_->sceneryBatches.push_back(std::move(batch));
+    return index;
+}
+
 MapRenderer::Impl::ModelBatch
 MapSceneLoader::makeSceneryBatch(const openbus::map::MapSceneryBatch& source) {
     Impl::ModelBatch batch;
@@ -197,8 +209,7 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
                         std::make_shared<Impl::SeasonalSceneryTextures>();
                     batch.seasonalSceneryTextures->paths = *preparedTree.seasonTexturePaths;
                 }
-                batchIndexes.push_back(impl_->sceneryBatches.size());
-                impl_->sceneryBatches.push_back(batch);
+                batchIndexes.push_back(storeSceneryBatch(std::move(batch)));
             }
             return sceneryAssetBatches.emplace(cacheKey, std::move(batchIndexes)).first->second;
         }
@@ -395,8 +406,7 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
                     " noZwrite=" + (batch.noZwrite ? "true" : "false") +
                     " texture=" + openbus::pathToUtf8(preparedBatch.texturePath));
             }
-            batchIndexes.push_back(impl_->sceneryBatches.size());
-            impl_->sceneryBatches.push_back(batch);
+            batchIndexes.push_back(storeSceneryBatch(std::move(batch)));
         }
     } catch (const std::exception& error) {
         // Unsupported scenery configuration syntax/assets are skipped; they must not prevent

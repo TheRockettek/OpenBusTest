@@ -124,6 +124,7 @@ struct DiligentFrameRenderer::Impl {
     struct ReflectionPassResources {
         std::unique_ptr<DiligentReflectionTarget> target;
         std::unique_ptr<DiligentTexturedMeshRenderer> meshes;
+        std::optional<ImTextureID> debugTextureId;
         std::uint64_t lastRenderedFrame = 0;
         std::chrono::steady_clock::time_point lastRenderedTime = {};
         bool hasRendered = false;
@@ -425,20 +426,40 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
         return;
     }
 
-    std::vector<Impl::ReflectionPassResources> replacement;
-    replacement.reserve(sizes.size());
-    for (const Diligent::Uint32 size : sizes) {
-        Impl::ReflectionPassResources resources;
+    std::vector<bool> unchanged(sizes.size(), false);
+    for (std::size_t index = 0; index < std::min(sizes.size(), impl_->reflectionPasses.size());
+         ++index) {
+        unchanged[index] = sizes[index] == impl_->reflectionPasses[index].target->size();
+    }
+
+    std::vector<Impl::ReflectionPassResources> replacement(sizes.size());
+    for (std::size_t index = 0; index < sizes.size(); ++index) {
+        if (unchanged[index]) {
+            continue;
+        }
+        Impl::ReflectionPassResources& resources = replacement[index];
         resources.target = std::make_unique<DiligentReflectionTarget>(
-            impl_->frame.device(), size, Diligent::TEX_FORMAT_RGBA8_UNORM,
+            impl_->frame.device(), sizes[index], Diligent::TEX_FORMAT_RGBA8_UNORM,
             Diligent::TEX_FORMAT_D32_FLOAT);
         resources.meshes = std::make_unique<DiligentTexturedMeshRenderer>(
             impl_->frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM,
             Diligent::TEX_FORMAT_D32_FLOAT);
-        replacement.push_back(std::move(resources));
     }
     if (!impl_->reflectionPasses.empty()) {
         impl_->frame.immediateContext().WaitForIdle();
+    }
+    for (std::size_t index = 0; index < impl_->reflectionPasses.size(); ++index) {
+        if (index >= unchanged.size() || !unchanged[index]) {
+            const Impl::ReflectionPassResources& resources = impl_->reflectionPasses[index];
+            if (resources.debugTextureId.has_value()) {
+                impl_->gui.unregisterTexture(*resources.debugTextureId);
+            }
+        }
+    }
+    for (std::size_t index = 0; index < unchanged.size(); ++index) {
+        if (unchanged[index]) {
+            replacement[index] = std::move(impl_->reflectionPasses[index]);
+        }
     }
     impl_->reflectionPasses = std::move(replacement);
 }
@@ -448,6 +469,21 @@ const DiligentReflectionTarget& DiligentFrameRenderer::reflectionTarget(std::siz
         throw std::out_of_range("Diligent reflection target index is not configured");
     }
     return *impl_->reflectionPasses[index].target;
+}
+
+std::size_t DiligentFrameRenderer::reflectionTargetCount() const noexcept {
+    return impl_->reflectionPasses.size();
+}
+
+ImTextureID DiligentFrameRenderer::reflectionDebugTextureId(std::size_t index) {
+    if (index >= impl_->reflectionPasses.size()) {
+        throw std::out_of_range("Diligent reflection target index is not configured");
+    }
+    Impl::ReflectionPassResources& resources = impl_->reflectionPasses[index];
+    if (!resources.debugTextureId.has_value()) {
+        resources.debugTextureId = impl_->gui.registerTexture(resources.target->colorTexture());
+    }
+    return *resources.debugTextureId;
 }
 
 bool DiligentFrameRenderer::renderReflectionTarget(std::size_t index, std::uint64_t frameId,

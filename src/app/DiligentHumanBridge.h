@@ -141,7 +141,8 @@ drawDiligentHumanAssetInView(const DiligentHumanAsset& asset, DiligentTexturedMe
                              Diligent::ITextureView& fallbackTexture, const Matrix4& worldTransform,
                              double boundingRadius, const Matrix4& view, const Matrix4& projection,
                              const HumanBonePalette& currentPose, bool seated,
-                             const DiligentLightingParameters& lighting = {}, bool visible = true);
+                             const DiligentLightingParameters& lighting = {}, bool visible = true,
+                             DiligentHumanRenderPass pass = DiligentHumanRenderPass::All);
 
 [[nodiscard]] DiligentHumanDrawResult drawDiligentHumanTrafficActorInView(
     DiligentFrameRenderer& frameRenderer, std::string_view modelKey,

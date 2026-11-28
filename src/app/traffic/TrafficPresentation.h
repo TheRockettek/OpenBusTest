@@ -35,7 +35,11 @@ inline double trafficPresentationTravel(double previousDistance, double currentD
     if (std::abs(wrapped) <= tolerance) {
         return 0.0;
     }
-    return wrapped < 0.0 ? wrapped + loopLength : 0.0;
+    const double forwardTravel = wrapped < 0.0 ? wrapped + loopLength : 0.0;
+    if (forwardTravel >= -delta - tolerance) {
+        return 0.0;
+    }
+    return forwardTravel;
 }
 
 class TrafficPresentation {
@@ -85,7 +89,12 @@ class TrafficPresentation {
         }
         double travel = target.distanceMeters - lastTargetDistance_;
         if (travel < 0.0 && loopStartMeters) {
-            travel += routeLengthMeters - *loopStartMeters;
+            travel = trafficPresentationTravel(lastTargetDistance_, target.distanceMeters,
+                                               routeLengthMeters, loopStartMeters);
+            if (travel == 0.0) {
+                reset(generation, target);
+                return true;
+            }
         }
         if (travel < 0.0 || travel > maximumTravelMeters) {
             reset(generation, target);

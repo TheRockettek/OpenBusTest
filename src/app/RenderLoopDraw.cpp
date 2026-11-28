@@ -551,6 +551,37 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
         const std::size_t remainingResources =
             diligentRenderer != nullptr ? diligentRenderer->remainingSceneryResourceCount() : 0;
+        const bool showInitialSceneryLoadingScreen =
+            initialSceneryLoadingScreenPending_ && remainingResources > 0;
+        if (initialSceneryLoadingScreenPending_ && remainingResources == 0) {
+            initialSceneryLoadingScreenPending_ = false;
+        }
+        if (showInitialSceneryLoadingScreen) {
+            const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
+            ImDrawList& drawList = *ImGui::GetForegroundDrawList();
+            drawList.AddRectFilled(ImVec2(0.0F, 0.0F), displaySize, IM_COL32(0, 0, 0, 210));
+
+            constexpr float horizontalPadding = 24.0F;
+            constexpr float verticalPadding = 20.0F;
+            constexpr float lineSpacing = 10.0F;
+            constexpr char title[] = "Preparing your session";
+            constexpr char status[] = "Loading initial scenery objects...";
+            const ImVec2 titleSize = ImGui::CalcTextSize(title);
+            const ImVec2 statusSize = ImGui::CalcTextSize(status);
+            const float panelWidth = std::max(titleSize.x, statusSize.x) + horizontalPadding * 2.0F;
+            const float panelHeight =
+                titleSize.y + statusSize.y + lineSpacing + verticalPadding * 2.0F;
+            const ImVec2 panelMin(std::max(0.0F, (displaySize.x - panelWidth) * 0.5F),
+                                  std::max(0.0F, (displaySize.y - panelHeight) * 0.5F));
+            const ImVec2 panelMax(panelMin.x + panelWidth, panelMin.y + panelHeight);
+            drawList.AddRectFilled(panelMin, panelMax, IM_COL32(20, 28, 38, 245), 6.0F);
+            drawList.AddRect(panelMin, panelMax, IM_COL32(96, 140, 175, 255), 6.0F);
+            drawList.AddText(ImVec2(panelMin.x + horizontalPadding, panelMin.y + verticalPadding),
+                             IM_COL32(255, 255, 255, 255), title);
+            drawList.AddText(ImVec2(panelMin.x + horizontalPadding,
+                                    panelMin.y + verticalPadding + titleSize.y + lineSpacing),
+                             IM_COL32(220, 228, 236, 255), status);
+        }
         if (remainingResources > 0) {
             const std::string label =
                 "Loading scenery: " + std::to_string(remainingResources) + " remaining";

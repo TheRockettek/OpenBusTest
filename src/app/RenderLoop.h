@@ -356,6 +356,7 @@ class RenderLoop {
     void previewDisplaySettings();
     void revertDisplaySettingsPreview();
     void drawDebugMenuUi();
+    void drawMirrorDebugUi();
     void drawBusOverridesUi(const BusSimulation& simulation,
                             const openbus::rendering::Matrix4& viewProjection);
     BusOverrideWorldGizmoDelta
@@ -438,6 +439,7 @@ class RenderLoop {
     bool pauseMenuOpen_ = false;
     bool mainMenuGraphicsOpen_ = false;
     bool debugMenuOpen_ = false;
+    bool mirrorDebugView_ = false;
     bool debugCalendarInitialized_ = false;
     openbus::WeatherSelection weatherSelection_;
     openbus::ActiveMetarStations activeMetarStations_;
@@ -688,6 +690,7 @@ class RenderLoop {
     SimulationState simulationState_;
     std::unique_ptr<openbus::rendering::AssetRequestManager> assetRequestManager_;
     std::unique_ptr<openbus::rendering::MapRenderer> mapRenderer_;
+    bool initialSceneryLoadingScreenPending_ = false;
     std::unique_ptr<openbus::app::DiligentMapSceneryUpdate> diligentMapSceneryUpdateCache_;
     SoundEngine soundEngine_;
     openbus::rendering::ViewpointContext soundViewpoint_ =

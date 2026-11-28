@@ -29,6 +29,18 @@ int main(int argc, char** argv) {
         std::cerr << "Unknown reflection settings probe mode: " << mode << '\n';
         return 1;
     }
+    using openbus::rendering::reflectionTargetSizeForRequirement;
+    if (reflectionTargetSizeForRequirement(0, 1024) != 64 ||
+        reflectionTargetSizeForRequirement(65, 1024) != 128 ||
+        reflectionTargetSizeForRequirement(256, 1024) != 256 ||
+        reflectionTargetSizeForRequirement(257, 1024) != 512 ||
+        reflectionTargetSizeForRequirement(2048, 1024) != 1024 ||
+        reflectionTargetSizeForRequirement(512, 256) != 256 ||
+        reflectionTargetSizeForRequirement(300, 300) != 300 ||
+        reflectionTargetSizeForRequirement(512, 32) != 64) {
+        std::cerr << "Dynamic reflection target resolution did not respect its size limits\n";
+        return 1;
+    }
     const bool expected = mode != "disabled";
     for (const auto& [name, index] : {
              std::pair{"plain_texture.dds", -1},

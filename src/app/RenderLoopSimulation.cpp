@@ -2283,6 +2283,7 @@ void RenderLoop::updateScripts() {
             }
         }
         mapRenderer_->updateSceneryArrivals(sceneryArrivals);
+        mapRenderer_->initializeScriptsForFrame();
         const double sceneryScriptTimeStep = 1.0 / sceneryScriptRateHz_;
         const ScriptTickSchedule scenerySchedule =
             scheduleScriptTicks(sceneryScriptAccumulator_, frameTimeStep_, sceneryScriptTimeStep);

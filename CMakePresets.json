@@ -11,8 +11,7 @@
         "CMAKE_BUILD_TYPE": "Release",
         "CMAKE_TOOLCHAIN_FILE": "$env{OPENBUS_VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
         "OPENBUS_ENABLE_PERF_TRACE": "ON",
-        "OPENBUS_BUILD_DILIGENT_RENDERER": "ON",
-        "OPENBUS_BUILD_BGFX_LIGHTING_PROBE": "OFF"
+        "OPENBUS_BUILD_DILIGENT_RENDERER": "ON"
       },
       "environment": {
         "PATH": "$env{OPENBUS_CLANG_BIN};$env{OPENBUS_NINJA_BIN};$env{OPENBUS_MSVC_ROOT}/bin/Hostx64/x64;$penv{PATH}",
@@ -39,27 +38,16 @@
       "cacheVariables": {
         "OPENBUS_ENABLE_PERF_TRACE": "ON"
       }
-    },
-    {
-      "name": "windows-clang-bgfx",
-      "displayName": "Windows Clang Release (bgfx Lighting Probe)",
-      "inherits": "windows-clang-release",
-      "binaryDir": "${sourceDir}/build-bgfx",
-      "cacheVariables": {
-        "OPENBUS_BUILD_BGFX_LIGHTING_PROBE": "ON"
-      }
     }
   ],
   "buildPresets": [
     { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "jobs": 12 },
     { "name": "windows-clang-ninja", "configurePreset": "windows-clang-ninja", "jobs": 12 },
-    { "name": "windows-clang-benchmark", "configurePreset": "windows-clang-benchmark" },
-    { "name": "windows-clang-bgfx", "configurePreset": "windows-clang-bgfx" }
+    { "name": "windows-clang-benchmark", "configurePreset": "windows-clang-benchmark" }
   ],
   "testPresets": [
     { "name": "windows-clang-release", "configurePreset": "windows-clang-release", "output": { "outputOnFailure": true } },
     { "name": "windows-clang-ninja", "configurePreset": "windows-clang-ninja", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang-benchmark", "configurePreset": "windows-clang-benchmark", "output": { "outputOnFailure": true } },
-    { "name": "windows-clang-bgfx", "configurePreset": "windows-clang-bgfx", "output": { "outputOnFailure": true } }
+    { "name": "windows-clang-benchmark", "configurePreset": "windows-clang-benchmark", "output": { "outputOnFailure": true } }
   ]
 }

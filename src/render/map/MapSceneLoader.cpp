@@ -105,7 +105,8 @@ MapSceneLoader::~MapSceneLoader() {
     }
 }
 
-void MapSceneLoader::load() {
+void MapSceneLoader::load(const std::vector<std::pair<int, int>>& initialTileCoordinates,
+                          const openbus::map::MapTileCoordinate& initialCenter) {
     TraceScope trace("map", "MapSceneLoader::load");
     if (loadStarted_) {
         throw std::logic_error("Map scene loading was already started");
@@ -116,6 +117,26 @@ void MapSceneLoader::load() {
     {
         TraceScope textureConfigTrace("map", "MapSceneLoader.configureGroundTextures");
         configureGroundTextures();
+    }
+    constexpr std::size_t maxInitialTileParseCacheEntries = 8;
+    std::vector<std::pair<int, int>> prioritizedInitialTiles = initialTileCoordinates;
+    const auto tileDistanceSquared = [&initialCenter](const auto& coordinate) {
+        const long long x = static_cast<long long>(coordinate.first) - initialCenter.first;
+        const long long y = static_cast<long long>(coordinate.second) - initialCenter.second;
+        return x * x + y * y;
+    };
+    std::sort(prioritizedInitialTiles.begin(), prioritizedInitialTiles.end(),
+              [&](const auto& left, const auto& right) {
+                  const long long leftDistance = tileDistanceSquared(left);
+                  const long long rightDistance = tileDistanceSquared(right);
+                  return leftDistance != rightDistance ? leftDistance < rightDistance
+                                                       : left < right;
+              });
+    for (const auto& [tileX, tileY] : prioritizedInitialTiles) {
+        initialTileParseCacheKeys_.insert(tileKey(tileX, tileY));
+        if (initialTileParseCacheKeys_.size() == maxInitialTileParseCacheEntries) {
+            break;
+        }
     }
     gameLog.Log("Map phase: loading ground textures.");
     if (std::none_of(
@@ -654,11 +675,22 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
             ++request;
         }
     }
+    for (auto cachedTile = initialTileParseCache_.begin();
+         cachedTile != initialTileParseCache_.end();) {
+        if (!activeTileKeys.contains(cachedTile->first)) {
+            cachedTile = initialTileParseCache_.erase(cachedTile);
+            continue;
+        }
+        pendingTileContentData.emplace(cachedTile->first, std::move(cachedTile->second));
+        cachedTile = initialTileParseCache_.erase(cachedTile);
+    }
     std::vector<const openbus::map::MapTileReference*> prioritizedActiveTiles;
-    for (const openbus::map::MapTileReference& tileReference : map.tiles) {
-        if (activeTileKeys.contains(tileKey(tileReference.x, tileReference.y)) &&
-            !loadedContentTileKeys.contains(tileKey(tileReference.x, tileReference.y))) {
-            prioritizedActiveTiles.push_back(&tileReference);
+    prioritizedActiveTiles.reserve(tileCoordinates.size());
+    for (const auto& [tileX, tileY] : tileCoordinates) {
+        const auto tileReference = terrainTileReferences_.find(tileKey(tileX, tileY));
+        if (tileReference != terrainTileReferences_.end() &&
+            !loadedContentTileKeys.contains(tileReference->first)) {
+            prioritizedActiveTiles.push_back(tileReference->second);
         }
     }
     const auto tileDistanceSquared = [&](const auto* tile) {
@@ -708,9 +740,8 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
         contentChanged = loadTerrainTiles(terrainTileKeys, priorityCenter, waitForCompletion);
     }
     const bool terrainReady =
-        std::all_of(map.tiles.begin(), map.tiles.end(), [this, &terrainTileKeys](const auto& tile) {
-            const std::uint64_t key = tileKey(tile.x, tile.y);
-            return !terrainTileKeys.contains(key) || loadedTerrainTileKeys.contains(key);
+        std::all_of(terrainTileKeys.begin(), terrainTileKeys.end(), [this](std::uint64_t key) {
+            return !terrainTileReferences_.contains(key) || loadedTerrainTileKeys.contains(key);
         });
     const auto reportTileProgress = [&](const char* phase) {
         const auto now = std::chrono::steady_clock::now();
@@ -958,6 +989,85 @@ void MapSceneLoader::evictInactiveTileContent(
         ++chunk;
     }
 
+    std::unordered_set<std::string> activeSceneryAssetKeys;
+    for (const auto& [key, stateIndexes] : impl_->sceneryScriptStatesByTile) {
+        if (!activeTileKeys.contains(key)) {
+            for (const std::size_t stateIndex : stateIndexes) {
+                if (stateIndex >= impl_->sceneryScriptStates.size() ||
+                    !impl_->sceneryScriptStates[stateIndex]) {
+                    continue;
+                }
+                Impl::SceneryScriptState& scriptState = *impl_->sceneryScriptStates[stateIndex];
+                if (scriptState.runtime) {
+                    scriptState.runtime.reset();
+                    if (impl_->sceneryScriptRuntimeCount > 0) {
+                        --impl_->sceneryScriptRuntimeCount;
+                    }
+                }
+                // Tile re-entry starts a fresh script lifecycle but keeps placement metadata used
+                // by map-wide traffic-light parent resolution.
+                scriptState.runtimeInitialized = false;
+                scriptState.variables = openbus::scripting::SceneryObject{};
+                scriptState.definition.reset();
+            }
+            continue;
+        }
+        for (const std::size_t stateIndex : stateIndexes) {
+            if (stateIndex < impl_->sceneryScriptStates.size() &&
+                impl_->sceneryScriptStates[stateIndex]) {
+                activeSceneryAssetKeys.insert(impl_->sceneryScriptStates[stateIndex]->assetKey);
+            }
+        }
+    }
+
+    std::unordered_set<std::size_t> activeSceneryBatchIndexes;
+    for (const auto& [chunkKey, sceneryChunk] : impl_->sceneryChunks) {
+        (void)chunkKey;
+        for (const Impl::SceneryInstance& instance : sceneryChunk.instances) {
+            activeSceneryBatchIndexes.insert(instance.batchIndex);
+        }
+    }
+    std::vector<std::size_t> evictedSceneryBatchIndexes;
+    for (auto asset = sceneryAssetBatches.begin(); asset != sceneryAssetBatches.end();) {
+        const bool active = activeSceneryAssetKeys.contains(asset->first) ||
+                            std::any_of(asset->second.begin(), asset->second.end(),
+                                        [&activeSceneryBatchIndexes](std::size_t batchIndex) {
+                                            return activeSceneryBatchIndexes.contains(batchIndex);
+                                        });
+        if (active) {
+            ++asset;
+            continue;
+        }
+
+        evictedSceneryBatchIndexes.insert(evictedSceneryBatchIndexes.end(), asset->second.begin(),
+                                          asset->second.end());
+        preparedSceneryAssetConfigs.erase(asset->first);
+        sceneryScriptConfigurations.erase(asset->first);
+        sceneryModelScriptTextures.erase(asset->first);
+        sceneryModelTextTextures.erase(asset->first);
+        sceneryModelFloatVariables.erase(asset->first);
+        sceneryModelStringVariables.erase(asset->first);
+        sceneryFreeTextureVariables.erase(asset->first);
+        sceneryRuntimeDefinitions.erase(asset->first);
+        asset = sceneryAssetBatches.erase(asset);
+    }
+
+    std::unordered_set<std::size_t> retainedSceneryBatchIndexes = activeSceneryBatchIndexes;
+    for (const auto& [assetKey, batchIndexes] : sceneryAssetBatches) {
+        (void)assetKey;
+        retainedSceneryBatchIndexes.insert(batchIndexes.begin(), batchIndexes.end());
+    }
+    std::unordered_set<std::size_t> freedSceneryBatchIndexes;
+    for (const std::size_t batchIndex : evictedSceneryBatchIndexes) {
+        if (batchIndex >= impl_->sceneryBatches.size() ||
+            retainedSceneryBatchIndexes.contains(batchIndex) ||
+            !freedSceneryBatchIndexes.insert(batchIndex).second) {
+            continue;
+        }
+        impl_->sceneryBatches[batchIndex] = Impl::ModelBatch{};
+        impl_->freeSceneryBatchIndexes.push_back(batchIndex);
+    }
+
     impl_->sceneryInstancesBySourceTile.clear();
     impl_->sceneryObjectsByTile.clear();
     impl_->sceneryInstanceCount = 0;
@@ -1196,10 +1306,6 @@ void MapSceneLoader::configureGroundTextures() {
         throw std::runtime_error("Map ground-texture preview references an invalid [groundtex] "
                                  "index");
     }
-    impl_->mapTileCoordinates.reserve(map.tiles.size());
-    for (const openbus::map::MapTileReference& tile : map.tiles) {
-        impl_->mapTileCoordinates.emplace_back(tile.x, tile.y);
-    }
 }
 
 void MapSceneLoader::validateGroundTextures() {
@@ -1236,10 +1342,12 @@ bool MapSceneLoader::loadTerrainTiles(const std::unordered_set<std::uint64_t>& t
     {
         TraceScope phase("map", "MapRenderer.loadActiveTerrainTiles");
         std::vector<const openbus::map::MapTileReference*> prioritizedTerrainTiles;
-        for (const openbus::map::MapTileReference& tile : map.tiles) {
-            if (tileKeys.contains(tileKey(tile.x, tile.y)) &&
-                !loadedTerrainTileKeys.contains(tileKey(tile.x, tile.y))) {
-                prioritizedTerrainTiles.push_back(&tile);
+        prioritizedTerrainTiles.reserve(tileKeys.size());
+        for (const std::uint64_t key : tileKeys) {
+            const auto tileReference = terrainTileReferences_.find(key);
+            if (tileReference != terrainTileReferences_.end() &&
+                !loadedTerrainTileKeys.contains(key)) {
+                prioritizedTerrainTiles.push_back(tileReference->second);
             }
         }
         const auto tileDistanceSquared = [&](const auto* tile) {
@@ -1377,7 +1485,7 @@ void MapSceneLoader::indexMapContent() {
                       std::to_string(map.tiles.size()) + ": " +
                       openbus::pathToUtf8(tileReference.textPath) +
                       "; elapsed=" + std::to_string(elapsedMilliseconds(indexStart)) + " ms.");
-        const openbus::map::MapTileData tile = openbus::map::loadMapTile(tileReference);
+        openbus::map::MapTileData tile = openbus::map::loadMapTile(tileReference);
         TraceScope tileTrace("map", "MapSceneLoader.indexMapContent.indexTile");
         const std::string tileName = tileLabel(tileReference.x, tileReference.y);
         std::optional<openbus::map::WaterData> trafficWater;
@@ -1579,6 +1687,10 @@ void MapSceneLoader::indexMapContent() {
             parentData.splineAttachments = tile.splineAttachments;
             splineAttachmentParentTiles.emplace(tileReferenceIndex, std::move(parentData));
         }
+        const std::uint64_t key = tileKey(tileReference.x, tileReference.y);
+        if (initialTileParseCacheKeys_.contains(key)) {
+            initialTileParseCache_.try_emplace(key, std::move(tile));
+        }
     }
     for (auto tile = splineAttachmentParentTiles.begin();
          tile != splineAttachmentParentTiles.end();) {
@@ -1619,10 +1731,12 @@ void MapSceneLoader::indexMapContent() {
 
 void MapSceneLoader::logSummary() const {
     const auto sceneryTextureStats = sharedSceneryTextureImages_->stats();
+    const std::size_t retainedSceneryBatches =
+        impl_->sceneryBatches.size() - impl_->freeSceneryBatchIndexes.size();
     gameLog.Log(
         "Map render result: terrain tiles=" + std::to_string(impl_->terrainBuffers.size()) +
         ", scenery instances=" + std::to_string(impl_->sceneryInstanceCount) +
-        ", scenery batches=" + std::to_string(impl_->sceneryBatches.size()) +
+        ", scenery batches=" + std::to_string(retainedSceneryBatches) +
         ", scenery variable states=" + std::to_string(impl_->sceneryScriptStates.size()) +
         ", scenery script runtimes=" + std::to_string(impl_->sceneryScriptRuntimeCount) +
         ", road batches=0, water batches=0" +

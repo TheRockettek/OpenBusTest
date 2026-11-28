@@ -783,7 +783,8 @@ class MapTrafficLaneNetwork {
     std::map<Cell, std::vector<std::size_t>> laneEndCells_;
     std::map<Cell, std::vector<std::size_t>> timetableStartCells_;
     std::vector<bool> nearMissByLane_;
-    mutable std::shared_ptr<SpawnLaneSelectionCache> spawnLaneSelectionCache_;
+    std::shared_ptr<SpawnLaneSelectionCache> spawnLaneSelectionCache_ =
+        std::make_shared<SpawnLaneSelectionCache>();
     std::size_t finalizedSegmentCount_ = 0;
     bool finalized_ = false;
 

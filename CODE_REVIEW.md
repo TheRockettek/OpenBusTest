@@ -4,17 +4,18 @@
 **Scope:** First-party C++ architecture and hot paths: application timing/input, physics,
 map parsing/placement/collision/rendering, vehicle and texture loading, script runtime,
 renderer state/resource ownership, CMake/presets, regression probes, helper scripts, and
-support documentation. The current working-tree changes were included; the source inventory
-contains 151 first-party C++ source/header files. Third-party internals and generated source
+support documentation. The review snapshot included the then-current working-tree changes and
+contained 151 first-party C++ source/header files. Third-party internals and generated source
 were excluded. This is not an exhaustive audit of every asset format or a certification of
 OMSI compatibility.
 
 ## Executive summary
 
 This review records unresolved implementation defects, compatibility limitations, and
-architectural/performance risks. The current Windows Clang Release `build-ninja` full-suite run
-passed all **64 of 64** configured CTest probes, including both traffic-light rendering variants
-and the asynchronous DXT5 fallback probe.
+architectural/performance risks. The original Windows Clang Release `build-ninja` full-suite run passed all **64 of 64**
+configured CTest probes, including both traffic-light rendering variants and the asynchronous
+DXT5 fallback probe. That baseline predates the implementation changes summarized below and
+does not validate them.
 
 The highest-priority remaining work is:
 
@@ -22,8 +23,8 @@ The highest-priority remaining work is:
 | --- | --- | --- |
 | Medium | Collision-streaming latency | Terrain/road/scenery mesh preparation is asynchronous, but ODE insertion/removal remains on the simulation thread and may still stall; measure publication and contact readiness. |
 | Medium | Texture fallback validation | DXT5 fallback decoding is asynchronous and has a worker-level regression probe; GL upload behavior and driver performance remain unverified. |
-| Medium | Memory residency | Asset caches retain CPU payloads and GPU resources without a byte-based residency policy. |
-| Medium | Map scalability | Tile/terrain and scenery/model configuration parsing run on workers, but scenery/road mesh construction and render-thread publication remain synchronous; loaded resources and global parsed map/placement data remain resident. |
+| Medium | Memory residency | Some long-lived vehicle, decoded-texture, and path caches still have no byte-based residency policy; inactive map scenery/terrain resources are now evicted with the active window. |
+| Medium | Map scalability | Tile/terrain and scenery/model configuration parsing run on workers, but render-thread publication remains synchronous; inactive tile resources are evicted while map-wide placement/attachment indexes remain resident. |
 | Medium | Build verification | Clean Linux validation remains outstanding. |
 
 Findings below distinguish confirmed defects from architectural scaling risks. The full
@@ -143,17 +144,19 @@ fail fast. Thrown scenery/model worker-preparation errors now use the same bound
 failed shared futures are not cached as successful assets. Non-throwing parser diagnostics and
 individual mesh parse failures remain handled as skipped/partial scenery rather than retried.
 Boundary stalls therefore remain possible.
-Already loaded tile content is retained rather than rebuilt or evicted, and
-obsolete pending requests are discarded from the loader when their tiles leave the desired
-window. Global parsed map records remain resident for cross-tile attachment resolution. Collision
-CPU preparation is asynchronous, but ODE publication/removal remains on the simulation thread.
-These are scaling risks; no current boundary hitch duration or memory-growth rate was measured.
+Inactive terrain buffers, scenery chunks, unused scenery batches, and scenery configuration/runtime
+caches are now evicted after the replacement window is ready. Parsed records for up to eight tiles
+nearest the initial spawn are retained for first-window reuse; global placement/attachment indexes
+remain resident for cross-tile resolution. A placement's runtime and mutable script variables are
+reset when its owner tile leaves the window, so re-entry starts a fresh script lifecycle. Obsolete
+pending requests are discarded when their tiles leave the desired window. Collision CPU
+preparation is asynchronous, but ODE publication/removal remains on the simulation thread. These
+are scaling risks; no current boundary hitch duration or memory-growth rate was measured.
 
-**Recommendation:** Move remaining dependency reads into immutable worker results, while keeping
-shared-cache mutation and GL resource creation/destruction on their owning threads. Keep parsed
-map data available for dependency resolution. Measure boundary-frame latency and CPU/GPU
-residency during a repeatable route before undertaking tile-resource eviction or a broader
-streaming rewrite. Add a GL-context integration smoke test and in-game visual/contact validation.
+**Remaining recommendation:** Keep map-wide data needed for cross-tile resolution while measuring
+boundary-frame latency and CPU/GPU residency on a repeatable route. Add a GL-context integration
+smoke test and in-game visual/contact validation; continue bounding long-lived caches outside the
+tile-local streaming lifecycle.
 
 `MapRenderer::updateScripts()` now initializes and ticks scenery runtimes only when their owner
 tile is active; each placement keeps independent mutable state, and native compiled programs are

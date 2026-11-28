@@ -278,13 +278,12 @@ DiligentHumanDrawResult drawDiligentHumanTrafficActor(
         drawState->lighting, drawState->geometryHistoryValid, drawState->visible);
 }
 
-DiligentHumanDrawResult
-drawDiligentHumanAssetInView(const DiligentHumanAsset& asset, DiligentTexturedMeshRenderer& meshes,
-                             Diligent::IDeviceContext& context,
-                             Diligent::ITextureView& fallbackTexture, const Matrix4& worldTransform,
-                             double boundingRadius, const Matrix4& view, const Matrix4& projection,
-                             const HumanBonePalette& currentPose, bool seated,
-                             const DiligentLightingParameters& lighting, bool visible) {
+DiligentHumanDrawResult drawDiligentHumanAssetInView(
+    const DiligentHumanAsset& asset, DiligentTexturedMeshRenderer& meshes,
+    Diligent::IDeviceContext& context, Diligent::ITextureView& fallbackTexture,
+    const Matrix4& worldTransform, double boundingRadius, const Matrix4& view,
+    const Matrix4& projection, const HumanBonePalette& currentPose, bool seated,
+    const DiligentLightingParameters& lighting, bool visible, DiligentHumanRenderPass pass) {
     if (!std::isfinite(boundingRadius) || boundingRadius < 0.0) {
         throw std::invalid_argument(
             "Diligent secondary-view human placement radius must be finite and non-negative");
@@ -320,10 +319,11 @@ drawDiligentHumanAssetInView(const DiligentHumanAsset& asset, DiligentTexturedMe
     }
 
     const Matrix4 modelViewProjection = multiplyMatrix4(projection, modelView);
-    asset.draw(meshes, context, fallbackTexture, modelViewProjection, modelView, currentPose,
-               nullptr, seated, lighting, nullptr);
     DiligentHumanDrawResult result;
-    result.drawn = true;
+    const std::size_t drawCount =
+        asset.drawPass(meshes, context, fallbackTexture, modelViewProjection, modelView,
+                       currentPose, nullptr, seated, pass, lighting, nullptr);
+    result.drawn = pass == DiligentHumanRenderPass::All || drawCount > 0;
     return result;
 }
 

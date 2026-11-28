@@ -34,7 +34,8 @@ class MapSceneLoader {
     ~MapSceneLoader();
 
     // Loads map-wide indexes and shared textures.
-    void load();
+    void load(const std::vector<std::pair<int, int>>& initialTileCoordinates,
+              const openbus::map::MapTileCoordinate& initialCenter);
     bool finishLoad(bool waitForCompletion);
     [[nodiscard]] std::shared_ptr<const openbus::map::MapRoadConnectionIndex>
     roadConnectionIndex() const noexcept;
@@ -51,8 +52,8 @@ class MapSceneLoader {
                                    const openbus::map::MapTileCoordinate& priorityCenter,
                                    bool waitForCompletion = false,
                                    bool failOnExhaustedRetries = false);
-    // Call after the replacement active window is ready; shared scenery assets and script state
-    // remain cached while tile-local geometry and placements are released.
+    // Call after the replacement window is ready; inactive tile resources are released and
+    // placement scripts restart if their owner tile is loaded again.
     void evictInactiveTileContent(const std::vector<std::pair<int, int>>& activeTileCoordinates);
     // Logs totals and skip summaries; call after the initial streaming update.
     void logSummary() const;
@@ -153,6 +154,7 @@ class MapSceneLoader {
     bool completeSceneryAssetPreparation(std::uint64_t tileKeyValue, bool waitForCompletion);
     bool sceneryAssetPreparationsReady(const std::vector<std::string>& assetKeys) const;
     bool tilePreparationRetryReady(std::uint64_t tileKeyValue) const;
+    std::size_t storeSceneryBatch(Impl::ModelBatch batch);
     void recordTilePreparationFailure(std::uint64_t tileKeyValue, bool terrainPreparation,
                                       const std::string& stage, const std::filesystem::path& path,
                                       std::exception_ptr error, bool waitForCompletion);
@@ -192,6 +194,8 @@ class MapSceneLoader {
     std::unordered_map<std::uint64_t, std::future<openbus::map::MapTileData>>
         pendingTileDataRequests;
     std::unordered_map<std::uint64_t, openbus::map::MapTileData> pendingTileContentData;
+    std::unordered_set<std::uint64_t> initialTileParseCacheKeys_;
+    std::unordered_map<std::uint64_t, openbus::map::MapTileData> initialTileParseCache_;
     std::unordered_map<std::uint64_t, std::vector<std::string>> pendingTileAssetKeys;
     std::unordered_map<std::uint64_t, std::future<PreparedRoadTile>> pendingTileRoadRequests;
     std::unordered_map<std::uint64_t, PreparedRoadTile> preparedTileRoads;

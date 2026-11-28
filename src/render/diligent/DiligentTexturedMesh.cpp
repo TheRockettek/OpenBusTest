@@ -706,14 +706,21 @@ float4 shade(PixelInput input)
         float geometricNdotL = dot(geometricNormal, lightDirection);
         float geometricDiffuse =
             twoSidedLighting ? abs(geometricNdotL) : max(geometricNdotL, 0.0);
+        float3 specularNormal = geometricNormal;
+        if (twoSidedLighting && dot(specularNormal, viewDirection) < 0.0)
+        {
+            specularNormal = -specularNormal;
+        }
+        float specularNdotL = dot(specularNormal, lightDirection);
         float3 halfVector = lightDirection + viewDirection;
         float halfLength = length(halfVector);
-        if (geometricDiffuse > 0.0 && halfLength > 0.000001)
+        if ((twoSidedLighting ? specularNdotL : geometricDiffuse) > 0.0 &&
+            halfLength > 0.000001)
         {
-            float specularNdotH = dot(geometricNormal, halfVector / halfLength);
-            float specular = pow(twoSidedLighting ? abs(specularNdotH) : max(specularNdotH, 0.0),
-                                 max(SpecularParameters.w, 1.0));
-            surface.rgb += SpecularParameters.rgb * specular * WeatherParameters.w;
+            float specularNdotH = dot(specularNormal, halfVector / halfLength);
+            float specular = pow(max(specularNdotH, 0.0), max(SpecularParameters.w, 1.0));
+            surface.rgb += SpecularParameters.rgb * LightDiffuseParameters.rgb *
+                           (specular * LightDiffuseParameters.w);
         }
     }
     float3 localLightReflectance = diffuseReflectance;

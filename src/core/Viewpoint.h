@@ -5,6 +5,7 @@ namespace openbus::rendering {
 enum class ViewpointContext : int {
     PlayerExterior = 1,
     PlayerInterior = 2,
+    PlayerReflection = 3,
     NonPlayer = 4,
 };
 

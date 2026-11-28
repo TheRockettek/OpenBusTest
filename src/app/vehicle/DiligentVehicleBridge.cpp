@@ -151,7 +151,8 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
                                const openbus::rendering::Matrix4& projection,
                                openbus::rendering::ViewpointContext context,
                                const openbus::rendering::DiligentLightingParameters& lighting,
-                               const openbus::rendering::Matrix4* groundShadowTransform) {
+                               const openbus::rendering::Matrix4* groundShadowTransform,
+                               openbus::rendering::DiligentVehicleRenderPass pass) {
     using namespace openbus::rendering;
     const DiligentVehicleAsset* asset = frameRenderer.vehicleAsset(vehicle.motionObjectId);
     if (asset == nullptr || !frameRenderer.vehicleAssetCurrent(vehicle.motionObjectId,
@@ -192,8 +193,8 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
         return false;
     }
     asset->draw(meshRenderer, frameRenderer.immediateContext(), fallbackTexture, viewProjection,
-                modelView, lighting, nullptr, materialOverrides.overrides, nullptr,
-                groupTransforms);
+                modelView, lighting, nullptr, materialOverrides.overrides, nullptr, groupTransforms,
+                pass);
     return true;
 }
 

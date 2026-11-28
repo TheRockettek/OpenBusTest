@@ -212,6 +212,7 @@ struct MapRenderer::Impl {
         std::array<double, 3> worldPosition = {};
         bool trafficLightModel = false;
         std::vector<std::string> placementLabels;
+        std::string assetKey;
         int ownerTileX = 0;
         int ownerTileY = 0;
         bool runtimeInitialized = false;
@@ -224,6 +225,7 @@ struct MapRenderer::Impl {
     std::vector<TileBuffer> terrainBuffers;
     std::unordered_map<std::uint64_t, openbus::map::TerrainGrid> terrainByCoordinate;
     std::vector<ModelBatch> sceneryBatches;
+    std::vector<std::size_t> freeSceneryBatchIndexes;
     std::unordered_map<std::string, HumanModelAsset> humanTrafficModels;
     std::unordered_map<std::string, PendingHumanModel> pendingHumanTrafficModels;
     std::unordered_set<std::string> failedHumanTrafficModels;

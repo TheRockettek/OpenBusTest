@@ -46,6 +46,7 @@ if not exist "%OPENBUS_WINDOWS_KIT%\Include\%OPENBUS_WINDOWS_KIT_VERSION%\ucrt\s
     echo Set OPENBUS_WINDOWS_KIT and OPENBUS_WINDOWS_KIT_VERSION to the installed SDK.
     exit /b 1
 )
+set "WindowsSDKVersion=%OPENBUS_WINDOWS_KIT_VERSION%\"
 
 if not defined OPENBUS_NINJA if defined OPENBUS_VS_ROOT set "OPENBUS_NINJA=%OPENBUS_VS_ROOT%\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
 if defined OPENBUS_NINJA if not exist "%OPENBUS_NINJA%" set "OPENBUS_NINJA="

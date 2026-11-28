@@ -1000,8 +1000,7 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                 }
                 const Impl::SceneryScriptState& existing =
                     *impl_->sceneryScriptStates[existingIndex];
-                if (existing.definition == definition->second &&
-                    existing.mapObjectId == mapObjectId &&
+                if (existing.assetKey == assetKey && existing.mapObjectId == mapObjectId &&
                     existing.variableParentId == resolvedVariableParent &&
                     existing.worldPosition == worldPosition &&
                     existing.placementLabels == placementLabels) {
@@ -1010,10 +1009,30 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                     break;
                 }
             }
+            if (scriptStateIndex != std::numeric_limits<std::size_t>::max()) {
+                Impl::SceneryScriptState& scriptState =
+                    *impl_->sceneryScriptStates[scriptStateIndex];
+                scriptState.definition = definition->second;
+                for (const std::string& variable : sceneryModelFloatVariables[assetKey]) {
+                    scriptState.variables.declare(variable);
+                }
+                for (const std::string& variable : sceneryModelStringVariables[assetKey]) {
+                    scriptState.variables.declareString(variable);
+                }
+                scriptState.trafficSignal = std::move(sceneryTrafficSignal);
+                scriptState.trafficSignalsByLightIndex =
+                    std::move(sceneryTrafficSignalsByLightIndex);
+                scriptState.mapObjectId = mapObjectId;
+                scriptState.variableParentId = resolvedVariableParent;
+                scriptState.resolvedSignalParentObjectId = resolvedVariableParent;
+                scriptState.worldPosition = worldPosition;
+                scriptState.trafficLightModel = trafficLightModel;
+            }
             if (scriptStateIndex == std::numeric_limits<std::size_t>::max()) {
                 auto scriptState = std::make_unique<Impl::SceneryScriptState>();
                 scriptState->ownerTileX = tileX;
                 scriptState->ownerTileY = tileY;
+                scriptState->assetKey = assetKey;
                 scriptState->placementLabels = std::move(placementLabels);
                 for (const std::string& variable : sceneryModelFloatVariables[assetKey]) {
                     scriptState->variables.declare(variable);

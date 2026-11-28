@@ -442,9 +442,91 @@ bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
     return true;
 }
 
+bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, double brake) {
+    const BusConfiguration alignmentConfiguration = configuration;
+    World world(0.0, {makeTerrain()});
+    BusSimulation simulation(world, std::move(configuration),
+                             VehiclePlacement{{15.0, -72.0, 0.0}, 0.0}, 60.0, 8);
+    for (int step = 0; step < 240; ++step) {
+        simulation.step(0.0, 0.0, brake);
+    }
+
+    std::vector<double> initialSuspensionTravel;
+    std::vector<double> initialWheelRotation;
+    std::vector<double> initialSteeringAngle;
+    initialSuspensionTravel.reserve(simulation.wheelCount());
+    initialWheelRotation.reserve(simulation.wheelCount());
+    initialSteeringAngle.reserve(simulation.wheelCount());
+    for (std::size_t wheel = 0; wheel < simulation.wheelCount(); ++wheel) {
+        initialSuspensionTravel.push_back(simulation.wheelSuspensionSliderTravel(wheel));
+        initialWheelRotation.push_back(simulation.wheelRotation(wheel));
+        initialSteeringAngle.push_back(simulation.wheelSteeringAngle(wheel));
+    }
+
+    const BodyPose initialChassis = simulation.chassisPose();
+    double maximumChassisHorizontalDrift = 0.0;
+    double maximumChassisVerticalDrift = 0.0;
+    double maximumChassisAngularDrift = 0.0;
+    double maximumSuspensionDrift = 0.0;
+    double maximumWheelSpin = 0.0;
+    double maximumSteeringDrift = 0.0;
+    double maximumWheelPivotError = 0.0;
+    for (int step = 0; step < 600; ++step) {
+        simulation.step(0.0, 0.0, brake);
+        const BodyPose chassis = simulation.chassisPose();
+        maximumChassisHorizontalDrift =
+            std::max(maximumChassisHorizontalDrift,
+                     std::hypot(chassis.position[0] - initialChassis.position[0],
+                                chassis.position[1] - initialChassis.position[1]));
+        maximumChassisVerticalDrift =
+            std::max(maximumChassisVerticalDrift,
+                     std::abs(chassis.position[2] - initialChassis.position[2]));
+        maximumChassisAngularDrift =
+            std::max(maximumChassisAngularDrift, rotationDelta(initialChassis, chassis));
+        for (std::size_t wheel = 0; wheel < simulation.wheelCount(); ++wheel) {
+            maximumSuspensionDrift =
+                std::max(maximumSuspensionDrift,
+                         std::abs(simulation.wheelSuspensionSliderTravel(wheel) -
+                                  initialSuspensionTravel[wheel]));
+            maximumWheelSpin =
+                std::max(maximumWheelSpin,
+                         std::abs(simulation.wheelRotation(wheel) - initialWheelRotation[wheel]));
+            maximumSteeringDrift =
+                std::max(maximumSteeringDrift,
+                         std::abs(simulation.wheelSteeringAngle(wheel) -
+                                  initialSteeringAngle[wheel]));
+            maximumWheelPivotError =
+                std::max(maximumWheelPivotError,
+                wheelPivotError(alignmentConfiguration, chassis,
+                                simulation.wheelPose(wheel), wheel));
+        }
+    }
+    std::cout << name << " idleChassisHorizontalDrift=" << maximumChassisHorizontalDrift
+              << " idleChassisVerticalDrift=" << maximumChassisVerticalDrift
+              << " idleChassisAngularDrift=" << maximumChassisAngularDrift
+              << " idleSuspensionDrift=" << maximumSuspensionDrift
+              << " idleWheelSpin=" << maximumWheelSpin
+              << " idleSteeringDrift=" << maximumSteeringDrift
+              << " idleWheelPivotError=" << maximumWheelPivotError << '\n';
+    if (maximumChassisHorizontalDrift > 0.1 || maximumChassisVerticalDrift > 0.02 ||
+        maximumChassisAngularDrift > 0.02 || maximumSuspensionDrift > 0.02 ||
+        maximumWheelSpin > 0.1 ||
+        maximumSteeringDrift > 0.02 || maximumWheelPivotError > 0.05) {
+        std::cerr << name << ": wheel animation drifted while stationary\n";
+        return false;
+    }
+    return true;
+}
+
 } // namespace
 
 int main() {
+    if (!runIdleWheelCase("two-axle-braked-idle", twoAxleConfiguration(), 1.0) ||
+        !runIdleWheelCase("three-axle-braked-idle", threeAxleConfiguration(), 1.0) ||
+        !runIdleWheelCase("two-axle-free-idle", twoAxleConfiguration(), 0.0) ||
+        !runIdleWheelCase("three-axle-free-idle", threeAxleConfiguration(), 0.0)) {
+        return 1;
+    }
     StressMetrics twoAxleMetrics;
     StressMetrics threeAxleMetrics;
     StressMetrics repeatedTwoAxleMetrics;
