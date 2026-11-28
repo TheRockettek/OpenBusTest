@@ -314,12 +314,6 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
             }
             previousVehicleKeyStates_[index] = pressed;
         }
-        const bool freeCameraTogglePressed = glfwGetKey(window_, GLFW_KEY_F3) == GLFW_PRESS;
-        if (gameKeyboardAvailable && freeCameraTogglePressed && !previousFreeCameraToggleState_ &&
-            playerVehicle_ != nullptr) {
-            setFreeCameraEnabled(!freeCameraEnabled_);
-        }
-        previousFreeCameraToggleState_ = freeCameraTogglePressed;
         const bool profileTogglePressed = glfwGetKey(window_, GLFW_KEY_F10) == GLFW_PRESS;
         if (gameKeyboardAvailable && profileTogglePressed && !previousProfileToggleState_) {
 #if OPENBUS_ENABLE_PERF_TRACE
@@ -337,6 +331,11 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
         }
         previousProfileToggleState_ = profileTogglePressed;
     }
+    const bool freeCameraTogglePressed = glfwGetKey(window_, GLFW_KEY_F3) == GLFW_PRESS;
+    if (freeCameraTogglePressed && !previousFreeCameraToggleState_ && playerVehicle_ != nullptr) {
+        setFreeCameraEnabled(!freeCameraEnabled_);
+    }
+    previousFreeCameraToggleState_ = freeCameraTogglePressed;
     {
         TraceScope phase("frame", "RenderLoop::beginFrame.viewInput");
         const auto& bindings = vehicleKeyBindings();
@@ -417,8 +416,12 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
             const double vertical =
                 static_cast<double>(glfwGetKey(window_, GLFW_KEY_PAGE_UP) == GLFW_PRESS) -
                 static_cast<double>(glfwGetKey(window_, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS);
+            const bool shiftPressed =
+                glfwGetKey(window_, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                glfwGetKey(window_, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
             freeCameraPose_ = openbus::rendering::moveFreeCamera(
-                freeCameraPose_, forward, right, vertical, cameraTimegap, freeCameraSpeed_);
+                freeCameraPose_, forward, right, vertical, cameraTimegap,
+                freeCameraSpeed_ * (shiftPressed ? 2.0 : 1.0));
         }
     }
     {

@@ -38,9 +38,11 @@ void require(bool condition, const char* message) {
 }
 
 void advance(const World& world, OnFootState& state, int frames,
-             double yaw = 0.0, double forward = 0.0, double right = 0.0) {
+             double yaw = 0.0, double forward = 0.0, double right = 0.0,
+             double movementSpeedMultiplier = 1.0) {
     for (int frame = 0; frame < frames; ++frame) {
-        world.updateOnFoot(state, 1.0 / 60.0, yaw, forward, right, false);
+        world.updateOnFoot(state, 1.0 / 60.0, yaw, forward, right, false,
+                           movementSpeedMultiplier);
     }
 }
 
@@ -84,6 +86,10 @@ int main() {
         require(std::abs(std::hypot(state.feetPosition[0] - beforeDiagonal[0],
                                     state.feetPosition[1] - beforeDiagonal[1]) - 1.5) < 0.01,
                 "Diagonal movement must not exceed straight walking speed");
+        const double beforeRunX = state.feetPosition[0];
+        advance(world, state, 60, 0.0, 1.0, 0.0, 2.0);
+        require(std::abs(state.feetPosition[0] - beforeRunX - 3.0) < 0.01,
+                "Holding Shift must double the walking speed");
 
         world.updateOnFoot(state, 1.0 / 60.0, 0.0, 0.0, 0.0, true);
         require(!state.grounded && state.verticalVelocity > 0.0, "Space must start a jump");

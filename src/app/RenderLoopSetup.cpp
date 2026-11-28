@@ -589,11 +589,13 @@ void RenderLoop::updateOnFoot(const World& world, double elapsedSeconds) {
         return acceptInput && glfwGetKey(window_, key) == GLFW_PRESS;
     };
     const bool jump = pressed(GLFW_KEY_SPACE);
+    const double movementSpeedMultiplier =
+        pressed(GLFW_KEY_LEFT_SHIFT) || pressed(GLFW_KEY_RIGHT_SHIFT) ? 2.0 : 1.0;
     world.updateOnFoot(
         onFootState_, elapsedSeconds, freeCameraPose_.yawRadians,
         static_cast<double>(pressed(GLFW_KEY_W)) - static_cast<double>(pressed(GLFW_KEY_S)),
         static_cast<double>(pressed(GLFW_KEY_D)) - static_cast<double>(pressed(GLFW_KEY_A)),
-        jump && !previousJumpKeyState_);
+        jump && !previousJumpKeyState_, movementSpeedMultiplier);
     previousJumpKeyState_ = jump;
     freeCameraPose_.position = {onFootState_.feetPosition[0], onFootState_.feetPosition[1],
                                 onFootState_.feetPosition[2] + 1.7};
@@ -1678,9 +1680,9 @@ void RenderLoop::drawPauseMenuUi() {
                 int sceneryLightLimit;
             };
             constexpr std::array<QualityPreset, 3> qualityPresets = {{
-                {"Low", 256, 3, 30.0, 0.25, 0.5, 0.5, 0.5, 0.5, 128},
-                {"Medium", 512, 2, 45.0, 0.1, 0.2, 0.75, 0.75, 0.75, 512},
-                {"High", 1024, 1, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 0},
+                {"Low", 256, 3, 30.0, 5.0, 0.5, 0.5, 0.5, 0.5, 128},
+                {"Medium", 512, 2, 45.0, 3.0, 0.2, 0.75, 0.75, 0.75, 512},
+                {"High", 1024, 1, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 0},
             }};
             const bool sceneryLightLimitOverridden =
                 openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") != nullptr;
@@ -1986,6 +1988,8 @@ void RenderLoop::drawPauseMenuUi() {
             endOverride(overridden, "OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT");
             ImGui::SameLine();
             ImGui::TextDisabled("Live");
+            ImGui::TextWrapped(
+                "Nonzero values fade small/distant scenery; set 0 to disable this culling.");
 
             ImGui::Separator();
             ImGui::TextUnformatted("Advanced rendering");

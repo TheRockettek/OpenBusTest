@@ -4,7 +4,9 @@
 #include "core/SolarLighting.h"
 
 #include <initializer_list>
+#include <cstdint>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 
 struct VariableDefinition {
@@ -23,6 +25,10 @@ enum class ScriptObjectKind {
 class Variables {
   public:
     explicit Variables(ScriptObjectKind objectKind = ScriptObjectKind::Generic);
+    Variables(const Variables& other);
+    Variables(Variables&& other);
+    Variables& operator=(const Variables& other);
+    Variables& operator=(Variables&& other);
 
     void setValues(std::initializer_list<VariableDefinition> values);
 
@@ -37,7 +43,10 @@ class Variables {
 
     bool hasString(const std::string& name) const;
     std::string getString(const std::string& name) const;
+    std::string_view getStringView(const std::string& name) const;
     void setString(const std::string& name, const std::string& value);
+    std::uint64_t stringIdentity() const noexcept;
+    std::uint64_t stringRevision() const noexcept;
     const std::unordered_map<std::string, std::string>& stringValues() const;
 
     ScriptObjectKind objectKind() const;
@@ -49,6 +58,8 @@ class Variables {
     std::unordered_map<std::string, float> values_;
     std::unordered_map<std::string, std::string> strings_;
     ScriptObjectKind objectKind_;
+    std::uint64_t stringIdentity_ = 0;
+    std::uint64_t stringRevision_ = 0;
     bool explicitSceneryNightlight_ = false;
 };
 

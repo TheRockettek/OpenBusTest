@@ -549,7 +549,17 @@ std::vector<DiligentScenerySubmission> orderDiligentTransparentScenery(
     std::span<const DiligentSceneryBatch> batches, std::span<const std::size_t> batchIndices,
     std::span<const DiligentSceneryTreeBatch> trees, std::span<const std::size_t> treeIndices,
     const Matrix4& modelView) {
-    std::vector<std::pair<double, DiligentScenerySubmission>> ordered;
+    DiligentSceneryTransparentOrderScratch scratch;
+    orderDiligentTransparentScenery(batches, batchIndices, trees, treeIndices, modelView, scratch);
+    return std::move(scratch.submissions);
+}
+
+void orderDiligentTransparentScenery(
+    std::span<const DiligentSceneryBatch> batches, std::span<const std::size_t> batchIndices,
+    std::span<const DiligentSceneryTreeBatch> trees, std::span<const std::size_t> treeIndices,
+    const Matrix4& modelView, DiligentSceneryTransparentOrderScratch& scratch) {
+    auto& ordered = scratch.ordered;
+    ordered.clear();
     ordered.reserve(batchIndices.size() + treeIndices.size());
     const auto append = [&](const std::array<double, 3>& center, DiligentScenerySubmissionKind kind,
                             std::size_t index) {
@@ -575,13 +585,13 @@ std::vector<DiligentScenerySubmission> orderDiligentTransparentScenery(
     std::stable_sort(ordered.begin(), ordered.end(),
                      [](const auto& left, const auto& right) { return left.first < right.first; });
 
-    std::vector<DiligentScenerySubmission> submissions;
+    auto& submissions = scratch.submissions;
+    submissions.clear();
     submissions.reserve(ordered.size());
     for (const auto& [depth, submission] : ordered) {
         (void)depth;
         submissions.push_back(submission);
     }
-    return submissions;
 }
 
 } // namespace openbus::rendering

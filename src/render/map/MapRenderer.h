@@ -170,6 +170,7 @@ class MapRenderer {
     void setActiveTileRadius(int radius);
     [[nodiscard]] const MapSceneryAssetSources& activeSceneryAssetSources() const;
     [[nodiscard]] const std::vector<MapSceneryPlacementSnapshot>& activeSceneryPlacements() const;
+    [[nodiscard]] std::uint64_t activeSceneryPlacementsRevision() const noexcept;
     [[nodiscard]] const openbus::map::MapDefinition& mapDefinition() const noexcept;
     [[nodiscard]] const std::filesystem::path& omsiRoot() const noexcept;
     [[nodiscard]] std::size_t baseGroundTextureIndex() const noexcept;

@@ -698,9 +698,11 @@ void World::unregisterBusSimulation() noexcept {
 }
 
 void World::updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRadians,
-                         double forward, double right, bool jump) const {
+                         double forward, double right, bool jump,
+                         double movementSpeedMultiplier) const {
     if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0 || !std::isfinite(yawRadians) ||
         !std::isfinite(forward) || !std::isfinite(right) ||
+        !std::isfinite(movementSpeedMultiplier) || movementSpeedMultiplier <= 0.0 ||
         !std::isfinite(state.verticalVelocity) ||
         !std::all_of(
             state.feetPosition.begin(), state.feetPosition.end(),
@@ -709,16 +711,18 @@ void World::updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRa
     }
     constexpr double radius = 0.3;
     constexpr double height = 1.8;
-    constexpr double speed = 1.5;
+    constexpr double walkingSpeed = 1.5;
     const double duration = std::min(elapsedSeconds, 0.1);
     if (duration == 0.0) {
         return;
     }
     const double inputLength = std::max(1.0, std::hypot(forward, right));
     const double velocityX =
-        speed * (std::cos(yawRadians) * forward + std::sin(yawRadians) * right) / inputLength;
+        walkingSpeed * movementSpeedMultiplier *
+        (std::cos(yawRadians) * forward + std::sin(yawRadians) * right) / inputLength;
     const double velocityY =
-        speed * (std::sin(yawRadians) * forward - std::cos(yawRadians) * right) / inputLength;
+        walkingSpeed * movementSpeedMultiplier *
+        (std::sin(yawRadians) * forward - std::cos(yawRadians) * right) / inputLength;
     if (jump && state.grounded) {
         state.verticalVelocity = 5.0;
         state.grounded = false;

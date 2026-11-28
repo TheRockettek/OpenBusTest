@@ -26,7 +26,7 @@ struct GraphicsPreferences {
     int reflectionSize = 1024;
     int reflectionInterval = 1;
     double reflectionMaxFps = 0.0;
-    double minimumObjectSizeMainPercent = 0.0;
+    double minimumObjectSizeMainPercent = 2.0;
     double minimumObjectSizeMirrorsPercent = 0.0;
     int mapChunkRadius = 2;
     std::string temporalDebugView = "off";

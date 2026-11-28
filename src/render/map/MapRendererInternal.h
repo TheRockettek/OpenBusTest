@@ -243,6 +243,7 @@ struct MapRenderer::Impl {
     mutable std::optional<std::size_t> activeSceneryAssetSourcesSeasonIndex;
     mutable MapSceneryAssetSources activeSceneryAssetSourcesCache;
     mutable bool activeSceneryPlacementsCached = false;
+    std::uint64_t activeSceneryPlacementsRevision = 1;
     mutable std::vector<MapSceneryPlacementSnapshot> activeSceneryPlacementsCache;
     std::size_t sceneryInstanceCount = 0;
     std::size_t sceneryObjectCount = 0;

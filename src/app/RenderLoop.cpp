@@ -536,6 +536,7 @@ RenderLoop::~RenderLoop() {
     if (window_ != nullptr && mouseLookEnabled_) {
         glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     }
+    diligentMapSceneryUpdateCache_.reset();
     mapRenderer_.reset();
     playerVehicle_ = nullptr;
     assetRequestManager_->join();
@@ -1717,6 +1718,7 @@ void RenderLoop::ResetForStartupMenu() {
     playerPassengerServiceNextStopIndex_ = 0;
     playerTimetableStopVisitLatch_.reset();
     ++playerPassengerServiceGeneration_;
+    diligentMapSceneryUpdateCache_.reset();
     mapRenderer_.reset();
     diligentHumanRenderSources_.clear();
     diligentHumanBoundingRadii_.clear();
@@ -1799,6 +1801,7 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
     playerTimetableMapPath_ = openbus::pathToUtf8(map.rootPath);
     playerTimetableMapKeys_.clear();
     if (prepareInitialWindowAsync) {
+        diligentMapSceneryUpdateCache_.reset();
         mapRenderer_.reset();
     }
     if (!mapRenderer_) {
@@ -2234,10 +2237,18 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         view, sharedVariables.sunDirection(), weatherBrightness, false,
         cameraPosition[2] - groundHeight, sharedVariables.effectiveWeatherVisibilityMeters(),
         sharedVariables.weatherFogTopAboveGroundMeters());
-    openbus::app::DiligentMapSceneryUpdate sceneryUpdate;
+    openbus::app::DiligentMapSceneryUpdate emptySceneryUpdate;
     if (mapRenderer_ != nullptr) {
-        sceneryUpdate = openbus::app::updateDiligentMapScenery(*diligentRenderer, *mapRenderer_);
+        if (diligentMapSceneryUpdateCache_ == nullptr) {
+            diligentMapSceneryUpdateCache_ =
+                std::make_unique<openbus::app::DiligentMapSceneryUpdate>();
+        }
+        openbus::app::updateDiligentMapScenery(
+            *diligentRenderer, *mapRenderer_, *diligentMapSceneryUpdateCache_);
     }
+    openbus::app::DiligentMapSceneryUpdate& sceneryUpdate =
+        diligentMapSceneryUpdateCache_ != nullptr ? *diligentMapSceneryUpdateCache_
+                                                   : emptySceneryUpdate;
     mapResourceTrace.finish();
     int displayWidth = 0;
     int displayHeight = 0;
@@ -3211,7 +3222,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                      placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
                     const auto& placement = sceneryUpdate.placements[placementIndex];
                     const auto* asset =
-                        renderer.sceneryAsset(placement.configPath, placement.assetRoot);
+                        renderer.sceneryAsset(placement.configPathValue(),
+                                               placement.assetRootValue());
                     if (asset == nullptr) {
                         continue;
                     }
@@ -3424,7 +3436,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                     openbus::app::prepareDiligentMapSceneryPlacements(
                                         renderer, sceneryUpdate.placements,
                                         reflectionMapSceneryPasses, reflectionView, {},
-                                        std::nullopt, reflectionMinimumObjectViewportFraction_, {},
+                                        std::nullopt, reflectionMinimumObjectViewportFraction_,
+                                        sceneryUpdate.resolvedAssets,
                                         &reflectionProjection);
                                 static_cast<void>(renderer.drawWeatherCloudsInReflection(
                                     reflectionView, reflectionProjection, reflectionEnvironment.fog,
@@ -3563,7 +3576,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 openbus::rendering::DiligentSceneryPass::Transparent};
             auto preparedMainMapScenery = openbus::app::prepareDiligentMapSceneryPlacements(
                 renderer, sceneryUpdate.placements, mainMapSceneryPasses, view, {},
-                weatherBrightness, mainViewMinimumObjectViewportFraction_);
+                weatherBrightness, mainViewMinimumObjectViewportFraction_,
+                sceneryUpdate.resolvedAssets);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(

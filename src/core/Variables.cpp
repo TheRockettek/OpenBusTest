@@ -2,6 +2,7 @@
 #include "core/PassengerVariables.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -10,7 +11,60 @@
 #include <stdexcept>
 #include <unordered_set>
 
-Variables::Variables(ScriptObjectKind objectKind) : objectKind_(objectKind) {}
+namespace {
+
+std::uint64_t nextStringIdentity() {
+    static std::atomic<std::uint64_t> identity{1};
+    return identity.fetch_add(1, std::memory_order_relaxed);
+}
+
+} // namespace
+
+Variables::Variables(ScriptObjectKind objectKind)
+    : objectKind_(objectKind), stringIdentity_(nextStringIdentity()) {}
+
+Variables::Variables(const Variables& other)
+    : values_(other.values_), strings_(other.strings_), objectKind_(other.objectKind_),
+      stringIdentity_(nextStringIdentity()),
+      explicitSceneryNightlight_(other.explicitSceneryNightlight_) {}
+
+Variables::Variables(Variables&& other)
+    : values_(std::move(other.values_)), strings_(std::move(other.strings_)),
+      objectKind_(other.objectKind_), stringIdentity_(nextStringIdentity()),
+      explicitSceneryNightlight_(other.explicitSceneryNightlight_) {
+    ++other.stringRevision_;
+}
+
+Variables& Variables::operator=(const Variables& other) {
+    if (this == &other) {
+        return *this;
+    }
+    const bool stringsChanged = strings_ != other.strings_;
+    values_ = other.values_;
+    strings_ = other.strings_;
+    objectKind_ = other.objectKind_;
+    explicitSceneryNightlight_ = other.explicitSceneryNightlight_;
+    if (stringsChanged) {
+        ++stringRevision_;
+    }
+    return *this;
+}
+
+Variables& Variables::operator=(Variables&& other) {
+    if (this == &other) {
+        return *this;
+    }
+    const bool stringsChanged = strings_ != other.strings_;
+    values_ = std::move(other.values_);
+    strings_ = std::move(other.strings_);
+    objectKind_ = other.objectKind_;
+    explicitSceneryNightlight_ = other.explicitSceneryNightlight_;
+    if (stringsChanged) {
+        ++stringRevision_;
+    }
+    ++other.stringRevision_;
+    return *this;
+}
 
 // void Variables::configure(std::initializer_list<VariableDefinition> definitions) {
 //     for (const VariableDefinition& definition : definitions) {
@@ -31,7 +85,9 @@ void Variables::declareString(const std::string& name) {
     if (name.empty()) {
         return;
     }
-    strings_.try_emplace(name);
+    if (strings_.try_emplace(name).second) {
+        ++stringRevision_;
+    }
 }
 
 bool Variables::has(const std::string& name) const {
@@ -56,6 +112,11 @@ std::string Variables::getString(const std::string& name) const {
     return found == strings_.end() ? std::string() : found->second;
 }
 
+std::string_view Variables::getStringView(const std::string& name) const {
+    const auto found = strings_.find(name);
+    return found == strings_.end() ? std::string_view{} : found->second;
+}
+
 void Variables::set(const std::string& name, float value) {
     values_[name] = value;
     if (objectKind_ == ScriptObjectKind::SceneryObject && name == "nightlighta")
@@ -75,7 +136,19 @@ void Variables::setValues(std::initializer_list<VariableDefinition> values) {
 }
 
 void Variables::setString(const std::string& name, const std::string& value) {
-    strings_[name] = value;
+    auto [storedValue, inserted] = strings_.try_emplace(name);
+    if (inserted || storedValue->second != value) {
+        storedValue->second = value;
+        ++stringRevision_;
+    }
+}
+
+std::uint64_t Variables::stringIdentity() const noexcept {
+    return stringIdentity_;
+}
+
+std::uint64_t Variables::stringRevision() const noexcept {
+    return stringRevision_;
 }
 
 const std::unordered_map<std::string, std::string>& Variables::stringValues() const {

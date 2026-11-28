@@ -307,6 +307,10 @@ const std::vector<MapSceneryPlacementSnapshot>& MapRenderer::activeSceneryPlacem
     return placements;
 }
 
+std::uint64_t MapRenderer::activeSceneryPlacementsRevision() const noexcept {
+    return impl_->activeSceneryPlacementsRevision;
+}
+
 const openbus::map::MapDefinition& MapRenderer::mapDefinition() const noexcept {
     return mapDefinition_;
 }
@@ -328,6 +332,7 @@ void MapRenderer::enableScripts() {
     scriptsEnabled_ = true;
     initializeActiveScripts();
     impl_->activeSceneryPlacementsCached = false;
+    ++impl_->activeSceneryPlacementsRevision;
 }
 
 bool MapRenderer::initialWindowReady() const noexcept {
@@ -466,6 +471,7 @@ void MapRenderer::updateStreaming(double worldX, double worldY) {
     }
     impl_->activeSceneryAssetSourcesCached = false;
     impl_->activeSceneryPlacementsCached = false;
+    ++impl_->activeSceneryPlacementsRevision;
     ++impl_->trafficDebugGeometryRevision;
     if (activeWindowChanged) {
         impl_->activeTileCoordinates = impl_->requestedTileCoordinates;
@@ -546,6 +552,7 @@ void MapRenderer::updatePoleStates(const std::vector<MapPoleState>& states) {
             if (instance.transform != transform) {
                 instance.transform = transform;
                 impl_->activeSceneryPlacementsCached = false;
+                ++impl_->activeSceneryPlacementsRevision;
             }
         }
     }

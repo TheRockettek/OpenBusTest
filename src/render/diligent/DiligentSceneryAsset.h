@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <functional>
+#include <utility>
 #include <vector>
 
 namespace Diligent {
@@ -48,6 +49,9 @@ struct DiligentSceneryOpaqueDraw {
     std::optional<std::size_t> sceneryLodIndex;
     // The caller must determine this from the current model-view transform.
     bool reverseWinding = false;
+    // Set only when this batch's bounds were tested against the draw's view.
+    bool viewBoundsTested = false;
+    bool viewBoundsVisible = false;
 };
 
 enum class DiligentSceneryPass : std::uint8_t {
@@ -140,11 +144,20 @@ struct DiligentScenerySubmission {
     std::size_t index = 0;
 };
 
+struct DiligentSceneryTransparentOrderScratch {
+    std::vector<std::pair<double, DiligentScenerySubmission>> ordered;
+    std::vector<DiligentScenerySubmission> submissions;
+};
+
 [[nodiscard]] std::vector<DiligentScenerySubmission>
 orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
                                 std::span<const std::size_t> batchIndices,
                                 std::span<const DiligentSceneryTreeBatch> trees,
                                 std::span<const std::size_t> treeIndices, const Matrix4& modelView);
+void orderDiligentTransparentScenery(
+    std::span<const DiligentSceneryBatch> batches, std::span<const std::size_t> batchIndices,
+    std::span<const DiligentSceneryTreeBatch> trees, std::span<const std::size_t> treeIndices,
+    const Matrix4& modelView, DiligentSceneryTransparentOrderScratch& scratch);
 
 // GPU resources made from CPU-prepared scenery. This is not a scene renderer:
 // callers interpret the retained metadata, manage dynamic textures and seasonal

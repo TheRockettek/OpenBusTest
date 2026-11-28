@@ -69,6 +69,7 @@ struct HumanTrafficRenderSource;
 namespace openbus::app {
 class MapTrafficWorker;
 class SteamPresence;
+struct DiligentMapSceneryUpdate;
 } // namespace openbus::app
 
 enum class AssetLoadingMode {
@@ -686,6 +687,7 @@ class RenderLoop {
     SimulationState simulationState_;
     std::unique_ptr<openbus::rendering::AssetRequestManager> assetRequestManager_;
     std::unique_ptr<openbus::rendering::MapRenderer> mapRenderer_;
+    std::unique_ptr<openbus::app::DiligentMapSceneryUpdate> diligentMapSceneryUpdateCache_;
     SoundEngine soundEngine_;
     openbus::rendering::ViewpointContext soundViewpoint_ =
         openbus::rendering::ViewpointContext::PlayerExterior;

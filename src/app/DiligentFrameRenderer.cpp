@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cctype>
 #include <cmath>
 #include <cstring>
 #include <exception>
@@ -97,6 +98,13 @@ void validateSceneryPlacement(const Matrix4& worldTransform, double boundingRadi
 } // namespace
 
 struct DiligentFrameRenderer::Impl {
+    struct SceneryDrawScratch {
+        std::vector<std::size_t> batchOrder;
+        std::vector<std::size_t> opaqueTreeOrder;
+        std::vector<std::size_t> transparentTreeOrder;
+        DiligentSceneryTransparentOrderScratch transparentOrder;
+    };
+
     struct VehicleAssetRecord {
         std::unique_ptr<DiligentVehicleAsset> asset;
         std::unique_ptr<openbus::app::vehicle::DiligentVehicleRuntimeTextures> runtimeTextures;
@@ -128,9 +136,14 @@ struct DiligentFrameRenderer::Impl {
             std::filesystem::path rawModelRoot;
             std::filesystem::path rawOmsiRoot;
             std::filesystem::path resolvedPath;
+            std::string retentionKey;
         };
 
         ScriptRuntime* scriptRuntime = nullptr;
+        std::uint64_t freeTextureVariableIdentity = 0;
+        std::uint64_t freeTextureVariableRevision = 0;
+        std::filesystem::path freeTextureConfigPath;
+        bool hasFreeTextureVariableRevision = false;
         std::map<std::pair<openbus::app::DiligentScriptTextureKind, int>,
                  std::unique_ptr<openbus::app::DiligentScriptTexture>>
             textures;
@@ -165,6 +178,7 @@ struct DiligentFrameRenderer::Impl {
     std::unique_ptr<DiligentTexture2D> fallbackTexture;
     DiligentSceneFrame scene;
     std::unique_ptr<DiligentHiZOcclusionGpu> sceneryOcclusion;
+    SceneryDrawScratch sceneryDrawScratch;
     std::unique_ptr<DiligentPrimitiveRenderer> primitives;
     std::unique_ptr<DiligentWeatherClouds> weatherClouds;
     std::unique_ptr<DiligentWeatherClouds> reflectionWeatherClouds;
@@ -667,56 +681,125 @@ DiligentFrameRenderer::seasonalSceneryTexture(const std::filesystem::path& textu
     return impl_->sceneryAssets.seasonalTexture(texturePath);
 }
 
-std::filesystem::path DiligentFrameRenderer::resolveMapSceneryFreeTexturePath(
+const std::filesystem::path& DiligentFrameRenderer::resolveMapSceneryFreeTexturePath(
     std::uint64_t motionObjectId, std::size_t batchIndex,
     const std::filesystem::path& textureObjectRoot, const std::filesystem::path& textureModelRoot,
-    const std::filesystem::path& omsiRoot, const std::string& textureName) {
+    const std::filesystem::path& omsiRoot, std::string_view textureName,
+    std::string_view* retentionKey) {
     if (motionObjectId == 0) {
         throw std::invalid_argument("Map scenery free textures require a stable object ID");
     }
     if (textureName.empty()) {
-        return {};
+        if (retentionKey != nullptr) {
+            *retentionKey = {};
+        }
+        const auto record = impl_->mapSceneryRuntimeTextures.find(motionObjectId);
+        if (record != impl_->mapSceneryRuntimeTextures.end()) {
+            record->second.freeTexturePaths.erase(batchIndex);
+        }
+        static const std::filesystem::path emptyPath;
+        return emptyPath;
     }
 
     Impl::MapSceneryRuntimeTextureRecord& record = impl_->mapSceneryRuntimeTextures[motionObjectId];
     auto selection = record.freeTexturePaths.find(batchIndex);
-    if (selection != record.freeTexturePaths.end() && selection->second.name == textureName &&
+    if (selection != record.freeTexturePaths.end() &&
+        std::string_view(selection->second.name) == textureName &&
         selection->second.rawObjectRoot == textureObjectRoot &&
         selection->second.rawModelRoot == textureModelRoot &&
         selection->second.rawOmsiRoot == omsiRoot) {
+        if (retentionKey != nullptr) {
+            *retentionKey = selection->second.retentionKey;
+        }
         return selection->second.resolvedPath;
     }
 
+    const std::string ownedTextureName(textureName);
     const std::filesystem::path normalizedObjectRoot = textureObjectRoot.lexically_normal();
     const std::filesystem::path normalizedModelRoot = textureModelRoot.lexically_normal();
     const std::filesystem::path normalizedOmsiRoot = omsiRoot.lexically_normal();
     Impl::MapSceneryRuntimeTextureRecord::FreeTexturePath resolved;
-    resolved.name = textureName;
+    resolved.name = ownedTextureName;
     resolved.rawObjectRoot = textureObjectRoot;
     resolved.rawModelRoot = textureModelRoot;
     resolved.rawOmsiRoot = omsiRoot;
     const Impl::FreeTexturePathKey sharedKey{normalizedObjectRoot, normalizedModelRoot,
-                                             normalizedOmsiRoot, textureName};
+                                             normalizedOmsiRoot, ownedTextureName};
     const auto sharedPath = impl_->resolvedMapSceneryFreeTexturePaths.find(sharedKey);
     if (sharedPath != impl_->resolvedMapSceneryFreeTexturePaths.end()) {
         resolved.resolvedPath = sharedPath->second;
     } else {
         resolved.resolvedPath = openbus::assets::findSceneryTexture(
-            normalizedObjectRoot, normalizedModelRoot, normalizedOmsiRoot, textureName);
+            normalizedObjectRoot, normalizedModelRoot, normalizedOmsiRoot, ownedTextureName);
         if (impl_->resolvedMapSceneryFreeTexturePaths.size() >= 4096) {
             impl_->resolvedMapSceneryFreeTexturePaths.clear();
         }
         impl_->resolvedMapSceneryFreeTexturePaths.emplace(sharedKey, resolved.resolvedPath);
     }
-    record.freeTexturePaths.insert_or_assign(batchIndex, std::move(resolved));
-    return record.freeTexturePaths.at(batchIndex).resolvedPath;
+    if (!resolved.resolvedPath.empty()) {
+        resolved.retentionKey = openbus::pathToUtf8(resolved.resolvedPath.lexically_normal());
+#if defined(_WIN32) || defined(WIN32)
+        std::transform(resolved.retentionKey.begin(), resolved.retentionKey.end(),
+                       resolved.retentionKey.begin(), [](unsigned char character) {
+                           return static_cast<char>(std::tolower(character));
+                       });
+#endif
+    }
+    const auto resolvedSelection =
+        record.freeTexturePaths.insert_or_assign(batchIndex, std::move(resolved)).first;
+    if (retentionKey != nullptr) {
+        *retentionKey = resolvedSelection->second.retentionKey;
+    }
+    return resolvedSelection->second.resolvedPath;
+}
+
+bool DiligentFrameRenderer::mapSceneryFreeTextureSelectionsCurrent(
+    std::uint64_t motionObjectId, const Variables& variables,
+    const std::filesystem::path& configPath) const {
+    const auto record = impl_->mapSceneryRuntimeTextures.find(motionObjectId);
+    return record != impl_->mapSceneryRuntimeTextures.end() &&
+           record->second.hasFreeTextureVariableRevision &&
+           record->second.freeTextureConfigPath == configPath &&
+           record->second.freeTextureVariableIdentity == variables.stringIdentity() &&
+           record->second.freeTextureVariableRevision == variables.stringRevision();
+}
+
+void DiligentFrameRenderer::markMapSceneryFreeTextureSelectionsCurrent(
+    std::uint64_t motionObjectId, const Variables& variables,
+    const std::filesystem::path& configPath) {
+    auto& record = impl_->mapSceneryRuntimeTextures[motionObjectId];
+    record.freeTextureVariableIdentity = variables.stringIdentity();
+    record.freeTextureVariableRevision = variables.stringRevision();
+    record.freeTextureConfigPath = configPath;
+    record.hasFreeTextureVariableRevision = true;
+}
+
+const std::filesystem::path& DiligentFrameRenderer::cachedMapSceneryFreeTexturePath(
+    std::uint64_t motionObjectId, std::size_t batchIndex,
+    std::string_view* retentionKey) const noexcept {
+    const auto record = impl_->mapSceneryRuntimeTextures.find(motionObjectId);
+    if (record != impl_->mapSceneryRuntimeTextures.end()) {
+        const auto selection = record->second.freeTexturePaths.find(batchIndex);
+        if (selection != record->second.freeTexturePaths.end()) {
+            if (retentionKey != nullptr) {
+                *retentionKey = selection->second.retentionKey;
+            }
+            return selection->second.resolvedPath;
+        }
+    }
+    if (retentionKey != nullptr) {
+        *retentionKey = {};
+    }
+    static const std::filesystem::path emptyPath;
+    return emptyPath;
 }
 
 bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
     std::uint64_t motionObjectId, const DiligentSceneryAsset& asset, ScriptRuntime* scripts,
     const Variables* variables, const std::filesystem::path& omsiRoot,
     std::vector<Diligent::ITextureView*>& dynamicBatchTextures,
-    std::vector<Diligent::ITextureView*>& textBatchTextures) {
+    std::vector<Diligent::ITextureView*>& textBatchTextures,
+    std::span<const std::uint8_t> visibleBatchMask) {
     impl_->requireActiveScene("Map scenery runtime texture update");
     if (motionObjectId == 0) {
         throw std::invalid_argument("Map scenery runtime textures require a stable object ID");
@@ -725,15 +808,22 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
     dynamicBatchTextures.clear();
     textBatchTextures.clear();
     const auto batches = asset.batches();
-    const bool usesScriptTextures =
-        std::any_of(batches.begin(), batches.end(), [](const DiligentSceneryBatch& batch) {
-            return batch.source.batch.scriptTextureIndex >= 0 ||
-                   batch.source.batch.textTextureIndex >= 0;
-        });
-    const bool usesFreeTextureVariables =
-        std::any_of(batches.begin(), batches.end(), [](const DiligentSceneryBatch& batch) {
-            return !batch.source.batch.freeTextureVariable.empty();
-        });
+    if (!visibleBatchMask.empty() && visibleBatchMask.size() != batches.size()) {
+        throw std::invalid_argument(
+            "Map scenery runtime texture visibility mask does not match the asset");
+    }
+    bool usesScriptTextures = false;
+    bool usesFreeTextureVariables = false;
+    for (std::size_t index = 0; index < batches.size(); ++index) {
+        if (!visibleBatchMask.empty() && visibleBatchMask[index] == 0U) {
+            continue;
+        }
+        const openbus::map::MapSceneryBatch& source = batches[index].source.batch;
+        usesScriptTextures =
+            usesScriptTextures || source.scriptTextureIndex >= 0 || source.textTextureIndex >= 0;
+        usesFreeTextureVariables =
+            usesFreeTextureVariables || !source.freeTextureVariable.empty();
+    }
     const bool usesRuntimeTextures = usesScriptTextures || usesFreeTextureVariables;
     if (!usesRuntimeTextures) {
         return true;
@@ -776,6 +866,9 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
     };
 
     for (std::size_t index = 0; index < batches.size(); ++index) {
+        if (!visibleBatchMask.empty() && visibleBatchMask[index] == 0U) {
+            continue;
+        }
         const openbus::map::MapSceneryBatch& source = batches[index].source.batch;
         if (source.scriptTextureIndex >= 0) {
             hasDynamicTextures = true;
@@ -786,11 +879,11 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
             }
         } else if (!source.freeTextureVariable.empty()) {
             hasDynamicTextures = true;
-            const std::string selectedTexture =
-                variables == nullptr ? std::string{}
-                                     : variables->getString(source.freeTextureVariable);
+            const std::string_view selectedTexture =
+                variables == nullptr ? std::string_view{}
+                                     : variables->getStringView(source.freeTextureVariable);
             if (!selectedTexture.empty()) {
-                const std::filesystem::path texturePath = resolveMapSceneryFreeTexturePath(
+                const std::filesystem::path& texturePath = resolveMapSceneryFreeTexturePath(
                     motionObjectId, index, source.textureObjectRoot, source.textureModelRoot,
                     omsiRoot, selectedTexture);
                 if (!texturePath.empty()) {
@@ -1100,7 +1193,8 @@ Diligent::IBuffer* DiligentFrameRenderer::buildSceneryOcclusionArguments(
     if (candidates.empty() || draws.empty()) {
         return nullptr;
     }
-    if (!parseEnabledFlag(openbus::getEnvironment("OPENBUS_DILIGENT_HIZ_OCCLUSION"))) {
+    const char* hiZOverride = openbus::getEnvironment("OPENBUS_DILIGENT_HIZ_OCCLUSION");
+    if (hiZOverride != nullptr && !parseEnabledFlag(hiZOverride)) {
         return nullptr;
     }
     TraceScope occlusionTrace("render", "DiligentFrameRenderer::buildSceneryOcclusionArguments");
@@ -1160,24 +1254,41 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             ? "DiligentFrameRenderer::drawSceneryAsset.transparent.submitBatchesAndTrees"
             : "DiligentFrameRenderer::drawSceneryAsset.transmapDepth.submitBatchesAndTrees";
 
+    auto& drawScratch = impl_->sceneryDrawScratch;
+    auto& order = drawScratch.batchOrder;
+    auto& opaqueTreeOrder = drawScratch.opaqueTreeOrder;
+    auto& transparentTreeOrder = drawScratch.transparentTreeOrder;
+    order.clear();
+    opaqueTreeOrder.clear();
+    transparentTreeOrder.clear();
+
     DiligentSceneryDrawResult result;
-    const double modelViewScale = maximumLinearTransformScale(modelView);
+    std::optional<double> modelViewScale;
+    const auto isVisibleInView = [&](const std::array<double, 3>& localCenter,
+                                     double localRadius) {
+        if (!modelViewScale.has_value()) {
+            modelViewScale = maximumLinearTransformScale(modelView);
+        }
+        return isSphereVisibleInView(modelView, localCenter, localRadius, *modelViewScale);
+    };
     try {
         openbus::rendering::TraceScope preparationTrace("render", prepareTraceName);
-        std::vector<std::size_t> order;
         order.reserve(batches.size());
         for (std::size_t index = 0; index < batches.size(); ++index) {
             if (std::find(instancedBatchIndices.begin(), instancedBatchIndices.end(), index) !=
                 instancedBatchIndices.end()) {
                 continue;
             }
-            const auto& batch = batches[index].source.batch;
             const DiligentSceneryOpaqueDraw& draw = batchDraws[index];
             if (!std::isfinite(draw.visibilityFade) || draw.visibilityFade < 0.0F ||
                 draw.visibilityFade > 1.0F) {
                 throw std::invalid_argument(
                     "Diligent scenery visibility fade must be finite and in [0, 1]");
             }
+            if (draw.viewBoundsTested && !draw.viewBoundsVisible) {
+                continue;
+            }
+            const auto& batch = batches[index].source.batch;
             const bool usesTextTexture = batch.textTextureIndex >= 0;
             const bool fadingOpaqueBatch = !usesTextTexture && !batch.noZwrite &&
                                            draw.visibilityFade < 1.0F &&
@@ -1201,16 +1312,13 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                       : 0.0F) != static_cast<float>(batch.visibilityValue))) {
                 continue;
             }
-            if (batches[index].mesh != nullptr &&
-                !isSphereVisibleInView(modelView, batches[index].localCenter,
-                                       batches[index].localRadius, modelViewScale)) {
+            if (batches[index].mesh != nullptr && !draw.viewBoundsTested &&
+                !isVisibleInView(batches[index].localCenter, batches[index].localRadius)) {
                 continue;
             }
             order.push_back(index);
         }
         bool drawsTrees = false;
-        std::vector<std::size_t> opaqueTreeOrder;
-        std::vector<std::size_t> transparentTreeOrder;
         if (pass == DiligentSceneryPass::Opaque || transparentTrees) {
             opaqueTreeOrder.reserve(trees.size());
             transparentTreeOrder.reserve(trees.size());
@@ -1221,13 +1329,17 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                     throw std::invalid_argument(
                         "Diligent tree visibility fade must be finite and in [0, 1]");
                 }
+                if (treeDraws[index].viewBoundsTested &&
+                    !treeDraws[index].viewBoundsVisible) {
+                    continue;
+                }
                 const bool transparentTree = trees[index].source.noZwrite || visibilityFade < 1.0F;
                 if (transparentTree != (pass == DiligentSceneryPass::Transparent)) {
                     continue;
                 }
                 if (visibilityFade == 0.0F || trees[index].mesh == nullptr ||
-                    !isSphereVisibleInView(modelView, trees[index].localCenter,
-                                           trees[index].localRadius, modelViewScale)) {
+                    (!treeDraws[index].viewBoundsTested &&
+                     !isVisibleInView(trees[index].localCenter, trees[index].localRadius))) {
                     continue;
                 }
                 drawsTrees = true;
@@ -1238,10 +1350,9 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                 }
             }
         }
-        std::vector<DiligentScenerySubmission> transparentOrder;
         if (pass == DiligentSceneryPass::Transparent) {
-            transparentOrder = orderDiligentTransparentScenery(batches, order, trees,
-                                                               transparentTreeOrder, modelView);
+            orderDiligentTransparentScenery(batches, order, trees, transparentTreeOrder,
+                                            modelView, drawScratch.transparentOrder);
         }
         if (order.empty() && !drawsTrees) {
             return result;
@@ -1280,7 +1391,8 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
         preparationTrace.finish();
         openbus::rendering::TraceScope submissionTrace("render", submitTraceName);
         if (pass == DiligentSceneryPass::Transparent) {
-            for (const DiligentScenerySubmission& submission : transparentOrder) {
+            for (const DiligentScenerySubmission& submission :
+                 drawScratch.transparentOrder.submissions) {
                 if (submission.kind == DiligentScenerySubmissionKind::Batch) {
                     drawBatch(submission.index);
                 } else {

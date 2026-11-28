@@ -49,6 +49,8 @@ int main() {
                 "scenery lights must remain unlimited by default");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
+        require(empty.values.minimumObjectSizeMainPercent == 2.0,
+                "main-view scenery fading must default to two percent");
         write(path, "\xEF\xBB\xBF; retained comment\n[display]\nmode = exclusive\nwidth = 2560\n"
                     "height = 1440\nrefresh_rate = 144\nmonitor = 1\nvsync = false\nfps_cap = 60\n"
                     "future_option = keep\n[unknown]\nkey = value\n"

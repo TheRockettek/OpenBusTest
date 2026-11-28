@@ -2,6 +2,7 @@
 
 #include "app/DiligentGraphicsPreferences.h"
 #include "core/PerfTrace.h"
+#include "core/Variables.h"
 #include "core/WeatherState.h"
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/diligent/DiligentHumanAsset.h"
@@ -166,17 +167,28 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                  const std::filesystem::path& omsiRoot) const;
     [[nodiscard]] const DiligentTexture2D*
     seasonalSceneryTexture(const std::filesystem::path& texturePath) const;
-    [[nodiscard]] std::filesystem::path
+    [[nodiscard]] const std::filesystem::path&
     resolveMapSceneryFreeTexturePath(std::uint64_t motionObjectId, std::size_t batchIndex,
                                      const std::filesystem::path& textureObjectRoot,
                                      const std::filesystem::path& textureModelRoot,
                                      const std::filesystem::path& omsiRoot,
-                                     const std::string& textureName);
+                                     std::string_view textureName,
+                                     std::string_view* retentionKey = nullptr);
+    [[nodiscard]] bool mapSceneryFreeTextureSelectionsCurrent(
+        std::uint64_t motionObjectId, const Variables& variables,
+        const std::filesystem::path& configPath) const;
+    void markMapSceneryFreeTextureSelectionsCurrent(std::uint64_t motionObjectId,
+                                                    const Variables& variables,
+                                                    const std::filesystem::path& configPath);
+    [[nodiscard]] const std::filesystem::path& cachedMapSceneryFreeTexturePath(
+        std::uint64_t motionObjectId, std::size_t batchIndex,
+        std::string_view* retentionKey = nullptr) const noexcept;
     bool synchronizeMapSceneryRuntimeTextures(
         std::uint64_t motionObjectId, const DiligentSceneryAsset& asset, ScriptRuntime* scripts,
         const Variables* variables, const std::filesystem::path& omsiRoot,
         std::vector<Diligent::ITextureView*>& dynamicBatchTextures,
-        std::vector<Diligent::ITextureView*>& textBatchTextures);
+        std::vector<Diligent::ITextureView*>& textBatchTextures,
+        std::span<const std::uint8_t> visibleBatchMask = {});
     std::size_t retainMapSceneryRuntimeTextures(std::span<const std::uint64_t> motionObjectIds);
     std::size_t publishReadySceneryAssets();
     [[nodiscard]] std::size_t remainingSceneryResourceCount() const noexcept;

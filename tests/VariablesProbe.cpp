@@ -514,9 +514,32 @@ int main() {
                          "invalid weather is rejected without changing either variable");
     }
 
+    const std::uint64_t initialStringRevision = vehicle.stringRevision();
     vehicle.setString("ident", "probe");
     valid &= require(vehicle.hasString("ident") && vehicle.getString("ident") == "probe",
                      "vehicle string state");
+    valid &= require(vehicle.getStringView("ident") == "probe" &&
+                         vehicle.getStringView("missing").empty(),
+                     "string views reference existing values and return empty for missing values");
+    const std::uint64_t changedStringRevision = vehicle.stringRevision();
+    vehicle.setString("ident", "probe");
+    valid &= require(changedStringRevision > initialStringRevision &&
+                         vehicle.stringRevision() == changedStringRevision,
+                     "string revision advances only when a value changes");
+    openbus::scripting::Vehicle assignedVehicle;
+    assignedVehicle.setString("ident", "original");
+    openbus::scripting::Vehicle replacementVehicle;
+    replacementVehicle.setString("ident", "replacement");
+    const std::uint64_t assignedRevision = assignedVehicle.stringRevision();
+    assignedVehicle = replacementVehicle;
+    valid &= require(assignedVehicle.getStringView("ident") == "replacement" &&
+                         assignedVehicle.stringRevision() > assignedRevision,
+                     "assigning changed strings invalidates the previous revision");
+    const std::uint64_t replacementRevision = replacementVehicle.stringRevision();
+    openbus::scripting::Vehicle movedVehicle(std::move(replacementVehicle));
+    valid &= require(movedVehicle.getStringView("ident") == "replacement" &&
+                         replacementVehicle.stringRevision() > replacementRevision,
+                     "moving strings invalidates the source revision");
     valid &= require(vehicle.numericValues().count("throttle") == 1,
                      "numeric variable snapshot");
     valid &= require(vehicle.stringValues().count("ident") == 1,

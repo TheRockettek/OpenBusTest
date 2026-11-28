@@ -27,7 +27,7 @@ class World {
     World& operator=(const World&) = delete;
 
     void updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRadians, double forward,
-                      double right, bool jump) const;
+                      double right, bool jump, double movementSpeedMultiplier = 1.0) const;
     std::optional<double> raycastStatic(const std::array<double, 3>& origin,
                                         const std::array<double, 3>& direction,
                                         double maxDistance) const;
