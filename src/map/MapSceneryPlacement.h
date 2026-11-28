@@ -66,6 +66,10 @@ bool alignMapSceneryPoseToTerrainNormal(MapSceneryPose& pose,
 // models: boundary = 25 / max(threshold, 0.001), with the last level as the far fallback.
 std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double distance) noexcept;
 
+// Scenery complexity limits affect visual placements only. Missing authored values remain visible.
+bool mapSceneryComplexityVisible(std::optional<int> authoredComplexity,
+                                 std::optional<int> complexityLimit) noexcept;
+
 // Deterministically selects a weighted park-list entry for a map object ID.
 // Duplicate candidates in the list retain their authored selection weight.
 std::optional<std::size_t> selectMapCarparkVehicle(double occupancyPercent,

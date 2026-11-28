@@ -717,12 +717,12 @@ void World::updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRa
         return;
     }
     const double inputLength = std::max(1.0, std::hypot(forward, right));
-    const double velocityX =
-        walkingSpeed * movementSpeedMultiplier *
-        (std::cos(yawRadians) * forward + std::sin(yawRadians) * right) / inputLength;
-    const double velocityY =
-        walkingSpeed * movementSpeedMultiplier *
-        (std::sin(yawRadians) * forward - std::cos(yawRadians) * right) / inputLength;
+    const double velocityX = walkingSpeed * movementSpeedMultiplier *
+                             (std::cos(yawRadians) * forward + std::sin(yawRadians) * right) /
+                             inputLength;
+    const double velocityY = walkingSpeed * movementSpeedMultiplier *
+                             (std::sin(yawRadians) * forward - std::cos(yawRadians) * right) /
+                             inputLength;
     if (jump && state.grounded) {
         state.verticalVelocity = 5.0;
         state.grounded = false;

@@ -16,6 +16,7 @@ MapSceneLoader::makeSceneryBatch(const openbus::map::MapSceneryBatch& source) {
     batch.alpha = source.alpha;
     batch.alphaMode = source.alphaMode;
     batch.renderType = source.renderType;
+    batch.detailFactor = source.detailFactor;
     batch.textureAddressS = source.material.addressU;
     batch.textureAddressT = source.material.addressV;
     batch.specularColor = source.material.specularColor;
@@ -101,7 +102,8 @@ const SceneryObjectConfig* MapSceneLoader::loadSceneryObjectMetadata(const std::
 }
 
 const std::vector<std::size_t>&
-MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
+MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
+                                 bool prepareRenderAssets) {
     std::string cacheKey = openbus::pathToUtf8(configPath.lexically_normal());
     const auto canonicalKey =
         sceneryConfigKeysByIdentity.find(sceneryConfigIdentityKey(configPath));
@@ -118,8 +120,8 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath) {
         PreparedSceneryAsset prepared;
         auto preparation = preparedSceneryAssetConfigs.find(cacheKey);
         if (preparation == preparedSceneryAssetConfigs.end()) {
-            prepared =
-                prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_, false);
+            prepared = prepareSceneryAsset(configPath, omsiRoot, *sharedSceneryTextureImages_,
+                                           false, prepareRenderAssets);
         } else {
             prepared = std::move(*preparation->second);
             preparedSceneryAssetConfigs.erase(preparation);

@@ -1181,9 +1181,6 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                     result.hasAiDeltaHeight = true;
                 } else {
                     result.longitudinalRotationPoint = values[0];
-                    result.diagnostics.warning(
-                        line.number, keyword,
-                        "recognized and retained but not applied to vehicle physics");
                 }
             }
             continue;

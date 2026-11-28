@@ -52,6 +52,7 @@ struct BusConfiguration {
     std::optional<BusCouplingCharacter> frontCouplingCharacter;
     std::vector<BusAxle> axles;
     double inverseMinimumTurnRadius = 0.0;
+    std::optional<double> longitudinalRotationPoint;
     bool collisionEnabled = true;
     bool hasCollisionMesh = false;
     std::vector<double> collisionMeshVertices;

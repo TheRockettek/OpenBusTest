@@ -416,9 +416,8 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
             const double vertical =
                 static_cast<double>(glfwGetKey(window_, GLFW_KEY_PAGE_UP) == GLFW_PRESS) -
                 static_cast<double>(glfwGetKey(window_, GLFW_KEY_PAGE_DOWN) == GLFW_PRESS);
-            const bool shiftPressed =
-                glfwGetKey(window_, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
-                glfwGetKey(window_, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
+            const bool shiftPressed = glfwGetKey(window_, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+                                      glfwGetKey(window_, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
             freeCameraPose_ = openbus::rendering::moveFreeCamera(
                 freeCameraPose_, forward, right, vertical, cameraTimegap,
                 freeCameraSpeed_ * (shiftPressed ? 2.0 : 1.0));

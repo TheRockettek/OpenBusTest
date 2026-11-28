@@ -248,9 +248,11 @@ motion checks in both supported rendering modes.
   native visual parity remain unverified.
 - [~] Scenery `[matl_nightmap]` supports base and script-selected item maps,
   with generated coverage for independent placements, visibility gates, and
-  missing textures. Automatic `[NightMapMode]` scheduling and item modifiers
-  other than nightmaps and lightmaps remain unsupported; native visual parity
-  remains unverified.
+  missing textures. SCO `[NightMapMode]` modes 0-4 now follow weather,
+  continuous lighting, or authored suppression hours; image-adjacent
+  texture-CFG schedules override the object schedule. Native timing variation
+  remains unsupported, as do item modifiers other than nightmaps and
+  lightmaps. Native visual parity remains unverified.
 
 Done when every supported material keyword has a documented runtime semantic,
 representative assets exercise it, and screenshots/logs or focused tests prove
@@ -643,8 +645,9 @@ for alignment is not mistaken for supporting it.
   precedence regardless of record order, with a warning if heights disagree;
   nonzero horizontal offsets are explicitly reported but are not applied.
   Native precedence and horizontal CG physics remain unverified/incomplete.
-- [~] `[rot_pnt_long]` is retained and diagnosed as not applied; implement
-  its longitudinal rotation-point physics semantics.
+- [~] `[rot_pnt_long]` now affects the steering-joint limit alongside
+  `[inv_min_turnradius]`; the wheelbase fallback remains when it is absent.
+  Native steering parity still needs live validation.
 - [~] Vehicle-family `[rowdy_factor]`, `[boogies]`, `[ai_brakeperformance]`,
   `[ai_veh_type]`, and `[sinus]` are explicitly diagnosed as unsupported;
   their family-specific behavior is not implemented.
@@ -716,8 +719,11 @@ for alignment is not mistaken for supporting it.
   unverified.
 - [~] `[smoke]` preserves its nineteen authored fields in model-config JSON;
   exhaust/particle emission remains unimplemented.
-- [~] `[tex_detail_factor]` is retained as a finite model-config value and
-  included in model-config JSON; detail-texture rendering remains unimplemented.
+- [~] `[detail_factor]` is parsed, serialized, and scales projected-size fading
+  for map scenery and vehicle-part reflection visibility; whole-vehicle
+  visibility and native parity remain incomplete.
+  `[tex_detail_factor]` is retained as a finite model-config value and included
+  in model-config JSON; detail-texture rendering remains unimplemented.
   `[VFDmaxmin]` bounds are validated and its optional view-context flag is
   retained verbatim; VFD display-region behavior remains unimplemented.
 - [~] Startup paint selection maps CTI texture slots through each model's
@@ -781,9 +787,10 @@ for alignment is not mistaken for supporting it.
 - [~] Add an image-adjacent texture surface CFG loader for `[puddles]`,
   `[moisture]`, `[surface]`, and `[NightMapMode]`. Spline-road rendering and
   approximate wheel grip use the wetness markers and byte-range surface types;
-  explanatory text between sections is ignored, while invalid values and
-  unknown sections remain diagnosed. Broader surface physics, night-map
-  behavior, and SCO `[maplight]` lightmap generation remain incomplete. SCO
+  texture `[NightMapMode]` now overrides the scenery material schedule.
+  Explanatory text between sections is ignored, while invalid values and
+  unknown sections remain diagnosed. Broader surface physics, native schedule
+  variation, and SCO `[maplight]` lightmap generation remain incomplete. SCO
   `[maplight]` runtime point sources are parsed and rendered separately.
 - [~] Passenger-cabin `[noticketsale]`, `[ticket_sale]`,
   `[ticket_sale_money_point_2]`, and `[ticket_sale_change_point_2]` locations
@@ -846,17 +853,19 @@ for alignment is not mistaken for supporting it.
 - [ ] Implement observed configuration records that remain unhandled in their
   current contexts: SCO `[crossingproblem]`, `[joinable]`, `[mass]`,
   `[momentofintertia]`, `[newanim]`,
-  `[nomaplighting]`, `[shadow]` per-mesh cast-shadow behavior,
-  `[splinehelper]`, and `[terrainhole]`; model-config
-  `[crashmode_pole]`, `[detail_factor]`, `[LightMapMapping]`,
+  `[nomaplighting]`, `[splinehelper]`, and `[terrainhole]`; model-config
+  `[crashmode_pole]`, `[LightMapMapping]`,
   `[traffic_light]`, and `[traffic_lights_group]`; and spline-profile
-  `[length]`, `[matl]`, `[nightmapmode]`, and `[rail_enh]`. Some names have
+  `[length]`, custom spline-profile `[matl]` bindings, `[nightmapmode]`, and
+  `[rail_enh]`. Some names have
   implementations in other contexts (for example, `[traffic_light]` data in
   SCO files and `[matl]` model materials); the missing scope is the context
   shown by the runtime warning, not the keyword globally. SCO `[approachdist]`
   is parsed for traffic signals, and SCO `[collision_mesh]` feeds supported
   scenery collision; native parity remains unverified. SCO `[complexity]`
-  values are retained, but detail filtering is not implemented. `[newachse]`
+  filters visual placements through `visibility.scenery_complexity_limit`;
+  hidden objects are excluded before asset preparation while traffic paths are
+  retained. Native settings parity remains unverified. `[newachse]`
   descriptive text lines are labels rather than configuration tags and are
   ignored; only identifier-like unknown axle fields are reported.
   Model-animation directives such as `anim_rot` and `anim_trans` are
@@ -898,9 +907,10 @@ for alignment is not mistaken for supporting it.
 - [~] World lookup: `GetHeightAbovePoint` raycasts against the live static
   collision world and returns a safe zero with a warning when no provider is
   available. Vehicle probes cover provider results and stack behavior.
-- [ ] Arrival-board lookups: `GetArrBusLine`, `GetArrBusTerminus`, and
-  `GetArrBusTimeDiff` need the parent bus-stop association and arrival queue,
-  which scenery script runtimes do not currently receive.
+- [~] `GetArrBusLine`, `GetArrBusTerminus`, and `GetArrBusTimeDiff` read the
+  ETA-sorted scheduled-traffic arrivals for the scenery object's parent stop.
+  Arrival estimates use current speed and remaining stop dwell; other arrival
+  sources and native timing parity remain unverified.
 - [~] `int_haltewunsch` is dispatched when the bus comes within 200 m of the
   rider's generated pedestrian destination, or the originally assigned mapped
   stop when no pedestrian route was found. Requests can be rearmed after an
@@ -1051,8 +1061,9 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   and composite subsequent ground-texture layers per tile.
   `OPENBUS_MAP_GROUNDTEX`
   still provides a uniform preview/debug override. Repeated `[groundtex]` detail
-  images are multiplied over their albedo. Variable terrain/lightmaps and
-  seasonal changes remain unsupported.
+  images are multiplied over their albedo. Existing tile `.map.LM.bmp` maps
+  render on terrain layers and follow environment brightness; generated
+  variable-terrain lightmaps and seasonal changes remain unsupported.
 - `[version]`, `[terrain]`, `[object]`, `[spline]`, `[spline_h]`,
   `[splineAttachement]`, and `[splineAttachement_repeater]` have typed parser
   paths. Ordinary objects, road strips, and spline attachments have runtime
@@ -1078,7 +1089,8 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   animated waves, coastline geometry, and OMSI visual parity remain incomplete.
   Water remains visual-only, not collision.
   `[variable_terrain]` and `[variable_terrainlightmap]` marker presence is
-  parsed and reported, but dynamic terrain/lightmap rendering is unsupported.
+  parsed and reported. Existing `.map.LM.bmp` files render, but runtime terrain
+  edits and dynamic lightmap generation are unsupported.
   `[varparent]` editor ordinals are retained separately from placement IDs and
   checked against tile `Object Nr.` labels; only the traffic-signal parent
   association is consumed at runtime. `[rule]`/`[kill_rule]` apply the supported

@@ -66,6 +66,12 @@ void runProbe() {
                 selectMapSceneryLod(sceneryLodThresholds,
                                     std::numeric_limits<double>::infinity()) == 0,
             "empty and invalid-distance LOD selection safely falls back to level zero");
+    require(mapSceneryComplexityVisible(4, std::nullopt) &&
+                mapSceneryComplexityVisible(std::nullopt, 2) &&
+                mapSceneryComplexityVisible(2, 2) &&
+                mapSceneryComplexityVisible(1, 2) &&
+                !mapSceneryComplexityVisible(3, 2),
+            "complexity filtering keeps untagged and in-range scenery and hides higher levels");
     require(!selectMapCarparkVehicle(0.0, 5, 0, 0, 1).has_value() &&
                 !selectMapCarparkVehicle(50.0, 0, 0, 0, 1).has_value() &&
                 !selectMapCarparkVehicle(-1.0, 5, 0, 0, 1).has_value() &&

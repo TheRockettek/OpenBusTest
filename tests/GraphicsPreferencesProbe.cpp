@@ -49,8 +49,13 @@ int main() {
                 "scenery lights must remain unlimited by default");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
+        require(!empty.values.sceneryComplexityLimit.has_value(),
+                "scenery complexity must show all objects by default");
         require(empty.values.minimumObjectSizeMainPercent == 2.0,
                 "main-view scenery fading must default to two percent");
+        write(path, "[visibility]\nscenery_complexity_limit = all\n");
+        require(!loadGraphicsPreferences(path).values.sceneryComplexityLimit.has_value(),
+                "the all-complexity setting must disable filtering");
         write(path, "\xEF\xBB\xBF; retained comment\n[display]\nmode = exclusive\nwidth = 2560\n"
                     "height = 1440\nrefresh_rate = 144\nmonitor = 1\nvsync = false\nfps_cap = 60\n"
                     "future_option = keep\n[unknown]\nkey = value\n"
@@ -60,6 +65,7 @@ int main() {
                     "[antialiasing]\nmode = smaa\n"
                     "[rendering]\nscale = 2.0\n"
                     "[streaming]\nmap_chunk_radius = 3\n"
+                    "[visibility]\nscenery_complexity_limit = 2\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
                     "[debug]\ntemporal_view = motion_magnitude\n");
         auto file = loadGraphicsPreferences(path);
@@ -74,9 +80,17 @@ int main() {
                     file.values.renderScale == 2.0 &&
                     file.values.mapChunkRadius == 3 &&
                     !file.values.vehicleFrustumCulling &&
+                    file.values.sceneryComplexityLimit == std::optional<int>(2) &&
                     !file.values.vsync && file.values.fpsCap == 60.0 &&
                     file.values.temporalDebugView == "motion_magnitude",
                 "known settings were not loaded");
+        auto allComplexity = file;
+        allComplexity.values.sceneryComplexityLimit.reset();
+        saveGraphicsPreferences(path, allComplexity);
+        require(!loadGraphicsPreferences(path).values.sceneryComplexityLimit.has_value() &&
+                    read(path).find("scenery_complexity_limit = all") != std::string::npos,
+                "the all-complexity setting must serialize and round-trip");
+        saveGraphicsPreferences(path, file);
         file.values.reflectionSize = 512;
         file.values.reflectionInterval = 2;
         file.values.reflectionMaxFps = 30.0;
@@ -110,6 +124,7 @@ int main() {
         externalValues.vehicleFrustumCulling = false;
         externalValues.temporalDebugView = "linear_depth";
         externalValues.mapChunkRadius = 4;
+        externalValues.sceneryComplexityLimit = 3;
         editedValues.width = 1280;
         editedValues.fpsCap = 75.0;
         editedValues.vehicleTextureScale = 0.75;
@@ -117,6 +132,7 @@ int main() {
         editedValues.vehicleFrustumCulling = true;
         editedValues.temporalDebugView = "motion_vectors";
         editedValues.mapChunkRadius = 1;
+        editedValues.sceneryComplexityLimit = 4;
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -127,6 +143,7 @@ int main() {
                     merged.antiAliasingMode == "off" && merged.fpsCap == 75.0 &&
                     merged.renderScale == 0.85 && merged.vehicleFrustumCulling &&
                     merged.mapChunkRadius == 1 &&
+                    merged.sceneryComplexityLimit == std::optional<int>(4) &&
                     merged.temporalDebugView == "motion_vectors",
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;
@@ -134,11 +151,13 @@ int main() {
         changedValues.mapTextureScale = 0.5;
         changedValues.sceneryLightLimit = 1024;
         changedValues.mapChunkRadius = 0;
+        changedValues.sceneryComplexityLimit = 1;
         const auto editedMerge =
             mergeGraphicsPreferences(file.values, changedValues, file.values);
         require(!editedMerge.generateTextureMipmaps && editedMerge.mapTextureScale == 0.5 &&
-                    editedMerge.sceneryLightLimit == 1024 && editedMerge.mapChunkRadius == 0,
-                "edited texture and lighting preferences must be saved");
+                    editedMerge.sceneryLightLimit == 1024 && editedMerge.mapChunkRadius == 0 &&
+                    editedMerge.sceneryComplexityLimit == std::optional<int>(1),
+                "edited texture, lighting and visibility preferences must be saved");
         file.values.fpsCap = std::numeric_limits<double>::quiet_NaN();
         bool rejected = false;
         try {
@@ -170,6 +189,10 @@ int main() {
                                           "[streaming]\nmap_chunk_radius = -1\n",
                                           "[streaming]\nmap_chunk_radius = 2.5\n",
                                           "[streaming]\nmap_chunk_radius = 6\n",
+                                          "[visibility]\nscenery_complexity_limit = -1\n",
+                                          "[visibility]\nscenery_complexity_limit = 101\n",
+                                          "[visibility]\nscenery_complexity_limit = 2.5\n",
+                                          "[visibility]\nscenery_complexity_limit = invalid\n",
                                           "[visibility]\nmain_minimum_object_percent = 101\n",
                                           "[display\nfps_cap = 60\n"}) {
             write(path, invalid);

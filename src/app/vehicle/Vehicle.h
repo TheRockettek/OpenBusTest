@@ -361,6 +361,7 @@ struct Vehicle {
         int renderType = 2;
         bool fixed = false;
         bool isShadow = false;
+        bool castsShadow = false;
         bool transparent;
         int lodIndex;
         std::string meshName;

@@ -29,7 +29,8 @@ class MapSceneLoader {
 
     MapSceneLoader(const openbus::map::MapDefinition& map, std::size_t centerTileIndex,
                    std::size_t groundTextureIndex, const std::filesystem::path& omsiRoot,
-                   MapRenderer::Impl& impl, AssetRequestManager& assetRequests);
+                   MapRenderer::Impl& impl, AssetRequestManager& assetRequests,
+                   std::optional<int> sceneryComplexityLimit = std::nullopt);
     ~MapSceneLoader();
 
     // Loads map-wide indexes and shared textures.
@@ -134,6 +135,7 @@ class MapSceneLoader {
     void registerSceneryMapLights(const SceneryObjectConfig& metadata,
                                   const openbus::map::MapSceneryPose& pose, int tileX, int tileY,
                                   int objectId, const std::vector<std::string>& labels);
+    [[nodiscard]] bool sceneryComplexityVisible(const SceneryObjectConfig& metadata) const noexcept;
     void refreshUnresolvedSceneryLights(int tileX, int tileY,
                                         const openbus::map::MapTileData& tile);
     bool finishTrafficLaneNetworkPreparation(bool waitForCompletion);
@@ -168,7 +170,8 @@ class MapSceneLoader {
     static std::string sceneryConfigIdentityKey(const std::filesystem::path& configPath);
     const SceneryObjectConfig* loadSceneryObjectMetadata(const std::string& assetPath);
     const std::vector<std::string>& loadCarparkVehicleList(int listIndex);
-    const std::vector<std::size_t>& loadSceneryAsset(const std::filesystem::path& configPath);
+    const std::vector<std::size_t>& loadSceneryAsset(const std::filesystem::path& configPath,
+                                                     bool prepareRenderAssets = true);
     const openbus::map::MapSplineProfile* cachedSplineProfile(const std::filesystem::path& path);
     bool applyTerrainAlignment(openbus::map::MapSceneryPose& pose, bool requested,
                                const std::string& description);
@@ -209,6 +212,7 @@ class MapSceneLoader {
     bool loadFinished_ = false;
 
     std::unordered_map<std::string, std::string> sceneryConfigKeysByIdentity;
+    std::unordered_map<std::string, bool> sceneryAssetRenderModes;
     std::unordered_map<std::string, std::vector<std::size_t>> sceneryAssetBatches;
     std::unordered_map<std::string, SceneryObjectConfig> sceneryObjectMetadata;
     std::unordered_map<int, std::vector<std::string>> carparkVehicleLists_;
@@ -240,6 +244,7 @@ class MapSceneLoader {
     std::unordered_set<std::string> absoluteHeightSceneryAssets;
     bool verboseAlphaMaterials = false;
     double carParkChancePercent_ = 50.0;
+    std::optional<int> sceneryComplexityLimit_;
 
     std::unordered_map<std::string, openbus::map::MapSplineProfile> splineProfiles;
     std::unordered_set<std::string> failedSplineProfiles;

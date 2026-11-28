@@ -83,10 +83,12 @@ struct PreparedSceneryAsset {
 
 // CPU-only preparation; images and geometry are never uploaded to a graphics API. When the
 // renderer loads textures independently, decodeImages can be disabled while retaining resolved
-// texture paths and prepared geometry.
+// texture paths and prepared geometry. prepareRenderAssets=false loads configuration/runtime
+// metadata without decoding mesh geometry, resolving textures, or creating render batches.
 [[nodiscard]] PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath,
                                                        const std::filesystem::path& omsiRoot,
                                                        SharedMapTextureImages& textureImages,
-                                                       bool decodeImages = true);
+                                                       bool decodeImages = true,
+                                                       bool prepareRenderAssets = true);
 
 } // namespace openbus::rendering

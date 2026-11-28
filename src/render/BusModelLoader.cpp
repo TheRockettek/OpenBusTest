@@ -29,6 +29,7 @@ BusModelLoadResult loadModel(const std::filesystem::path& configPath,
     result.hasBoundingBox = configuration.hasBoundingBox;
     result.boundingBox = configuration.boundingBox;
     result.lodThresholds = configuration.lodThresholds;
+    result.detailFactor = configuration.detailFactor;
     result.diagnostics = configuration.diagnostics;
     result.parts.reserve(configuration.parts.size());
     for (const ModelPart& source : configuration.parts) {
@@ -48,6 +49,7 @@ BusModelLoadResult loadModel(const std::filesystem::path& configPath,
             meshStem.begin(), meshStem.end(), meshStem.begin(),
             [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
         part.isShadow = source.isShadow || meshStem == "shadow";
+        part.castsShadow = source.castsShadow;
         part.noCollision = source.noCollision;
         part.visibleVariable = source.visibleVariable;
         part.visibleValue = source.visibleValue;

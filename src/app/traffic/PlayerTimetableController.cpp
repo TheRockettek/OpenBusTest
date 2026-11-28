@@ -198,6 +198,38 @@ std::size_t matchingPlayerTimetableRouteCount(const std::vector<PassengerStopRou
     return matchedTimetables.size();
 }
 
+AutomaticVehicleHofSelection
+selectAutomaticVehicleHof(const std::vector<AutomaticVehicleHofCandidate>& vehicleCandidates,
+                          const std::optional<AutomaticVehicleHofCandidate>& mapCandidate) {
+    if (vehicleCandidates.size() == 1) {
+        const AutomaticVehicleHofCandidate& candidate = vehicleCandidates.front();
+        return {candidate.depotIndex, candidate.matchingRouteCount, true};
+    }
+
+    if (vehicleCandidates.size() > 1) {
+        const auto best =
+            std::max_element(vehicleCandidates.begin(), vehicleCandidates.end(),
+                             [](const AutomaticVehicleHofCandidate& left,
+                                const AutomaticVehicleHofCandidate& right) {
+                                 return left.matchingRouteCount < right.matchingRouteCount;
+                             });
+        const std::size_t bestMatchCount = best->matchingRouteCount;
+        const std::size_t bestCount = static_cast<std::size_t>(
+            std::count_if(vehicleCandidates.begin(), vehicleCandidates.end(),
+                          [bestMatchCount](const AutomaticVehicleHofCandidate& candidate) {
+                              return candidate.matchingRouteCount == bestMatchCount;
+                          }));
+        if (bestMatchCount > 0 && bestCount == 1) {
+            return {best->depotIndex, bestMatchCount, true};
+        }
+    }
+
+    if (mapCandidate) {
+        return {mapCandidate->depotIndex, mapCandidate->matchingRouteCount, false};
+    }
+    return {};
+}
+
 std::string passengerRouteDisplayLine(const PassengerStopRouteState& route,
                                       const openbus::config::HofRoute& hofRoute) {
     if (normalizedLine(hofRoute.line) == "xxx" && !route.lineName.empty() &&

@@ -47,6 +47,9 @@ struct MapSceneryBatch {
     double alpha = 1.0;
     int alphaMode = 0;
     int renderType = 2;
+    double detailFactor = 1.0;
+    std::optional<int> nightMapMode;
+    bool castsShadow = false;
     bool noZwrite = false;
     bool noZcheck = false;
     std::string visibilityVariable;

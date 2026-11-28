@@ -320,6 +320,7 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         DiligentVehicleSubmesh submesh;
         submesh.materialIndex = batch.materialIndex;
         submesh.sourceBatchIndex = batch.sourceBatchIndex;
+        submesh.castsShadow = batch.castsShadow;
         submesh.vertexCount = batch.vertices.size();
         submesh.animationGroupIndex = batch.animationGroupIndex;
         std::array<double, 3> center = {};
@@ -494,7 +495,14 @@ std::vector<DiligentShadowCaster> DiligentVehicleAsset::shadowCasters(
 
     std::vector<DiligentShadowCaster> casters;
     casters.reserve(submeshes_.size());
+    // Keep legacy all-mesh casting when a model has no explicit [shadow] markers.
+    const bool hasExplicitShadowMeshes =
+        std::any_of(submeshes_.begin(), submeshes_.end(),
+                    [](const DiligentVehicleSubmesh& submesh) { return submesh.castsShadow; });
     for (const DiligentVehicleSubmesh& submesh : submeshes_) {
+        if (hasExplicitShadowMeshes && !submesh.castsShadow) {
+            continue;
+        }
         const DiligentVehicleGroupTransform* transform = nullptr;
         if (!groupTransforms.empty()) {
             const auto group = transformsByGroup.find(submesh.animationGroupIndex);

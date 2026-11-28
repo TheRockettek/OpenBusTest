@@ -8,6 +8,7 @@
 #include <iostream>
 #include <limits>
 #include <stdexcept>
+#include <utility>
 
 namespace {
 
@@ -254,6 +255,45 @@ int main() {
                   << expectedMaximumSteeringAngle << ", got "
                   << steeringLimitCheck.steeringAngle() << '\n';
         return 1;
+    }
+
+    BusConfiguration rotationPointConfiguration = steeringLimitConfiguration;
+    rotationPointConfiguration.longitudinalRotationPoint = 0.5;
+    const double expectedRotationPointSteeringAngle =
+        std::atan(rotationPointConfiguration.inverseMinimumTurnRadius *
+                  std::max(1.0, std::abs(rotationPointConfiguration.axles[0].position -
+                                        *rotationPointConfiguration.longitudinalRotationPoint)));
+    World rotationPointWorld;
+    BusSimulation rotationPointCheck(rotationPointWorld, rotationPointConfiguration,
+                                     VehiclePlacement{{0.0, 0.0, 0.0}, 0.0});
+    for (int step = 0; step < 600; ++step) {
+        rotationPointCheck.step(0.0, 1.0, 0.0);
+    }
+    if (std::abs(rotationPointCheck.steeringAngle() - expectedRotationPointSteeringAngle) >
+        1.0e-5) {
+        std::cerr << "[rot_pnt_long] did not set the live steering limit: expected "
+                  << expectedRotationPointSteeringAngle << ", got "
+                  << rotationPointCheck.steeringAngle() << '\n';
+        return 1;
+    }
+    for (const auto& [rotationPoint, expectedAngleDegrees] :
+         {std::pair{rotationPointConfiguration.axles[0].position, 10.0},
+          std::pair{-1000.0, 60.0}}) {
+        BusConfiguration clampedRotationPointConfiguration = steeringLimitConfiguration;
+        clampedRotationPointConfiguration.longitudinalRotationPoint = rotationPoint;
+        World clampedRotationPointWorld;
+        BusSimulation clampedRotationPointCheck(
+            clampedRotationPointWorld, clampedRotationPointConfiguration,
+            VehiclePlacement{{0.0, 0.0, 0.0}, 0.0});
+        for (int step = 0; step < 600; ++step) {
+            clampedRotationPointCheck.step(0.0, 1.0, 0.0);
+        }
+        const double expectedAngle = expectedAngleDegrees * std::acos(-1.0) / 180.0;
+        if (std::abs(clampedRotationPointCheck.steeringAngle() - expectedAngle) > 1.0e-5) {
+            std::cerr << "[rot_pnt_long] steering limit did not clamp to "
+                      << expectedAngleDegrees << " degrees\n";
+            return 1;
+        }
     }
 
     World immediateSteeringCheckWorld;

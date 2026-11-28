@@ -1,6 +1,7 @@
 // Per-frame part visibility, LOD and reflection texture requirements.
 
 #include "app/vehicle/Vehicle.h"
+#include "app/vehicle/VehicleVisibility.h"
 
 const std::vector<int>& Vehicle::reflectionTextureIndicesForPart(const DisplayPart& part) const {
     return part.reflectionTextureIndices;
@@ -65,6 +66,13 @@ void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewpor
     reflectionRequiredSizes.clear();
     const double viewportWidthPixels = static_cast<double>(std::max(viewportWidth, 1));
     const double viewportHeightPixels = static_cast<double>(std::max(viewportHeight, 1));
+    const double detailFactor =
+        sharedDefinition && sharedDefinition->modelConfiguration.detailFactor.has_value()
+            ? *sharedDefinition->modelConfiguration.detailFactor
+            : 1.0;
+    const double effectiveMinimumObjectViewportFraction =
+        openbus::app::vehicle::vehicleReflectionMinimumViewportFraction(
+            minimumObjectViewportFraction, detailFactor);
     std::optional<ViewFrustum> localFrustum;
     auto& frustum = sharedFrustum != nullptr ? *sharedFrustum : localFrustum;
 
@@ -84,7 +92,8 @@ void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewpor
         }
         const std::array<double, 3> center = animatedPartCenter(part);
         if (openbus::rendering::sphereBelowMinimumViewportFraction(
-                modelView, projection, center, part.radius, minimumObjectViewportFraction)) {
+                modelView, projection, center, part.radius,
+                effectiveMinimumObjectViewportFraction)) {
             continue;
         }
         const std::array<double, 4> local = {center[0], center[1], center[2], 1.0};

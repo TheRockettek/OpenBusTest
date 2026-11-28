@@ -46,6 +46,7 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "collision_mesh",
                                                              "ctc",
                                                              "ctctexture",
+                                                             "detail_factor",
                                                              "fixed",
                                                              "friendlyname",
                                                              "groups",
@@ -143,9 +144,6 @@ const char* ignoredKeywordReason(const std::string& keyword) {
     }
     if (keyword == "smoke") {
         return "smoke rendering is not implemented";
-    }
-    if (keyword == "shadow") {
-        return "per-mesh cast-shadow behavior is not implemented";
     }
     if (keyword == "vfdmaxmin") {
         return "VFD display-region behavior is not implemented";
@@ -1304,9 +1302,10 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             continue;
         }
         if (keyword == "shadow") {
-            // OMSI's per-mesh cast-shadow marker has no equivalent in the current renderer.
-            // Recognize it to avoid warning for otherwise valid vehicle meshes.
-            requirePart();
+            ModelPart* current = requirePart();
+            if (current != nullptr) {
+                current->castsShadow = true;
+            }
             continue;
         }
         // [fixed]/[absheight]: marker records with no payload consumed here.
@@ -1424,6 +1423,18 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             continue;
         }
         // [tex_detail_factor]: one numeric texture-detail blend factor.
+        if (keyword == "detail_factor") {
+            double value = 0.0;
+            if (readDoubleValue(reader, keyword, value, result.diagnostics)) {
+                if (value <= 0.0) {
+                    result.diagnostics.error(line.number, keyword,
+                                             "expected a finite value greater than zero");
+                } else {
+                    result.detailFactor = value;
+                }
+            }
+            continue;
+        }
         if (keyword == "tex_detail_factor") {
             double value = 0.0;
             if (readDoubleValue(reader, keyword, value, result.diagnostics)) {

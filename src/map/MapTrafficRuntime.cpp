@@ -6,6 +6,7 @@
 #include "map/MapTileWindow.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <cctype>
 #include <cmath>
@@ -3563,6 +3564,7 @@ void MapTrafficLaneNetwork::addSegment(MapTrafficRouteSegment segment) {
     segments_.push_back(std::move(segment));
     splineIdsByTile_[tile].insert(splineId);
     finalized_ = false;
+    std::atomic_store(&spawnLaneSelectionCache_, std::shared_ptr<SpawnLaneSelectionCache>{});
 }
 
 std::vector<int>
@@ -4862,7 +4864,77 @@ MapTrafficLaneNetwork::selectSpawnLane(MapTrafficVehicleFilter vehicle,
         throw std::invalid_argument(trafficInputError(
             "Traffic spawn selection seed must be nonzero", "selectionSeed=", selectionSeed));
     }
-    return selectLane(vehicle, selectionSeed, spawnLanes_);
+    auto cache = std::atomic_load(&spawnLaneSelectionCache_);
+    if (!cache) {
+        auto created = std::make_shared<SpawnLaneSelectionCache>();
+        std::shared_ptr<SpawnLaneSelectionCache> expected;
+        if (std::atomic_compare_exchange_strong(&spawnLaneSelectionCache_, &expected, created)) {
+            cache = std::move(created);
+        } else {
+            cache = std::move(expected);
+        }
+    }
+
+    const SpawnLaneFilterKey key =
+        std::make_tuple(vehicle.vehicleType, vehicle.unscheduledGroupIndex, vehicle.scheduled,
+                        vehicle.trafficRuleGroupIndex);
+    std::shared_ptr<const SpawnLaneSelection> selection;
+    {
+        std::lock_guard<std::mutex> lock(cache->mutex);
+        auto found = cache->selections.find(key);
+        if (found == cache->selections.end()) {
+            auto filtered = std::make_shared<SpawnLaneSelection>();
+            std::vector<std::pair<std::size_t, double>> eligible;
+            eligible.reserve(spawnLanes_.size());
+            double maximumDensity = 0.0;
+            for (std::size_t laneIndex = 0; laneIndex < spawnLanes_.size(); ++laneIndex) {
+                const MapTrafficLaneStart& entry = spawnLanes_[laneIndex];
+                const auto laneGroup = lanesBySpline_.find(entry.splineId);
+                if (laneGroup == lanesBySpline_.end() || laneGroup->second.empty()) {
+                    continue;
+                }
+                const MapTrafficRouteSegment& segment =
+                    segments_[laneGroup->second[entry.laneSelector % laneGroup->second.size()]];
+                const double density = mapTrafficPathDensityForVehicle(segment.pathRules, vehicle);
+                if (!mapTrafficPathAllowsVehicle(segment.pathRules, vehicle)) {
+                    continue;
+                }
+                maximumDensity = std::max(maximumDensity, density);
+                eligible.emplace_back(laneIndex, density);
+            }
+            filtered->candidates.reserve(eligible.size());
+            for (const auto& [laneIndex, density] : eligible) {
+                const double weight = density / maximumDensity;
+                filtered->totalWeight += weight;
+                filtered->candidates.push_back({laneIndex, weight});
+            }
+            if (cache->selections.size() >= 128) {
+                cache->selections.clear();
+            }
+            found = cache->selections.emplace(key, std::move(filtered)).first;
+        }
+        selection = found->second;
+    }
+    if (selection->candidates.empty()) {
+        return std::nullopt;
+    }
+
+    std::uint64_t mixedSeed = static_cast<std::uint64_t>(selectionSeed);
+    mixedSeed += 0x9e3779b97f4a7c15ULL;
+    mixedSeed = (mixedSeed ^ (mixedSeed >> 30U)) * 0xbf58476d1ce4e5b9ULL;
+    mixedSeed = (mixedSeed ^ (mixedSeed >> 27U)) * 0x94d049bb133111ebULL;
+    mixedSeed ^= mixedSeed >> 31U;
+    double weightedSelection =
+        static_cast<double>(static_cast<long double>(mixedSeed) /
+                            static_cast<long double>(std::numeric_limits<std::uint64_t>::max()) *
+                            static_cast<long double>(selection->totalWeight));
+    for (const WeightedSpawnLane& candidate : selection->candidates) {
+        if (weightedSelection < candidate.weight) {
+            return spawnLanes_[candidate.laneIndex];
+        }
+        weightedSelection -= candidate.weight;
+    }
+    return spawnLanes_[selection->candidates.back().laneIndex];
 }
 
 std::optional<MapTrafficLaneStart> MapTrafficLaneNetwork::selectSpawnLaneInTiles(

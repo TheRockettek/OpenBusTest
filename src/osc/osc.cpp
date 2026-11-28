@@ -246,8 +246,7 @@ class Tokenizer {
                         num += src[pos++];
                     }
                     if (!hasExponentDigits) {
-                        throw std::runtime_error("Invalid OSC number at line " +
-                                                 std::to_string(l));
+                        throw std::runtime_error("Invalid OSC number at line " + std::to_string(l));
                     }
                 }
                 if (!at_end() && src[pos] == '.') {

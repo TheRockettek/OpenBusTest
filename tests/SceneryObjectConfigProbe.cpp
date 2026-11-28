@@ -84,6 +84,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path missingPassengersPath = directory / "missing-passengers.sco";
     const std::filesystem::path textureAddressPath = directory / "texture-address.sco";
     const std::filesystem::path detailPath = directory / "detail.sco";
+    const std::filesystem::path schoolNightMapPath = directory / "school-night-map.sco";
     const std::filesystem::path invalidDetailPath = directory / "invalid-detail.sco";
     const std::filesystem::path missingDetailPath = directory / "missing-detail.sco";
     const std::filesystem::path externalModelPath = directory / "external.cfg";
@@ -267,6 +268,8 @@ int main(int argc, char** argv) {
     {
         std::ofstream output(detailPath);
         output << "[complexity]\n2\n[NightMapMode]\n1\n[mesh]\nmesh.x\n";
+        std::ofstream schoolNightMap(schoolNightMapPath);
+        schoolNightMap << "[NightMapMode]\n4\n[mesh]\nmesh.x\n";
         std::ofstream invalid(invalidDetailPath);
         invalid << "[complexity]\n2x\n[NightMapMode]\ninvalid\n";
         std::ofstream missing(missingDetailPath);
@@ -296,7 +299,8 @@ int main(int argc, char** argv) {
                   "    0: asphalt\n    1: concrete\n"
                   "[surface]\n0\n[NightMapMode]\n1\n";
         std::ofstream invalid(invalidSurfaceTexturePath.string() + ".cfg");
-        invalid << "[surface]\n256\n[NightMapMode]\n1x\n[unknown_surface_probe]\n";
+        invalid << "[surface]\n256\n[NightMapMode]\n1x\n[NightMapMode]\n5\n"
+                   "[unknown_surface_probe]\n";
         std::ofstream slush(slushSurfaceTexturePath.string() + ".cfg");
         slush << "[surface]\n8\n";
         std::ofstream maxSurface(maxSurfaceTexturePath.string() + ".cfg");
@@ -326,6 +330,7 @@ int main(int argc, char** argv) {
     const SceneryObjectConfig missingPassengers = loadSceneryObjectFile(missingPassengersPath);
     const SceneryObjectConfig textureAddressObject = loadSceneryObjectFile(textureAddressPath);
     const SceneryObjectConfig detail = loadSceneryObjectFile(detailPath);
+    const SceneryObjectConfig schoolNightMap = loadSceneryObjectFile(schoolNightMapPath);
     const SceneryObjectConfig invalidDetail = loadSceneryObjectFile(invalidDetailPath);
     const SceneryObjectConfig missingDetail = loadSceneryObjectFile(missingDetailPath);
     const SceneryObjectConfig statusConfiguration = loadSceneryObjectFile(statusPath);
@@ -384,7 +389,7 @@ int main(int argc, char** argv) {
                              std::string::npos &&
                          statusLog.find("Configuration tag [complexity] recognized but ignored") !=
                              std::string::npos &&
-                         statusLog.find("Configuration tag [nightmapmode] recognized but ignored") !=
+                         statusLog.find("Configuration tag [nightmapmode] recognized and active") !=
                              std::string::npos &&
                          statusLog.find("Configuration tag [maplight] recognized and active") !=
                              std::string::npos &&
@@ -392,7 +397,7 @@ int main(int argc, char** argv) {
                              std::string::npos &&
                          statusLog.find("Configuration tag [moisture] recognized and active") !=
                              std::string::npos &&
-                         statusLog.find("Configuration tag [nightmapmode] recognized but ignored") !=
+                         statusLog.find("Configuration tag [nightmapmode] recognized and active") !=
                              std::string::npos,
                      "SCO ignored and texture weather-surface statuses are logged");
     valid &= require(statusLog.find("texture surface CFG") != std::string::npos &&
@@ -406,6 +411,9 @@ int main(int argc, char** argv) {
                          !detail.diagnostics.hasErrors() && detailModel.parts.size() == 1 &&
                          detailModel.diagnostics.entries.empty(),
                      "SCO detail and night-map values are retained and not reparsed as model tags");
+    valid &= require(schoolNightMap.nightMapMode == 4 &&
+                         !schoolNightMap.diagnostics.hasErrors(),
+                     "SCO school night-map mode is accepted");
     valid &= require(!configuration.complexity && !configuration.nightMapMode,
                      "absent detail and night-map fields remain unspecified");
     valid &= require(surfaceConfiguration.configFound && surfaceConfiguration.supportsPuddles &&

@@ -132,6 +132,12 @@ void writeModelConfigurationJson(std::ostream& output, const std::filesystem::pa
     } else {
         output << "null";
     }
+    output << ",\n  \"detail_factor\": ";
+    if (configuration.detailFactor) {
+        output << *configuration.detailFactor;
+    } else {
+        output << "null";
+    }
     output << ",\n  \"texture_detail_factor\": ";
     if (configuration.textureDetailFactor) {
         output << *configuration.textureDetailFactor;

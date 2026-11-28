@@ -49,7 +49,8 @@ std::string MapSceneLoader::sceneryConfigIdentityKey(const std::filesystem::path
 MapSceneLoader::MapSceneLoader(const openbus::map::MapDefinition& mapDefinition,
                                std::size_t centerTile, std::size_t groundTexture,
                                const std::filesystem::path& omsiRootDirectory,
-                               MapRenderer::Impl& impl, AssetRequestManager& assetRequests)
+                               MapRenderer::Impl& impl, AssetRequestManager& assetRequests,
+                               std::optional<int> sceneryComplexityLimit)
     : map(mapDefinition), centerTileIndex(centerTile), groundTextureIndex(groundTexture),
       omsiRoot(omsiRootDirectory), impl_(&impl), assetRequests_(&assetRequests),
       terrainByCoordinate(impl.terrainByCoordinate),
@@ -58,8 +59,12 @@ MapSceneLoader::MapSceneLoader(const openbus::map::MapDefinition& mapDefinition,
       roadConnections(
           std::make_shared<openbus::map::MapRoadConnectionIndex>(mapDefinition.coordinates)) {
     carParkChancePercent_ = carParkChancePercent();
+    sceneryComplexityLimit_ = sceneryComplexityLimit;
     gameLog.Log("Car-park vehicle occupancy chance: " + std::to_string(carParkChancePercent_) +
                 "%.");
+    gameLog.Log(sceneryComplexityLimit_.has_value()
+                    ? "Scenery complexity limit: " + std::to_string(*sceneryComplexityLimit_) + "."
+                    : "Scenery complexity filtering disabled; all authored levels are visible.");
     splineCantWidth =
         [this](const openbus::map::MapSplinePlacement& spline) -> std::optional<double> {
         const auto found = splineCantWidths.find(spline.assetPath);
@@ -82,6 +87,10 @@ MapSceneLoader::MapSceneLoader(const openbus::map::MapDefinition& mapDefinition,
         }
         return found->second;
     };
+}
+
+bool MapSceneLoader::sceneryComplexityVisible(const SceneryObjectConfig& metadata) const noexcept {
+    return openbus::map::mapSceneryComplexityVisible(metadata.complexity, sceneryComplexityLimit_);
 }
 
 MapSceneLoader::~MapSceneLoader() {
@@ -216,7 +225,7 @@ MapSceneLoader::collectTileSceneryAssets(const openbus::map::MapTileData& tile) 
     std::unordered_set<std::string> requestedKeys;
     std::unordered_set<int> visitedObjectIds;
     const auto addAsset = [&](const std::string& assetPath) {
-        if (!requestedPaths.insert(assetPath).second) {
+        if (requestedPaths.contains(assetPath)) {
             return;
         }
         ++sceneryAssetPathResolutions;
@@ -224,11 +233,18 @@ MapSceneLoader::collectTileSceneryAssets(const openbus::map::MapTileData& tile) 
         if (configPath.empty()) {
             return;
         }
+        bool prepareRenderAssets = true;
+        if (sceneryComplexityLimit_.has_value()) {
+            const SceneryObjectConfig* metadata = loadSceneryObjectMetadata(assetPath);
+            prepareRenderAssets = metadata == nullptr || sceneryComplexityVisible(*metadata);
+        }
+        requestedPaths.insert(assetPath);
         const std::string key = openbus::pathToUtf8(configPath.lexically_normal());
         const std::string identityKey = sceneryConfigIdentityKey(configPath);
         const auto [canonicalKey, inserted] =
             sceneryConfigKeysByIdentity.try_emplace(identityKey, key);
         (void)inserted;
+        sceneryAssetRenderModes.insert_or_assign(canonicalKey->second, prepareRenderAssets);
         if (requestedKeys.insert(identityKey).second) {
             assetKeys.push_back(canonicalKey->second);
         }
@@ -280,20 +296,24 @@ void MapSceneLoader::requestTileSceneryAssets(const std::vector<std::string>& as
             const std::filesystem::path path = openbus::pathFromUtf8(key);
             const std::filesystem::path omsiRootPath = omsiRoot;
             const auto textureImages = sharedSceneryTextureImages_;
-            auto future = assetRequests_
-                              ->submit([path, omsiRootPath, textureImages] {
-                                  TraceScope preparationTrace(
-                                      "map", "MapSceneLoader.prepareSceneryAsset.work");
-                                  auto prepared = std::make_shared<PreparedSceneryAsset>();
-                                  try {
-                                      *prepared = prepareSceneryAsset(path, omsiRootPath,
-                                                                      *textureImages, false);
-                                  } catch (...) {
-                                      prepared->preparationError = std::current_exception();
-                                  }
-                                  return prepared;
-                              })
-                              .share();
+            const auto renderMode = sceneryAssetRenderModes.find(key);
+            const bool prepareRenderAssets =
+                renderMode == sceneryAssetRenderModes.end() || renderMode->second;
+            auto future =
+                assetRequests_
+                    ->submit([path, omsiRootPath, textureImages, prepareRenderAssets] {
+                        TraceScope preparationTrace("map",
+                                                    "MapSceneLoader.prepareSceneryAsset.work");
+                        auto prepared = std::make_shared<PreparedSceneryAsset>();
+                        try {
+                            *prepared = prepareSceneryAsset(path, omsiRootPath, *textureImages,
+                                                            false, prepareRenderAssets);
+                        } catch (...) {
+                            prepared->preparationError = std::current_exception();
+                        }
+                        return prepared;
+                    })
+                    .share();
             request = pendingSceneryAssetRequests.emplace(key, std::move(future)).first;
             --availablePreparations;
         }

@@ -146,6 +146,8 @@ std::string terrainSourceSignature(const std::filesystem::path& mapRoot,
     appendPath(tile.terrainPath);
     append(std::to_string(tile.hasWaterFile));
     appendPath(tile.waterPath);
+    append(std::to_string(tile.hasLightmapFile));
+    appendPath(tile.lightmapPath);
     append(std::to_string(baseGroundTextureIndex));
     if (roadConnections != nullptr) {
         appendPath(tile.textPath);
@@ -254,6 +256,9 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
             layer.material.detailMapScale = {
                 static_cast<float>(tiling.detailTextureRepeatsPerTile) * inverseIntervals,
                 static_cast<float>(tiling.detailTextureRepeatsPerTile) * inverseIntervals};
+        }
+        if (tile.hasLightmapFile) {
+            layer.nightMapPath = tile.lightmapPath;
         }
         return layer;
     };

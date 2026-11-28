@@ -154,10 +154,12 @@ orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
                                 std::span<const std::size_t> batchIndices,
                                 std::span<const DiligentSceneryTreeBatch> trees,
                                 std::span<const std::size_t> treeIndices, const Matrix4& modelView);
-void orderDiligentTransparentScenery(
-    std::span<const DiligentSceneryBatch> batches, std::span<const std::size_t> batchIndices,
-    std::span<const DiligentSceneryTreeBatch> trees, std::span<const std::size_t> treeIndices,
-    const Matrix4& modelView, DiligentSceneryTransparentOrderScratch& scratch);
+void orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
+                                     std::span<const std::size_t> batchIndices,
+                                     std::span<const DiligentSceneryTreeBatch> trees,
+                                     std::span<const std::size_t> treeIndices,
+                                     const Matrix4& modelView,
+                                     DiligentSceneryTransparentOrderScratch& scratch);
 
 // GPU resources made from CPU-prepared scenery. This is not a scene renderer:
 // callers interpret the retained metadata, manage dynamic textures and seasonal

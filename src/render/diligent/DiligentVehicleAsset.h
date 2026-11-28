@@ -64,11 +64,13 @@ struct DiligentVehicleBatchSource {
     std::shared_ptr<const gli::texture> compressedTextureArray;
     std::size_t animationGroupIndex = 0;
     std::size_t sourceBatchIndex = 0;
+    bool castsShadow = false;
 };
 
 struct DiligentVehicleSubmesh {
     int materialIndex = 0;
     std::size_t sourceBatchIndex = 0;
+    bool castsShadow = false;
     std::size_t vertexCount = 0;
     std::array<double, 3> localCenter = {};
     std::unique_ptr<DiligentTexturedMesh> mesh;

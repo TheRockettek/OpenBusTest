@@ -3,16 +3,50 @@
 #include "core/Variables.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace openbus::map {
+
+namespace {
+
+float resolveNightMapStrength(const SceneryMaterialRuntimeConfig& config,
+                              const Variables* variables, std::optional<double> weatherBrightness) {
+    const float weatherStrength =
+        weatherBrightness ? static_cast<float>(1.0 - *weatherBrightness) : config.nightmapStrength;
+    if (!config.nightMapMode) {
+        return weatherStrength;
+    }
+    if (*config.nightMapMode == 1) {
+        return 1.0F;
+    }
+    if ((*config.nightMapMode < 2 || *config.nightMapMode > 4) || variables == nullptr ||
+        !variables->has("time")) {
+        return weatherStrength;
+    }
+
+    const double time = variables->get("time");
+    if (!std::isfinite(time)) {
+        return weatherStrength;
+    }
+    double secondsOfDay = std::fmod(time, 86400.0);
+    if (secondsOfDay < 0.0) {
+        secondsOfDay += 86400.0;
+    }
+    const int hour = static_cast<int>(secondsOfDay / 3600.0);
+    const bool suppressed = *config.nightMapMode == 2   ? (hour >= 23 || hour < 6)
+                            : *config.nightMapMode == 3 ? (hour >= 18 || hour < 7)
+                                                        : (hour >= 15 || hour < 7);
+    return suppressed ? 0.0F : weatherStrength;
+}
+
+} // namespace
 
 SceneryMaterialRuntimeState
 resolveSceneryMaterialRuntime(const SceneryMaterialRuntimeConfig& config,
                               const Variables* variables, std::optional<double> weatherBrightness) {
     SceneryMaterialRuntimeState result;
     result.lightmapStrength = config.lightmapStrength;
-    result.nightmapStrength =
-        weatherBrightness ? static_cast<float>(1.0 - *weatherBrightness) : config.nightmapStrength;
+    result.nightmapStrength = resolveNightMapStrength(config, variables, weatherBrightness);
     result.alphaScale = config.alphaScaleVariable.empty() ? 1.0 : 0.0;
     if (variables == nullptr) {
         return result;

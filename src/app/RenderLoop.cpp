@@ -1819,7 +1819,8 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
             map.entryPoints[spawnEntryPointIndex].placement.position[0],
             map.entryPoints[spawnEntryPointIndex].placement.position[1], groundTextureIndex,
             omsiRoot, simulationState_, *assetRequestManager_, prepareInitialWindowAsync,
-            activeGraphicsPreferences_.mapChunkRadius);
+            activeGraphicsPreferences_.mapChunkRadius,
+            activeGraphicsPreferences_.sceneryComplexityLimit);
     } else if (!prepareInitialWindowAsync) {
         mapRenderer_->enableScripts();
     }
@@ -2243,12 +2244,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             diligentMapSceneryUpdateCache_ =
                 std::make_unique<openbus::app::DiligentMapSceneryUpdate>();
         }
-        openbus::app::updateDiligentMapScenery(
-            *diligentRenderer, *mapRenderer_, *diligentMapSceneryUpdateCache_);
+        openbus::app::updateDiligentMapScenery(*diligentRenderer, *mapRenderer_,
+                                               *diligentMapSceneryUpdateCache_);
     }
     openbus::app::DiligentMapSceneryUpdate& sceneryUpdate =
         diligentMapSceneryUpdateCache_ != nullptr ? *diligentMapSceneryUpdateCache_
-                                                   : emptySceneryUpdate;
+                                                  : emptySceneryUpdate;
     mapResourceTrace.finish();
     int displayWidth = 0;
     int displayHeight = 0;
@@ -3221,9 +3222,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 for (std::size_t placementIndex = 0;
                      placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
                     const auto& placement = sceneryUpdate.placements[placementIndex];
-                    const auto* asset =
-                        renderer.sceneryAsset(placement.configPathValue(),
-                                               placement.assetRootValue());
+                    const auto* asset = renderer.sceneryAsset(placement.configPathValue(),
+                                                              placement.assetRootValue());
                     if (asset == nullptr) {
                         continue;
                     }
@@ -3437,8 +3437,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         renderer, sceneryUpdate.placements,
                                         reflectionMapSceneryPasses, reflectionView, {},
                                         std::nullopt, reflectionMinimumObjectViewportFraction_,
-                                        sceneryUpdate.resolvedAssets,
-                                        &reflectionProjection);
+                                        sceneryUpdate.resolvedAssets, &reflectionProjection);
                                 static_cast<void>(renderer.drawWeatherCloudsInReflection(
                                     reflectionView, reflectionProjection, reflectionEnvironment.fog,
                                     sharedVariables.weatherCloudType(),

@@ -122,17 +122,54 @@ int main(int argc, char** argv) {
     valid &= require(resolvedGroundTexture.extension() == ".dds" &&
                          std::filesystem::is_regular_file(resolvedGroundTexture),
                      "configured BMP ground texture resolves to installed DDS variant");
-    const std::filesystem::path exactGroundTexture =
-        texturePathDirectory / "Texture" / "X10_gras.bmp";
+    const std::filesystem::path exactTextureDirectory = texturePathDirectory / "Exact";
+    std::filesystem::create_directories(exactTextureDirectory);
     {
-        std::ofstream output(exactGroundTexture, std::ios::binary);
+        std::ofstream output(exactTextureDirectory / "X10_exact.bmp", std::ios::binary);
         output.put('x');
     }
+    {
+        std::ofstream output(exactTextureDirectory / "X10_exact.dds", std::ios::binary);
+        output.put('x');
+    }
+    const std::filesystem::path exactConfiguredTexture =
+        texturePathDirectory / "exact" / "X10_exact.bmp";
     const std::filesystem::path exactResolution =
-        openbus::assets::resolveTexturePath(configuredGroundTexture);
+        openbus::assets::resolveTexturePath(exactConfiguredTexture);
     valid &= require(exactResolution.extension() == ".bmp" &&
                          std::filesystem::is_regular_file(exactResolution),
                      "existing configured ground texture takes priority over alternate formats");
+
+    const std::filesystem::path mixedCaseDirectory = texturePathDirectory / "Assets";
+    std::filesystem::create_directories(mixedCaseDirectory);
+    {
+        std::ofstream output(mixedCaseDirectory / "Model.cfg", std::ios::binary);
+        output.put('x');
+    }
+    const std::filesystem::path mixedCaseRequest =
+        texturePathDirectory / "assets" / "model.cfg";
+    const std::filesystem::path initialMixedCaseResolution =
+        openbus::assets::resolveCaseInsensitivePath(mixedCaseRequest);
+    valid &= require(std::filesystem::is_regular_file(initialMixedCaseResolution) &&
+                         openbus::assets::resolveCaseInsensitivePath(mixedCaseRequest) ==
+                             initialMixedCaseResolution,
+                     "case-insensitive path resolution finds differently-cased files");
+
+    const std::filesystem::path missingSiblingPath =
+        texturePathDirectory / "assets" / "missing-sibling.cfg";
+    const std::filesystem::path anotherMissingSiblingPath =
+        texturePathDirectory / "assets" / "another-missing-sibling.cfg";
+    valid &= require(
+        openbus::assets::resolveCaseInsensitivePath(missingSiblingPath) == missingSiblingPath &&
+            openbus::assets::resolveCaseInsensitivePath(anotherMissingSiblingPath) ==
+                anotherMissingSiblingPath,
+        "distinct missing files in one indexed directory resolve to their requested paths");
+
+    const std::filesystem::path missingPath =
+        texturePathDirectory / "missing" / "model.cfg";
+    valid &= require(openbus::assets::resolveCaseInsensitivePath(missingPath) == missingPath &&
+                         openbus::assets::resolveCaseInsensitivePath(missingPath) == missingPath,
+                     "missing paths are negatively cached and resolve to the requested path");
     openbus::probe::removeProbeDirectory(texturePathDirectory);
 
     std::size_t bufferSize = 0;

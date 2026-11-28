@@ -123,6 +123,9 @@ void MapSceneLoader::registerSceneryMapLights(const SceneryObjectConfig& metadat
     if (metadata.onlyEditor && metadata.trees.empty()) {
         return;
     }
+    if (!sceneryComplexityVisible(metadata)) {
+        return;
+    }
     if (metadata.carPark) {
         const auto listIndex = openbus::map::carparkListIndex(labels);
         if (carParkChancePercent_ <= 0.0 || !listIndex) {
@@ -707,6 +710,8 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             return;
         }
         const SceneryObjectConfig* objectMetadata = loadSceneryObjectMetadata(assetPath);
+        const bool complexityVisible =
+            objectMetadata == nullptr || sceneryComplexityVisible(*objectMetadata);
         if (objectMetadata != nullptr && objectMetadata->carPark) {
             if (carParkChancePercent_ <= 0.0) {
                 return;
@@ -739,7 +744,8 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             variableParentId.reset();
             attachedParentId.reset();
         }
-        const std::vector<std::size_t>& batchIndexes = loadSceneryAsset(configPath);
+        const std::vector<std::size_t>& batchIndexes =
+            loadSceneryAsset(configPath, complexityVisible);
         const std::string assetKey = openbus::pathToUtf8(configPath.lexically_normal());
         const bool absoluteHeight = absoluteHeightSceneryAssets.contains(assetKey);
         const double worldZ =
@@ -1034,6 +1040,9 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             recordSkipped(skipped, "map scenery placements marked [onlyeditor]",
                           description + " config=" + openbus::pathToUtf8(configPath.filename()), 1,
                           LogLevel::Info);
+            return;
+        }
+        if (!complexityVisible) {
             return;
         }
         if (batchIndexes.empty()) {

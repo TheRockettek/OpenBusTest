@@ -18,6 +18,7 @@ struct SceneryMaterialRuntimeConfig {
     const ModelMaterialState* auxiliaryMaterialSelection;
     float lightmapStrength;
     float nightmapStrength;
+    std::optional<int> nightMapMode;
 };
 
 struct SceneryMaterialRuntimeState {

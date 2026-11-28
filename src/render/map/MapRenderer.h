@@ -72,6 +72,7 @@ struct MapSceneryPlacementSnapshot {
     const ::Variables* variables = nullptr;
     // Non-owning; valid while the owning MapRenderer and its script state are alive.
     ::ScriptRuntime* scriptRuntime = nullptr;
+    double detailFactor = 1.0;
 };
 
 struct HumanTrafficMaterialSource {
@@ -152,7 +153,7 @@ class MapRenderer {
                 double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                 const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                 AssetRequestManager& assetRequests, bool prepareInitialWindowAsync = false,
-                int activeTileRadius = 2);
+                int activeTileRadius = 2, std::optional<int> sceneryComplexityLimit = std::nullopt);
     ~MapRenderer();
 
     MapRenderer(const MapRenderer&) = delete;

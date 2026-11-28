@@ -58,7 +58,8 @@ DiligentSceneryBatch::resolveRuntime(const Variables* variables,
         batch.alphaScaleVariable,
         batch.auxiliaryMaterialSelection ? &*batch.auxiliaryMaterialSelection : nullptr,
         batch.material.lightmapStrength,
-        0.0F};
+        0.0F,
+        batch.nightMapMode};
     return openbus::map::resolveSceneryMaterialRuntime(config, variables, weatherBrightness);
 }
 
@@ -554,10 +555,12 @@ std::vector<DiligentScenerySubmission> orderDiligentTransparentScenery(
     return std::move(scratch.submissions);
 }
 
-void orderDiligentTransparentScenery(
-    std::span<const DiligentSceneryBatch> batches, std::span<const std::size_t> batchIndices,
-    std::span<const DiligentSceneryTreeBatch> trees, std::span<const std::size_t> treeIndices,
-    const Matrix4& modelView, DiligentSceneryTransparentOrderScratch& scratch) {
+void orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
+                                     std::span<const std::size_t> batchIndices,
+                                     std::span<const DiligentSceneryTreeBatch> trees,
+                                     std::span<const std::size_t> treeIndices,
+                                     const Matrix4& modelView,
+                                     DiligentSceneryTransparentOrderScratch& scratch) {
     auto& ordered = scratch.ordered;
     ordered.clear();
     ordered.reserve(batchIndices.size() + treeIndices.size());

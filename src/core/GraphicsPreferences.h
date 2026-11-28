@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,6 +30,7 @@ struct GraphicsPreferences {
     double minimumObjectSizeMainPercent = 2.0;
     double minimumObjectSizeMirrorsPercent = 0.0;
     int mapChunkRadius = 2;
+    std::optional<int> sceneryComplexityLimit;
     std::string temporalDebugView = "off";
 
     bool operator==(const GraphicsPreferences&) const = default;

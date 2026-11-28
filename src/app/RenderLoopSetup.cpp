@@ -125,6 +125,17 @@ std::string environmentValue(const char* name) {
     return value == nullptr ? std::string{} : std::string(value);
 }
 
+bool pathIsWithinDirectory(const std::filesystem::path& path,
+                           const std::filesystem::path& directory) {
+    const std::filesystem::path relative =
+        path.lexically_normal().lexically_relative(directory.lexically_normal());
+    if (relative.empty() || relative.is_absolute()) {
+        return false;
+    }
+    const auto firstComponent = relative.begin();
+    return firstComponent != relative.end() && *firstComponent != "..";
+}
+
 } // namespace
 
 bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot,
@@ -759,6 +770,7 @@ void RenderLoop::loadMapVehicleOptions() {
                       pathToUtf8(vehicleCatalog_[selectedMapVehicleIndex_].configurationPath) +
                       "': " + error.what());
     }
+    updateAutomaticMapHofSelection();
 }
 
 void RenderLoop::updateAutomaticMapHofSelection() {
@@ -766,11 +778,64 @@ void RenderLoop::updateAutomaticMapHofSelection() {
     autoMapDepotEvaluated_ = true;
     autoMapDepotIndex_.reset();
     autoMapDepotMatchedRouteCount_ = 0;
-    if (vehicleDepotCatalog_.empty() || passengerNetwork_.routes.empty()) {
+    autoMapDepotVehicleMatch_ = false;
+    if (vehicleDepotCatalog_.empty()) {
         return;
     }
 
+    std::vector<std::size_t> vehicleDepotIndices;
+    if (selectedMapVehicleIndex_ < vehicleCatalog_.size()) {
+        const std::filesystem::path vehicleDirectory =
+            vehicleCatalog_[selectedMapVehicleIndex_].configurationPath.parent_path();
+        for (std::size_t index = 0; index < vehicleDepotCatalog_.size(); ++index) {
+            if (pathIsWithinDirectory(vehicleDepotCatalog_[index].path, vehicleDirectory)) {
+                vehicleDepotIndices.push_back(index);
+            }
+        }
+    }
+
+    const auto setSelection = [this](const openbus::app::AutomaticVehicleHofSelection& selection) {
+        autoMapDepotIndex_ = selection.depotIndex;
+        autoMapDepotMatchedRouteCount_ = selection.matchingRouteCount;
+        autoMapDepotVehicleMatch_ = selection.selectedForVehicle;
+    };
+
+    std::optional<std::size_t> failedVehicleDepotIndex;
+    if (vehicleDepotIndices.size() == 1) {
+        const std::size_t index = vehicleDepotIndices.front();
+        try {
+            openbus::config::HofData hof;
+            {
+                TraceScope loadTrace("startup", "startup.autoMatchMapHof.loadHof");
+                hof = openbus::config::loadHofData(vehicleDepotCatalog_[index].path);
+            }
+            const std::size_t matchedRoutes = passengerNetwork_.routes.empty()
+                                                  ? 0
+                                                  : openbus::app::matchingPlayerTimetableRouteCount(
+                                                        passengerNetwork_.routes, hof);
+            setSelection(
+                openbus::app::selectAutomaticVehicleHof({{index, matchedRoutes}}, std::nullopt));
+            return;
+        } catch (const std::exception& error) {
+            gameLog.Warning("Skipping HOF during map auto-matching '" +
+                            pathToUtf8(vehicleDepotCatalog_[index].path) + "': " + error.what());
+            failedVehicleDepotIndex = index;
+            if (passengerNetwork_.routes.empty()) {
+                return;
+            }
+        }
+    }
+
+    if (passengerNetwork_.routes.empty()) {
+        return;
+    }
+
+    std::vector<openbus::app::AutomaticVehicleHofCandidate> vehicleCandidates;
+    std::optional<openbus::app::AutomaticVehicleHofCandidate> mapCandidate;
     for (std::size_t index = 0; index < vehicleDepotCatalog_.size(); ++index) {
+        if (failedVehicleDepotIndex == index) {
+            continue;
+        }
         const openbus::config::VehicleDepot& depot = vehicleDepotCatalog_[index];
         try {
             openbus::config::HofData hof;
@@ -781,15 +846,20 @@ void RenderLoop::updateAutomaticMapHofSelection() {
             TraceScope matchTrace("startup", "startup.autoMatchMapHof.matchRoutes");
             const std::size_t matchedRoutes =
                 openbus::app::matchingPlayerTimetableRouteCount(passengerNetwork_.routes, hof);
-            if (matchedRoutes > autoMapDepotMatchedRouteCount_) {
-                autoMapDepotIndex_ = index;
-                autoMapDepotMatchedRouteCount_ = matchedRoutes;
+            if (matchedRoutes > 0 &&
+                (!mapCandidate || matchedRoutes > mapCandidate->matchingRouteCount)) {
+                mapCandidate = openbus::app::AutomaticVehicleHofCandidate{index, matchedRoutes};
+            }
+            if (std::find(vehicleDepotIndices.begin(), vehicleDepotIndices.end(), index) !=
+                vehicleDepotIndices.end()) {
+                vehicleCandidates.push_back({index, matchedRoutes});
             }
         } catch (const std::exception& error) {
             gameLog.Warning("Skipping HOF during map auto-matching '" + pathToUtf8(depot.path) +
                             "': " + error.what());
         }
     }
+    setSelection(openbus::app::selectAutomaticVehicleHof(vehicleCandidates, mapCandidate));
 }
 
 void RenderLoop::restoreMapVehiclePreference() {
@@ -1015,7 +1085,7 @@ void RenderLoop::drawOnFootUi() {
                 }
                 return depot.name + " (" + pathToUtf8(relativePath) + ")";
             };
-            std::string currentDepot = "Auto-match this map";
+            std::string currentDepot = "Auto-match selected bus and map";
             if (mapHofSelectionMode_ == MapHofSelectionMode::None) {
                 currentDepot = "No HOF";
             } else if (mapHofSelectionMode_ == MapHofSelectionMode::Manual &&
@@ -1029,7 +1099,7 @@ void RenderLoop::drawOnFootUi() {
             if (ImGui::BeginCombo("Timetable HOF", currentDepot.c_str())) {
                 const bool automaticSelected =
                     mapHofSelectionMode_ == MapHofSelectionMode::Automatic;
-                if (ImGui::Selectable("Auto-match this map", automaticSelected)) {
+                if (ImGui::Selectable("Auto-match selected bus and map", automaticSelected)) {
                     mapHofSelectionMode_ = MapHofSelectionMode::Automatic;
                 }
                 if (automaticSelected) {
@@ -1063,16 +1133,31 @@ void RenderLoop::drawOnFootUi() {
             if (mapHofSelectionMode_ == MapHofSelectionMode::Automatic) {
                 if (autoMapDepotIndex_ && *autoMapDepotIndex_ < vehicleDepotCatalog_.size()) {
                     const std::string label = depotLabel(vehicleDepotCatalog_[*autoMapDepotIndex_]);
-                    ImGui::TextWrapped("Auto-selected %s; it matches %zu map timetable routes.",
-                                       label.c_str(), autoMapDepotMatchedRouteCount_);
+                    if (autoMapDepotVehicleMatch_) {
+                        if (passengerNetwork_.routes.empty()) {
+                            ImGui::TextWrapped(
+                                "Auto-selected %s from the selected bus folder; this map has no "
+                                "timetable routes to compare.",
+                                label.c_str());
+                        } else {
+                            ImGui::TextWrapped(
+                                "Auto-selected %s from the selected bus folder; it matches %zu map "
+                                "timetable routes.",
+                                label.c_str(), autoMapDepotMatchedRouteCount_);
+                        }
+                    } else {
+                        ImGui::TextWrapped("Auto-selected %s; it matches %zu map timetable routes.",
+                                           label.c_str(), autoMapDepotMatchedRouteCount_);
+                    }
                 } else if (passengerNetwork_.routes.empty()) {
                     ImGui::TextWrapped(
-                        "This map has no timetable routes to match automatically. You can still "
-                        "spawn and drive, or choose an HOF manually.");
+                        "This map has no timetable routes for matching. A unique HOF in the "
+                        "selected bus folder is selected automatically; otherwise choose one "
+                        "manually.");
                 } else if (autoMapDepotEvaluated_) {
                     ImGui::TextWrapped(
-                        "No installed HOF matches the map timetable routes. You can still spawn "
-                        "and drive; select an HOF manually if you want scheduled trips.");
+                        "No automatic HOF match was found. You can still spawn and drive; select "
+                        "an HOF manually if you want scheduled trips.");
                 } else {
                     ImGui::TextUnformatted("HOF matching will run after map timetables load.");
                 }
@@ -2062,6 +2147,28 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::TextWrapped(
                 "Loads map tiles within this many tile rows and columns around the player. "
                 "Radius 2 means up to a 5x5 tile window; increasing it uses more memory.");
+            const std::string complexityLabel =
+                preferences.sceneryComplexityLimit.has_value()
+                    ? std::to_string(*preferences.sceneryComplexityLimit)
+                    : "All";
+            if (ImGui::BeginCombo("Scenery complexity", complexityLabel.c_str())) {
+                if (ImGui::Selectable("All", !preferences.sceneryComplexityLimit.has_value())) {
+                    preferences.sceneryComplexityLimit.reset();
+                }
+                for (int level = 0; level <= 10; ++level) {
+                    const std::string label = std::to_string(level);
+                    if (ImGui::Selectable(label.c_str(), preferences.sceneryComplexityLimit ==
+                                                             std::optional<int>(level))) {
+                        preferences.sceneryComplexityLimit = level;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Restart OpenBus");
+            ImGui::TextWrapped(
+                "Hides scenery whose [complexity] value is above this level. Traffic paths and "
+                "other map simulation data remain available. All shows every authored level.");
             ImGui::Checkbox("Generate mipmaps for decoded textures",
                             &preferences.generateTextureMipmaps);
             ImGui::SameLine();

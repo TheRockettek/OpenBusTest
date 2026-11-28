@@ -370,7 +370,8 @@ int main(int argc, char** argv) {
         inactiveRecords.ticketSellingViews[0].viewIndex == 1 &&
         inactiveRecords.ticketSellingViews[0].label == "Ticket view" &&
         !hasIgnoredWarning("view_schedule") && !hasIgnoredWarning("view_ticketselling") &&
-        hasIgnoredWarning("rot_pnt_long");
+        inactiveRecords.longitudinalRotationPoint == -2.5 &&
+        !hasIgnoredWarning("rot_pnt_long");
     const std::filesystem::path invalidViewPath = root / "invalid_view.bus";
     writeResistanceConfig(invalidViewPath, "[view_schedule]\n-1\nInvalid view\n");
     const VehicleConfig invalidView =

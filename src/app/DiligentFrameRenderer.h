@@ -167,22 +167,20 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                  const std::filesystem::path& omsiRoot) const;
     [[nodiscard]] const DiligentTexture2D*
     seasonalSceneryTexture(const std::filesystem::path& texturePath) const;
-    [[nodiscard]] const std::filesystem::path&
-    resolveMapSceneryFreeTexturePath(std::uint64_t motionObjectId, std::size_t batchIndex,
-                                     const std::filesystem::path& textureObjectRoot,
-                                     const std::filesystem::path& textureModelRoot,
-                                     const std::filesystem::path& omsiRoot,
-                                     std::string_view textureName,
-                                     std::string_view* retentionKey = nullptr);
-    [[nodiscard]] bool mapSceneryFreeTextureSelectionsCurrent(
-        std::uint64_t motionObjectId, const Variables& variables,
-        const std::filesystem::path& configPath) const;
+    [[nodiscard]] const std::filesystem::path& resolveMapSceneryFreeTexturePath(
+        std::uint64_t motionObjectId, std::size_t batchIndex,
+        const std::filesystem::path& textureObjectRoot,
+        const std::filesystem::path& textureModelRoot, const std::filesystem::path& omsiRoot,
+        std::string_view textureName, std::string_view* retentionKey = nullptr);
+    [[nodiscard]] bool
+    mapSceneryFreeTextureSelectionsCurrent(std::uint64_t motionObjectId, const Variables& variables,
+                                           const std::filesystem::path& configPath) const;
     void markMapSceneryFreeTextureSelectionsCurrent(std::uint64_t motionObjectId,
                                                     const Variables& variables,
                                                     const std::filesystem::path& configPath);
-    [[nodiscard]] const std::filesystem::path& cachedMapSceneryFreeTexturePath(
-        std::uint64_t motionObjectId, std::size_t batchIndex,
-        std::string_view* retentionKey = nullptr) const noexcept;
+    [[nodiscard]] const std::filesystem::path&
+    cachedMapSceneryFreeTexturePath(std::uint64_t motionObjectId, std::size_t batchIndex,
+                                    std::string_view* retentionKey = nullptr) const noexcept;
     bool synchronizeMapSceneryRuntimeTextures(
         std::uint64_t motionObjectId, const DiligentSceneryAsset& asset, ScriptRuntime* scripts,
         const Variables* variables, const std::filesystem::path& omsiRoot,

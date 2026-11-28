@@ -1,6 +1,7 @@
 #include "render/diligent/DiligentMapTileAsset.h"
 
 #include "render/diligent/DiligentTexture2D.h"
+#include "render/MapLighting.h"
 #include "render/MatrixMath.h"
 
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>
@@ -226,6 +227,16 @@ bool DiligentMapMeshBatch::draw(
     if (selectedMaterial.detailMap == nullptr && detailMapTexture) {
         selectedMaterial.detailMap = &detailMapTexture->shaderResourceView();
     }
+    if (nightMapTexture) {
+        Diligent::ITextureView* terrainNightMap = &nightMapTexture->shaderResourceView();
+        if (selectedMaterial.nightMap == nullptr) {
+            selectedMaterial.nightMap = terrainNightMap;
+        }
+        if (selectedMaterial.nightMap == terrainNightMap) {
+            selectedMaterial.nightMapStrength = static_cast<float>(
+                mapLightStrengthForEnvironmentBrightness(lighting.weatherBrightness));
+        }
+    }
     if (selectedMaterial.environmentMap == nullptr && environmentMapTexture) {
         selectedMaterial.environmentMap = &environmentMapTexture->shaderResourceView();
     }
@@ -307,12 +318,18 @@ DiligentMapTileAsset::DiligentMapTileAsset(
                 batch.detailMapTexture =
                     uploadTexture(device, source->detailMap, source->detailMapPath, textureCache,
                                   pathTextureCache, generateMipmaps, textureScale);
+                batch.nightMapTexture =
+                    uploadTexture(device, source->nightMap, source->nightMapPath, textureCache,
+                                  pathTextureCache, generateMipmaps, textureScale);
                 batch.material = source->material;
                 if (batch.transMapTexture) {
                     batch.material.transMap = &batch.transMapTexture->shaderResourceView();
                 }
                 if (batch.detailMapTexture) {
                     batch.material.detailMap = &batch.detailMapTexture->shaderResourceView();
+                }
+                if (batch.nightMapTexture) {
+                    batch.material.nightMap = &batch.nightMapTexture->shaderResourceView();
                 }
             }
             batch.textured = static_cast<bool>(batch.texture);

@@ -480,6 +480,7 @@ class RenderLoop {
     std::size_t selectedMapDepotIndex_ = 0;
     std::optional<std::size_t> autoMapDepotIndex_;
     std::size_t autoMapDepotMatchedRouteCount_ = 0;
+    bool autoMapDepotVehicleMatch_ = false;
     bool autoMapDepotEvaluated_ = false;
     std::size_t selectedMapRegistrationIndex_ = 0;
     std::array<char, 256> mapRegistrationInput_{};

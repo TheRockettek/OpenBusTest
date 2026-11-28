@@ -3,6 +3,7 @@
 #include "assets/O3DLoader.h"
 #include "assets/XLoader.h"
 #include "config/ModelConfigLoader.h"
+#include "config/TextureSurfaceConfigLoader.h"
 #include "core/AssetPath.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
@@ -58,7 +59,8 @@ PreparedSceneryMesh prepareSceneryMesh(const std::filesystem::path& meshPath);
 
 PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath,
                                          const std::filesystem::path& omsiRootPath,
-                                         SharedMapTextureImages& textureImages, bool decodeImages) {
+                                         SharedMapTextureImages& textureImages, bool decodeImages,
+                                         bool prepareRenderAssets) {
     PreparedSceneryAsset prepared;
     prepared.objectConfiguration = loadSceneryObjectFile(configPath);
     prepared.modelConfigPath = resolveSceneryObjectModelConfigPath(prepared.objectConfiguration);
@@ -78,29 +80,34 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
                 loadModelConfig(prepared.modelConfigPath, prepared.modelRoot,
                                 ModelConfigKind::SceneryObject, prepared.variables);
             prepared.hasModelConfiguration = true;
-            for (const ModelPart& part : prepared.modelConfiguration.parts) {
-                if (part.objPath.empty()) {
-                    continue;
-                }
-                std::string extension = part.objPath.extension().string();
-                std::transform(
-                    extension.begin(), extension.end(), extension.begin(),
-                    [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
-                if (extension == ".o3d" || extension == ".x") {
-                    const std::string meshKey =
-                        openbus::pathToUtf8(part.objPath.lexically_normal());
-                    if (!prepared.meshes.contains(meshKey)) {
-                        PreparedSceneryMesh mesh;
-                        try {
-                            mesh = prepareSceneryMesh(part.objPath);
-                        } catch (...) {
-                            mesh.preparationError = std::current_exception();
+            if (prepareRenderAssets) {
+                for (const ModelPart& part : prepared.modelConfiguration.parts) {
+                    if (part.objPath.empty()) {
+                        continue;
+                    }
+                    std::string extension = part.objPath.extension().string();
+                    std::transform(
+                        extension.begin(), extension.end(), extension.begin(),
+                        [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
+                    if (extension == ".o3d" || extension == ".x") {
+                        const std::string meshKey =
+                            openbus::pathToUtf8(part.objPath.lexically_normal());
+                        if (!prepared.meshes.contains(meshKey)) {
+                            PreparedSceneryMesh mesh;
+                            try {
+                                mesh = prepareSceneryMesh(part.objPath);
+                            } catch (...) {
+                                mesh.preparationError = std::current_exception();
+                            }
+                            prepared.meshes.emplace(meshKey, std::move(mesh));
                         }
-                        prepared.meshes.emplace(meshKey, std::move(mesh));
                     }
                 }
             }
         }
+    }
+    if (!prepareRenderAssets) {
+        return prepared;
     }
     const auto decodeTexture = [&](const std::string& textureName) {
         if (textureName.empty()) {
@@ -190,6 +197,27 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
         }
         return texture->second;
     };
+    std::unordered_map<std::string, std::optional<int>> textureNightMapModes;
+    const auto nightMapModeForTexture = [&](const std::filesystem::path& texturePath) {
+        if (texturePath.empty()) {
+            return prepared.objectConfiguration.nightMapMode;
+        }
+        const std::string key = openbus::pathToUtf8(texturePath.lexically_normal());
+        const auto cached = textureNightMapModes.find(key);
+        if (cached != textureNightMapModes.end()) {
+            return cached->second ? cached->second : prepared.objectConfiguration.nightMapMode;
+        }
+        const openbus::config::TextureSurfaceConfiguration configuration =
+            openbus::config::loadTextureSurfaceConfiguration(texturePath);
+        for (const ConfigurationDiagnostic& diagnostic : configuration.diagnostics.entries) {
+            gameLog.Warning("Scenery texture surface " + key + ":" +
+                            std::to_string(diagnostic.line) + ": " + diagnostic.message);
+        }
+        const std::optional<int> mode =
+            configuration.diagnostics.hasErrors() ? std::nullopt : configuration.nightMapMode;
+        textureNightMapModes.emplace(key, mode);
+        return mode ? mode : prepared.objectConfiguration.nightMapMode;
+    };
     const auto preparedAuxTexture = [&](const std::string& textureName) {
         PreparedSceneryAuxTexture result;
         result.name = textureName;
@@ -219,6 +247,8 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
         batch.batch.vertexCount = batch.vertices.size();
         batch.batch.boundingRadius = vertexBoundingRadius(batch.vertices);
         batch.batch.renderType = prepared.objectConfiguration.renderType;
+        batch.batch.detailFactor = prepared.modelConfiguration.detailFactor.value_or(1.0);
+        batch.batch.nightMapMode = nightMapModeForTexture(texturePath);
         batch.batch.material.textured = true;
         batch.batch.material.flipTextureY = true;
         batch.batch.alphaMode = 1;
@@ -278,6 +308,8 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             PreparedSceneryBatch preparedBatch;
             preparedBatch.meshKey = meshKey;
             preparedBatch.materialIndex = materialIndex;
+            preparedBatch.batch.detailFactor =
+                prepared.modelConfiguration.detailFactor.value_or(1.0);
             preparedBatch.textureName = textureName;
             preparedBatch.texturePath = resolvedTexture(textureName);
             preparedBatch.seasonTexturePaths =
@@ -317,6 +349,8 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             batch.cullBackFaces = parsed.backFaceCulling || partUsesTextTexture;
             batch.vertexCount = vertices.size();
             batch.boundingRadius = vertexBoundingRadius(vertices);
+            batch.nightMapMode = nightMapModeForTexture(preparedBatch.texturePath);
+            batch.castsShadow = part.castsShadow;
             batch.sceneryLodIndex =
                 part.lodIndex < 0 ? 0U : static_cast<std::size_t>(part.lodIndex);
             if (sourceMaterial != parsed.materials.end()) {

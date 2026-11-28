@@ -1,12 +1,35 @@
 #include "app/vehicle/VehiclePartLoading.h"
+#include "app/vehicle/VehicleVisibility.h"
+#include "core/Variables.h"
+#include "ProbeTempDirectory.h"
+#include "render/BusModelLoader.h"
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 
 int main() {
     using openbus::app::vehicle::applyAnimationMeshOrigin;
     using openbus::app::vehicle::cameraEyeFromModelView;
     using openbus::app::vehicle::vehiclePartLoadPriority;
+    using openbus::app::vehicle::vehicleReflectionMinimumViewportFraction;
+
+    const std::filesystem::path modelRoot =
+        openbus::probe::makeProbeDirectory("OpenBusVehicleDetailFactorProbe");
+    const std::filesystem::path configPath = modelRoot / "model.cfg";
+    {
+        std::ofstream config(configPath);
+        config << "[detail_factor]\n2.5\n[mesh]\nmissing.obj\n";
+    }
+    openbus::scripting::Vehicle modelVariables;
+    const openbus::rendering::BusModelLoadResult model =
+        openbus::rendering::loadVehicleModel(configPath, modelRoot, modelVariables);
+    openbus::probe::removeProbeDirectory(modelRoot);
+    if (model.detailFactor != 2.5) {
+        std::cerr << "Vehicle model detail factor was not propagated to its load result\n";
+        return 1;
+    }
     using openbus::app::vehicle::VehiclePartLoadPriority;
 
     openbus::rendering::ParsedObj mesh;
@@ -54,6 +77,13 @@ int main() {
     if (vehiclePartLoadPriority(false, 1, 1) != VehiclePartLoadPriority::Skip ||
         vehiclePartLoadPriority(false, -1, 1) != VehiclePartLoadPriority::Skip) {
         std::cerr << "parts for another viewpoint must not be loaded\n";
+        return 1;
+    }
+    if (vehicleReflectionMinimumViewportFraction(0.2, 2.0) != 0.4 ||
+        vehicleReflectionMinimumViewportFraction(0.2, 0.5) != 0.1 ||
+        vehicleReflectionMinimumViewportFraction(0.2, 10.0) != 1.0 ||
+        vehicleReflectionMinimumViewportFraction(0.0, 2.0) != 0.0) {
+        std::cerr << "Vehicle detail factor did not scale reflection visibility thresholds\n";
         return 1;
     }
 

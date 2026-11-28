@@ -491,6 +491,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
     displayPart.renderType = part.renderType;
     displayPart.fixed = part.fixed;
     displayPart.isShadow = part.isShadow;
+    displayPart.castsShadow = part.castsShadow;
     displayPart.transparent = hasTransparentMaterial;
     displayPart.lodIndex = part.lodIndex;
     displayPart.meshName =

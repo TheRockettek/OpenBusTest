@@ -29,6 +29,7 @@
 #include <functional>
 #include <iomanip>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -256,6 +257,22 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
     constexpr std::size_t minimumLineSplineCount = 2;
     constexpr std::size_t routeSeedCount = 16;
     MapBusLineRouteSearch result;
+    std::map<std::pair<int, std::optional<std::size_t>>,
+             std::vector<openbus::map::MapTrafficLaneStart>>
+        timetableEntryLanes;
+    const auto lanesForTimetableEntry = [&](int splineId,
+                                            std::optional<std::size_t> sceneryPathIndex)
+        -> const std::vector<openbus::map::MapTrafficLaneStart>& {
+        const auto key = std::make_pair(splineId, sceneryPathIndex);
+        auto entry = timetableEntryLanes.find(key);
+        if (entry == timetableEntryLanes.end()) {
+            entry = timetableEntryLanes
+                        .emplace(key,
+                                 renderer.trafficLanesForTimetableEntry(splineId, sceneryPathIndex))
+                        .first;
+        }
+        return entry->second;
+    };
     std::unordered_set<int> timetableSplineIds;
     std::unordered_set<int> candidateSplineIds;
     std::size_t eligibleTimetableRouteCount = 0;
@@ -307,8 +324,7 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
             firstEntry.pathIndex >= 0
                 ? std::optional<std::size_t>(static_cast<std::size_t>(firstEntry.pathIndex))
                 : std::nullopt;
-        for (const auto& lane :
-             renderer.trafficLanesForTimetableEntry(firstEntry.splineId, pathIndex)) {
+        for (const auto& lane : lanesForTimetableEntry(firstEntry.splineId, pathIndex)) {
             if (std::find(candidateEntries.begin(), candidateEntries.end(), lane) ==
                 candidateEntries.end()) {
                 candidateEntries.push_back(lane);
@@ -391,18 +407,16 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
         const auto requirements = timetableRouteRequirements(line.trackEntries);
         std::size_t availablePrefixLength = 0;
         while (availablePrefixLength < requirements.size() &&
-               !renderer
-                    .trafficLanesForTimetableEntry(
-                        requirements[availablePrefixLength].splineId,
-                        requirements[availablePrefixLength].sceneryPathIndex)
+               !lanesForTimetableEntry(requirements[availablePrefixLength].splineId,
+                                       requirements[availablePrefixLength].sceneryPathIndex)
                     .empty()) {
             ++availablePrefixLength;
         }
         if (availablePrefixLength < minimumLineSplineCount) {
             continue;
         }
-        const auto origins = renderer.trafficLanesForTimetableEntry(
-            requirements.front().splineId, requirements.front().sceneryPathIndex);
+        const auto& origins = lanesForTimetableEntry(requirements.front().splineId,
+                                                     requirements.front().sceneryPathIndex);
         std::optional<MapBusLineRouteStart> bestFallback;
         for (const auto& origin : origins) {
             for (std::size_t prefixLength = availablePrefixLength;
@@ -464,9 +478,7 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
         std::vector<std::optional<std::size_t>> requiredPathSequence;
         std::size_t missingCheckpointCount = 0;
         for (const auto& requirement : requirements) {
-            if (renderer
-                    .trafficLanesForTimetableEntry(requirement.splineId,
-                                                   requirement.sceneryPathIndex)
+            if (lanesForTimetableEntry(requirement.splineId, requirement.sceneryPathIndex)
                     .empty()) {
                 ++missingCheckpointCount;
                 continue;
@@ -479,8 +491,8 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
             representedRequirements.size() < minimumLineSplineCount) {
             continue;
         }
-        const auto origins = renderer.trafficLanesForTimetableEntry(
-            requirements.front().splineId, requirements.front().sceneryPathIndex);
+        const auto& origins = lanesForTimetableEntry(requirements.front().splineId,
+                                                     requirements.front().sceneryPathIndex);
         std::size_t bestUnconstrainedCoverage = 0;
         std::optional<openbus::map::MapTrafficLaneStart> bestUnconstrainedOrigin;
         std::size_t bestUnconstrainedSeed = 0;
@@ -549,9 +561,7 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
         std::vector<openbus::map::MapTrafficRouteRequirement> representedRequirements;
         representedRequirements.reserve(requirements.size());
         for (const auto& requirement : requirements) {
-            if (!renderer
-                     .trafficLanesForTimetableEntry(requirement.splineId,
-                                                    requirement.sceneryPathIndex)
+            if (!lanesForTimetableEntry(requirement.splineId, requirement.sceneryPathIndex)
                      .empty()) {
                 representedRequirements.push_back(requirement);
             }
@@ -560,8 +570,8 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
             continue;
         }
         const auto& firstEntry = representedRequirements.front();
-        const auto origins = renderer.trafficLanesForTimetableEntry(firstEntry.splineId,
-                                                                    firstEntry.sceneryPathIndex);
+        const auto& origins =
+            lanesForTimetableEntry(firstEntry.splineId, firstEntry.sceneryPathIndex);
         std::size_t bestMatchedEntries = 0;
         std::optional<openbus::map::MapTrafficLaneStart> bestOrigin;
         for (const auto& origin : origins) {
@@ -618,10 +628,9 @@ MapBusLineRouteSearch mapBusLineRouteStarts(const RenderLoop& renderer,
         if (bestMatchedEntries < representedRequirements.size()) {
             const auto& previous = representedRequirements[bestMatchedEntries - 1];
             const auto& next = representedRequirements[bestMatchedEntries];
-            const auto previousLanes = renderer.trafficLanesForTimetableEntry(
-                previous.splineId, previous.sceneryPathIndex);
-            const auto nextLanes =
-                renderer.trafficLanesForTimetableEntry(next.splineId, next.sceneryPathIndex);
+            const auto& previousLanes =
+                lanesForTimetableEntry(previous.splineId, previous.sceneryPathIndex);
+            const auto& nextLanes = lanesForTimetableEntry(next.splineId, next.sceneryPathIndex);
             const auto nearestConnectionGap = renderer.trafficLaneConnectionGap(
                 previous.splineId, previous.sceneryPathIndex, next.splineId, next.sceneryPathIndex);
             bool pairConnectsWithoutTurnLimit = false;
@@ -1465,6 +1474,9 @@ int main() {
                                                              openbus::map::MapTrafficLaneStart>{},
                                                          hasObservedSpawnLanes = false,
                                                          hasLoggedPoolState = false,
+                                                         vehicleTypes = std::unordered_map<
+                                                             std::string,
+                                                             std::unordered_map<int, int>>{},
                                                          unavailableAiVehicles =
                                                              std::unordered_set<std::string>{},
                                                          queuedTrafficByGroup = std::unordered_map<
@@ -1551,8 +1563,19 @@ int main() {
                                                                     mapDefinition.aiTraffic
                                                                         .driverModelPaths.size()]);
                                 try {
-                                    const int vehicleType = renderer.trafficVehicleType(
-                                        vehiclePath, roadVehicle.defaultVehicleType);
+                                    auto& vehicleTypesByFallback = vehicleTypes[vehiclePath];
+                                    auto vehicleTypeEntry =
+                                        vehicleTypesByFallback.find(roadVehicle.defaultVehicleType);
+                                    if (vehicleTypeEntry == vehicleTypesByFallback.end()) {
+                                        vehicleTypeEntry =
+                                            vehicleTypesByFallback
+                                                .emplace(roadVehicle.defaultVehicleType,
+                                                         renderer.trafficVehicleType(
+                                                             vehiclePath,
+                                                             roadVehicle.defaultVehicleType))
+                                                .first;
+                                    }
+                                    const int vehicleType = vehicleTypeEntry->second;
                                     const bool requireActiveTileCandidate =
                                         activeTileQueuedVehicles < targetRoadVehicleCount &&
                                         attempt < activeTileAttemptBudget;
@@ -1653,7 +1676,8 @@ int main() {
                         std::vector<int> bestOverlapSplineIds;
                         std::unordered_set<std::string> unavailableAiBuses;
                         std::unordered_set<std::string> loggedTimetableOriginDiagnostics;
-                        std::unordered_map<std::string, MapBusLineRouteSearch> busEntryLanes;
+                        std::map<double, MapBusLineRouteSearch> busRouteSearches;
+                        std::unordered_set<std::string> validatedAiBuses;
                         struct MatchedBusRoute {
                             std::string busPath;
                             MapBusLineRouteStart routeStart;
@@ -1666,11 +1690,15 @@ int main() {
                             if (unavailableAiBuses.contains(busPath)) {
                                 continue;
                             }
-                            auto entries = busEntryLanes.find(busPath);
-                            if (entries == busEntryLanes.end()) {
-                                try {
-                                    const double turnRadius =
-                                        renderer.trafficMinimumTurnRadius(busPath, true);
+                            if (!validatedAiBuses.insert(busPath).second) {
+                                continue;
+                            }
+                            const MapBusLineRouteSearch* busRouteSearch = nullptr;
+                            try {
+                                const double turnRadius =
+                                    renderer.trafficMinimumTurnRadius(busPath, true);
+                                auto searchEntry = busRouteSearches.find(turnRadius);
+                                if (searchEntry == busRouteSearches.end()) {
                                     auto search = mapBusLineRouteStarts(
                                         renderer, mapDefinition.aiTraffic, turnRadius);
                                     for (const std::string& diagnostic :
@@ -1680,39 +1708,47 @@ int main() {
                                             applicationLog.Warning(diagnostic);
                                         }
                                     }
-                                    feasibleRoutesExamined += search.feasibleRoutesExamined;
-                                    sharedTimetableSplineIds += search.sharedTimetableSplineIds;
-                                    if (search.longestCommonOrderedRun > longestCommonOrderedRun) {
-                                        longestCommonOrderedRun = search.longestCommonOrderedRun;
-                                        bestOverlapTimetableLine = search.bestTimetableLineName;
-                                        bestOverlapDestination =
-                                            search.bestTimetableDestinationName;
-                                        bestOverlapEntry = search.bestEntry;
-                                        bestOverlapRouteSeed = search.bestRouteSeed;
-                                        bestOverlapRouteSplineCount = search.bestRouteSplineCount;
-                                        bestOverlapTimetableSplineCount =
-                                            search.bestTimetableSplineCount;
-                                        bestOverlapTimetablePathOffset =
-                                            search.bestTimetablePathOffset;
-                                        bestOverlapRoutePathOffset = search.bestRoutePathOffset;
-                                        nextOverlapTimetableSplineId = search.nextTimetableSplineId;
-                                        nextOverlapRouteSplineId = search.nextRouteSplineId;
-                                        bestOverlapSplineIds =
-                                            std::move(search.bestCommonSplineIds);
-                                    }
-                                    entries =
-                                        busEntryLanes.emplace(busPath, std::move(search)).first;
-                                } catch (const std::exception& error) {
-                                    unavailableAiBuses.insert(busPath);
-                                    applicationLog.Warning("Skipping map AI bus '" + busPath +
-                                                           "': " + error.what());
-                                    continue;
+                                    searchEntry =
+                                        busRouteSearches.emplace(turnRadius, std::move(search))
+                                            .first;
                                 }
-                            }
-                            if (entries->second.starts.empty()) {
+                                busRouteSearch = &searchEntry->second;
+                                feasibleRoutesExamined += busRouteSearch->feasibleRoutesExamined;
+                                sharedTimetableSplineIds +=
+                                    busRouteSearch->sharedTimetableSplineIds;
+                                if (busRouteSearch->longestCommonOrderedRun >
+                                    longestCommonOrderedRun) {
+                                    longestCommonOrderedRun =
+                                        busRouteSearch->longestCommonOrderedRun;
+                                    bestOverlapTimetableLine =
+                                        busRouteSearch->bestTimetableLineName;
+                                    bestOverlapDestination =
+                                        busRouteSearch->bestTimetableDestinationName;
+                                    bestOverlapEntry = busRouteSearch->bestEntry;
+                                    bestOverlapRouteSeed = busRouteSearch->bestRouteSeed;
+                                    bestOverlapRouteSplineCount =
+                                        busRouteSearch->bestRouteSplineCount;
+                                    bestOverlapTimetableSplineCount =
+                                        busRouteSearch->bestTimetableSplineCount;
+                                    bestOverlapTimetablePathOffset =
+                                        busRouteSearch->bestTimetablePathOffset;
+                                    bestOverlapRoutePathOffset =
+                                        busRouteSearch->bestRoutePathOffset;
+                                    nextOverlapTimetableSplineId =
+                                        busRouteSearch->nextTimetableSplineId;
+                                    nextOverlapRouteSplineId = busRouteSearch->nextRouteSplineId;
+                                    bestOverlapSplineIds = busRouteSearch->bestCommonSplineIds;
+                                }
+                            } catch (const std::exception& error) {
+                                unavailableAiBuses.insert(busPath);
+                                applicationLog.Warning("Skipping map AI bus '" + busPath +
+                                                       "': " + error.what());
                                 continue;
                             }
-                            for (const MapBusLineRouteStart& routeStart : entries->second.starts) {
+                            if (busRouteSearch == nullptr || busRouteSearch->starts.empty()) {
+                                continue;
+                            }
+                            for (const MapBusLineRouteStart& routeStart : busRouteSearch->starts) {
                                 if (assignedTimetableRoutes.insert(routeStart.timetableRouteIndex)
                                         .second) {
                                     matchedBusRoutes.push_back({busPath, routeStart});

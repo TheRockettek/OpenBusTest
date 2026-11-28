@@ -65,10 +65,12 @@ struct DiligentMapTerrainLayerSource {
     std::shared_ptr<const Image> texture;
     std::shared_ptr<const Image> transMap;
     std::shared_ptr<const Image> detailMap;
+    std::shared_ptr<const Image> nightMap;
     DiligentMaterialState material;
     std::filesystem::path texturePath;
     std::filesystem::path transMapPath;
     std::filesystem::path detailMapPath;
+    std::filesystem::path nightMapPath;
 };
 
 struct DiligentMapMeshBatch {
@@ -90,6 +92,7 @@ struct DiligentMapMeshBatch {
     std::shared_ptr<DiligentTexture2D> environmentMapTexture;
     std::shared_ptr<DiligentTexture2D> transMapTexture;
     std::shared_ptr<DiligentTexture2D> detailMapTexture;
+    std::shared_ptr<DiligentTexture2D> nightMapTexture;
     DiligentMaterialState material;
 
     // The caller supplies tile/world transforms, pass ordering, dynamic material state,

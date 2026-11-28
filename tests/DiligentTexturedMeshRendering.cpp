@@ -27,6 +27,7 @@
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentVehicleAsset.h"
 #include "render/MatrixMath.h"
+#include "render/ReflectionSettings.h"
 #include "render/map/PreparedMapScenery.h"
 #include "config/ModelConfigTypes.h"
 #include "scripting/ScriptRuntime.h"
@@ -763,6 +764,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                     vehicleAsset.submeshes()[1].materialIndex == 2 &&
                     vehicleAsset.submeshes()[0].texture == vehicleAsset.submeshes()[1].texture,
                 "Diligent vehicle asset did not preserve batch order or share texture uploads");
+        auto selectiveShadowSources = sources;
+        selectiveShadowSources[0].castsShadow = true;
+        DiligentVehicleAsset selectiveShadowVehicle(device, selectiveShadowSources);
+        require(selectiveShadowVehicle.shadowCasters(identity, identity).size() == 1,
+                "Diligent vehicle shadow pass did not honor per-mesh shadow selection");
 
         auto foregroundTexture = std::make_shared<Image>(Image{1, 1, {255, 0, 0, 255}});
         DiligentVehicleBatchSource foregroundBatch;
@@ -1563,6 +1569,13 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                        std::abs(caster.alphaCutoff - 0.99F) < 1.0e-6F;
                             }),
             "Diligent scenery shadows omitted near-opaque alpha-cutout casters");
+    auto selectiveShadowSource = nearOpaqueShadowSource;
+    selectiveShadowSource.batches.front().batch.castsShadow = true;
+    DiligentSceneryAsset selectiveShadowAsset(device, selectiveShadowSource);
+    require(openbus::app::buildDiligentMapSceneryShadowCasters(
+                fadePlacement, selectiveShadowAsset, identityMatrix(), identityMatrix())
+                    .size() == 1,
+            "Diligent scenery shadow pass did not honor per-mesh shadow selection");
     auto noDepthShadowSource = nearOpaqueShadowSource;
     for (auto& batch : noDepthShadowSource.batches) {
         batch.batch.noZwrite = true;

@@ -16,6 +16,20 @@ bool passengerRouteMatchesHof(const PassengerStopRouteState& route,
                               const openbus::config::HofData& hof);
 std::size_t matchingPlayerTimetableRouteCount(const std::vector<PassengerStopRouteState>& routes,
                                               const openbus::config::HofData& hof);
+struct AutomaticVehicleHofCandidate {
+    std::size_t depotIndex = 0;
+    std::size_t matchingRouteCount = 0;
+};
+
+struct AutomaticVehicleHofSelection {
+    std::optional<std::size_t> depotIndex;
+    std::size_t matchingRouteCount = 0;
+    bool selectedForVehicle = false;
+};
+
+AutomaticVehicleHofSelection
+selectAutomaticVehicleHof(const std::vector<AutomaticVehicleHofCandidate>& vehicleCandidates,
+                          const std::optional<AutomaticVehicleHofCandidate>& mapCandidate);
 const openbus::config::HofRoute* passengerRouteHofRoute(const PassengerStopRouteState& route,
                                                         const openbus::config::HofData& hof);
 std::string passengerRouteDisplayLine(const PassengerStopRouteState& route,

@@ -8,11 +8,13 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <span>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -738,6 +740,23 @@ class MapTrafficLaneNetwork {
 
   private:
     using Cell = std::pair<long long, long long>;
+    using SpawnLaneFilterKey =
+        std::tuple<int, std::optional<std::size_t>, bool, std::optional<std::size_t>>;
+
+    struct WeightedSpawnLane {
+        std::size_t laneIndex = 0;
+        double weight = 0.0;
+    };
+
+    struct SpawnLaneSelection {
+        std::vector<WeightedSpawnLane> candidates;
+        double totalWeight = 0.0;
+    };
+
+    struct SpawnLaneSelectionCache {
+        std::mutex mutex;
+        std::map<SpawnLaneFilterKey, std::shared_ptr<const SpawnLaneSelection>> selections;
+    };
 
     std::optional<MapTrafficLaneStart>
     selectLane(MapTrafficVehicleFilter vehicle, std::size_t selectionSeed,
@@ -764,6 +783,7 @@ class MapTrafficLaneNetwork {
     std::map<Cell, std::vector<std::size_t>> laneEndCells_;
     std::map<Cell, std::vector<std::size_t>> timetableStartCells_;
     std::vector<bool> nearMissByLane_;
+    mutable std::shared_ptr<SpawnLaneSelectionCache> spawnLaneSelectionCache_;
     std::size_t finalizedSegmentCount_ = 0;
     bool finalized_ = false;
 

@@ -69,7 +69,7 @@ MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t cen
                          double spawnWorldX, double spawnWorldY, std::size_t groundTextureIndex,
                          const std::filesystem::path& omsiRoot, SimulationState& simulationState,
                          AssetRequestManager& assetRequests, bool prepareInitialWindowAsync,
-                         int activeTileRadius)
+                         int activeTileRadius, std::optional<int> sceneryComplexityLimit)
     : mapDefinition_(map), groundTextureIndex_(groundTextureIndex), impl_(std::make_unique<Impl>()),
       scriptsEnabled_(!prepareInitialWindowAsync), asyncInitialLoad_(prepareInitialWindowAsync) {
     TraceScope trace("map", "MapRenderer::MapRenderer");
@@ -95,8 +95,9 @@ MapRenderer::MapRenderer(const openbus::map::MapDefinition& map, std::size_t cen
             std::max({impl_->sceneryProjectionRadiusScale, transform.scaleX, transform.scaleY});
     }
     impl_->leftHandTraffic = mapDefinition_.metadata.hasLeftHandTraffic;
-    sceneLoader_ = std::make_unique<MapSceneLoader>(
-        mapDefinition_, centerTileIndex, groundTextureIndex, omsiRoot, *impl_, assetRequests);
+    sceneLoader_ =
+        std::make_unique<MapSceneLoader>(mapDefinition_, centerTileIndex, groundTextureIndex,
+                                         omsiRoot, *impl_, assetRequests, sceneryComplexityLimit);
     {
         TraceScope loadTrace("map", "MapRenderer.startSceneLoad");
         sceneLoader_->load();
@@ -289,6 +290,10 @@ const std::vector<MapSceneryPlacementSnapshot>& MapRenderer::activeSceneryPlacem
                 }
                 placement.boundingRadius =
                     std::max(placement.boundingRadius, instance.boundingRadius);
+                if (placement.detailFactor != batch.detailFactor) {
+                    throw std::logic_error(
+                        "Scenery material batches disagree on their shared detail factor");
+                }
                 continue;
             }
             placementByMotionId.emplace(instance.motionObjectId, placements.size());
@@ -300,7 +305,8 @@ const std::vector<MapSceneryPlacementSnapshot>& MapRenderer::activeSceneryPlacem
                                   instance.sourceTileX,
                                   instance.sourceTileY,
                                   variables,
-                                  scriptRuntime});
+                                  scriptRuntime,
+                                  batch.detailFactor});
         }
     }
     impl_->activeSceneryPlacementsCached = true;

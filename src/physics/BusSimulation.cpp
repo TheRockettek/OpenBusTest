@@ -591,6 +591,10 @@ struct BusSimulation::Impl {
             simulationLog.Error("Invalid rolling-resistance force");
             throw std::invalid_argument("Rolling-resistance force must be finite and non-negative");
         }
+        if (configuration.longitudinalRotationPoint.has_value() &&
+            !std::isfinite(*configuration.longitudinalRotationPoint)) {
+            throw std::invalid_argument("Longitudinal rotation point must be finite");
+        }
         if (configuration.inverseMinimumTurnRadius > 0.0) {
             const auto steeringAxle =
                 std::find_if(configuration.axles.begin(), configuration.axles.end(),
@@ -604,7 +608,19 @@ struct BusSimulation::Impl {
                     }
                 }
                 if (wheelbase > 0.0) {
-                    maxSteerAngle = std::atan(configuration.inverseMinimumTurnRadius * wheelbase);
+                    if (configuration.longitudinalRotationPoint.has_value()) {
+                        const double steeringSpan =
+                            std::max(1.0, std::abs(steeringAxle->position -
+                                                   *configuration.longitudinalRotationPoint));
+                        constexpr double minimumSteerAngle = 10.0 * PI / 180.0;
+                        constexpr double maximumSteerAngle = 60.0 * PI / 180.0;
+                        maxSteerAngle = std::clamp(
+                            std::atan(configuration.inverseMinimumTurnRadius * steeringSpan),
+                            minimumSteerAngle, maximumSteerAngle);
+                    } else {
+                        maxSteerAngle =
+                            std::atan(configuration.inverseMinimumTurnRadius * wheelbase);
+                    }
                 }
             }
         }

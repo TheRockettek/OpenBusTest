@@ -38,6 +38,7 @@ struct BusModelPart {
     int renderType = 2;
     bool fixed = false;
     bool isShadow = false;
+    bool castsShadow = false;
     bool noCollision = false;
     std::string visibleVariable;
     int visibleValue = 0;
@@ -66,6 +67,7 @@ struct BusModelLoadResult {
     bool hasBoundingBox = false;
     std::array<double, 6> boundingBox = {};
     std::vector<double> lodThresholds;
+    std::optional<double> detailFactor;
     ConfigurationDiagnostics diagnostics;
 };
 

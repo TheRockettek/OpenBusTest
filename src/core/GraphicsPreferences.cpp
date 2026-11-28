@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 22> keys = {"display.mode",
+constexpr std::array<std::string_view, 23> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -49,7 +49,8 @@ constexpr std::array<std::string_view, 22> keys = {"display.mode",
                                                    "textures.map_texture_scale",
                                                    "lighting.scenery_light_limit",
                                                    "debug.temporal_view",
-                                                   "streaming.map_chunk_radius"};
+                                                   "streaming.map_chunk_radius",
+                                                   "visibility.scenery_complexity_limit"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -105,6 +106,19 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
                 "motion_validity or linear_depth");
         }
         preferences.temporalDebugView = std::string(value);
+        return;
+    }
+    if (key == keys[22]) {
+        if (value == "all") {
+            preferences.sceneryComplexityLimit.reset();
+            return;
+        }
+        const double complexity = parseNumber(value);
+        if (complexity < 0.0 || complexity > 100.0 || std::floor(complexity) != complexity) {
+            throw std::invalid_argument(
+                "scenery complexity limit must be 'all' or an integer from 0 to 100");
+        }
+        preferences.sceneryComplexityLimit = static_cast<int>(complexity);
         return;
     }
     const double number = parseNumber(value);
@@ -234,6 +248,12 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         stream << preferences.temporalDebugView;
     if (key == keys[21])
         stream << preferences.mapChunkRadius;
+    if (key == keys[22]) {
+        if (preferences.sceneryComplexityLimit.has_value())
+            stream << *preferences.sceneryComplexityLimit;
+        else
+            stream << "all";
+    }
     return stream.str();
 }
 
@@ -398,6 +418,8 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.temporalDebugView = edited.temporalDebugView;
     if (edited.mapChunkRadius != baseline.mapChunkRadius)
         disk.mapChunkRadius = edited.mapChunkRadius;
+    if (edited.sceneryComplexityLimit != baseline.sceneryComplexityLimit)
+        disk.sceneryComplexityLimit = edited.sceneryComplexityLimit;
     return disk;
 }
 

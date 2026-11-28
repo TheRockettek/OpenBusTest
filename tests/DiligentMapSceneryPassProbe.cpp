@@ -98,6 +98,24 @@ int main() {
         std::cerr << "Per-batch frustum culling was not conservative for visible bounds\n";
         return 1;
     }
+    DiligentMapSceneryPlacement detailPlacement;
+    detailPlacement.motionObjectId = 1;
+    detailPlacement.worldPosition = {0.0, 0.0, 0.0};
+    detailPlacement.boundingRadius = 1.0;
+    auto detailView = identity;
+    detailView[14] = -7.0;
+    const float ordinaryDetailFade =
+        diligentMapSceneryVisibilityFade(detailPlacement, detailView, identity, 0.2);
+    detailPlacement.detailFactor = 2.0;
+    const float highDetailFade =
+        diligentMapSceneryVisibilityFade(detailPlacement, detailView, identity, 0.2);
+    detailPlacement.detailFactor = 0.5;
+    const float lowDetailFade =
+        diligentMapSceneryVisibilityFade(detailPlacement, detailView, identity, 0.2);
+    if (!(highDetailFade < ordinaryDetailFade && ordinaryDetailFade < lowDetailFade)) {
+        std::cerr << "Model detail factor did not scale the scenery visibility threshold\n";
+        return 1;
+    }
     const double diagonal = std::sqrt(0.5);
     auto rotatedNonUniformScale = identity;
     rotatedNonUniformScale[0] = diagonal * 2.0;

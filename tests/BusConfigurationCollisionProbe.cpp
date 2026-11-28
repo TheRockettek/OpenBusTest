@@ -41,7 +41,7 @@ int main() {
     const std::filesystem::path root =
         openbus::probe::makeProbeDirectory("openbus_bus_collision_probe");
     std::filesystem::create_directories(root);
-    writeBusConfig(root / "bus.bus", "[rollwiderstand]\n1500\n");
+    writeBusConfig(root / "bus.bus", "[rollwiderstand]\n1500\n[rot_pnt_long]\n0.5\n");
 
     std::ofstream mesh(root / "body.obj");
     mesh << "v 0 0 0\n";
@@ -107,10 +107,16 @@ int main() {
     const bool authoredResistanceWasTransferred =
         meshConfiguration.rollingResistanceForceNewtons.has_value() &&
         nearlyEqual(*meshConfiguration.rollingResistanceForceNewtons, 1500.0);
+    const bool authoredRotationPointWasTransferred =
+        meshConfiguration.longitudinalRotationPoint.has_value() &&
+        nearlyEqual(*meshConfiguration.longitudinalRotationPoint, 0.5);
     std::ostringstream exportedConfiguration;
     writeBusConfigurationJson(exportedConfiguration, meshConfiguration);
     const bool authoredResistanceAppearsInExport =
         exportedConfiguration.str().find("\"rolling_resistance_force_N\": 1500") !=
+        std::string::npos;
+    const bool authoredRotationPointAppearsInExport =
+        exportedConfiguration.str().find("\"longitudinal_rotation_point_m\": 0.5") !=
         std::string::npos;
 
     writeModelConfig(true);
@@ -239,7 +245,8 @@ int main() {
     }
     openbus::probe::removeProbeDirectory(root);
     if (!meshWasBuilt || !modelBoundsApplied || !wheelColliderMatchesVisualEnvelope ||
-        !authoredResistanceWasTransferred || !authoredResistanceAppearsInExport ||
+        !authoredResistanceWasTransferred || !authoredRotationPointWasTransferred ||
+        !authoredResistanceAppearsInExport || !authoredRotationPointAppearsInExport ||
         !boxFallbackApplied ||
         !negativeRollingResistanceRejected || !nestedModelMeshResolved || !cogApplied ||
         !precedenceWorks || !invalidCogRejected) {
@@ -247,7 +254,9 @@ int main() {
                   << " modelBounds=" << modelBoundsApplied
                   << " wheelCollider=" << wheelColliderMatchesVisualEnvelope
                   << " rollingResistance=" << authoredResistanceWasTransferred
+                  << " rotationPoint=" << authoredRotationPointWasTransferred
                   << " rollingResistanceExport=" << authoredResistanceAppearsInExport
+                  << " rotationPointExport=" << authoredRotationPointAppearsInExport
                   << " nocollisionFallback=" << boxFallbackApplied
                   << " invalidRollingResistance=" << negativeRollingResistanceRejected
                   << " nestedModel=" << nestedModelMeshResolved << " cog=" << cogApplied

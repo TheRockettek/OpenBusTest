@@ -268,7 +268,9 @@ int main(int argc, char** argv) {
                     std::ofstream statusFile(statusPath);
                     statusFile << "[profilepnt]\n0\n0\n0\n0\n"
                                   "[onlyeditor]\n[nocollision]\n"
-                                  "[texture]\nroad.bmp\n[matl_alpha]\n1\n"
+                                  "[texture]\nroad.bmp\n[matl]\nroad.bmp\n0\n"
+                                  "[matl_alpha]\n1\n[texture]\nroad2.bmp\n"
+                                  "[matl]\nother.bmp\n0\n"
                                   "[scaletexbylength]\n[profile]\n0\n"
                                   "[profilepnt]\n-1\n0\n0\n0\n"
                                   "[unknown_spline_profile]\n";
@@ -280,6 +282,10 @@ int main(int argc, char** argv) {
                                       std::istreambuf_iterator<char>());
                 require(logInput.is_open() &&
                             log.find("Configuration tag [onlyeditor] recognized and active") !=
+                                std::string::npos &&
+                            log.find("Configuration tag [matl] recognized and active") !=
+                                std::string::npos &&
+                            log.find("Configuration tag [matl] recognized but ignored") !=
                                 std::string::npos &&
                             log.find("Configuration tag [matl_alpha] recognized and active") !=
                                 std::string::npos &&

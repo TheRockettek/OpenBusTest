@@ -248,6 +248,31 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                 logStatus(sectionLine, "texture", openbus::config::ConfigurationTagStatus::Ignored,
                           "texture mapping has no filename");
             }
+        } else if (section == "[matl]" && hasCurrentTexture) {
+            std::string materialTexture;
+            std::string materialIndexText;
+            int materialIndex = -1;
+            bool applied = false;
+            if (readPayload(lines, cursor, materialTexture) &&
+                readPayload(lines, cursor, materialIndexText)) {
+                const char* begin = materialIndexText.data();
+                const char* end = begin + materialIndexText.size();
+                const auto parsed = std::from_chars(begin, end, materialIndex);
+                applied = parsed.ec == std::errc{} && parsed.ptr == end && materialIndex == 0 &&
+                          openbus::config::lower(materialTexture) ==
+                              openbus::config::lower(profile.textures[currentTextureIndex]);
+            }
+            logStatus(sectionLine, "matl",
+                      applied ? openbus::config::ConfigurationTagStatus::Active
+                              : openbus::config::ConfigurationTagStatus::Ignored,
+                      applied ? "default material binding matches the active profile texture"
+                              : "custom or malformed material binding is not applied");
+            if (!applied) {
+                openbus::config::logUnhandledConfigurationTag(
+                    "spline profile (.sli)", path, sectionLine, "matl",
+                    "custom or malformed material binding is not applied");
+                profile.unsupportedDirectives.push_back({"matl", sectionLine});
+            }
         } else if (section == "[matl_alpha]" && hasCurrentTexture) {
             std::string alphaModeText;
             int alphaMode = 0;

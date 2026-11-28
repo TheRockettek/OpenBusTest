@@ -896,6 +896,27 @@ void verifyPlayerTimetableController() {
     unrelatedHof.routes = {{"9001", 0, false, {"UNRELATED_A", "UNRELATED_B"}, "Other", "900"}};
     require(matchingPlayerTimetableRouteCount({independentRoute}, unrelatedHof) == 0,
             "HOF auto-matching rejects files with no compatible map timetable route");
+    const auto vehiclePreferredHof = selectAutomaticVehicleHof(
+        {{1, 0}}, AutomaticVehicleHofCandidate{2, 1});
+    require(vehiclePreferredHof.depotIndex == 1 && vehiclePreferredHof.selectedForVehicle &&
+                vehiclePreferredHof.matchingRouteCount == 0,
+            "a unique HOF in the selected vehicle folder takes precedence over map matching");
+    const auto routeRankedVehicleHof =
+        selectAutomaticVehicleHof({{1, 1}, {2, 2}}, AutomaticVehicleHofCandidate{3, 3});
+    require(routeRankedVehicleHof.depotIndex == 2 && routeRankedVehicleHof.selectedForVehicle &&
+                routeRankedVehicleHof.matchingRouteCount == 2,
+            "multiple vehicle-local HOFs are ranked by map route overlap");
+    const auto tiedVehicleHofs =
+        selectAutomaticVehicleHof({{1, 2}, {2, 2}}, AutomaticVehicleHofCandidate{3, 1});
+    require(tiedVehicleHofs.depotIndex == 3 && !tiedVehicleHofs.selectedForVehicle &&
+                tiedVehicleHofs.matchingRouteCount == 1,
+            "tied vehicle-local HOFs fall back to the existing global map match");
+    const auto globalFallbackHof =
+        selectAutomaticVehicleHof({}, AutomaticVehicleHofCandidate{4, 1});
+    require(globalFallbackHof.depotIndex == 4 && !globalFallbackHof.selectedForVehicle,
+            "maps without vehicle-local HOFs retain global route matching");
+    require(!selectAutomaticVehicleHof({}, std::nullopt).depotIndex,
+            "automatic HOF matching returns no selection when neither policy matches");
     auto unmatchedSameKey = independentRoute;
     auto unmatchedStops = hofStops;
     unmatchedStops[0].name = "Unrelated origin";
@@ -3668,6 +3689,14 @@ void verifyDrivingBehavior() {
     }
     require(selectedInternalSpawnLane,
             "seeded road spawn selection can choose a connected internal lane");
+    for (std::size_t seed = 1; seed <= 64; ++seed) {
+        const auto cachedSelection =
+            connectedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, seed);
+        const auto referenceSelection =
+            connectedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, seed, {{0, 0}});
+        require(cachedSelection == referenceSelection,
+                "cached spawn-lane filtering preserves the uncached weighted selection");
+    }
     require(connectedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{0, 0}})
                 .has_value() &&
                 !connectedSpawnLanes
@@ -3687,6 +3716,10 @@ void verifyDrivingBehavior() {
     streamedSpawnLanes.finalize();
     const auto oldLocalLane =
         streamedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{0, 0}});
+    const auto oldCachedSelection =
+        streamedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, 1);
+    require(oldCachedSelection == std::optional<MapTrafficLaneStart>{{1100, 0}},
+            "initial streamed spawn lanes are cached before appending another tile");
     require(!streamedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{3, 0}}),
             "an unloaded tile has no local spawn lane");
     addStreamedLanes(3);
@@ -3702,6 +3735,12 @@ void verifyDrivingBehavior() {
                 mapTrafficSpawnCandidatesOverlapActiveTiles(
                     mapTrafficRouteSpawnCandidates(*newLocalRoute, 4.5), {{3, 0}}),
             "the replacement route provides a spawn candidate in the new active tile");
+    for (std::size_t seed = 1; seed <= 64; ++seed) {
+        require(streamedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, seed) ==
+                    streamedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, seed,
+                                                              {{0, 0}, {3, 0}}),
+                "appending streamed lanes invalidates cached spawn-lane filters");
+    }
     const auto connectedSpawnRoute = connectedSpawnLanes.buildRoute(1010);
     require(connectedSpawnRoute.has_value(),
             "a connected road lane builds a route for interior spawn candidates");

@@ -183,6 +183,7 @@ BusConfiguration configurationFromVehicleConfig(const VehicleConfig& source,
     configuration.hasOutsideCameraCenter = source.hasOutsideCameraCenter;
     configuration.collisionWidth = boundingBox[0];
     configuration.inverseMinimumTurnRadius = source.inverseMinimumTurnRadius;
+    configuration.longitudinalRotationPoint = source.longitudinalRotationPoint;
     configuration.length = boundingBox[1];
     configuration.mass = source.massTonnes * 1000.0;
     configuration.momentOfInertia = source.momentOfInertia;
@@ -486,6 +487,13 @@ void writeBusConfigurationJson(std::ostream& output, const BusConfiguration& con
               "  },\n"
               "  \"center_of_gravity_height_m\": "
            << configuration.centerOfGravityHeight << ",\n"
+           << "  \"longitudinal_rotation_point_m\": ";
+    if (configuration.longitudinalRotationPoint.has_value()) {
+        output << *configuration.longitudinalRotationPoint;
+    } else {
+        output << "null";
+    }
+    output << ",\n"
            << "  \"articulated\": " << (configuration.articulated ? "true" : "false")
            << ",\n"
               "  \"collision_box\": {\n"

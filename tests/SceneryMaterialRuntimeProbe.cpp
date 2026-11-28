@@ -34,6 +34,56 @@ int main() {
     if (result.nightmapStrength != 0.25F || result.lightmapStrength != 0.25F) {
         return fail("Weather did not override night strength without script state");
     }
+    auto scheduledConfig = config;
+    scheduledConfig.nightMapMode = 1;
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, nullptr, 0.75);
+    if (result.nightmapStrength != 1.0F) {
+        return fail("Always-on night-map mode did not override weather");
+    }
+    scheduledConfig.nightMapMode = 2;
+    openbus::scripting::SceneryObject clock;
+    clock.set("time", 22.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.75F) {
+        return fail("Residential night-map mode suppressed lighting before 23:00");
+    }
+    clock.set("time", 23.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("Residential night-map mode remained active at 23:00");
+    }
+    clock.set("time", 5.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("Residential night-map mode remained active before 06:00");
+    }
+    scheduledConfig.nightMapMode = 3;
+    clock.set("time", 17.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.75F) {
+        return fail("Commercial night-map mode suppressed lighting before 18:00");
+    }
+    clock.set("time", 18.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("Commercial night-map mode remained active at 18:00");
+    }
+    scheduledConfig.nightMapMode = 4;
+    clock.set("time", 14.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.75F) {
+        return fail("School night-map mode suppressed lighting before 15:00");
+    }
+    clock.set("time", 15.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("School night-map mode remained active at 15:00");
+    }
+    scheduledConfig.nightMapMode = 0;
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.75F) {
+        return fail("Default night-map mode did not follow weather brightness");
+    }
     alpha.clear();
     result = openbus::map::resolveSceneryMaterialRuntime(config, nullptr, std::nullopt);
     if (result.alphaScale != 1.0) {

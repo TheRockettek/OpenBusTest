@@ -514,6 +514,7 @@ int main(int argc, char** argv) {
     variants << "[mesh]\ndisplay.obj\n"
                 "[collision_mesh]\ncollision.obj\n"
                 "[boundingbox]\n2.5\n13.5\n3.66\n0\n0\n2.23\n"
+                "[detail_factor]\n2.5\n"
                 "[vfdmaxmin]\n-1\n-2\n-3\n1\n2\n3\ninterior\n"
                 "[tex_detail_factor]\n0.35\n"
                 "[terrainmapping]\n"
@@ -548,7 +549,8 @@ int main(int argc, char** argv) {
         conditional.vfdDisplayBounds[0].minimumAndMaximum !=
             std::array<double, 6>{-1.0, -2.0, -3.0, 1.0, 2.0, 3.0} ||
         conditional.vfdDisplayBounds[0].viewContextFlag != "interior" ||
-        conditional.textureDetailFactor != 0.35 || conditional.terrainMappings.size() != 1 ||
+        conditional.detailFactor != 2.5 || conditional.textureDetailFactor != 0.35 ||
+        conditional.terrainMappings.size() != 1 ||
         conditional.terrainMappings[0].payload !=
             std::vector<std::string>{"  terrain\\ground.dds  ", "descriptor \"alpha\""} ||
         conditional.textureChangeRecords.size() != 3 ||
@@ -563,6 +565,19 @@ int main(int argc, char** argv) {
             std::vector<std::string>{"2", "first.dds", "second.dds"}) {
         std::cerr << "conditional material fixture failed to parse\n";
         return 1;
+    }
+    const std::filesystem::path invalidDetailFactorPath = root / "invalid_detail_factor.cfg";
+    for (const std::string value : {"0", "-1", "nan"}) {
+        std::ofstream invalidDetailFactor(invalidDetailFactorPath, std::ios::trunc);
+        invalidDetailFactor << "[detail_factor]\n" << value << '\n';
+        invalidDetailFactor.close();
+        const ModelConfig invalidDetailFactorConfig =
+            loadModelConfig(invalidDetailFactorPath, root, ModelConfigKind::Bus, variables);
+        if (!invalidDetailFactorConfig.diagnostics.hasErrors() ||
+            invalidDetailFactorConfig.detailFactor.has_value()) {
+            std::cerr << "invalid [detail_factor] value was accepted: " << value << '\n';
+            return 1;
+        }
     }
     const std::filesystem::path emptyMaterialPath = root / "empty_material.cfg";
     std::ofstream emptyMaterial(emptyMaterialPath);
@@ -1028,7 +1043,8 @@ int main(int argc, char** argv) {
         result.spotlights[0].parameters !=
             std::array<double, 12>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12} ||
         result.parts.size() != 1 ||
-        !result.parts[0].isShadow || !result.parts[0].noCollision ||
+        !result.parts[0].isShadow || !result.parts[0].castsShadow ||
+        !result.parts[0].noCollision ||
         result.collisionMeshes.size() != 1 || !result.collisionMeshes[0].hasPart ||
         !result.hasBoundingBox || result.scriptTextures.size() != 1 ||
         result.smokes.size() != 1 || result.smokes[0].fields[6] != "SmokeController" ||
@@ -1069,6 +1085,7 @@ int main(int argc, char** argv) {
     }
     std::ostringstream jsonOutput;
     jsonConfig.textureDetailFactor = 0.35;
+    jsonConfig.detailFactor = 2.5;
     jsonConfig.vfdDisplayBounds.push_back(
         {.minimumAndMaximum = {-1.0, -2.0, -3.0, 1.0, 2.0, 3.0}, .viewContextFlag = "3"});
     jsonConfig.scriptTextures.push_back(
@@ -1144,6 +1161,7 @@ int main(int argc, char** argv) {
             std::string::npos ||
         jsonOutput.str().find("\"texture_detail_factor\": 0.34999999999999998") ==
             std::string::npos ||
+        jsonOutput.str().find("\"detail_factor\": 2.5") == std::string::npos ||
         jsonOutput.str().find(
             "\"terrain_mappings\": [{\"source_line\":42,\"payload\":[\"terrain\\\\ground.dds\","
             "\"descriptor \\\"alpha\\\"\"]}]") == std::string::npos ||

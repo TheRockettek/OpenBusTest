@@ -31,6 +31,7 @@ max_fps = 0
 [visibility]
 main_minimum_object_percent = 0
 mirrors_minimum_object_percent = 0
+scenery_complexity_limit = all
 
 [textures]
 anisotropic_filtering = 1
@@ -68,6 +69,7 @@ vehicle_frustum_culling = true
 | `reflections.max_fps` | Reflection update rate; `0` disables the cap, otherwise `1`–`1000` | Live after saving |
 | `visibility.main_minimum_object_percent` | Minimum projected object size in the main view, `0`–`100` percent | Live |
 | `visibility.mirrors_minimum_object_percent` | Minimum projected object size in mirror views, `0`–`100` percent | Live |
+| `visibility.scenery_complexity_limit` | `all` shows every object; an integer `0`–`100` hides objects with a higher SCO `[complexity]` value | Restart OpenBus |
 | `textures.anisotropic_filtering` | `1` (off), `2`, `4`, `8`, or `16` | Live after saving |
 | `textures.generate_mipmaps` | Generate mipmaps for decoded static vehicle and map textures | Live after saving |
 | `textures.map_texture_scale` | Map texture resolution factor, `0.25`–`1.0` | Live after saving |
@@ -82,6 +84,8 @@ Map render content and collision data stream around the player. The radius is me
 tiles on each axis (a square/Chebyshev window): the default radius `2` keeps up to `5x5` tiles
 active, with inactive tile content evicted as the player moves. Changing the radius in either
 Graphics page and saving updates both render and collision streaming immediately.
+Scenery complexity filtering excludes hidden objects before scenery asset preparation;
+untagged objects and map traffic-path data remain available. The limit defaults to `all`.
 Scenery resources are requested from the player's tile outward and published incrementally to
 avoid concentrating a whole window's GPU uploads into one frame. A smaller radius can reduce
 streaming and texture-memory pressure further.

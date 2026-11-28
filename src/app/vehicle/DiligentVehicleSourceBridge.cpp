@@ -318,6 +318,7 @@ makeDiligentVehicleBatchSource(const Vehicle::DisplayPart& part, std::size_t dis
     source.compressedTextureArray = textures.compressedTextureArray;
     source.auxiliaryTextures = textures.auxiliary;
     source.animationGroupIndex = displayPartIndex;
+    source.castsShadow = part.castsShadow;
 
     const Variables defaultVariables;
     source.material = makeDiligentVehicleMaterialState(batch, defaultVariables, 1.0);

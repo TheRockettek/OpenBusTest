@@ -134,6 +134,7 @@ struct MapRenderer::Impl {
         std::array<float, 3> emissionColor = {};
         float specularPower = 8.0F;
         int renderType = 2;
+        double detailFactor = 1.0;
         bool noZwrite = false;
         bool noZcheck = false;
         double boundingRadius = 0.0;

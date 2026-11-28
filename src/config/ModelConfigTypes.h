@@ -200,6 +200,7 @@ struct ModelPart {
     bool hasRenderType = false;
     bool fixed = false;
     bool isShadow = false;
+    bool castsShadow = false;
     bool noCollision = false;
     bool smoothSkin = false;
     std::vector<ModelBoneBinding> boneBindings;
@@ -240,6 +241,7 @@ struct ModelConfig {
     bool hasBoundingBox = false;
     // OMSI model bounds: size X/Y/Z followed by center X/Y/Z.
     std::array<double, 6> boundingBox = {};
+    std::optional<double> detailFactor;
     std::optional<double> textureDetailFactor;
     std::vector<ModelTerrainMapping> terrainMappings;
     std::vector<ModelTextureChangeRecord> textureChangeRecords;

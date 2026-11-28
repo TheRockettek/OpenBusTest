@@ -821,8 +821,7 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
         const openbus::map::MapSceneryBatch& source = batches[index].source.batch;
         usesScriptTextures =
             usesScriptTextures || source.scriptTextureIndex >= 0 || source.textTextureIndex >= 0;
-        usesFreeTextureVariables =
-            usesFreeTextureVariables || !source.freeTextureVariable.empty();
+        usesFreeTextureVariables = usesFreeTextureVariables || !source.freeTextureVariable.empty();
     }
     const bool usesRuntimeTextures = usesScriptTextures || usesFreeTextureVariables;
     if (!usesRuntimeTextures) {
@@ -1276,8 +1275,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
 
     DiligentSceneryDrawResult result;
     std::optional<double> modelViewScale;
-    const auto isVisibleInView = [&](const std::array<double, 3>& localCenter,
-                                     double localRadius) {
+    const auto isVisibleInView = [&](const std::array<double, 3>& localCenter, double localRadius) {
         if (!modelViewScale.has_value()) {
             modelViewScale = maximumLinearTransformScale(modelView);
         }
@@ -1341,8 +1339,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                     throw std::invalid_argument(
                         "Diligent tree visibility fade must be finite and in [0, 1]");
                 }
-                if (treeDraws[index].viewBoundsTested &&
-                    !treeDraws[index].viewBoundsVisible) {
+                if (treeDraws[index].viewBoundsTested && !treeDraws[index].viewBoundsVisible) {
                     continue;
                 }
                 const bool transparentTree = trees[index].source.noZwrite || visibilityFade < 1.0F;
@@ -1363,8 +1360,8 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             }
         }
         if (pass == DiligentSceneryPass::Transparent) {
-            orderDiligentTransparentScenery(batches, order, trees, transparentTreeOrder,
-                                            modelView, drawScratch.transparentOrder);
+            orderDiligentTransparentScenery(batches, order, trees, transparentTreeOrder, modelView,
+                                            drawScratch.transparentOrder);
         }
         if (order.empty() && !drawsTrees) {
             return result;

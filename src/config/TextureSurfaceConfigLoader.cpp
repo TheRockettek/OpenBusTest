@@ -60,15 +60,18 @@ loadTextureSurfaceConfiguration(const std::filesystem::path& texturePath) {
                            keyword == "nightmapmode";
         const bool roadPhysics =
             keyword == "puddles" || keyword == "moisture" || keyword == "surface";
-        logConfigurationTagStatus(
-            "texture surface CFG", configPath, line.number, keyword,
-            roadPhysics
+        const ConfigurationTagStatus status =
+            roadPhysics || keyword == "nightmapmode"
                 ? ConfigurationTagStatus::Active
-                : (known ? ConfigurationTagStatus::Ignored : ConfigurationTagStatus::Unknown),
+                : (known ? ConfigurationTagStatus::Ignored : ConfigurationTagStatus::Unknown);
+        const char* statusReason =
             roadPhysics ? "used for approximate spline-road wheel grip and moisture shading; "
                           "other surfaces are not yet supported"
-                        : (known ? "texture night-map mode is parsed but not applied"
-                                 : "unknown texture surface configuration section"));
+            : keyword == "nightmapmode" ? "used to select the material night-map schedule"
+            : known                     ? "known texture surface section is not applied"
+                                        : "unknown texture surface configuration section";
+        logConfigurationTagStatus("texture surface CFG", configPath, line.number, keyword, status,
+                                  statusReason);
         if (keyword == "puddles") {
             result.supportsPuddles = true;
             result.supportsMoisture = true;
@@ -92,7 +95,12 @@ loadTextureSurfaceConfiguration(const std::filesystem::path& texturePath) {
                     result.surfaceType = value;
                 }
             } else {
-                result.nightMapMode = value;
+                if (value < 0 || value > 4) {
+                    result.diagnostics.error(valueLine.number, keyword,
+                                             "night-map mode must be between 0 and 4");
+                } else {
+                    result.nightMapMode = value;
+                }
             }
         } else {
             result.diagnostics.warning(line.number, keyword,

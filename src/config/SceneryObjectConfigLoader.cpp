@@ -155,8 +155,6 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                 } else if (keyword == "complexity") {
                     ignoredReason =
                         "value retained but scenery detail filtering is not implemented";
-                } else if (keyword == "nightmapmode") {
-                    ignoredReason = "value retained but night-map mode behavior is not implemented";
                 }
                 openbus::config::logConfigurationTagStatus(
                     "scenery object (.sco)", configPath, line.number, line.keyword(),
@@ -503,6 +501,9 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                 } else {
                     if (keyword == "complexity") {
                         result.complexity = mode;
+                    } else if (mode < 0 || mode > 4) {
+                        result.diagnostics.error(value.number, keyword,
+                                                 "expected a mode from 0 through 4");
                     } else {
                         result.nightMapMode = mode;
                     }

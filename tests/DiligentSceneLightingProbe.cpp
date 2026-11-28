@@ -1,4 +1,5 @@
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/MapLighting.h"
 
 #include <array>
 #include <cmath>
@@ -54,6 +55,11 @@ int main() {
                 "directional lighting changed when the camera rotated");
         require(first.objectToView == firstView && second.objectToView == secondView,
                 "scene lighting did not retain the view transform for world-space geometry");
+        require(mapLightStrengthForEnvironmentBrightness(1.0) == 0.0 &&
+                    mapLightStrengthForEnvironmentBrightness(0.0) == 1.0 &&
+                    mapLightStrengthForEnvironmentBrightness(0.25) == 0.75 &&
+                    mapLightStrengthForEnvironmentBrightness(std::nullopt) == 0.0,
+                "terrain lightmap strength did not follow environment brightness");
 
         const Matrix4 singular = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
                                   0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};

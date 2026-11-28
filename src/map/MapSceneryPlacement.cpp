@@ -302,6 +302,12 @@ std::uint64_t mixCarparkSeed(std::uint64_t value) noexcept {
 
 } // namespace
 
+bool mapSceneryComplexityVisible(std::optional<int> authoredComplexity,
+                                 std::optional<int> complexityLimit) noexcept {
+    return !complexityLimit.has_value() || !authoredComplexity.has_value() ||
+           *authoredComplexity <= *complexityLimit;
+}
+
 std::optional<std::size_t> selectMapCarparkVehicle(double occupancyPercent,
                                                    std::size_t candidateCount, int tileX, int tileY,
                                                    int objectId,
