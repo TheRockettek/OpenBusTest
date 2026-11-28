@@ -1827,6 +1827,18 @@ DiligentTexturedMesh::DiligentTexturedMesh(Diligent::IRenderDevice& device,
     : impl_(std::make_unique<Impl>(device, vertices, indices, true, weights, true)) {}
 DiligentTexturedMesh::~DiligentTexturedMesh() = default;
 
+bool DiligentTexturedMesh::isIndexed() const noexcept {
+    return static_cast<bool>(impl_->indices);
+}
+
+Diligent::Uint32 DiligentTexturedMesh::indexCount() const noexcept {
+    return impl_->indices ? impl_->count : 0;
+}
+
+Diligent::Uint32 DiligentTexturedMesh::vertexCount() const noexcept {
+    return impl_->indices ? 0 : impl_->count;
+}
+
 DiligentTexturedMeshRenderer::DiligentTexturedMeshRenderer(Diligent::IRenderDevice& device,
                                                            Diligent::TEXTURE_FORMAT colorFormat,
                                                            Diligent::TEXTURE_FORMAT depthFormat)
@@ -2232,7 +2244,8 @@ void DiligentTexturedMeshRenderer::drawImpl(
     Diligent::ITextureView& texture, bool textureArray, const Matrix4& modelViewProjection,
     DiligentMaterialState material, const DiligentLightingParameters& lighting,
     const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
-    const DiligentSkinDraw* skin, std::span<const DiligentMeshInstanceTransform> instances) {
+    const DiligentSkinDraw* skin, std::span<const DiligentMeshInstanceTransform> instances,
+    Diligent::IBuffer* indirectArgs, Diligent::Uint64 indirectOffset) {
     using namespace Diligent;
     if (mesh.impl_->device.RawPtr() != impl_->device.RawPtr()) {
         throw std::invalid_argument("Diligent mesh belongs to a different device");
@@ -2611,14 +2624,39 @@ void DiligentTexturedMeshRenderer::drawImpl(
     context.CommitShaderResources(binding, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     if (mesh.impl_->indices) {
         context.SetIndexBuffer(mesh.impl_->indices, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        DrawIndexedAttribs attributes;
-        attributes.NumIndices = mesh.impl_->count;
-        attributes.IndexType = VT_UINT32;
-        if (!instances.empty()) {
-            attributes.NumInstances = static_cast<Uint32>(instances.size());
+        if (indirectArgs != nullptr) {
+            if (!instances.empty() || skin != nullptr) {
+                throw std::invalid_argument(
+                    "Diligent indirect scenery draws do not support instancing or skinning");
+            }
+            DrawIndexedIndirectAttribs attributes;
+            attributes.IndexType = VT_UINT32;
+            attributes.pAttribsBuffer = indirectArgs;
+            attributes.DrawArgsOffset = indirectOffset;
+            attributes.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            context.DrawIndexedIndirect(attributes);
+        } else {
+            DrawIndexedAttribs attributes;
+            attributes.NumIndices = mesh.impl_->count;
+            attributes.IndexType = VT_UINT32;
+            if (!instances.empty()) {
+                attributes.NumInstances = static_cast<Uint32>(instances.size());
+            }
+            context.DrawIndexed(attributes);
         }
-        context.DrawIndexed(attributes);
     } else {
+        if (indirectArgs != nullptr) {
+            if (!instances.empty() || skin != nullptr) {
+                throw std::invalid_argument(
+                    "Diligent indirect scenery draws do not support instancing or skinning");
+            }
+            DrawIndirectAttribs attributes;
+            attributes.pAttribsBuffer = indirectArgs;
+            attributes.DrawArgsOffset = indirectOffset;
+            attributes.AttribsBufferStateTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+            context.DrawIndirect(attributes);
+            return;
+        }
         DrawAttribs attributes;
         attributes.NumVertices = mesh.impl_->count;
         if (!instances.empty()) {
@@ -2626,6 +2664,45 @@ void DiligentTexturedMeshRenderer::drawImpl(
         }
         context.Draw(attributes);
     }
+}
+
+void DiligentTexturedMeshRenderer::drawIndexedIndirect(
+    Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+    Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
+    Diligent::IBuffer& argumentBuffer, Diligent::Uint64 argumentOffset,
+    const DiligentMotionParameters* motion, DiligentMaterialState material,
+    const DiligentLightingParameters& lighting, Diligent::ITextureView* normalMap) {
+    if (!mesh.isIndexed()) {
+        throw std::invalid_argument("Diligent indexed indirect draw requires indexed geometry");
+    }
+    const auto dimension = texture.GetDesc().TextureDim;
+    if (dimension != Diligent::RESOURCE_DIM_TEX_2D &&
+        dimension != Diligent::RESOURCE_DIM_TEX_2D_ARRAY) {
+        throw std::invalid_argument("Diligent model requires a 2D or 2D-array shader view");
+    }
+    drawImpl(context, mesh, texture, dimension == Diligent::RESOURCE_DIM_TEX_2D_ARRAY,
+             modelViewProjection, material, lighting, motion, normalMap, nullptr, {},
+             &argumentBuffer, argumentOffset);
+}
+
+void DiligentTexturedMeshRenderer::drawIndirect(
+    Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+    Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
+    Diligent::IBuffer& argumentBuffer, Diligent::Uint64 argumentOffset,
+    const DiligentMotionParameters* motion, DiligentMaterialState material,
+    const DiligentLightingParameters& lighting, Diligent::ITextureView* normalMap) {
+    if (mesh.isIndexed()) {
+        throw std::invalid_argument(
+            "Diligent non-indexed indirect draw requires non-indexed geometry");
+    }
+    const auto dimension = texture.GetDesc().TextureDim;
+    if (dimension != Diligent::RESOURCE_DIM_TEX_2D &&
+        dimension != Diligent::RESOURCE_DIM_TEX_2D_ARRAY) {
+        throw std::invalid_argument("Diligent model requires a 2D or 2D-array shader view");
+    }
+    drawImpl(context, mesh, texture, dimension == Diligent::RESOURCE_DIM_TEX_2D_ARRAY,
+             modelViewProjection, material, lighting, motion, normalMap, nullptr, {},
+             &argumentBuffer, argumentOffset);
 }
 
 void DiligentTexturedMeshRenderer::draw(Diligent::IDeviceContext& context,

@@ -12,8 +12,9 @@
 #include <vector>
 
 namespace Diligent {
+struct IBuffer;
 struct IRenderDevice;
-}
+} // namespace Diligent
 
 namespace openbus::rendering {
 
@@ -41,6 +42,8 @@ struct DiligentSceneryOpaqueDraw {
     // lifetime remain owned by the caller through the draw.
     Diligent::ITextureView* dynamicTexture = nullptr;
     Diligent::ITextureView* textTexture = nullptr;
+    Diligent::IBuffer* indirectArgsBuffer = nullptr;
+    Diligent::Uint64 indirectArgsOffset = 0;
     float visibilityFade = 1.0F;
     std::optional<std::size_t> sceneryLodIndex;
     // The caller must determine this from the current model-view transform.
@@ -65,6 +68,7 @@ struct DiligentSceneryBatch {
     std::shared_ptr<DiligentTexturedMesh> mesh;
     DiligentSceneryTextures textures;
     std::array<double, 3> localCenter = {};
+    double localRadius = 0.0;
 
     // The returned selectedItem, if any, is valid while this batch's selection remains alive.
     [[nodiscard]] openbus::map::SceneryMaterialRuntimeState
@@ -115,6 +119,7 @@ struct DiligentSceneryTreeBatch {
     std::shared_ptr<const SharedMapTextureImages::SeasonalPaths> seasonTexturePaths;
     std::shared_ptr<DiligentTexturedMesh> mesh;
     std::shared_ptr<DiligentTexture2D> texture;
+    double localRadius = 0.0;
 
     // The caller supplies the tree's world/view transform and season-streamed texture.
     // Returns false for a missing asset or fully faded tree.

@@ -3210,7 +3210,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 for (std::size_t placementIndex = 0;
                      placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
                     const auto& placement = sceneryUpdate.placements[placementIndex];
-                    const auto* asset = sceneryUpdate.resolvedAssets[placementIndex];
+                    const auto* asset =
+                        renderer.sceneryAsset(placement.configPath, placement.assetRoot);
                     if (asset == nullptr) {
                         continue;
                     }
@@ -3413,6 +3414,18 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 const Matrix4 reflectionViewProjection =
                                     openbus::rendering::multiplyMatrix4(reflectionProjection,
                                                                         reflectionView);
+                                const std::array<openbus::rendering::DiligentSceneryPass, 3>
+                                    reflectionMapSceneryPasses = {
+                                        openbus::rendering::DiligentSceneryPass::Opaque,
+                                        openbus::rendering::DiligentSceneryPass::
+                                            TransmapDepthPrepass,
+                                        openbus::rendering::DiligentSceneryPass::Transparent};
+                                const auto preparedReflectionMapScenery =
+                                    openbus::app::prepareDiligentMapSceneryPlacements(
+                                        renderer, sceneryUpdate.placements,
+                                        reflectionMapSceneryPasses, reflectionView, {},
+                                        std::nullopt, reflectionMinimumObjectViewportFraction_, {},
+                                        &reflectionProjection);
                                 static_cast<void>(renderer.drawWeatherCloudsInReflection(
                                     reflectionView, reflectionProjection, reflectionEnvironment.fog,
                                     sharedVariables.weatherCloudType(),
@@ -3434,14 +3447,11 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::OpaqueRoads);
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::CutoutRoads);
                                 static_cast<void>(
-                                    openbus::app::drawDiligentMapSceneryPlacementsInView(
-                                        renderer, sceneryUpdate.placements,
+                                    openbus::app::drawDiligentMapSceneryPreparedPlacementsInView(
+                                        preparedReflectionMapScenery,
                                         openbus::rendering::DiligentSceneryPass::Opaque,
                                         reflectionMeshes, reflectionContext, fallbackTexture,
-                                        reflectionView, reflectionProjection, {},
-                                        reflectionEnvironment.lighting,
-                                        reflectionMinimumObjectViewportFraction_,
-                                        sceneryUpdate.resolvedAssets));
+                                        reflectionEnvironment.lighting));
                                 for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
                                     if (vehicle->mapTrafficRouteFinished ||
                                         (vehicle->followsMapTrafficRoute &&
@@ -3490,23 +3500,19 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::Water);
                                 drawMapTilePass(
                                     openbus::app::DiligentMapTileViewPass::TransparentRoads);
-                                static_cast<
-                                    void>(openbus::app::drawDiligentMapSceneryPlacementsInView(
-                                    renderer, sceneryUpdate.placements,
-                                    openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass,
-                                    reflectionMeshes, reflectionContext, fallbackTexture,
-                                    reflectionView, reflectionProjection, {},
-                                    reflectionEnvironment.lighting,
-                                    reflectionMinimumObjectViewportFraction_,
-                                    sceneryUpdate.resolvedAssets));
                                 static_cast<void>(
-                                    openbus::app::drawDiligentMapSceneryPlacementsInView(
-                                        renderer, sceneryUpdate.placements,
+                                    openbus::app::drawDiligentMapSceneryPreparedPlacementsInView(
+                                        preparedReflectionMapScenery,
+                                        openbus::rendering::DiligentSceneryPass::
+                                            TransmapDepthPrepass,
+                                        reflectionMeshes, reflectionContext, fallbackTexture,
+                                        reflectionEnvironment.lighting));
+                                static_cast<void>(
+                                    openbus::app::drawDiligentMapSceneryPreparedPlacementsInView(
+                                        preparedReflectionMapScenery,
                                         openbus::rendering::DiligentSceneryPass::Transparent,
                                         reflectionMeshes, reflectionContext, fallbackTexture,
-                                        reflectionView, reflectionProjection, {},
-                                        reflectionEnvironment.lighting,
-                                        reflectionMinimumObjectViewportFraction_));
+                                        reflectionEnvironment.lighting));
                             } catch (...) {
                                 restoreCameraState();
                                 throw;
@@ -3555,10 +3561,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 openbus::rendering::DiligentSceneryPass::Opaque,
                 openbus::rendering::DiligentSceneryPass::TransmapDepthPrepass,
                 openbus::rendering::DiligentSceneryPass::Transparent};
-            const auto preparedMainMapScenery = openbus::app::prepareDiligentMapSceneryPlacements(
+            auto preparedMainMapScenery = openbus::app::prepareDiligentMapSceneryPlacements(
                 renderer, sceneryUpdate.placements, mainMapSceneryPasses, view, {},
-                weatherBrightness, mainViewMinimumObjectViewportFraction_,
-                sceneryUpdate.resolvedAssets);
+                weatherBrightness, mainViewMinimumObjectViewportFraction_);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(
@@ -3585,6 +3590,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 renderer, fallbackTexture, humanDrawStates,
                 openbus::rendering::DiligentHumanRenderPass::Opaque));
             opaqueHumansTrace.finish();
+            openbus::app::prepareDiligentMapSceneryIndirectArguments(renderer,
+                                                                     preparedMainMapScenery);
             openbus::rendering::TraceScope transmapDepthTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.transmapDepth");
             static_cast<void>(openbus::app::drawDiligentMapSceneryPreparedPlacements(

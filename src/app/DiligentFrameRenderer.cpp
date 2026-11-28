@@ -124,9 +124,9 @@ struct DiligentFrameRenderer::Impl {
     struct MapSceneryRuntimeTextureRecord {
         struct FreeTexturePath {
             std::string name;
-            std::filesystem::path objectRoot;
-            std::filesystem::path modelRoot;
-            std::filesystem::path omsiRoot;
+            std::filesystem::path rawObjectRoot;
+            std::filesystem::path rawModelRoot;
+            std::filesystem::path rawOmsiRoot;
             std::filesystem::path resolvedPath;
         };
 
@@ -164,6 +164,7 @@ struct DiligentFrameRenderer::Impl {
     DiligentMultisamplingSelection multisamplingSelection;
     std::unique_ptr<DiligentTexture2D> fallbackTexture;
     DiligentSceneFrame scene;
+    std::unique_ptr<DiligentHiZOcclusionGpu> sceneryOcclusion;
     std::unique_ptr<DiligentPrimitiveRenderer> primitives;
     std::unique_ptr<DiligentWeatherClouds> weatherClouds;
     std::unique_ptr<DiligentWeatherClouds> reflectionWeatherClouds;
@@ -678,22 +679,22 @@ std::filesystem::path DiligentFrameRenderer::resolveMapSceneryFreeTexturePath(
     }
 
     Impl::MapSceneryRuntimeTextureRecord& record = impl_->mapSceneryRuntimeTextures[motionObjectId];
-    const std::filesystem::path normalizedObjectRoot = textureObjectRoot.lexically_normal();
-    const std::filesystem::path normalizedModelRoot = textureModelRoot.lexically_normal();
-    const std::filesystem::path normalizedOmsiRoot = omsiRoot.lexically_normal();
     auto selection = record.freeTexturePaths.find(batchIndex);
     if (selection != record.freeTexturePaths.end() && selection->second.name == textureName &&
-        selection->second.objectRoot == normalizedObjectRoot &&
-        selection->second.modelRoot == normalizedModelRoot &&
-        selection->second.omsiRoot == normalizedOmsiRoot) {
+        selection->second.rawObjectRoot == textureObjectRoot &&
+        selection->second.rawModelRoot == textureModelRoot &&
+        selection->second.rawOmsiRoot == omsiRoot) {
         return selection->second.resolvedPath;
     }
 
+    const std::filesystem::path normalizedObjectRoot = textureObjectRoot.lexically_normal();
+    const std::filesystem::path normalizedModelRoot = textureModelRoot.lexically_normal();
+    const std::filesystem::path normalizedOmsiRoot = omsiRoot.lexically_normal();
     Impl::MapSceneryRuntimeTextureRecord::FreeTexturePath resolved;
     resolved.name = textureName;
-    resolved.objectRoot = normalizedObjectRoot;
-    resolved.modelRoot = normalizedModelRoot;
-    resolved.omsiRoot = normalizedOmsiRoot;
+    resolved.rawObjectRoot = textureObjectRoot;
+    resolved.rawModelRoot = textureModelRoot;
+    resolved.rawOmsiRoot = omsiRoot;
     const Impl::FreeTexturePathKey sharedKey{normalizedObjectRoot, normalizedModelRoot,
                                              normalizedOmsiRoot, textureName};
     const auto sharedPath = impl_->resolvedMapSceneryFreeTexturePaths.find(sharedKey);
@@ -1082,6 +1083,35 @@ bool DiligentFrameRenderer::drawSceneryBatchInstances(
     }
 }
 
+Diligent::IBuffer* DiligentFrameRenderer::buildSceneryOcclusionArguments(
+    std::span<const DiligentHiZCandidateDraws> candidates, std::span<const DiligentHiZDraw> draws) {
+    impl_->requireActiveScene("Scenery Hi-Z occlusion");
+    auto& targets = impl_->scene.targets();
+    const char* attemptName =
+        targets.samples() != 1
+            ? "DiligentFrameRenderer::buildSceneryOcclusionArguments.unsupportedSamples"
+            : (candidates.empty() || draws.empty()
+                   ? "DiligentFrameRenderer::buildSceneryOcclusionArguments.noDraws"
+                   : "DiligentFrameRenderer::buildSceneryOcclusionArguments.eligible");
+    TraceScope occlusionAttempt("render", attemptName);
+    if (targets.samples() != 1) {
+        return nullptr;
+    }
+    if (candidates.empty() || draws.empty()) {
+        return nullptr;
+    }
+    if (!parseEnabledFlag(openbus::getEnvironment("OPENBUS_DILIGENT_HIZ_OCCLUSION"))) {
+        return nullptr;
+    }
+    TraceScope occlusionTrace("render", "DiligentFrameRenderer::buildSceneryOcclusionArguments");
+    if (impl_->sceneryOcclusion == nullptr) {
+        impl_->sceneryOcclusion = std::make_unique<DiligentHiZOcclusionGpu>(impl_->frame.device());
+    }
+    return impl_->sceneryOcclusion->buildIndirectArgs(
+        impl_->frame.immediateContext(), targets.depthTexture(), targets.width(), targets.height(),
+        targets.samples(), candidates, draws);
+}
+
 bool DiligentFrameRenderer::drawSceneryTreeBatch(const DiligentSceneryTreeBatch& batch,
                                                  Diligent::ITextureView& fallbackTexture,
                                                  const Matrix4& modelViewProjection,
@@ -1131,6 +1161,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             : "DiligentFrameRenderer::drawSceneryAsset.transmapDepth.submitBatchesAndTrees";
 
     DiligentSceneryDrawResult result;
+    const double modelViewScale = maximumLinearTransformScale(modelView);
     try {
         openbus::rendering::TraceScope preparationTrace("render", prepareTraceName);
         std::vector<std::size_t> order;
@@ -1170,11 +1201,19 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                       : 0.0F) != static_cast<float>(batch.visibilityValue))) {
                 continue;
             }
+            if (batches[index].mesh != nullptr &&
+                !isSphereVisibleInView(modelView, batches[index].localCenter,
+                                       batches[index].localRadius, modelViewScale)) {
+                continue;
+            }
             order.push_back(index);
         }
         bool drawsTrees = false;
+        std::vector<std::size_t> opaqueTreeOrder;
         std::vector<std::size_t> transparentTreeOrder;
         if (pass == DiligentSceneryPass::Opaque || transparentTrees) {
+            opaqueTreeOrder.reserve(trees.size());
+            transparentTreeOrder.reserve(trees.size());
             for (std::size_t index = 0; index < trees.size(); ++index) {
                 const float visibilityFade = treeDraws[index].visibilityFade;
                 if (!std::isfinite(visibilityFade) || visibilityFade < 0.0F ||
@@ -1186,10 +1225,16 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
                 if (transparentTree != (pass == DiligentSceneryPass::Transparent)) {
                     continue;
                 }
-                drawsTrees = drawsTrees || (visibilityFade > 0.0F && trees[index].mesh != nullptr);
-                if (pass == DiligentSceneryPass::Transparent && visibilityFade > 0.0F &&
-                    trees[index].mesh != nullptr) {
+                if (visibilityFade == 0.0F || trees[index].mesh == nullptr ||
+                    !isSphereVisibleInView(modelView, trees[index].localCenter,
+                                           trees[index].localRadius, modelViewScale)) {
+                    continue;
+                }
+                drawsTrees = true;
+                if (pass == DiligentSceneryPass::Transparent) {
                     transparentTreeOrder.push_back(index);
+                } else {
+                    opaqueTreeOrder.push_back(index);
                 }
             }
         }
@@ -1248,10 +1293,7 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
             }
         }
         if (pass == DiligentSceneryPass::Opaque) {
-            for (std::size_t index = 0; index < trees.size(); ++index) {
-                if (trees[index].source.noZwrite || treeDraws[index].visibilityFade < 1.0F) {
-                    continue;
-                }
+            for (const std::size_t index : opaqueTreeOrder) {
                 drawTree(index);
             }
         }
@@ -1308,8 +1350,16 @@ bool DiligentFrameRenderer::isSceneryPlacementVisible(const Matrix4& worldTransf
 bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
                                                   const std::array<double, 3>& localCenter,
                                                   double localRadius) const {
+    return isSphereVisibleInView(modelView, localCenter, localRadius,
+                                 maximumLinearTransformScale(modelView));
+}
+
+bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
+                                                  const std::array<double, 3>& localCenter,
+                                                  double localRadius, double transformScale) const {
     impl_->requireActiveScene("View-space sphere visibility test");
-    if (!std::isfinite(localRadius) || localRadius < 0.0 ||
+    if (!std::isfinite(localRadius) || localRadius < 0.0 || !std::isfinite(transformScale) ||
+        transformScale < 0.0 ||
         !std::all_of(
             modelView.begin(), modelView.end(),
             [](double value) { return std::isfinite(value); }) ||
@@ -1320,10 +1370,6 @@ bool DiligentFrameRenderer::isSphereVisibleInView(const Matrix4& modelView,
     }
     const std::array<double, 4> center =
         transformPoint(modelView, {localCenter[0], localCenter[1], localCenter[2], 1.0});
-    const double transformScale =
-        (std::max)({std::hypot(modelView[0], modelView[1], modelView[2]),
-                    std::hypot(modelView[4], modelView[5], modelView[6]),
-                    std::hypot(modelView[8], modelView[9], modelView[10])});
     const double viewRadius = localRadius * transformScale;
     if (!std::isfinite(transformScale) || !std::isfinite(viewRadius) ||
         !std::all_of(center.begin(), center.end(),

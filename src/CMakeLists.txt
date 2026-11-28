@@ -309,6 +309,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         render/diligent/DiligentColorPresent.cpp
         render/diligent/DiligentDynamicTexture2D.cpp
         render/diligent/DiligentHumanAsset.cpp
+        render/diligent/DiligentHiZOcclusionGpu.cpp
         render/diligent/DiligentMapLighting.cpp
         render/diligent/DiligentSceneLighting.cpp
         render/diligent/DiligentSpotlightShadowMaps.cpp

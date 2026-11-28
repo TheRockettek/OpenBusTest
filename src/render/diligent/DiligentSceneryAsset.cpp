@@ -31,6 +31,19 @@ std::array<double, 3> geometryCenter(std::span<const ModelVertex> vertices) {
             (minimum[2] + maximum[2]) * 0.5};
 }
 
+double geometryRadius(std::span<const ModelVertex> vertices, const std::array<double, 3>& center) {
+    double radius = 0.0;
+    for (const ModelVertex& vertex : vertices) {
+        radius = (std::max)(radius, std::hypot(static_cast<double>(vertex.x) - center[0],
+                                               static_cast<double>(vertex.y) - center[1],
+                                               static_cast<double>(vertex.z) - center[2]));
+    }
+    if (!std::isfinite(radius)) {
+        throw std::invalid_argument("Prepared scenery geometry has invalid bounds");
+    }
+    return radius;
+}
+
 } // namespace
 
 openbus::map::SceneryMaterialRuntimeState
@@ -253,6 +266,16 @@ bool DiligentSceneryBatch::drawPass(
     if (!instances.empty()) {
         renderer.drawInstanced(context, *mesh, *base, instances, motion, material, lighting,
                                normal);
+    } else if (draw.indirectArgsBuffer != nullptr) {
+        if (mesh->isIndexed()) {
+            renderer.drawIndexedIndirect(context, *mesh, *base, modelViewProjection,
+                                         *draw.indirectArgsBuffer, draw.indirectArgsOffset, motion,
+                                         material, lighting, normal);
+        } else {
+            renderer.drawIndirect(context, *mesh, *base, modelViewProjection,
+                                  *draw.indirectArgsBuffer, draw.indirectArgsOffset, motion,
+                                  material, lighting, normal);
+        }
     } else if (motion != nullptr) {
         renderer.drawMotion(context, *mesh, *base, modelViewProjection, *motion, material, lighting,
                             normal);
@@ -303,7 +326,17 @@ bool DiligentSceneryTreeBatch::draw(DiligentTexturedMeshRenderer& renderer,
     if (source.noZcheck && !source.noZwrite && source.alphaMode == 0) {
         material.depthMode = DiligentDepthMode::Disabled;
     }
-    if (motion != nullptr) {
+    if (draw.indirectArgsBuffer != nullptr) {
+        if (mesh->isIndexed()) {
+            renderer.drawIndexedIndirect(context, *mesh, *base, modelViewProjection,
+                                         *draw.indirectArgsBuffer, draw.indirectArgsOffset, motion,
+                                         material, lighting);
+        } else {
+            renderer.drawIndirect(context, *mesh, *base, modelViewProjection,
+                                  *draw.indirectArgsBuffer, draw.indirectArgsOffset, motion,
+                                  material, lighting);
+        }
+    } else if (motion != nullptr) {
         renderer.drawMotion(context, *mesh, *base, modelViewProjection, *motion, material,
                             lighting);
     } else {
@@ -413,6 +446,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         batch.source = source;
         batch.mesh = mesh->second;
         batch.localCenter = geometryCenter(vertices->second);
+        batch.localRadius = geometryRadius(vertices->second, batch.localCenter);
         missingTexture("base", source.textureName, source.texturePath, {});
         batch.textures.base = uploadTexture(source.texturePath);
         missingTexture("transmap", source.transmapTextureName, source.transmapTexturePath, {});
@@ -442,6 +476,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         DiligentSceneryTreeBatch tree;
         tree.source = source.batch;
         tree.localCenter = geometryCenter(source.vertices);
+        tree.localRadius = geometryRadius(source.vertices, tree.localCenter);
         tree.textureName = source.textureName;
         tree.texturePath = source.texturePath;
         tree.seasonTexturePaths = source.seasonTexturePaths;

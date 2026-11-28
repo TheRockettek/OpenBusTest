@@ -5,6 +5,7 @@
 #include "core/WeatherState.h"
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/diligent/DiligentHumanAsset.h"
+#include "render/diligent/DiligentHiZOcclusionGpu.h"
 #include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentMultisampling.h"
 #include "render/diligent/DiligentReflectionTarget.h"
@@ -53,6 +54,7 @@ struct DiligentCameraView;
 
 namespace Diligent {
 struct IDeviceContext;
+struct IBuffer;
 struct IRenderDevice;
 struct ITextureView;
 } // namespace Diligent
@@ -229,6 +231,11 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                                    const DiligentSceneryOpaqueDraw& draw, std::uint64_t viewId,
                                    bool geometryHistoryValid = true,
                                    const DiligentLightingParameters& lighting = {});
+    // Call after opaque scene geometry is submitted. Returns null when the active
+    // depth target cannot be sampled conservatively, such as with MSAA.
+    [[nodiscard]] Diligent::IBuffer*
+    buildSceneryOcclusionArguments(std::span<const DiligentHiZCandidateDraws> candidates,
+                                   std::span<const DiligentHiZDraw> draws);
     bool drawSceneryTreeBatch(const DiligentSceneryTreeBatch& batch,
                               Diligent::ITextureView& fallbackTexture,
                               const Matrix4& modelViewProjection,
@@ -255,6 +262,9 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     [[nodiscard]] bool isSphereVisibleInView(const Matrix4& modelView,
                                              const std::array<double, 3>& localCenter,
                                              double localRadius) const;
+    [[nodiscard]] bool isSphereVisibleInView(const Matrix4& modelView,
+                                             const std::array<double, 3>& localCenter,
+                                             double localRadius, double transformScale) const;
     void drawVehicle(const DiligentVehicleAsset& asset, Diligent::ITextureView& fallbackTexture,
                      const Matrix4& modelViewProjection, const Matrix4& modelView,
                      const DiligentLightingParameters& lighting = {},

@@ -16,6 +16,7 @@
 
 namespace Diligent {
 struct IDeviceContext;
+struct IBuffer;
 struct IRenderDevice;
 struct ITextureView;
 } // namespace Diligent
@@ -38,6 +39,9 @@ class DiligentTexturedMesh {
     ~DiligentTexturedMesh();
     DiligentTexturedMesh(const DiligentTexturedMesh&) = delete;
     DiligentTexturedMesh& operator=(const DiligentTexturedMesh&) = delete;
+    [[nodiscard]] bool isIndexed() const noexcept;
+    [[nodiscard]] Diligent::Uint32 indexCount() const noexcept;
+    [[nodiscard]] Diligent::Uint32 vertexCount() const noexcept;
 
   private:
     struct Impl;
@@ -330,6 +334,20 @@ class DiligentTexturedMeshRenderer {
                     const DiligentMotionParameters& motion, DiligentMaterialState material = {},
                     const DiligentLightingParameters& lighting = {},
                     Diligent::ITextureView* normalMap = nullptr);
+    void drawIndexedIndirect(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+                             Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
+                             Diligent::IBuffer& argumentBuffer, Diligent::Uint64 argumentOffset,
+                             const DiligentMotionParameters* motion = nullptr,
+                             DiligentMaterialState material = {},
+                             const DiligentLightingParameters& lighting = {},
+                             Diligent::ITextureView* normalMap = nullptr);
+    void drawIndirect(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+                      Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
+                      Diligent::IBuffer& argumentBuffer, Diligent::Uint64 argumentOffset,
+                      const DiligentMotionParameters* motion = nullptr,
+                      DiligentMaterialState material = {},
+                      const DiligentLightingParameters& lighting = {},
+                      Diligent::ITextureView* normalMap = nullptr);
     void drawInstanced(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
                        Diligent::ITextureView& texture,
                        std::span<const DiligentMeshInstanceTransform> instances,
@@ -374,7 +392,8 @@ class DiligentTexturedMeshRenderer {
                   const DiligentLightingParameters& lighting,
                   const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
                   const DiligentSkinDraw* skin = nullptr,
-                  std::span<const DiligentMeshInstanceTransform> instances = {});
+                  std::span<const DiligentMeshInstanceTransform> instances = {},
+                  Diligent::IBuffer* indirectArgs = nullptr, Diligent::Uint64 indirectOffset = 0);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

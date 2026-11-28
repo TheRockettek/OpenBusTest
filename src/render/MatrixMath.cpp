@@ -2,6 +2,7 @@
 
 #include "config/ModelConfigTypes.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace openbus::rendering {
@@ -47,6 +48,25 @@ std::array<double, 4> transformPoint(const Matrix4& matrix, const std::array<dou
         }
     }
     return result;
+}
+
+double maximumLinearTransformScale(const Matrix4& matrix) {
+    const std::array<std::array<double, 3>, 3> columns = {{
+        {matrix[0], matrix[1], matrix[2]},
+        {matrix[4], matrix[5], matrix[6]},
+        {matrix[8], matrix[9], matrix[10]},
+    }};
+    double maximumGramRowSum = 0.0;
+    for (const auto& column : columns) {
+        double rowSum = 0.0;
+        for (const auto& otherColumn : columns) {
+            const double dot = column[0] * otherColumn[0] + column[1] * otherColumn[1] +
+                               column[2] * otherColumn[2];
+            rowSum += std::abs(dot);
+        }
+        maximumGramRowSum = (std::max)(maximumGramRowSum, rowSum);
+    }
+    return std::sqrt(maximumGramRowSum);
 }
 
 namespace {

@@ -1,6 +1,8 @@
 #include "app/DiligentMapBridge.h"
+#include "render/diligent/DiligentHiZOcclusion.h"
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <exception>
@@ -85,6 +87,32 @@ int main() {
         return 1;
     }
 
+    const auto identity = openbus::rendering::identityMatrix();
+    const auto testFrustum = openbus::rendering::buildReversedZViewFrustum(identity);
+    if (!isDiligentMapScenerySphereVisibleInView(
+            testFrustum, identity, 1.0, {0.0, 0.0, 0.5}, 0.1) ||
+        isDiligentMapScenerySphereVisibleInView(
+            testFrustum, identity, 1.0, {1.5, 0.0, 0.5}, 0.1) ||
+        !isDiligentMapScenerySphereVisibleInView(
+            testFrustum, identity, 1.0, {1.05, 0.0, 0.5}, 0.1)) {
+        std::cerr << "Per-batch frustum culling was not conservative for visible bounds\n";
+        return 1;
+    }
+    const double diagonal = std::sqrt(0.5);
+    auto rotatedNonUniformScale = identity;
+    rotatedNonUniformScale[0] = diagonal * 2.0;
+    rotatedNonUniformScale[1] = diagonal * 2.0;
+    rotatedNonUniformScale[4] = -diagonal;
+    rotatedNonUniformScale[5] = diagonal;
+    if (std::abs(openbus::rendering::maximumLinearTransformScale(rotatedNonUniformScale) - 2.0) >
+            1.0e-12 ||
+        !isDiligentMapScenerySphereVisibleInView(
+        testFrustum, rotatedNonUniformScale, 2.0,
+            {diagonal * 1.17 / 2.0, -diagonal * 1.17, 0.5}, 0.1)) {
+        std::cerr << "Per-batch culling underestimated rotated non-uniform scale bounds\n";
+        return 1;
+    }
+
     try {
         const std::array<std::size_t, 1> invalidIndex = {placements.size()};
         static_cast<void>(orderDiligentMapSceneryPlacementIndices(
@@ -95,6 +123,62 @@ int main() {
     } catch (const std::exception& error) {
         std::cerr << "Unexpected exception for an out-of-range placement index: " << error.what()
                   << '\n';
+        return 1;
+    }
+
+    const std::array<float, 15> reversedDepth = {
+        0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F,
+        0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F};
+    const auto hiZ = openbus::rendering::buildDiligentReversedZHiZ(reversedDepth, 5, 3);
+    if (hiZ.size() != 4 || hiZ[1].width != 3 || hiZ[1].height != 2 ||
+        hiZ.back().width != 1 || hiZ.back().height != 1) {
+        std::cerr << "Reversed-Z Hi-Z pyramid did not preserve odd dimensions\n";
+        return 1;
+    }
+    const openbus::rendering::DiligentHiZBounds hiddenBounds{1, 0, 4, 2, 0.4F};
+    if (!openbus::rendering::diligentHiZProvesOccluded(hiddenBounds, hiZ)) {
+        std::cerr << "Hi-Z did not cull a bound proven behind opaque depth\n";
+        return 1;
+    }
+    const std::array<float, 15> depthWithHole = {
+        0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.2F,
+        0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F, 0.75F};
+    const auto hiZWithHole = openbus::rendering::buildDiligentReversedZHiZ(depthWithHole, 5, 3);
+    if (openbus::rendering::diligentHiZProvesOccluded(hiddenBounds, hiZWithHole)) {
+        std::cerr << "Hi-Z culled a bound with a depth-coverage hole\n";
+        return 1;
+    }
+    const openbus::rendering::DiligentHiZBounds visibleBounds{1, 0, 4, 2, 0.8F};
+    if (openbus::rendering::diligentHiZProvesOccluded(visibleBounds, hiZ)) {
+        std::cerr << "Hi-Z culled a bound that is not behind the opaque depth\n";
+        return 1;
+    }
+    const openbus::rendering::DiligentHiZBounds invalidBounds{4, 0, 6, 2, 0.4F};
+    if (openbus::rendering::diligentHiZProvesOccluded(invalidBounds, hiZ)) {
+        std::cerr << "Hi-Z did not fail open for out-of-range bounds\n";
+        return 1;
+    }
+    const auto projectedBounds = openbus::rendering::projectDiligentHiZBounds(
+        openbus::rendering::identityMatrix(), openbus::rendering::identityMatrix(),
+        {0.0, 0.0, 0.5}, 0.1, 100, 100, 0.0);
+    if (!projectedBounds || projectedBounds->left > 45 || projectedBounds->top > 45 ||
+        projectedBounds->right < 55 || projectedBounds->bottom < 55 ||
+        projectedBounds->right - projectedBounds->left > 12 ||
+        projectedBounds->bottom - projectedBounds->top > 12 ||
+        std::abs(projectedBounds->nearestReversedDepth - 0.6F) > 1.0e-6F) {
+        std::cerr << "Projected Hi-Z bounds were not conservative in the simple case\n";
+        return 1;
+    }
+    if (openbus::rendering::projectDiligentHiZBounds(
+            openbus::rendering::identityMatrix(), openbus::rendering::identityMatrix(),
+            {0.0, 0.0, 0.5}, 0.0, 100, 100, 0.0)) {
+        std::cerr << "Projected Hi-Z bounds did not fail open for a zero-radius placement\n";
+        return 1;
+    }
+    if (openbus::rendering::projectDiligentHiZBounds(
+            openbus::rendering::identityMatrix(), openbus::rendering::identityMatrix(),
+            {0.0, 0.0, 0.05}, 0.1, 100, 100, 0.0)) {
+        std::cerr << "Projected Hi-Z bounds did not fail open across the near plane\n";
         return 1;
     }
     return 0;

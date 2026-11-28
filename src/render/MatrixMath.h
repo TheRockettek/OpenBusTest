@@ -18,6 +18,8 @@ namespace openbus::rendering {
 [[nodiscard]] std::array<double, 4> transformPoint(const Matrix4& matrix,
                                                    const std::array<double, 4>& point);
 
+[[nodiscard]] double maximumLinearTransformScale(const Matrix4& matrix);
+
 using FrustumPlanes = std::array<std::array<double, 4>, 6>;
 using FrustumPlaneLengths = std::array<double, 6>;
 

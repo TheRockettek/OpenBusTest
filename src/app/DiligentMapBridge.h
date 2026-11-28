@@ -2,6 +2,7 @@
 
 #include "app/DiligentFrameRenderer.h"
 #include "core/AssetPath.h"
+#include "core/Environment.h"
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
 #include "map/MapSceneryPlacement.h"
@@ -62,7 +63,6 @@ struct DiligentMapSceneryUpdate {
     std::size_t removedResources = 0;
     std::size_t removedRuntimeTextureCaches = 0;
     std::vector<DiligentMapSceneryPlacement> placements;
-    std::vector<const openbus::rendering::DiligentSceneryAsset*> resolvedAssets;
 };
 
 struct DiligentMapFrameResourceUpdate {
@@ -363,14 +363,6 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
         }
     }
     refreshTrace.finish();
-    update.resolvedAssets.reserve(placementAssetInfos.size());
-    for (std::size_t index = 0; index < placementAssetInfos.size(); ++index) {
-        const ActiveAssetInfo* assetInfo = placementAssetInfos[index];
-        update.resolvedAssets.push_back(
-            assetInfo != nullptr ? assetInfo->asset
-                                 : frameRenderer.sceneryAsset(update.placements[index].configPath,
-                                                              update.placements[index].assetRoot));
-    }
     return update;
 }
 
@@ -414,12 +406,44 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryPlace
         placement.variables);
 }
 
+template <typename Frustum>
+inline bool isDiligentMapScenerySphereVisibleInView(const Frustum& frustum,
+                                                    const openbus::rendering::Matrix4& modelView,
+                                                    double transformScale,
+                                                    const std::array<double, 3>& localCenter,
+                                                    double localRadius) {
+    if (!std::isfinite(localRadius) || localRadius < 0.0 || !std::isfinite(transformScale) ||
+        transformScale < 0.0 ||
+        !std::all_of(
+            modelView.begin(), modelView.end(),
+            [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(
+            localCenter.begin(), localCenter.end(),
+            [](double value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Diligent scenery batch bounds must be finite and nonnegative");
+    }
+
+    const auto centerView = openbus::rendering::transformPoint(
+        modelView, {localCenter[0], localCenter[1], localCenter[2], 1.0});
+    if (!std::all_of(centerView.begin(), centerView.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Diligent scenery batch center must be finite in view space");
+    }
+    const double viewRadius = localRadius * transformScale;
+    if (!std::isfinite(viewRadius)) {
+        throw std::invalid_argument("Diligent scenery batch view scale must be finite");
+    }
+    return !openbus::rendering::sphereOutsideFrustum(
+        frustum, {centerView[0], centerView[1], centerView[2]}, viewRadius);
+}
+
 inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInView(
     const openbus::rendering::DiligentSceneryAsset& asset,
     openbus::rendering::DiligentSceneryPass pass,
     openbus::rendering::DiligentTexturedMeshRenderer& meshes, Diligent::IDeviceContext& context,
     Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelViewProjection,
     const openbus::rendering::Matrix4& modelView,
+    const openbus::rendering::ViewFrustum& viewFrustum,
     std::span<const openbus::rendering::DiligentSceneryOpaqueDraw> batchDraws,
     std::span<const openbus::rendering::DiligentSceneryOpaqueDraw> treeDraws = {},
     const openbus::rendering::DiligentLightingParameters& lighting = {},
@@ -438,6 +462,11 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
          treeDraws.size() != trees.size())) {
         throw std::invalid_argument("Diligent secondary-view scenery draw state count mismatch");
     }
+    const double modelViewScale = openbus::rendering::maximumLinearTransformScale(modelView);
+    const auto isVisible = [&](const std::array<double, 3>& localCenter, double localRadius) {
+        return isDiligentMapScenerySphereVisibleInView(viewFrustum, modelView, modelViewScale,
+                                                       localCenter, localRadius);
+    };
 
     std::vector<std::size_t> order;
     order.reserve(batches.size());
@@ -472,6 +501,10 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
                                            : 0.0F) != static_cast<float>(batch.visibilityValue))) {
             continue;
         }
+        if (batches[index].mesh != nullptr &&
+            !isVisible(batches[index].localCenter, batches[index].localRadius)) {
+            continue;
+        }
         order.push_back(index);
     }
     openbus::rendering::DiligentSceneryDrawResult result;
@@ -488,7 +521,8 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
             if (!transparentTree) {
                 continue;
             }
-            if (draw.visibilityFade > 0.0F && trees[index].mesh != nullptr) {
+            if (draw.visibilityFade > 0.0F && trees[index].mesh != nullptr &&
+                isVisible(trees[index].localCenter, trees[index].localRadius)) {
                 transparentTreeOrder.push_back(index);
             }
         }
@@ -547,6 +581,10 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
                 draw.visibilityFade > 1.0F) {
                 throw std::invalid_argument(
                     "Diligent secondary-view tree visibility fade must be finite and in [0, 1]");
+            }
+            if (trees[index].mesh == nullptr ||
+                !isVisible(trees[index].localCenter, trees[index].localRadius)) {
+                continue;
             }
             drawTree(index);
         }
@@ -731,9 +769,151 @@ struct DiligentMapSceneryPreparedPlacement {
 struct DiligentMapSceneryPreparedView {
     std::span<const DiligentMapSceneryPlacement> placements;
     openbus::rendering::Matrix4 view = {};
+    openbus::rendering::Matrix4 projection = {};
+    openbus::rendering::ViewFrustum viewFrustum = {};
     std::vector<DiligentMapSceneryPreparedPlacement> preparedPlacements;
     std::array<std::vector<std::size_t>, 3> eligiblePlacementIndices;
 };
+
+inline bool
+isDiligentMapSceneryPlacementVisibleInView(const DiligentMapSceneryPlacement& placement,
+                                           const openbus::rendering::Matrix4& view,
+                                           const openbus::rendering::ViewFrustum& viewFrustum);
+
+inline std::size_t
+diligentMapSceneryPassIndex(openbus::rendering::DiligentSceneryPass pass) noexcept;
+
+inline void
+prepareDiligentMapSceneryIndirectArguments(openbus::rendering::DiligentFrameRenderer& frameRenderer,
+                                           DiligentMapSceneryPreparedView& preparedView) {
+    using namespace openbus::rendering;
+    if (!parseEnabledFlag(openbus::getEnvironment("OPENBUS_DILIGENT_HIZ_OCCLUSION"))) {
+        return;
+    }
+    TraceScope candidatePreparationTrace("render", "prepareDiligentMapSceneryIndirectArguments");
+    std::vector<DiligentHiZCandidateDraws> candidates;
+    std::vector<DiligentHiZDraw> draws;
+    struct DrawReference {
+        std::size_t placementIndex = 0;
+        std::size_t drawIndex = 0;
+        bool tree = false;
+    };
+    std::vector<DrawReference> drawReferences;
+
+    const auto& transparentPlacements =
+        preparedView.eligiblePlacementIndices[diligentMapSceneryPassIndex(
+            DiligentSceneryPass::Transparent)];
+    const auto& frame = frameRenderer.frameData();
+    if (frame.width <= 0 || frame.height <= 0) {
+        throw std::logic_error("Diligent scene has invalid dimensions for Hi-Z culling");
+    }
+    for (const std::size_t placementIndex : transparentPlacements) {
+        const DiligentMapSceneryPlacement& placement = preparedView.placements[placementIndex];
+        DiligentMapSceneryPreparedPlacement& prepared =
+            preparedView.preparedPlacements[placementIndex];
+        if (prepared.status != DiligentMapSceneryPlacementDrawResult::Status::Submitted ||
+            prepared.asset == nullptr) {
+            continue;
+        }
+
+        const std::span<const DiligentSceneryBatch> batches = prepared.asset->batches();
+        if (prepared.drawStates.batches.size() != batches.size()) {
+            throw std::invalid_argument(
+                "Diligent scenery draw state count does not match the asset");
+        }
+        DiligentHiZCandidateDraws candidate;
+        if (draws.size() > std::numeric_limits<std::uint32_t>::max()) {
+            throw std::length_error("Diligent Hi-Z draw count exceeds the supported range");
+        }
+        candidate.firstDraw = static_cast<std::uint32_t>(draws.size());
+        for (std::size_t batchIndex = 0; batchIndex < batches.size(); ++batchIndex) {
+            const DiligentSceneryBatch& batch = batches[batchIndex];
+            const auto& source = batch.source.batch;
+            const DiligentSceneryOpaqueDraw& draw = prepared.drawStates.batches[batchIndex];
+            const bool mayDrawTransparent =
+                batch.mesh != nullptr &&
+                (source.textTextureIndex >= 0 || source.noZwrite || source.alphaMode == 2 ||
+                 source.alphaMode == 3 ||
+                 (draw.visibilityFade < 1.0F &&
+                  (source.alphaMode == 0 || source.alphaMode == 1))) &&
+                (!draw.sceneryLodIndex || source.sceneryLodIndex == *draw.sceneryLodIndex) &&
+                (source.visibilityVariable.empty() ||
+                 (placement.variables != nullptr
+                      ? placement.variables->get(source.visibilityVariable)
+                      : 0.0F) == static_cast<float>(source.visibilityValue));
+            if (!mayDrawTransparent) {
+                continue;
+            }
+            const std::uint32_t elementCount =
+                batch.mesh->isIndexed() ? batch.mesh->indexCount() : batch.mesh->vertexCount();
+            if (elementCount == 0) {
+                continue;
+            }
+            draws.push_back({elementCount});
+            drawReferences.push_back({placementIndex, batchIndex, false});
+        }
+
+        const auto trees = prepared.asset->trees();
+        if (prepared.drawStates.trees.size() != trees.size()) {
+            throw std::invalid_argument(
+                "Diligent scenery tree draw state count does not match the asset");
+        }
+        for (std::size_t treeIndex = 0; treeIndex < trees.size(); ++treeIndex) {
+            const DiligentSceneryTreeBatch& tree = trees[treeIndex];
+            const DiligentSceneryOpaqueDraw& draw = prepared.drawStates.trees[treeIndex];
+            const bool mayDrawTransparentTree =
+                tree.mesh != nullptr && !tree.source.noZcheck &&
+                (tree.source.noZwrite || draw.visibilityFade < 1.0F);
+            if (!mayDrawTransparentTree) {
+                continue;
+            }
+            const std::uint32_t elementCount =
+                tree.mesh->isIndexed() ? tree.mesh->indexCount() : tree.mesh->vertexCount();
+            if (elementCount == 0) {
+                continue;
+            }
+            draws.push_back({elementCount});
+            drawReferences.push_back({placementIndex, treeIndex, true});
+        }
+        candidate.drawCount = static_cast<std::uint32_t>(draws.size()) - candidate.firstDraw;
+        if (candidate.drawCount == 0) {
+            continue;
+        }
+        const auto bounds = projectDiligentHiZBounds(
+            prepared.modelView, frame.currentProjection, {0.0, 0.0, 0.0}, placement.boundingRadius,
+            static_cast<std::uint32_t>(frame.width), static_cast<std::uint32_t>(frame.height),
+            frameRenderer.device().GetDeviceInfo().NDC.MinZ,
+            frameRenderer.device().GetDeviceInfo().NDC.YtoVScale,
+            frameRenderer.device().GetDeviceInfo().NDC.ZtoDepthScale);
+        if (bounds) {
+            candidate.bounds = *bounds;
+            candidate.canCull = true;
+        }
+        candidates.push_back(candidate);
+    }
+
+    const char* candidateStatus = candidates.empty() || draws.empty()
+                                      ? "prepareDiligentMapSceneryIndirectArguments.noDraws"
+                                      : "prepareDiligentMapSceneryIndirectArguments.drawsPrepared";
+    TraceScope candidateStatusTrace("render", candidateStatus);
+    Diligent::IBuffer* arguments = frameRenderer.buildSceneryOcclusionArguments(candidates, draws);
+    if (arguments == nullptr) {
+        return;
+    }
+    if (drawReferences.size() != draws.size()) {
+        throw std::logic_error("Diligent Hi-Z draw references do not match the draw list");
+    }
+    for (std::size_t drawIndex = 0; drawIndex < drawReferences.size(); ++drawIndex) {
+        const DrawReference& reference = drawReferences[drawIndex];
+        DiligentMapSceneryPreparedPlacement& prepared =
+            preparedView.preparedPlacements[reference.placementIndex];
+        DiligentSceneryOpaqueDraw& draw = reference.tree
+                                              ? prepared.drawStates.trees[reference.drawIndex]
+                                              : prepared.drawStates.batches[reference.drawIndex];
+        draw.indirectArgsBuffer = arguments;
+        draw.indirectArgsOffset = drawIndex * DILIGENT_HIZ_INDIRECT_ARGUMENT_STRIDE_BYTES;
+    }
+}
 
 struct DiligentOpaqueSceneryBatchGroupKey {
     const openbus::rendering::DiligentSceneryAsset* asset = nullptr;
@@ -933,7 +1113,8 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     std::span<const DiligentMapSceneryRuntimeState> runtimeStates = {},
     std::optional<double> weatherBrightness = std::nullopt,
     double minimumObjectViewportFraction = 0.0,
-    std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {}) {
+    std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {},
+    const openbus::rendering::Matrix4* projectionOverride = nullptr) {
     if (!runtimeStates.empty() && runtimeStates.size() != placements.size()) {
         throw std::invalid_argument(
             "Diligent map scenery runtime states do not match the placement count");
@@ -950,6 +1131,13 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     DiligentMapSceneryPreparedView preparedView;
     preparedView.placements = placements;
     preparedView.view = view;
+    preparedView.projection = projectionOverride != nullptr
+                                  ? *projectionOverride
+                                  : frameRenderer.frameData().currentProjection;
+    if (!placements.empty()) {
+        preparedView.viewFrustum =
+            openbus::rendering::buildReversedZViewFrustum(preparedView.projection);
+    }
     preparedView.preparedPlacements.reserve(placements.size());
     for (std::size_t index = 0; index < placements.size(); ++index) {
         const DiligentMapSceneryPlacement& placement = placements[index];
@@ -965,12 +1153,34 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
         if (!runtime.weatherBrightness.has_value()) {
             runtime.weatherBrightness = weatherBrightness;
         }
+        bool placementVisibilityChecked = false;
+        const auto placementIsVisible = [&]() {
+            openbus::rendering::TraceScope visibilityTrace(
+                "render", "drawDiligentMapSceneryPlacements.testPlacementVisibility");
+            const bool visible = isDiligentMapSceneryPlacementVisibleInView(
+                placement, view, preparedView.viewFrustum);
+            visibilityTrace.finish();
+            return visible;
+        };
+        if (minimumObjectViewportFraction > 0.0 &&
+            !std::all_of(placement.worldPosition.begin(), placement.worldPosition.end(),
+                         [](double value) { return std::isfinite(value); })) {
+            throw std::invalid_argument("Invalid Diligent map scenery visibility-fade inputs");
+        }
+        if (std::isfinite(runtime.visibilityFade) && runtime.visibilityFade > 0.0F &&
+            runtime.visibilityFade <= 1.0F) {
+            placementVisibilityChecked = true;
+            if (!placementIsVisible()) {
+                prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
+                preparedView.preparedPlacements.push_back(std::move(prepared));
+                continue;
+            }
+        }
         if (minimumObjectViewportFraction > 0.0) {
             openbus::rendering::TraceScope viewportFadeTrace(
                 "render", "drawDiligentMapSceneryPlacements.evaluateViewportFade");
-            const auto& frame = frameRenderer.frameData();
             runtime.visibilityFade *= diligentMapSceneryVisibilityFade(
-                placement, view, frame.currentProjection, minimumObjectViewportFraction);
+                placement, view, preparedView.projection, minimumObjectViewportFraction);
             viewportFadeTrace.finish();
         }
         if (!std::isfinite(runtime.visibilityFade) || runtime.visibilityFade < 0.0F ||
@@ -979,6 +1189,12 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
                 "Diligent map scenery visibility fade must be finite and in [0, 1]");
         }
         if (runtime.visibilityFade == 0.0F) {
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
+            preparedView.preparedPlacements.push_back(std::move(prepared));
+            continue;
+        }
+
+        if (!placementVisibilityChecked && !placementIsVisible()) {
             prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
             preparedView.preparedPlacements.push_back(std::move(prepared));
             continue;
@@ -994,17 +1210,6 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
         }
         if (prepared.asset == nullptr) {
             prepared.status = DiligentMapSceneryPlacementDrawResult::Status::AssetPending;
-            preparedView.preparedPlacements.push_back(std::move(prepared));
-            continue;
-        }
-
-        openbus::rendering::TraceScope visibilityTrace(
-            "render", "drawDiligentMapSceneryPlacements.testPlacementVisibility");
-        const bool placementVisible = frameRenderer.isSceneryPlacementVisible(
-            placement.worldTransform, placement.boundingRadius);
-        visibilityTrace.finish();
-        if (!placementVisible) {
-            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Culled;
             preparedView.preparedPlacements.push_back(std::move(prepared));
             continue;
         }
@@ -1045,11 +1250,9 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
             }
         }
 
-        const auto& frame = frameRenderer.frameData();
-        prepared.modelView =
-            openbus::rendering::multiplyMatrix4(frame.currentView, placement.worldTransform);
+        prepared.modelView = openbus::rendering::multiplyMatrix4(view, placement.worldTransform);
         prepared.modelViewProjection =
-            openbus::rendering::multiplyMatrix4(frame.currentProjection, prepared.modelView);
+            openbus::rendering::multiplyMatrix4(preparedView.projection, prepared.modelView);
         {
             openbus::rendering::TraceScope drawStatesTrace(
                 "render", "drawDiligentMapSceneryPlacementWithResources.prepareDrawStates");
@@ -1076,6 +1279,48 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     preparedView.eligiblePlacementIndices[1] = orderDiligentMapSceneryPlacementIndices(
         preparedView.placements, preparedView.eligiblePlacementIndices[1], preparedView.view);
     return preparedView;
+}
+
+inline std::vector<DiligentMapSceneryPlacementDrawResult>
+drawDiligentMapSceneryPreparedPlacementsInView(
+    const DiligentMapSceneryPreparedView& preparedView,
+    openbus::rendering::DiligentSceneryPass pass,
+    openbus::rendering::DiligentTexturedMeshRenderer& meshes, Diligent::IDeviceContext& context,
+    Diligent::ITextureView& fallbackTexture,
+    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    if (preparedView.preparedPlacements.size() != preparedView.placements.size()) {
+        throw std::invalid_argument(
+            "Diligent secondary-view prepared states do not match the placement count");
+    }
+    const std::size_t passIndex = diligentMapSceneryPassIndex(pass);
+    std::vector<DiligentMapSceneryPlacementDrawResult> results;
+    if (passIndex >= preparedView.eligiblePlacementIndices.size()) {
+        return results;
+    }
+
+    const auto& placementIndices = preparedView.eligiblePlacementIndices[passIndex];
+    results.reserve(placementIndices.size());
+    for (const std::size_t placementIndex : placementIndices) {
+        if (placementIndex >= preparedView.placements.size()) {
+            throw std::out_of_range(
+                "Diligent secondary-view prepared placement index is out of range");
+        }
+        const DiligentMapSceneryPlacement& placement = preparedView.placements[placementIndex];
+        const DiligentMapSceneryPreparedPlacement& prepared =
+            preparedView.preparedPlacements[placementIndex];
+        if (prepared.status != DiligentMapSceneryPlacementDrawResult::Status::Submitted ||
+            prepared.asset == nullptr) {
+            throw std::logic_error(
+                "Diligent secondary-view eligible placement is not ready to draw");
+        }
+        const auto drawResult = drawDiligentMapSceneryInView(
+            *prepared.asset, pass, meshes, context, fallbackTexture, prepared.modelViewProjection,
+            prepared.modelView, preparedView.viewFrustum, prepared.drawStates.batches,
+            prepared.drawStates.trees, lighting, placement.variables);
+        results.push_back({placement.motionObjectId,
+                           DiligentMapSceneryPlacementDrawResult::Status::Submitted, drawResult});
+    }
+    return results;
 }
 
 inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPreparedPlacements(
@@ -1121,6 +1366,8 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                 throw std::invalid_argument(
                     "Diligent scenery draw state count does not match the asset");
             }
+            const double transformScale =
+                openbus::rendering::maximumLinearTransformScale(prepared.modelView);
             for (std::size_t batchIndex = 0; batchIndex < batches.size(); ++batchIndex) {
                 const auto& batch = batches[batchIndex];
                 const auto& source = batch.source.batch;
@@ -1136,10 +1383,13 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                      (selectedVariables != nullptr
                           ? selectedVariables->get(source.visibilityVariable)
                           : 0.0F) == static_cast<float>(source.visibilityValue));
-                if (!opaqueBatch) {
+                if (!opaqueBatch ||
+                    !frameRenderer.isSphereVisibleInView(prepared.modelView, batch.localCenter,
+                                                         batch.localRadius, transformScale)) {
                     continue;
                 }
-                const auto runtime = batch.resolveRuntime(selectedVariables, draw.weatherBrightness);
+                const auto runtime =
+                    batch.resolveRuntime(selectedVariables, draw.weatherBrightness);
                 DiligentOpaqueSceneryBatchGroupKey key;
                 key.asset = prepared.asset;
                 key.batchIndex = batchIndex;
@@ -1321,6 +1571,7 @@ drawDiligentMapSceneryPlacementInViewWithResources(
     openbus::rendering::DiligentTexturedMeshRenderer& meshes, Diligent::IDeviceContext& context,
     Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelViewProjection,
     const openbus::rendering::Matrix4& modelView,
+    const openbus::rendering::ViewFrustum& viewFrustum,
     std::span<Diligent::ITextureView* const> seasonalBatchTextures = {},
     std::span<Diligent::ITextureView* const> dynamicBatchTextures = {},
     std::span<Diligent::ITextureView* const> textBatchTextures = {},
@@ -1332,7 +1583,7 @@ drawDiligentMapSceneryPlacementInViewWithResources(
         textBatchTextures, seasonalTreeTextures, visibilityFade, weatherBrightness, reverseWinding,
         selectDiligentMapSceneryLod(asset, modelView));
     return drawDiligentMapSceneryInView(asset, pass, meshes, context, fallbackTexture,
-                                        modelViewProjection, modelView, states.batches,
+                                        modelViewProjection, modelView, viewFrustum, states.batches,
                                         states.trees, lighting, placement.variables);
 }
 
@@ -1380,14 +1631,13 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
 inline bool
 isDiligentMapSceneryPlacementVisibleInView(const DiligentMapSceneryPlacement& placement,
                                            const openbus::rendering::Matrix4& view,
-                                           const openbus::rendering::Matrix4& projection) {
+                                           const openbus::rendering::ViewFrustum& viewFrustum) {
     const auto isFiniteMatrix = [](const openbus::rendering::Matrix4& matrix) {
         return std::all_of(matrix.begin(), matrix.end(),
                            [](double value) { return std::isfinite(value); });
     };
     if (!isFiniteMatrix(placement.worldTransform) || !isFiniteMatrix(view) ||
-        !isFiniteMatrix(projection) || !std::isfinite(placement.boundingRadius) ||
-        placement.boundingRadius < 0.0) {
+        !std::isfinite(placement.boundingRadius) || placement.boundingRadius < 0.0) {
         throw std::invalid_argument(
             "Diligent secondary-view scenery bounds or matrices are invalid");
     }
@@ -1397,20 +1647,14 @@ isDiligentMapSceneryPlacementVisibleInView(const DiligentMapSceneryPlacement& pl
     const std::array<double, 4> center =
         openbus::rendering::transformPoint(modelView, {0.0, 0.0, 0.0, 1.0});
     const double transformScale =
-        (std::max)({std::hypot(placement.worldTransform[0], placement.worldTransform[1],
-                               placement.worldTransform[2]),
-                    std::hypot(placement.worldTransform[4], placement.worldTransform[5],
-                               placement.worldTransform[6]),
-                    std::hypot(placement.worldTransform[8], placement.worldTransform[9],
-                               placement.worldTransform[10])});
+        openbus::rendering::maximumLinearTransformScale(placement.worldTransform);
     const double viewRadius = placement.boundingRadius * transformScale;
     if (!std::isfinite(transformScale) || !std::isfinite(viewRadius) ||
         !std::all_of(center.begin(), center.end(),
                      [](double value) { return std::isfinite(value); })) {
         throw std::invalid_argument("Diligent secondary-view scenery bounds exceed numeric range");
     }
-    return !openbus::rendering::sphereOutsideFrustum(
-        openbus::rendering::buildReversedZViewFrustum(projection), center, viewRadius);
+    return !openbus::rendering::sphereOutsideFrustum(viewFrustum, center, viewRadius);
 }
 
 inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPlacementsInView(
@@ -1434,6 +1678,10 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
     }
     const std::vector<std::size_t> order =
         orderDiligentMapSceneryPlacements(placements, view, pass);
+    openbus::rendering::ViewFrustum viewFrustum;
+    if (!placements.empty()) {
+        viewFrustum = openbus::rendering::buildReversedZViewFrustum(projection);
+    }
     std::vector<DiligentMapSceneryPlacementDrawResult> results;
     results.reserve(order.size());
     for (const std::size_t index : order) {
@@ -1444,7 +1692,7 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
         }
         const DiligentMapSceneryRuntimeState runtime =
             runtimeStates.empty() ? DiligentMapSceneryRuntimeState{} : runtimeStates[index];
-        if (!isDiligentMapSceneryPlacementVisibleInView(placement, view, projection)) {
+        if (!isDiligentMapSceneryPlacementVisibleInView(placement, view, viewFrustum)) {
             openbus::rendering::DiligentSceneryDrawResult drawResult;
             drawResult.culled = true;
             results.push_back({placement.motionObjectId,
@@ -1507,12 +1755,12 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
             runtimeStates.empty()
                 ? drawDiligentMapSceneryPlacementInViewWithResources(
                       frameRenderer, placement, *asset, pass, meshes, context, fallbackTexture,
-                      modelViewProjection, modelView, runtime.seasonalBatchTextures,
+                      modelViewProjection, modelView, viewFrustum, runtime.seasonalBatchTextures,
                       dynamicBatchTextures, textBatchTextures, runtime.seasonalTreeTextures,
                       visibilityFade, runtime.weatherBrightness, runtime.reverseWinding, lighting)
                 : drawDiligentMapSceneryPlacementInViewWithResources(
                       frameRenderer, placement, *asset, pass, meshes, context, fallbackTexture,
-                      modelViewProjection, modelView, runtime.seasonalBatchTextures,
+                      modelViewProjection, modelView, viewFrustum, runtime.seasonalBatchTextures,
                       runtime.dynamicBatchTextures, runtime.textBatchTextures,
                       runtime.seasonalTreeTextures, visibilityFade, runtime.weatherBrightness,
                       runtime.reverseWinding, lighting);
