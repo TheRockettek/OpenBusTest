@@ -1008,11 +1008,11 @@ void MapSceneLoader::evictInactiveTileContent(
 
     for (auto chunk = impl_->sceneryChunks.begin(); chunk != impl_->sceneryChunks.end();) {
         Impl::SceneryChunk& sceneryChunk = chunk->second;
-        std::erase_if(sceneryChunk.instances, [&retainedContentTileKeys](
-                                                  const Impl::SceneryInstance& instance) {
-            return !retainedContentTileKeys.contains(
-                tileKey(instance.sourceTileX, instance.sourceTileY));
-        });
+        std::erase_if(sceneryChunk.instances,
+                      [&retainedContentTileKeys](const Impl::SceneryInstance& instance) {
+                          return !retainedContentTileKeys.contains(
+                              tileKey(instance.sourceTileX, instance.sourceTileY));
+                      });
         if (sceneryChunk.instances.empty()) {
             chunk = impl_->sceneryChunks.erase(chunk);
             continue;

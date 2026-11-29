@@ -33,7 +33,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
     struct DirectoryIndex {
         std::unordered_map<std::string, std::filesystem::path> pathsByLowercaseName;
     };
-    static std::mutex cacheMutex;
+    static std::shared_mutex cacheMutex;
     static std::unordered_map<std::filesystem::path, std::filesystem::path> cachedResolutions;
     static std::shared_mutex directoryCacheMutex;
     static std::unordered_map<std::filesystem::path, std::shared_ptr<const DirectoryIndex>>
@@ -41,7 +41,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
     static std::size_t cachedDirectoryEntryCount = 0;
     const auto cacheResolution = [&](const std::filesystem::path& key,
                                      const std::filesystem::path& resolved) {
-        std::lock_guard<std::mutex> lock(cacheMutex);
+        std::unique_lock<std::shared_mutex> lock(cacheMutex);
         constexpr std::size_t maximumCachedPaths = 65536;
         if (cachedResolutions.size() >= maximumCachedPaths &&
             cachedResolutions.find(key) == cachedResolutions.end()) {
@@ -51,7 +51,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
     };
     std::error_code error;
     if (!strictAccess) {
-        std::lock_guard<std::mutex> lock(cacheMutex);
+        std::shared_lock<std::shared_mutex> lock(cacheMutex);
         const auto entry = cachedResolutions.find(requested);
         if (entry != cachedResolutions.end()) {
             return entry->second;

@@ -675,9 +675,8 @@ std::size_t DiligentMapTileSet::publishReadyTerrainTiles(std::size_t maxPublicat
         const bool shouldPublish =
             requestedSignature != requestedSignatures.end() &&
             requestedSignature->second == sourceSignature &&
-            (!tiles_.contains(coordinate) ||
-             (loadedSignature != terrainSourceSignatures_.end() &&
-              loadedSignature->second != sourceSignature));
+            (!tiles_.contains(coordinate) || (loadedSignature != terrainSourceSignatures_.end() &&
+                                              loadedSignature->second != sourceSignature));
         if (shouldPublish && published >= maxPublications) {
             continue;
         }
@@ -771,10 +770,9 @@ std::size_t DiligentMapTileSet::removeInactiveTiles(std::size_t maxInactiveTiles
                 loadedCoordinates.push_back(coordinate);
             }
         }
-        const int retentionRadius =
-            terrainWindow_->radius == (std::numeric_limits<int>::max)()
-                ? terrainWindow_->radius
-                : terrainWindow_->radius + 1;
+        const int retentionRadius = terrainWindow_->radius == (std::numeric_limits<int>::max)()
+                                        ? terrainWindow_->radius
+                                        : terrainWindow_->radius + 1;
         const auto nearbyCoordinates = openbus::map::selectMapTilesWithinRadius(
             loadedCoordinates, terrainWindow_->worldX, terrainWindow_->worldY, retentionRadius,
             coordinates_.tileSize);
@@ -792,8 +790,8 @@ std::size_t DiligentMapTileSet::removeInactiveTiles(std::size_t maxInactiveTiles
                   });
         const std::size_t retainedCount = (std::min)(maxInactiveTiles, recentCoordinates.size());
         retainedCoordinates.insert(recentCoordinates.begin(),
-                                    recentCoordinates.begin() +
-                                        static_cast<std::ptrdiff_t>(retainedCount));
+                                   recentCoordinates.begin() +
+                                       static_cast<std::ptrdiff_t>(retainedCount));
     }
 
     std::vector<std::pair<std::uint64_t, openbus::map::MapTileCoordinate>> evictionOrder;

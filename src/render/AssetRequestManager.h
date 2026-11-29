@@ -2,21 +2,18 @@
 
 #include "assets/ObjLoader.h"
 #include "assets/TextureAssetLoader.h"
+#include "core/AssetWorkerPool.h"
 
 #include <cstddef>
 #include <filesystem>
-#include <condition_variable>
-#include <queue>
 #include <functional>
 #include <future>
 #include <memory>
 #include <mutex>
 #include <string>
 #include <type_traits>
-#include <thread>
 #include <unordered_map>
 #include <utility>
-#include <vector>
 
 namespace openbus::rendering {
 
@@ -70,12 +67,8 @@ class AssetRequestManager {
 
     template <typename Function>
     auto submit(Function&& function) -> std::future<std::invoke_result_t<Function>> {
-        using Result = std::invoke_result_t<Function>;
-        auto task =
-            std::make_shared<std::packaged_task<Result()>>(std::forward<Function>(function));
-        std::future<Result> result = task->get_future();
-        enqueue([task] { (*task)(); });
-        return result;
+        return workerPool_->submit(std::forward<Function>(function),
+                                   openbus::AssetWorkerPool::WorkClass::AssetRequest);
     }
 
     std::shared_future<std::shared_ptr<ParsedObj>> requestObj(const std::filesystem::path& path,
@@ -101,10 +94,9 @@ class AssetRequestManager {
                                   const std::filesystem::path& path, const std::string& name);
     static std::string textureAliasKey(const std::filesystem::path& root,
                                        const std::filesystem::path& path, const std::string& name);
-    void enqueue(std::function<void()> task);
-    void workerLoop();
     void loadTextureRequest(const std::shared_ptr<TextureRequest>& request);
 
+    std::shared_ptr<openbus::AssetWorkerPool> workerPool_;
     std::mutex parsedObjMutex_;
     std::unordered_map<std::string, std::shared_future<std::shared_ptr<ParsedObj>>> parsedObjCache_;
     std::mutex textureMutex_;
@@ -112,14 +104,6 @@ class AssetRequestManager {
     std::unordered_map<std::string, std::shared_ptr<TextureCacheEntry>> textureAliases_;
     std::mutex decodedTextureMutex_;
     std::unordered_map<std::string, std::shared_ptr<DecodedTexture>> decodedTextureCache_;
-    mutable std::mutex workerMutex_;
-    std::condition_variable workerCondition_;
-    std::queue<std::function<void()>> workerQueue_;
-    std::size_t activeWorkers_ = 0;
-    std::size_t peakQueuedTasks_ = 0;
-    std::size_t peakActiveWorkers_ = 0;
-    bool stoppingWorkers_ = false;
-    std::vector<std::thread> workers_;
 };
 
 } // namespace openbus::rendering

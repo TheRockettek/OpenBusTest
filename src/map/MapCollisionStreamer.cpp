@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <deque>
 #include <exception>
+#include <future>
 #include <iostream>
 #include <mutex>
 #include <string>
@@ -45,18 +46,29 @@ struct MapCollisionStreamer::WorkerState {
         int tileX = 0;
         int tileY = 0;
         std::optional<TerrainCollisionGrid> terrain;
-        std::vector<StaticCollisionMesh> meshes;
+        PreparedMapTileCollision staticCollision;
         std::vector<MapPoleCollision> poles;
         std::exception_ptr error;
         bool terrainOnly = false;
     };
 
     WorkerState(const MapDefinition& mapDefinition, std::filesystem::path root,
+                World& collisionWorld,
                 const std::vector<std::pair<int, int>>& preloadedTerrainTiles)
-        : map(mapDefinition), omsiRoot(std::move(root)) {
+        : map(mapDefinition), omsiRoot(std::move(root)), world(collisionWorld) {
         for (const auto& [tileX, tileY] : preloadedTerrainTiles) {
             preloadedTerrainKeys.insert(tileKey(tileX, tileY));
         }
+        connectionsFuture = std::async(std::launch::async, [this] {
+                                openbus::rendering::TraceScope trace(
+                                    "map_collision", "MapCollisionStreamer.loadRoadConnections");
+                                return loadMapRoadConnections(map, omsiRoot);
+                            }).share();
+        sceneryFuture = std::async(std::launch::async, [this] {
+                            openbus::rendering::TraceScope trace(
+                                "map_collision", "MapCollisionStreamer.buildSceneryCollisionIndex");
+                            return buildMapSceneryCollisionIndex(map, omsiRoot);
+                        }).share();
         terrainThread = std::thread([this] { runTerrain(); });
         thread = std::thread([this] { run(); });
     }
@@ -112,7 +124,8 @@ struct MapCollisionStreamer::WorkerState {
                 }
                 MapRoadCollisionResult roadCollision = buildMapRoadCollisionTile(
                     map, omsiRoot, job.tileX, job.tileY, &roadConnections(), &sceneryCollisions());
-                result.meshes = std::move(roadCollision.meshes);
+                result.staticCollision =
+                    world.prepareMapTileStaticCollision(std::move(roadCollision.meshes));
                 result.poles = std::move(roadCollision.poles);
             } catch (...) {
                 result.error = std::current_exception();
@@ -178,30 +191,20 @@ struct MapCollisionStreamer::WorkerState {
         }
     }
 
-    const MapRoadConnectionIndex& roadConnections() {
-        if (!connections) {
-            openbus::rendering::TraceScope trace("map_collision",
-                                                 "MapCollisionStreamer.loadRoadConnections");
-            connections = loadMapRoadConnections(map, omsiRoot);
-        }
-        return *connections;
+    const MapRoadConnectionIndex& roadConnections() const {
+        return connectionsFuture.get();
     }
 
-    const MapSceneryCollisionIndex& sceneryCollisions() {
-        if (!scenery) {
-            openbus::rendering::TraceScope trace("map_collision",
-                                                 "MapCollisionStreamer.buildSceneryCollisionIndex");
-            scenery = buildMapSceneryCollisionIndex(map, omsiRoot);
-        }
-        return *scenery;
+    const MapSceneryCollisionIndex& sceneryCollisions() const {
+        return *sceneryFuture.get();
     }
 
     const MapDefinition& map;
     std::filesystem::path omsiRoot;
+    World& world;
     std::unordered_set<std::uint64_t> preloadedTerrainKeys;
-    // Only accessed by this worker thread; never conditioned on published collision tiles.
-    std::optional<MapRoadConnectionIndex> connections;
-    std::shared_ptr<const MapSceneryCollisionIndex> scenery;
+    std::shared_future<MapRoadConnectionIndex> connectionsFuture;
+    std::shared_future<std::shared_ptr<const MapSceneryCollisionIndex>> sceneryFuture;
     std::mutex mutex;
     std::condition_variable condition;
     std::deque<Job> pending;
@@ -231,7 +234,7 @@ MapCollisionStreamer::MapCollisionStreamer(const MapDefinition& map,
         preloadedTerrainKeys_.insert(key);
         terrainLoadedKeys_.insert(key);
     }
-    worker_ = std::make_unique<WorkerState>(map, omsiRoot, preloadedTerrainTiles);
+    worker_ = std::make_unique<WorkerState>(map, omsiRoot, world, preloadedTerrainTiles);
 }
 
 MapCollisionStreamer::~MapCollisionStreamer() = default;
@@ -362,12 +365,13 @@ void MapCollisionStreamer::update(double worldX, double worldY,
                 }
             } else {
                 if (loaded != loadedTiles_.end()) {
-                    world_.addMapTileStaticCollision(result.tileX, result.tileY,
-                                                     std::move(result.meshes),
-                                                     std::move(result.poles));
+                    world_.addMapTileStaticCollisionPrepared(result.tileX, result.tileY,
+                                                             std::move(result.staticCollision),
+                                                             std::move(result.poles));
                 } else {
-                    world_.addMapTileCollision(result.tileX, result.tileY, std::nullopt,
-                                               std::move(result.meshes), std::move(result.poles));
+                    world_.addMapTileCollisionPrepared(result.tileX, result.tileY, std::nullopt,
+                                                       std::move(result.staticCollision),
+                                                       std::move(result.poles));
                     loadedTiles_.emplace(result.key, std::pair{result.tileX, result.tileY});
                 }
                 completedCollisionKeys_.insert(result.key);

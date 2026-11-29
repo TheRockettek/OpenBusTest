@@ -261,7 +261,7 @@ bool DiligentSceneryBatch::drawPass(
                                (batch.alphaMode == 0 || batch.alphaMode == 1));
     } else if (pass == DiligentSceneryPass::Opaque &&
                diligentSceneryOpaqueDepthTestDisabled(batch.alphaMode, batch.noZcheck,
-                                                       batch.noZwrite)) {
+                                                      batch.noZwrite)) {
         material.depthMode = DiligentDepthMode::Disabled;
     }
     Diligent::ITextureView* base =

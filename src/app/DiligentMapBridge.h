@@ -1236,8 +1236,9 @@ appendDiligentMapSceneryPassIndices(std::array<std::vector<std::size_t>, 3>& ind
     }
 }
 
-inline bool isDiligentMapSceneryOpaquePlacementFullyInstanced(
-    bool hasTreeBatches, std::size_t opaqueBatchCount, std::size_t instancedBatchCount) noexcept {
+inline bool
+isDiligentMapSceneryOpaquePlacementFullyInstanced(bool hasTreeBatches, std::size_t opaqueBatchCount,
+                                                  std::size_t instancedBatchCount) noexcept {
     return !hasTreeBatches && opaqueBatchCount == instancedBatchCount;
 }
 

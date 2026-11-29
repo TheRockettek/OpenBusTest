@@ -30,6 +30,9 @@
 namespace openbus::rendering {
 namespace {
 
+constexpr auto activeSceneryUploadBudget = std::chrono::milliseconds(4);
+constexpr auto initialSceneryWarmupUploadBudget = std::chrono::milliseconds(12);
+
 std::optional<std::uint64_t> queryVulkanDeviceLocalMemory(Diligent::IRenderDevice& device) {
     Diligent::RefCntAutoPtr<Diligent::IRenderDeviceVk> vulkanDevice{&device,
                                                                     Diligent::IID_RenderDeviceVk};
@@ -86,7 +89,9 @@ std::optional<std::uint64_t> queryVulkanDeviceLocalMemory(Diligent::IRenderDevic
 
 DiligentSceneryAssetCache::DiligentSceneryAssetCache(Diligent::IRenderDevice& device,
                                                      bool generateMipmaps, double textureScale)
-    : device_(device), generateMipmaps_(generateMipmaps), textureScale_(textureScale) {
+    : device_(device), generateMipmaps_(generateMipmaps), textureScale_(textureScale),
+      workerPool_(openbus::AssetWorkerPool::acquireShared()),
+      workerCount_(workerPool_->workerCount()) {
     diligent_detail::validateTextureScale(textureScale_);
     constexpr std::size_t fallbackBudgetBytes = std::size_t{4} << 30;
     const std::uint64_t reportedLocalMemory = device_.GetAdapterInfo().Memory.LocalMemory;
@@ -107,9 +112,19 @@ DiligentSceneryAssetCache::DiligentSceneryAssetCache(Diligent::IRenderDevice& de
                                       : "fallback budget; device-local memory unavailable") +
                     ", adapter local memory reported: " +
                     std::to_string(reportedLocalMemory / (1024U * 1024U)) + " MiB)");
+    textureLog.Info("Diligent scenery asset worker count: " + std::to_string(workerCount_));
 }
 
-DiligentSceneryAssetCache::~DiligentSceneryAssetCache() = default;
+DiligentSceneryAssetCache::~DiligentSceneryAssetCache() {
+    for (auto& [key, pending] : pending_) {
+        (void)key;
+        pending.preparation.wait();
+    }
+    for (auto& [key, pending] : pendingSeasonalTextures_) {
+        (void)key;
+        pending.decoded.wait();
+    }
+}
 
 std::string DiligentSceneryAssetCache::makeKey(const std::filesystem::path& configPath,
                                                const std::filesystem::path& omsiRoot) {
@@ -259,13 +274,11 @@ bool DiligentSceneryAssetCache::requestSeasonalTexture(const std::filesystem::pa
 }
 
 std::size_t DiligentSceneryAssetCache::scheduleQueued() {
-    constexpr std::size_t maxConcurrentPreparations = 4;
     std::size_t scheduled = 0;
-    while (!queued_.empty() && pending_.size() < maxConcurrentPreparations) {
+    while (!queued_.empty() && pending_.size() < workerCount_) {
         const Request request = queued_.front();
         std::future<PreparedSceneryAsset> preparation =
-            std::async(std::launch::async, [this, configPath = request.configPath,
-                                            omsiRoot = request.omsiRoot] {
+            submit([this, configPath = request.configPath, omsiRoot = request.omsiRoot] {
                 TraceScope trace("filesystem", "DiligentSceneryAssetCache.prepareAsset");
                 textureLog.Trace("Preparing Diligent scenery asset: " +
                                  openbus::pathToUtf8(configPath));
@@ -295,30 +308,27 @@ std::size_t DiligentSceneryAssetCache::scheduleQueued() {
 }
 
 std::size_t DiligentSceneryAssetCache::scheduleSeasonalTextures() {
-    constexpr std::size_t maxConcurrentDecodes = 4;
     std::size_t scheduled = 0;
-    while (!queuedSeasonalTextures_.empty() &&
-           pendingSeasonalTextures_.size() < maxConcurrentDecodes) {
+    while (!queuedSeasonalTextures_.empty() && pendingSeasonalTextures_.size() < workerCount_) {
         const SeasonalTextureRequest request = queuedSeasonalTextures_.front();
-        std::future<std::shared_ptr<Image>> decoded =
-            std::async(std::launch::async, [this, path = request.path] {
-                TraceScope trace("filesystem", "DiligentSceneryAssetCache.decodeTexture");
-                if (!std::filesystem::is_regular_file(path)) {
-                    throw std::runtime_error("Diligent seasonal texture is not a regular file: " +
+        std::future<std::shared_ptr<Image>> decoded = submit([this, path = request.path] {
+            TraceScope trace("filesystem", "DiligentSceneryAssetCache.decodeTexture");
+            if (!std::filesystem::is_regular_file(path)) {
+                throw std::runtime_error("Diligent seasonal texture is not a regular file: " +
+                                         openbus::pathToUtf8(path));
+            }
+            const std::string imageKey = openbus::pathToUtf8(path.lexically_normal());
+            return textureImages_.getOrDecode(imageKey, path, [&path] {
+                textureLog.Trace("Reading Diligent seasonal scenery image: " +
+                                 openbus::pathToUtf8(path));
+                auto image = std::make_shared<Image>();
+                if (!TextureLoader::readImage(path, *image)) {
+                    throw std::runtime_error("Could not decode Diligent seasonal texture: " +
                                              openbus::pathToUtf8(path));
                 }
-                const std::string imageKey = openbus::pathToUtf8(path.lexically_normal());
-                return textureImages_.getOrDecode(imageKey, path, [&path] {
-                    textureLog.Trace("Reading Diligent seasonal scenery image: " +
-                                     openbus::pathToUtf8(path));
-                    auto image = std::make_shared<Image>();
-                    if (!TextureLoader::readImage(path, *image)) {
-                        throw std::runtime_error("Could not decode Diligent seasonal texture: " +
-                                                 openbus::pathToUtf8(path));
-                    }
-                    return image;
-                });
+                return image;
             });
+        });
         pendingSeasonalTextures_.emplace(request.key,
                                          PendingSeasonalTexture{request.path, std::move(decoded)});
         pendingSeasonalTextureOrder_.push_back(request.key);
@@ -330,8 +340,9 @@ std::size_t DiligentSceneryAssetCache::scheduleSeasonalTextures() {
 }
 
 std::size_t DiligentSceneryAssetCache::publishReady() {
-    // Keep completed uploads incremental; one individual asset may still exceed this budget.
-    constexpr auto gpuUploadBudget = std::chrono::milliseconds(4);
+    const auto gpuUploadBudget = initialWarmupStarted_ && !initialWarmupComplete_
+                                     ? initialSceneryWarmupUploadBudget
+                                     : activeSceneryUploadBudget;
     const auto publishStart = std::chrono::steady_clock::now();
     std::size_t published = 0;
     for (auto key = pendingOrder_.begin(); key != pendingOrder_.end();) {
@@ -365,6 +376,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
                     omittedTexture = omittedTexture || texture == nullptr;
                     return texture;
                 };
+            TraceScope uploadTrace("render", "DiligentSceneryAssetCache.uploadPreparedAsset");
             auto asset = std::make_unique<DiligentSceneryAsset>(
                 device_, prepared, generateMipmaps_, textureScale_, trackedTextureProvider);
             assets_.insert_or_assign(assetKey, std::move(asset));
@@ -406,6 +418,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
                 seasonalTextures_.erase(textureKey);
                 pruneUnusedTextures();
             }
+            TraceScope uploadTrace("render", "DiligentSceneryAssetCache.uploadSeasonalTexture");
             std::shared_ptr<DiligentTexture2D> texture = getOrCreateTexture(path, *image);
             seasonalTextures_.insert_or_assign(textureKey, texture);
             if (texture == nullptr) {
@@ -420,8 +433,19 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
     }
     scheduleQueued();
     scheduleSeasonalTextures();
+    updateInitialWarmupState();
     logProgressIfDue();
     return published;
+}
+
+void DiligentSceneryAssetCache::updateInitialWarmupState() {
+    if (initialWarmupComplete_ || !initialWarmupStarted_ || !queued_.empty() || !pending_.empty() ||
+        !queuedSeasonalTextures_.empty() || !pendingSeasonalTextures_.empty() ||
+        remainingResourceCount() != 0) {
+        return;
+    }
+    initialWarmupComplete_ = true;
+    textureLog.Info("Diligent scenery initial warm-up complete.");
 }
 
 void DiligentSceneryAssetCache::logProgressIfDue() {
@@ -482,7 +506,12 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
         std::to_string(imageStats.cachedImageBytes / (1024U * 1024U)) + "/" +
         std::to_string(SharedMapTextureImages::defaultImageCacheBudgetBytes / (1024U * 1024U)) +
         " MiB (evictions " + std::to_string(imageStats.imageCacheEvictions) +
-        "), incomplete assets " + std::to_string(incompleteAssetKeys_.size());
+        "), incomplete assets " + std::to_string(incompleteAssetKeys_.size()) + "; asset workers " +
+        std::to_string(workerCount_) + "; renderer upload budget " +
+        std::to_string(initialWarmupStarted_ && !initialWarmupComplete_
+                           ? initialSceneryWarmupUploadBudget.count()
+                           : activeSceneryUploadBudget.count()) +
+        " ms";
 
     std::size_t listedAssets = 0;
     for (const std::string& key : pendingOrder_) {
@@ -574,6 +603,10 @@ std::size_t DiligentSceneryAssetCache::retain(
     retainedSeasonalTextureKeys_ = std::move(retainedTextures);
     retainedAssetPaths_.assign(assets.begin(), assets.end());
     retainedSeasonalTexturePaths_.assign(seasonalTextures.begin(), seasonalTextures.end());
+    if (!initialWarmupComplete_ &&
+        (!retainedAssetKeys_.empty() || !retainedSeasonalTextureKeys_.empty())) {
+        initialWarmupStarted_ = true;
+    }
     std::size_t removed = 0;
     for (auto asset = assets_.begin(); asset != assets_.end();) {
         if (retainedAssetKeys_.contains(asset->first)) {

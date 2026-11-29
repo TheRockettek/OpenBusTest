@@ -10,6 +10,7 @@
 #include <limits>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -28,6 +29,70 @@ int checkedOdeCount(std::size_t count, const char* label) {
         throw std::runtime_error(std::string(label) + " exceeds ODE's integer limit");
     }
     return static_cast<int>(count);
+}
+
+struct TriMeshDataDeleter {
+    void operator()(std::remove_pointer_t<dTriMeshDataID>* data) const noexcept {
+        if (data != nullptr) {
+            dGeomTriMeshDataDestroy(data);
+        }
+    }
+};
+
+using OwnedTriMeshData = std::unique_ptr<std::remove_pointer_t<dTriMeshDataID>, TriMeshDataDeleter>;
+
+struct PreparedStaticCollisionMesh {
+    StaticCollisionMesh mesh;
+    OwnedTriMeshData meshData;
+};
+
+PreparedStaticCollisionMesh prepareStaticCollisionMesh(StaticCollisionMesh mesh,
+                                                       const std::array<double, 3>& physicsOrigin) {
+    openbus::rendering::TraceScope validationTrace(
+        "physics", "World::prepareStaticCollisionMesh.validateAndTransform");
+    if (mesh.vertices.empty() && mesh.indices.empty()) {
+        return {std::move(mesh), {}};
+    }
+    if (mesh.vertices.empty() || mesh.vertices.size() % 3 != 0 || mesh.indices.empty() ||
+        mesh.indices.size() % 3 != 0) {
+        throw std::invalid_argument("Map static collision mesh has invalid buffers");
+    }
+    if (!mesh.triangleSurfaces.empty() && mesh.triangleSurfaces.size() != mesh.indices.size() / 3) {
+        throw std::invalid_argument("Map static collision surface count does not match triangles");
+    }
+    const std::size_t vertexCount = mesh.vertices.size() / 3;
+    checkedOdeCount(vertexCount, "map static collision vertex count");
+    checkedOdeCount(mesh.indices.size(), "map static collision index count");
+    if (!std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
+                     [](double value) { return std::isfinite(value); })) {
+        throw std::invalid_argument("Map static collision mesh contains a non-finite vertex");
+    }
+    for (const int index : mesh.indices) {
+        if (index < 0 || static_cast<std::size_t>(index) >= vertexCount) {
+            throw std::invalid_argument("Map static collision mesh has an invalid index");
+        }
+    }
+    for (std::size_t index = 0; index < mesh.vertices.size(); index += 3) {
+        mesh.vertices[index] -= physicsOrigin[0];
+        mesh.vertices[index + 1] -= physicsOrigin[1];
+        mesh.vertices[index + 2] -= physicsOrigin[2];
+    }
+    validationTrace.finish();
+
+    OwnedTriMeshData meshData(dGeomTriMeshDataCreate());
+    if (!meshData) {
+        throw std::runtime_error("Failed to create map static collision data");
+    }
+    {
+        openbus::rendering::TraceScope buildTrace(
+            "physics", "World::prepareStaticCollisionMesh.buildTriMeshData");
+        dGeomTriMeshDataBuildDouble(
+            meshData.get(), mesh.vertices.data(), 3 * sizeof(double),
+            checkedOdeCount(vertexCount, "map static collision vertex count"), mesh.indices.data(),
+            checkedOdeCount(mesh.indices.size(), "map static collision index count"),
+            3 * sizeof(int));
+    }
+    return {std::move(mesh), std::move(meshData)};
 }
 
 std::uint64_t mapTileKey(int tileX, int tileY) {
@@ -79,6 +144,16 @@ class OdeRuntime {
     dJointGroupID contacts = nullptr;
 };
 } // namespace
+
+struct PreparedMapTileCollision::Impl {
+    std::vector<PreparedStaticCollisionMesh> meshes;
+};
+
+PreparedMapTileCollision::PreparedMapTileCollision() : impl_(std::make_unique<Impl>()) {}
+PreparedMapTileCollision::~PreparedMapTileCollision() = default;
+PreparedMapTileCollision::PreparedMapTileCollision(PreparedMapTileCollision&&) noexcept = default;
+PreparedMapTileCollision&
+PreparedMapTileCollision::operator=(PreparedMapTileCollision&&) noexcept = default;
 
 struct World::Impl {
     struct StreamedTileCollision {
@@ -266,31 +341,15 @@ struct World::Impl {
         if (mesh.vertices.empty() && mesh.indices.empty()) {
             return;
         }
-        if (mesh.vertices.empty() || mesh.vertices.size() % 3 != 0 || mesh.indices.empty() ||
-            mesh.indices.size() % 3 != 0) {
-            throw std::invalid_argument("Map static collision mesh has invalid buffers");
-        }
-        if (!mesh.triangleSurfaces.empty() &&
-            mesh.triangleSurfaces.size() != mesh.indices.size() / 3) {
-            throw std::invalid_argument(
-                "Map static collision surface count does not match triangles");
-        }
-        const std::size_t vertexCount = mesh.vertices.size() / 3;
-        checkedOdeCount(vertexCount, "map static collision vertex count");
-        checkedOdeCount(mesh.indices.size(), "map static collision index count");
-        if (!std::all_of(mesh.vertices.begin(), mesh.vertices.end(),
-                         [](double value) { return std::isfinite(value); })) {
-            throw std::invalid_argument("Map static collision mesh contains a non-finite vertex");
-        }
-        for (const int index : mesh.indices) {
-            if (index < 0 || static_cast<std::size_t>(index) >= vertexCount) {
-                throw std::invalid_argument("Map static collision mesh has an invalid index");
-            }
-        }
-        for (std::size_t index = 0; index < mesh.vertices.size(); index += 3) {
-            mesh.vertices[index] -= physicsOrigin[0];
-            mesh.vertices[index + 1] -= physicsOrigin[1];
-            mesh.vertices[index + 2] -= physicsOrigin[2];
+        addPreparedStaticCollision(prepareStaticCollisionMesh(std::move(mesh), physicsOrigin),
+                                   streamedTile);
+    }
+
+    void addPreparedStaticCollision(PreparedStaticCollisionMesh prepared,
+                                    StreamedTileCollision* streamedTile = nullptr) {
+        openbus::rendering::TraceScope trace("physics", "World::publishStaticCollision");
+        if (!prepared.meshData) {
+            return;
         }
         std::vector<dGeomID>& geometries =
             streamedTile != nullptr ? streamedTile->geometries : staticGeometries;
@@ -301,29 +360,18 @@ struct World::Impl {
         geometries.reserve(geometries.size() + 1);
         meshDataStorage.reserve(meshDataStorage.size() + 1);
         meshStorage.reserve(meshStorage.size() + 1);
-        meshStorage.push_back(std::move(mesh));
+        meshStorage.push_back(std::move(prepared.mesh));
         StaticCollisionMesh& stored = meshStorage.back();
-        const dTriMeshDataID meshData = dGeomTriMeshDataCreate();
-        if (!meshData) {
-            meshStorage.pop_back();
-            throw std::runtime_error("Failed to create map static collision data");
-        }
-        dGeomTriMeshDataBuildDouble(
-            meshData, stored.vertices.data(), 3 * sizeof(double),
-            checkedOdeCount(vertexCount, "map static collision vertex count"),
-            stored.indices.data(),
-            checkedOdeCount(stored.indices.size(), "map static collision index count"),
-            3 * sizeof(int));
-        const dGeomID geometry = dCreateTriMesh(ode.space, meshData, nullptr, nullptr, nullptr);
+        const dGeomID geometry =
+            dCreateTriMesh(ode.space, prepared.meshData.get(), nullptr, nullptr, nullptr);
         if (!geometry) {
-            dGeomTriMeshDataDestroy(meshData);
             meshStorage.pop_back();
             throw std::runtime_error("Failed to create map static collision geometry");
         }
         if (!stored.triangleSurfaces.empty()) {
             dGeomSetData(geometry, stored.triangleSurfaces.data());
         }
-        meshDataStorage.push_back(meshData);
+        meshDataStorage.push_back(prepared.meshData.release());
         geometries.push_back(geometry);
     }
 
@@ -905,6 +953,108 @@ void World::addMapTileStaticCollision(int tileX, int tileY,
     try {
         for (StaticCollisionMesh& mesh : staticCollision) {
             impl_->addStaticCollision(std::move(mesh), &tile->second);
+        }
+        for (const MapPoleCollision& pole : poles) {
+            impl_->addPoleCollision(pole, tile->second);
+        }
+    } catch (...) {
+        while (tile->second.poleGeometries.size() > initialPoleCount) {
+            const dGeomID geometry = tile->second.poleGeometries.back();
+            tile->second.poleGeometries.pop_back();
+            impl_->mapPoles.erase(geometry);
+            dGeomDestroy(geometry);
+            const dBodyID body = tile->second.poleBodies.back();
+            tile->second.poleBodies.pop_back();
+            dBodyDestroy(body);
+        }
+        while (tile->second.geometries.size() > initialGeometryCount) {
+            dGeomDestroy(tile->second.geometries.back());
+            tile->second.geometries.pop_back();
+        }
+        while (tile->second.meshData.size() > initialMeshCount) {
+            dGeomTriMeshDataDestroy(tile->second.meshData.back());
+            tile->second.meshData.pop_back();
+        }
+        tile->second.staticMeshes.resize(initialStaticCount);
+        throw;
+    }
+    ++impl_->collisionRevision;
+}
+
+PreparedMapTileCollision
+World::prepareMapTileStaticCollision(std::vector<StaticCollisionMesh> staticCollision) const {
+    openbus::rendering::TraceScope trace("physics", "World::prepareMapTileStaticCollision");
+    if (dAllocateODEDataForThread(dAllocateFlagCollisionData) == 0) {
+        throw std::runtime_error("Failed to allocate ODE collision data for map worker");
+    }
+    PreparedMapTileCollision prepared;
+    prepared.impl_->meshes.reserve(staticCollision.size());
+    for (StaticCollisionMesh& mesh : staticCollision) {
+        if (!mesh.vertices.empty() || !mesh.indices.empty()) {
+            prepared.impl_->meshes.push_back(
+                prepareStaticCollisionMesh(std::move(mesh), impl_->physicsOrigin));
+        }
+    }
+    return prepared;
+}
+
+void World::addMapTileCollisionPrepared(int tileX, int tileY,
+                                        std::optional<TerrainCollisionGrid> terrain,
+                                        PreparedMapTileCollision&& staticCollision,
+                                        std::vector<MapPoleCollision> poles) {
+    if (!staticCollision.impl_) {
+        throw std::invalid_argument("Prepared map collision data is empty");
+    }
+    const std::uint64_t key = mapTileKey(tileX, tileY);
+    const auto [tile, inserted] = impl_->streamedTiles.try_emplace(key);
+    if (!inserted) {
+        throw std::invalid_argument("Map tile collision is already active");
+    }
+    try {
+        if (terrain.has_value()) {
+            if (terrain->tileX != tileX || terrain->tileY != tileY) {
+                throw std::invalid_argument("Map terrain collision tile coordinates do not match");
+            }
+            impl_->addTerrainCollision(*terrain, &tile->second);
+        }
+        for (PreparedStaticCollisionMesh& mesh : staticCollision.impl_->meshes) {
+            impl_->addPreparedStaticCollision(std::move(mesh), &tile->second);
+        }
+        for (const MapPoleCollision& pole : poles) {
+            impl_->addPoleCollision(pole, tile->second);
+        }
+    } catch (...) {
+        for (dGeomID geometry : tile->second.poleGeometries) {
+            impl_->mapPoles.erase(geometry);
+            dGeomDestroy(geometry);
+        }
+        for (dBodyID body : tile->second.poleBodies) {
+            dBodyDestroy(body);
+        }
+        Impl::destroyMeshes(tile->second.geometries, tile->second.meshData);
+        impl_->streamedTiles.erase(tile);
+        throw;
+    }
+    ++impl_->collisionRevision;
+}
+
+void World::addMapTileStaticCollisionPrepared(int tileX, int tileY,
+                                              PreparedMapTileCollision&& staticCollision,
+                                              std::vector<MapPoleCollision> poles) {
+    if (!staticCollision.impl_) {
+        throw std::invalid_argument("Prepared map collision data is empty");
+    }
+    const auto tile = impl_->streamedTiles.find(mapTileKey(tileX, tileY));
+    if (tile == impl_->streamedTiles.end()) {
+        throw std::invalid_argument("Map tile collision must be published before static collision");
+    }
+    const std::size_t initialGeometryCount = tile->second.geometries.size();
+    const std::size_t initialMeshCount = tile->second.meshData.size();
+    const std::size_t initialStaticCount = tile->second.staticMeshes.size();
+    const std::size_t initialPoleCount = tile->second.poleGeometries.size();
+    try {
+        for (PreparedStaticCollisionMesh& mesh : staticCollision.impl_->meshes) {
+            impl_->addPreparedStaticCollision(std::move(mesh), &tile->second);
         }
         for (const MapPoleCollision& pole : poles) {
             impl_->addPoleCollision(pole, tile->second);

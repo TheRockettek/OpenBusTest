@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/AssetWorkerPool.h"
 #include "render/diligent/DiligentSceneryAsset.h"
 #include "render/map/SharedMapTextureImages.h"
 
@@ -8,10 +9,12 @@
 #include <cstdint>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -91,6 +94,7 @@ class DiligentSceneryAssetCache final {
                                                        bool generateMipmaps, double textureScale);
     std::size_t scheduleQueued();
     std::size_t scheduleSeasonalTextures();
+    void updateInitialWarmupState();
     void logProgressIfDue();
     void pruneUnusedTextures();
     std::shared_ptr<DiligentTexture2D> getOrCreateTexture(const std::filesystem::path& path,
@@ -99,6 +103,8 @@ class DiligentSceneryAssetCache final {
     Diligent::IRenderDevice& device_;
     bool generateMipmaps_;
     double textureScale_;
+    std::shared_ptr<openbus::AssetWorkerPool> workerPool_;
+    std::size_t workerCount_ = 0;
     std::size_t textureBudgetBytes_ = 0;
     std::size_t residentTextureBytes_ = 0;
     std::uint64_t textureQualityRevision_ = 0;
@@ -126,6 +132,14 @@ class DiligentSceneryAssetCache final {
     std::unordered_map<std::string, std::size_t> incompleteSeasonalTextureRetryBytes_;
     std::chrono::steady_clock::time_point nextProgressLog_{};
     bool loadingWasActive_ = false;
+    bool initialWarmupStarted_ = false;
+    bool initialWarmupComplete_ = false;
+
+    template <typename Function>
+    auto submit(Function&& function) -> std::future<std::invoke_result_t<Function>> {
+        return workerPool_->submit(std::forward<Function>(function),
+                                   openbus::AssetWorkerPool::WorkClass::SceneryPreparation);
+    }
 };
 
 } // namespace openbus::rendering

@@ -6,11 +6,13 @@
 #include "ProbeTempDirectory.h"
 
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -154,6 +156,24 @@ int main(int argc, char** argv) {
                          openbus::assets::resolveCaseInsensitivePath(mixedCaseRequest) ==
                              initialMixedCaseResolution,
                      "case-insensitive path resolution finds differently-cased files");
+    std::atomic<bool> concurrentResolutionSucceeded = true;
+    std::vector<std::thread> resolutionWorkers;
+    resolutionWorkers.reserve(24);
+    for (int worker = 0; worker < 24; ++worker) {
+        resolutionWorkers.emplace_back([&] {
+            for (int request = 0; request < 128; ++request) {
+                if (openbus::assets::resolveCaseInsensitivePath(mixedCaseRequest) !=
+                    initialMixedCaseResolution) {
+                    concurrentResolutionSucceeded.store(false);
+                }
+            }
+        });
+    }
+    for (std::thread& worker : resolutionWorkers) {
+        worker.join();
+    }
+    valid &= require(concurrentResolutionSucceeded.load(),
+                     "cached case-insensitive paths resolve correctly from concurrent workers");
 
     const std::filesystem::path missingSiblingPath =
         texturePathDirectory / "assets" / "missing-sibling.cfg";

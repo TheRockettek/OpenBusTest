@@ -1106,13 +1106,11 @@ std::size_t DiligentFrameRenderer::publishReadyMapTiles() {
     }
     constexpr std::size_t maxPublicationsPerFrame = 1;
     std::size_t published =
-        impl_->mapTiles
-            ? impl_->mapTiles->publishReadyTerrainTiles(maxPublicationsPerFrame)
-            : 0;
+        impl_->mapTiles ? impl_->mapTiles->publishReadyTerrainTiles(maxPublicationsPerFrame) : 0;
     if (impl_->pendingMapTiles) {
         if (published < maxPublicationsPerFrame) {
-            published += impl_->pendingMapTiles->publishReadyTerrainTiles(
-                maxPublicationsPerFrame - published);
+            published += impl_->pendingMapTiles->publishReadyTerrainTiles(maxPublicationsPerFrame -
+                                                                          published);
         }
         if (impl_->pendingMapTiles->terrainWindowReady()) {
             impl_->mapTiles = std::move(impl_->pendingMapTiles);
@@ -1130,8 +1128,7 @@ std::size_t DiligentFrameRenderer::removeInactiveMapTiles() {
     std::size_t removed =
         impl_->mapTiles ? impl_->mapTiles->removeInactiveTiles(8, maxRemovalsPerFrame) : 0;
     if (impl_->pendingMapTiles && removed < maxRemovalsPerFrame) {
-        removed += impl_->pendingMapTiles->removeInactiveTiles(
-            8, maxRemovalsPerFrame - removed);
+        removed += impl_->pendingMapTiles->removeInactiveTiles(8, maxRemovalsPerFrame - removed);
     }
     return removed;
 }

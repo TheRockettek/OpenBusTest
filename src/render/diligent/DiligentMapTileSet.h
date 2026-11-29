@@ -59,8 +59,7 @@ class DiligentMapTileSet final {
     void updateActiveTiles(double worldX, double worldY, int radius);
     // Keeps up to maxInactiveTiles recently used tiles within one tile of the requested window.
     // Excess assets are removed incrementally on the calling (renderer) thread.
-    std::size_t removeInactiveTiles(std::size_t maxInactiveTiles = 8,
-                                    std::size_t maxRemovals = 1);
+    std::size_t removeInactiveTiles(std::size_t maxInactiveTiles = 8, std::size_t maxRemovals = 1);
 
     [[nodiscard]] std::size_t tileCount() const noexcept;
     [[nodiscard]] std::span<const DiligentMapTileAsset* const> activeTiles() const noexcept;

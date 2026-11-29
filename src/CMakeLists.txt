@@ -58,6 +58,7 @@ endfunction()
 openbus_add_module(openbus_core
     SOURCES
         core/ActiveMetarStations.cpp
+        core/AssetWorkerPool.cpp
         core/AtomicFile.cpp
         core/GraphicsPreferences.cpp
         core/Logger.cpp
@@ -361,6 +362,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     target_link_libraries(openbus_diligent_render PUBLIC
         Diligent-Common
         Diligent-GraphicsEngineInterface
+        openbus_core
         openbus_assets
         openbus_human_geometry
         openbus_map

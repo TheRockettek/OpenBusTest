@@ -1093,12 +1093,12 @@ int main() {
                 auto world =
                     std::make_unique<World>(busPlacement.position[2], std::move(spawnTerrain),
                                             std::vector<StaticCollisionMesh>{}, false);
-                auto simulation =
-                    std::make_unique<BusSimulation>(*world, configuration, busPlacement, 60.0, 8);
-                simulation->setFrozen(!benchmarkMode);
                 auto collisionStreamer = std::make_unique<openbus::map::MapCollisionStreamer>(
                     mapDefinition, omsiRootPath(), *world, renderer.activeMapTileRadius(),
                     renderer.activeMapTileRadius(), std::move(preloadedTerrainTiles));
+                auto simulation =
+                    std::make_unique<BusSimulation>(*world, configuration, busPlacement, 60.0, 8);
+                simulation->setFrozen(!benchmarkMode);
                 const auto updateCollisionStreaming =
                     [&renderer, &collisionStreamer](
                         double worldX, double worldY,

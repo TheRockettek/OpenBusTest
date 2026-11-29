@@ -64,8 +64,8 @@ enum class DiligentSceneryPass : std::uint8_t {
 };
 
 // Cutout materials must retain depth testing so opaque scenery can occlude them.
-[[nodiscard]] inline bool diligentSceneryOpaqueDepthTestDisabled(
-    int alphaMode, bool noZcheck, bool noZwrite) noexcept {
+[[nodiscard]] inline bool diligentSceneryOpaqueDepthTestDisabled(int alphaMode, bool noZcheck,
+                                                                 bool noZwrite) noexcept {
     return alphaMode == 0 && noZcheck && !noZwrite;
 }
 

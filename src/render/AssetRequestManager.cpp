@@ -10,12 +10,10 @@
 #include "core/Utf8Path.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cctype>
 #include <cstdlib>
 #include <exception>
 #include <stdexcept>
-#include <string_view>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -52,94 +50,19 @@ std::string lower(std::string value) {
     return value;
 }
 
-std::size_t configuredWorkerCount() {
-    const std::size_t hardwareWorkers =
-        std::max<std::size_t>(1, std::thread::hardware_concurrency());
-    const std::size_t defaultWorkers = std::min<std::size_t>(4, hardwareWorkers);
-    const char* configuredWorkers = openbus::getEnvironment("OPENBUS_ASSET_WORKERS");
-    if (configuredWorkers == nullptr || *configuredWorkers == '\0') {
-        // Keep the model-worker setting useful as the shared pool size when no
-        // broader asset-pool override has been supplied.
-        configuredWorkers = openbus::getEnvironment("OPENBUS_OBJ_WORKERS");
-        if (configuredWorkers == nullptr || *configuredWorkers == '\0') {
-            return defaultWorkers;
-        }
-    }
-
-    const std::string_view value(configuredWorkers);
-    std::size_t requestedWorkers = 0;
-    const auto parsed =
-        std::from_chars(value.data(), value.data() + value.size(), requestedWorkers);
-    if (parsed.ec != std::errc() || parsed.ptr != value.data() + value.size() ||
-        requestedWorkers == 0) {
-        return defaultWorkers;
-    }
-    return std::clamp(requestedWorkers, std::size_t{1}, hardwareWorkers);
-}
-
 } // namespace
 
-AssetRequestManager::AssetRequestManager() {
-    const std::size_t workerCount = configuredWorkerCount();
-    workers_.reserve(workerCount);
-    for (std::size_t index = 0; index < workerCount; ++index) {
-        workers_.emplace_back(&AssetRequestManager::workerLoop, this);
-    }
-}
+AssetRequestManager::AssetRequestManager()
+    : workerPool_(openbus::AssetWorkerPool::acquireShared()) {}
 
 AssetRequestManager::~AssetRequestManager() {
     join();
-    {
-        std::lock_guard<std::mutex> lock(workerMutex_);
-        stoppingWorkers_ = true;
-    }
-    workerCondition_.notify_all();
-    for (std::thread& worker : workers_) {
-        if (worker.joinable()) {
-            worker.join();
-        }
-    }
-}
-
-void AssetRequestManager::enqueue(std::function<void()> task) {
-    {
-        std::lock_guard<std::mutex> lock(workerMutex_);
-        if (stoppingWorkers_) {
-            throw std::runtime_error("asset worker pool is stopping");
-        }
-        workerQueue_.push(std::move(task));
-        peakQueuedTasks_ = (std::max)(peakQueuedTasks_, workerQueue_.size());
-    }
-    workerCondition_.notify_one();
-}
-
-void AssetRequestManager::workerLoop() {
-    while (true) {
-        std::function<void()> task;
-        {
-            std::unique_lock<std::mutex> lock(workerMutex_);
-            workerCondition_.wait(lock,
-                                  [this] { return stoppingWorkers_ || !workerQueue_.empty(); });
-            if (stoppingWorkers_ && workerQueue_.empty()) {
-                return;
-            }
-            task = std::move(workerQueue_.front());
-            workerQueue_.pop();
-            ++activeWorkers_;
-            peakActiveWorkers_ = (std::max)(peakActiveWorkers_, activeWorkers_);
-        }
-        task();
-        {
-            std::lock_guard<std::mutex> lock(workerMutex_);
-            --activeWorkers_;
-        }
-    }
 }
 
 AssetRequestManager::QueueStats AssetRequestManager::queueStats() const {
-    std::lock_guard<std::mutex> lock(workerMutex_);
-    return {workerQueue_.size(), activeWorkers_, workers_.size(), peakQueuedTasks_,
-            peakActiveWorkers_};
+    const openbus::AssetWorkerPool::Stats stats = workerPool_->stats();
+    return {stats.queuedTasks, stats.activeWorkers, stats.workerCount, stats.peakQueuedTasks,
+            stats.peakActiveWorkers};
 }
 
 std::string AssetRequestManager::normalizedPathKey(const std::filesystem::path& path) {
@@ -171,8 +94,8 @@ AssetRequestManager::requestObj(const std::filesystem::path& path, const std::st
     if (cached != parsedObjCache_.end()) {
         return cached->second;
     }
-    auto task =
-        std::make_shared<std::packaged_task<std::shared_ptr<ParsedObj>()>>([path, bundleEntry] {
+    auto parseTask = workerPool_->submit(
+        [path, bundleEntry] {
             std::string extension = path.extension().string();
             std::transform(
                 extension.begin(), extension.end(), extension.begin(),
@@ -184,9 +107,9 @@ AssetRequestManager::requestObj(const std::filesystem::path& path, const std::st
                 return XLoader::parse(path);
             }
             return ObjLoader::parse(path, bundleEntry);
-        });
-    std::shared_future<std::shared_ptr<ParsedObj>> future = task->get_future().share();
-    enqueue([task] { (*task)(); });
+        },
+        openbus::AssetWorkerPool::WorkClass::AssetRequest);
+    std::shared_future<std::shared_ptr<ParsedObj>> future = std::move(parseTask).share();
     parsedObjCache_.emplace(key, future);
     return future;
 }
@@ -232,23 +155,24 @@ void AssetRequestManager::startTextureRequest(const std::shared_ptr<TextureCache
         entry->request->started = true;
     }
     try {
-        auto task = std::make_shared<std::packaged_task<void()>>([this, request = entry->request] {
-            try {
-                loadTextureRequest(request);
-            } catch (const std::exception& error) {
-                gameLog.Error("Texture worker failed: " + std::string(error.what()));
-            } catch (...) {
-                gameLog.Error("Texture worker failed with an unknown error");
-            }
-            std::lock_guard<std::mutex> lock(request->mutex);
-            request->complete = true;
-        });
-        std::shared_future<void> requestTask = task->get_future().share();
+        auto textureTask = workerPool_->submit(
+            [this, request = entry->request] {
+                try {
+                    loadTextureRequest(request);
+                } catch (const std::exception& error) {
+                    gameLog.Error("Texture worker failed: " + std::string(error.what()));
+                } catch (...) {
+                    gameLog.Error("Texture worker failed with an unknown error");
+                }
+                std::lock_guard<std::mutex> lock(request->mutex);
+                request->complete = true;
+            },
+            openbus::AssetWorkerPool::WorkClass::AssetRequest);
+        std::shared_future<void> requestTask = std::move(textureTask).share();
         {
             std::lock_guard<std::mutex> lock(entry->request->mutex);
             entry->request->task = std::move(requestTask);
         }
-        enqueue([task] { (*task)(); });
     } catch (const std::exception& error) {
         gameLog.Error("Failed to start texture worker: " + std::string(error.what()));
         std::lock_guard<std::mutex> lock(entry->request->mutex);
@@ -326,34 +250,38 @@ void AssetRequestManager::requestDxt5Fallback(const std::shared_ptr<TextureReque
     }
 
     try {
-        auto task = std::make_shared<std::packaged_task<void()>>([request, path] {
+        std::shared_future<void> fallbackTask =
+            workerPool_
+                ->submit(
+                    [request, path] {
 #ifdef _WIN32
-            const ComInitializer com;
+                        const ComInitializer com;
 #endif
-            try {
-                Image image;
-                if (TextureLoader::readImage(path, image)) {
-                    std::lock_guard<std::mutex> lock(request->mutex);
-                    request->image = std::make_shared<Image>(std::move(image));
-                } else {
-                    gameLog.Warning("DXT5 fallback decode failed: " + openbus::pathToUtf8(path));
-                }
-            } catch (const std::exception& error) {
-                gameLog.Warning("DXT5 fallback decode failed for " + openbus::pathToUtf8(path) +
-                                ": " + error.what());
-            } catch (...) {
-                gameLog.Warning("DXT5 fallback decode failed for " + openbus::pathToUtf8(path) +
-                                " with an unknown error");
-            }
-            std::lock_guard<std::mutex> lock(request->mutex);
-            request->fallbackDecodeComplete = true;
-        });
-        std::shared_future<void> fallbackTask = task->get_future().share();
+                        try {
+                            Image image;
+                            if (TextureLoader::readImage(path, image)) {
+                                std::lock_guard<std::mutex> lock(request->mutex);
+                                request->image = std::make_shared<Image>(std::move(image));
+                            } else {
+                                gameLog.Warning("DXT5 fallback decode failed: " +
+                                                openbus::pathToUtf8(path));
+                            }
+                        } catch (const std::exception& error) {
+                            gameLog.Warning("DXT5 fallback decode failed for " +
+                                            openbus::pathToUtf8(path) + ": " + error.what());
+                        } catch (...) {
+                            gameLog.Warning("DXT5 fallback decode failed for " +
+                                            openbus::pathToUtf8(path) + " with an unknown error");
+                        }
+                        std::lock_guard<std::mutex> lock(request->mutex);
+                        request->fallbackDecodeComplete = true;
+                    },
+                    openbus::AssetWorkerPool::WorkClass::AssetRequest)
+                .share();
         {
             std::lock_guard<std::mutex> lock(request->mutex);
             request->fallbackTask = std::move(fallbackTask);
         }
-        enqueue([task] { (*task)(); });
     } catch (const std::exception& error) {
         gameLog.Warning("Failed to start DXT5 fallback decoder: " + std::string(error.what()));
         std::lock_guard<std::mutex> lock(request->mutex);

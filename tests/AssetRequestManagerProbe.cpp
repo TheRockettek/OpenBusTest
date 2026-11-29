@@ -1,4 +1,6 @@
 #include "render/AssetRequestManager.h"
+#include "core/AssetWorkerCount.h"
+#include "core/AssetWorkerPool.h"
 #include "ProbeTempDirectory.h"
 
 #include <algorithm>
@@ -58,6 +60,10 @@ int main() {
         const std::size_t hardwareWorkers =
             std::max<std::size_t>(1, std::thread::hardware_concurrency());
         const std::size_t expectedWorkerCount = std::min<std::size_t>(24, hardwareWorkers);
+        if (openbus::assetWorkerCountFromEnvironment() != expectedWorkerCount) {
+            std::cerr << "shared asset worker setting did not resolve to the expected capacity\n";
+            passed = false;
+        }
         const std::size_t workerCount = assets.queueStats().workerCount;
         if (workerCount != expectedWorkerCount) {
             std::cerr << "model worker setting did not size the shared asset pool: expected "
@@ -118,6 +124,55 @@ int main() {
         }
         if (queuedTask.wait_for(5s) != std::future_status::ready || queuedTask.get() != 7) {
             std::cerr << "queued asset worker task did not complete after release\n";
+            passed = false;
+        }
+
+        auto sharedPool = openbus::AssetWorkerPool::acquireShared();
+        std::atomic<std::size_t> overlappingWorkers = 0;
+        std::atomic<std::size_t> peakOverlappingWorkers = 0;
+        std::atomic<std::size_t> startedOverlappingTasks = 0;
+        std::promise<void> releaseOverlappingTasks;
+        const std::shared_future<void> overlappingRelease =
+            releaseOverlappingTasks.get_future().share();
+        const auto blockOverlappingTask = [&] {
+            const std::size_t active =
+                overlappingWorkers.fetch_add(1, std::memory_order_acq_rel) + 1;
+            std::size_t peak = peakOverlappingWorkers.load(std::memory_order_relaxed);
+            while (peak < active &&
+                   !peakOverlappingWorkers.compare_exchange_weak(
+                       peak, active, std::memory_order_relaxed)) {
+            }
+            startedOverlappingTasks.fetch_add(1, std::memory_order_release);
+            overlappingRelease.wait();
+            overlappingWorkers.fetch_sub(1, std::memory_order_acq_rel);
+        };
+        std::vector<std::future<void>> overlappingTasks;
+        overlappingTasks.reserve(workerCount * 2);
+        for (std::size_t index = 0; index < workerCount; ++index) {
+            overlappingTasks.push_back(assets.submit(blockOverlappingTask));
+        }
+        for (std::size_t index = 0; index < workerCount; ++index) {
+            overlappingTasks.push_back(sharedPool->submit(
+                blockOverlappingTask, openbus::AssetWorkerPool::WorkClass::SceneryPreparation));
+        }
+        const auto sharedPoolStartedBy = std::chrono::steady_clock::now() + 5s;
+        while (startedOverlappingTasks.load(std::memory_order_acquire) < workerCount &&
+               std::chrono::steady_clock::now() < sharedPoolStartedBy) {
+            std::this_thread::sleep_for(1ms);
+        }
+        std::this_thread::sleep_for(200ms);
+        const std::size_t observedPeakOverlappingWorkers =
+            peakOverlappingWorkers.load(std::memory_order_acquire);
+        releaseOverlappingTasks.set_value();
+        for (std::future<void>& overlappingTask : overlappingTasks) {
+            if (overlappingTask.wait_for(5s) != std::future_status::ready) {
+                std::cerr << "shared asset/scenery worker task did not finish\n";
+                passed = false;
+            }
+        }
+        if (observedPeakOverlappingWorkers > workerCount ||
+            startedOverlappingTasks.load(std::memory_order_acquire) != workerCount * 2) {
+            std::cerr << "asset requests and scenery preparation exceeded the shared worker cap\n";
             passed = false;
         }
 

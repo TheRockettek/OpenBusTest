@@ -10,6 +10,22 @@
 #include <optional>
 #include <vector>
 
+class PreparedMapTileCollision {
+  public:
+    PreparedMapTileCollision();
+    ~PreparedMapTileCollision();
+
+    PreparedMapTileCollision(PreparedMapTileCollision&&) noexcept;
+    PreparedMapTileCollision& operator=(PreparedMapTileCollision&&) noexcept;
+    PreparedMapTileCollision(const PreparedMapTileCollision&) = delete;
+    PreparedMapTileCollision& operator=(const PreparedMapTileCollision&) = delete;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+    friend class World;
+};
+
 struct OnFootState {
     std::array<double, 3> feetPosition = {};
     double verticalVelocity = 0.0;
@@ -38,6 +54,15 @@ class World {
     void addMapTileStaticCollision(int tileX, int tileY,
                                    std::vector<StaticCollisionMesh> staticCollision,
                                    std::vector<MapPoleCollision> poles = {});
+    PreparedMapTileCollision
+    prepareMapTileStaticCollision(std::vector<StaticCollisionMesh> staticCollision) const;
+    void addMapTileCollisionPrepared(int tileX, int tileY,
+                                     std::optional<TerrainCollisionGrid> terrain,
+                                     PreparedMapTileCollision&& staticCollision,
+                                     std::vector<MapPoleCollision> poles = {});
+    void addMapTileStaticCollisionPrepared(int tileX, int tileY,
+                                           PreparedMapTileCollision&& staticCollision,
+                                           std::vector<MapPoleCollision> poles = {});
     void removeMapTileCollision(int tileX, int tileY);
     std::uint64_t collisionDebugRevision() const;
     std::size_t loadedMapCollisionTileCount() const;
