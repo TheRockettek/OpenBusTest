@@ -509,7 +509,17 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         }
         hasTransparentTrees_ = hasTransparentTrees_ || tree.source.noZwrite;
         hasOpaqueTrees_ = hasOpaqueTrees_ || !tree.source.noZwrite;
+        availableLodIndices_.push_back(tree.source.sceneryLodIndex);
     }
+    for (const DiligentSceneryBatch& batch : batches_) {
+        if (batch.mesh != nullptr) {
+            availableLodIndices_.push_back(batch.source.batch.sceneryLodIndex);
+        }
+    }
+    std::sort(availableLodIndices_.begin(), availableLodIndices_.end());
+    availableLodIndices_.erase(
+        std::unique(availableLodIndices_.begin(), availableLodIndices_.end()),
+        availableLodIndices_.end());
 }
 
 std::span<const DiligentSceneryBatch> DiligentSceneryAsset::batches() const noexcept {
@@ -525,7 +535,7 @@ std::span<const std::size_t> DiligentSceneryAsset::freeTextureBatchIndexes() con
 }
 
 std::size_t DiligentSceneryAsset::selectLod(double distance) const noexcept {
-    return openbus::map::selectMapSceneryLod(lodThresholds_, distance);
+    return openbus::map::selectMapSceneryLod(lodThresholds_, distance, availableLodIndices_);
 }
 
 bool DiligentSceneryAsset::mayRenderPass(DiligentSceneryPass pass,

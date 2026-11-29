@@ -4,7 +4,9 @@
 #include "map/MapRoadRenderGeometry.h"
 #include "map/MapSurfaceGeometry.h"
 #include "render/diligent/DiligentTexturedMesh.h"
+#include "render/map/TreeSeason.h"
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -31,7 +33,11 @@ struct DiligentMapWeather {
     float groundSnow = 0.0F;
     float roadSnow = 0.0F;
     float roadWater = 0.0F;
+    std::size_t seasonIndex = 0;
 };
+
+[[nodiscard]] std::size_t
+diligentMapRoadTextureSeasonIndex(const DiligentMapWeather& weather);
 
 struct DiligentMapRoadSource {
     const openbus::map::RoadMeshGeometry* geometry = nullptr;
@@ -93,6 +99,8 @@ struct DiligentMapMeshBatch {
     std::shared_ptr<DiligentTexture2D> transMapTexture;
     std::shared_ptr<DiligentTexture2D> detailMapTexture;
     std::shared_ptr<DiligentTexture2D> nightMapTexture;
+    std::array<std::shared_ptr<DiligentTexture2D>, map_detail::treeSeasonDirectories.size()>
+        seasonalTextures;
     DiligentMaterialState material;
 
     // The caller supplies tile/world transforms, pass ordering, dynamic material state,

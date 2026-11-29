@@ -83,10 +83,14 @@ class SharedMapTextureImages {
             if (found == seasonalFolders_.end()) {
                 SeasonalPaths discovered;
                 for (std::size_t index = 0; index < discovered.size(); ++index) {
-                    const auto candidate = openbus::assets::resolveCaseInsensitivePath(
+                    auto candidate = openbus::assets::resolveCaseInsensitivePath(
                         parent / map_detail::treeSeasonDirectories[index]);
+                    if (index == 0 && !std::filesystem::is_directory(candidate)) {
+                        candidate =
+                            openbus::assets::resolveCaseInsensitivePath(parent / "Summer");
+                    }
                     if (std::filesystem::is_directory(candidate)) {
-                        discovered[index] = candidate;
+                        discovered[index] = std::move(candidate);
                     }
                 }
                 found = seasonalFolders_.emplace(folderKey, std::move(discovered)).first;
@@ -99,10 +103,18 @@ class SharedMapTextureImages {
             if (folders[index].empty()) {
                 continue;
             }
-            const auto candidate =
+            auto candidate =
                 openbus::assets::resolveTexturePath(folders[index] / texture.filename());
+            if (index == 0 && !std::filesystem::is_regular_file(candidate)) {
+                const auto legacySummer =
+                    openbus::assets::resolveCaseInsensitivePath(texture.parent_path() / "Summer");
+                if (std::filesystem::is_directory(legacySummer)) {
+                    candidate =
+                        openbus::assets::resolveTexturePath(legacySummer / texture.filename());
+                }
+            }
             if (std::filesystem::is_regular_file(candidate)) {
-                discovered[index] = candidate;
+                discovered[index] = std::move(candidate);
                 any = true;
             }
         }

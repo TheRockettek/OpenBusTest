@@ -204,11 +204,9 @@ struct World::Impl {
                     throw std::invalid_argument("Map terrain contains a non-finite height");
                 }
                 vertices.push_back(static_cast<double>(terrain.tileX) * terrain.tileSizeMeters +
-                                   static_cast<double>(column) * sampleSpacing -
-                                   physicsOrigin[0]);
+                                   static_cast<double>(column) * sampleSpacing - physicsOrigin[0]);
                 vertices.push_back(static_cast<double>(terrain.tileY) * terrain.tileSizeMeters +
-                                   static_cast<double>(row) * sampleSpacing -
-                                   physicsOrigin[1]);
+                                   static_cast<double>(row) * sampleSpacing - physicsOrigin[1]);
                 vertices.push_back(height);
             }
         }
@@ -1015,8 +1013,7 @@ std::array<double, 3> World::physicsOrigin() const {
 
 std::array<double, 3>
 World::toPhysicsCoordinates(const std::array<double, 3>& worldPosition) const {
-    return {worldPosition[0] - impl_->physicsOrigin[0],
-            worldPosition[1] - impl_->physicsOrigin[1],
+    return {worldPosition[0] - impl_->physicsOrigin[0], worldPosition[1] - impl_->physicsOrigin[1],
             worldPosition[2] - impl_->physicsOrigin[2]};
 }
 

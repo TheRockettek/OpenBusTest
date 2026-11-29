@@ -20,7 +20,7 @@ buildDiligentMapPointLights(std::span<const MapPointLight> activeLights, const M
         !isFinite(strength) || strength < 0.0) {
         throw std::invalid_argument("Invalid Diligent map-light view parameters");
     }
-    if (strength == 0.0 || maximumLights == 0 || activeLights.empty()) {
+    if (strength == 0.0 || activeLights.empty()) {
         return {};
     }
     const float intensity = static_cast<float>(strength);
@@ -49,7 +49,8 @@ buildDiligentMapPointLights(std::span<const MapPointLight> activeLights, const M
         nearest.emplace_back(distanceSquared, index);
     }
 
-    const std::size_t count = std::min(maximumLights, activeLights.size());
+    const std::size_t count =
+        maximumLights == 0 ? activeLights.size() : std::min(maximumLights, activeLights.size());
     if (count < nearest.size()) {
         std::partial_sort(nearest.begin(), nearest.begin() + count, nearest.end(),
                           [](const auto& lhs, const auto& rhs) {

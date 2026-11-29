@@ -291,6 +291,29 @@ std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double di
     return selected;
 }
 
+std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double distance,
+                               std::span<const std::size_t> availableLods) noexcept {
+    const std::size_t selected = selectMapSceneryLod(thresholds, distance);
+    if (availableLods.empty() ||
+        std::find(availableLods.begin(), availableLods.end(), selected) != availableLods.end()) {
+        return selected;
+    }
+
+    std::size_t closest = availableLods.front();
+    const auto indexDistance = [selected](std::size_t index) {
+        return index > selected ? index - selected : selected - index;
+    };
+    for (const std::size_t candidate : availableLods.subspan(1)) {
+        const std::size_t candidateDistance = indexDistance(candidate);
+        const std::size_t closestDistance = indexDistance(closest);
+        if (candidateDistance < closestDistance ||
+            (candidateDistance == closestDistance && candidate < closest)) {
+            closest = candidate;
+        }
+    }
+    return closest;
+}
+
 namespace {
 
 std::uint64_t mixCarparkSeed(std::uint64_t value) noexcept {

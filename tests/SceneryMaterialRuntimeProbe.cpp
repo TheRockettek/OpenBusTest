@@ -97,6 +97,16 @@ int main() {
     if (result.nightmapStrength != 0.75F) {
         return fail("Default night-map mode did not follow weather brightness");
     }
+    const auto nightMapAtNight =
+        openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.06);
+    const auto nightMapAtTwilight =
+        openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.5);
+    const auto nightMapAtDay =
+        openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 1.0);
+    if (!(nightMapAtNight.nightmapStrength > nightMapAtTwilight.nightmapStrength &&
+          nightMapAtTwilight.nightmapStrength > nightMapAtDay.nightmapStrength)) {
+        return fail("Default building night-map strength did not transition gradually");
+    }
     alpha.clear();
     result = openbus::map::resolveSceneryMaterialRuntime(config, nullptr, std::nullopt);
     if (result.alphaScale != 1.0) {

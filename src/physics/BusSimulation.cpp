@@ -596,16 +596,14 @@ struct BusSimulation::Impl {
             const std::array<double, 3> deepestPosition =
                 world.toWorldCoordinates(corner.deepestCollisionPosition);
             wheelSummary +=
-                "wheel" + std::to_string(index) + "=" +
-                std::to_string(corner.collisionCalls) + " calls/" +
-                std::to_string(corner.collisionHits) + " hits/" +
+                "wheel" + std::to_string(index) + "=" + std::to_string(corner.collisionCalls) +
+                " calls/" + std::to_string(corner.collisionHits) + " hits/" +
                 std::to_string(corner.collisionContactPoints) + " contacts, max/avg depth=" +
                 std::to_string(corner.maximumCollisionDepth * 1000.0) + "/" +
                 std::to_string(averageDepth * 1000.0) + " mm at (" +
-                std::to_string(deepestPosition[0]) + "," +
-                std::to_string(deepestPosition[1]) + "," +
-                std::to_string(deepestPosition[2]) + "), |normal.z|=" +
-                std::to_string(corner.deepestCollisionNormalZ);
+                std::to_string(deepestPosition[0]) + "," + std::to_string(deepestPosition[1]) +
+                "," + std::to_string(deepestPosition[2]) +
+                "), |normal.z|=" + std::to_string(corner.deepestCollisionNormalZ);
         }
         simulationLog.Log(
             LogLevel::Info,
@@ -800,10 +798,10 @@ struct BusSimulation::Impl {
 
             const dReal localX = configuration.axles[axleIndex].position;
             const dReal localY = corner.y;
-            const dReal worldX = physicsPlacement[0] + placementRotation[0] * localX +
-                                 placementRotation[1] * localY;
-            const dReal worldY = physicsPlacement[1] + placementRotation[4] * localX +
-                                 placementRotation[5] * localY;
+            const dReal worldX =
+                physicsPlacement[0] + placementRotation[0] * localX + placementRotation[1] * localY;
+            const dReal worldY =
+                physicsPlacement[1] + placementRotation[4] * localX + placementRotation[5] * localY;
             const dReal worldZ = dBodyGetPosition(chassis)[2] + wheelLocalZ;
             dBodySetPosition(corner.suspensionBody, worldX, worldY, worldZ);
             dBodySetPosition(corner.steeringBody, worldX, worldY, worldZ);
@@ -1485,9 +1483,9 @@ void BusSimulation::updateVariables(openbus::scripting::Vehicle& variables, doub
 }
 
 double BusSimulation::positionX() const {
-    return impl_->world.toWorldCoordinates(
-        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
-         dBodyGetPosition(impl_->chassis)[2]})[0];
+    return impl_->world.toWorldCoordinates({dBodyGetPosition(impl_->chassis)[0],
+                                            dBodyGetPosition(impl_->chassis)[1],
+                                            dBodyGetPosition(impl_->chassis)[2]})[0];
 }
 
 void BusSimulation::translateVertically(double meters) {
@@ -1510,15 +1508,15 @@ void BusSimulation::translateVertically(double meters) {
 }
 
 double BusSimulation::positionY() const {
-    return impl_->world.toWorldCoordinates(
-        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
-         dBodyGetPosition(impl_->chassis)[2]})[1];
+    return impl_->world.toWorldCoordinates({dBodyGetPosition(impl_->chassis)[0],
+                                            dBodyGetPosition(impl_->chassis)[1],
+                                            dBodyGetPosition(impl_->chassis)[2]})[1];
 }
 
 double BusSimulation::positionZ() const {
-    return impl_->world.toWorldCoordinates(
-        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
-         dBodyGetPosition(impl_->chassis)[2]})[2];
+    return impl_->world.toWorldCoordinates({dBodyGetPosition(impl_->chassis)[0],
+                                            dBodyGetPosition(impl_->chassis)[1],
+                                            dBodyGetPosition(impl_->chassis)[2]})[2];
 }
 
 double BusSimulation::yaw() const {

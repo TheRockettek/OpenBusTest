@@ -2102,6 +2102,7 @@ void RenderLoop::drawDebugMenuUi() {
     ImGui::TextWrapped("Changing the date updates the simulation clock and traffic population, "
                        "but does not reload Chrono tile or timetable overlays. Reload the map "
                        "to apply a different Chrono scenario.");
+    ImGui::Checkbox("Show traffic route helpers (F2)", &trafficSplineDebugOverlay_);
 
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     if (framePresenter_ != nullptr) {
@@ -2115,16 +2116,15 @@ void RenderLoop::drawDebugMenuUi() {
             const double pitch = std::asin(std::clamp(-chassis.rotation[6], -1.0, 1.0));
             const double roll = std::atan2(chassis.rotation[7], chassis.rotation[8]);
             ImGui::Separator();
-            ImGui::Text("Idle physics: %.3f m/s; pitch %.3f deg; roll %.3f deg",
-                        simulation.speed(), pitch * 180.0 / std::numbers::pi,
-                        roll * 180.0 / std::numbers::pi);
+            ImGui::Text("Idle physics: %.3f m/s; pitch %.3f deg; roll %.3f deg", simulation.speed(),
+                        pitch * 180.0 / std::numbers::pi, roll * 180.0 / std::numbers::pi);
             const std::vector<double> springFactors =
                 physicsAxleSpringFactors(*playerVehicle_, simulation.axleCount());
             for (std::size_t wheel = 0; wheel < simulation.wheelCount(); ++wheel) {
                 const double springFactor =
                     wheel < springFactors.size() ? springFactors[wheel] : 1.0;
-                ImGui::Text("Wheel %zu (%s): travel %.3f m, compression %.3f m, spring %.2f",
-                            wheel, wheel % 2 == 0 ? "L" : "R",
+                ImGui::Text("Wheel %zu (%s): travel %.3f m, compression %.3f m, spring %.2f", wheel,
+                            wheel % 2 == 0 ? "L" : "R",
                             simulation.wheelSuspensionSliderTravel(wheel),
                             simulation.wheelSuspensionCompression(wheel), springFactor);
             }
@@ -2219,17 +2219,16 @@ void RenderLoop::drawMirrorDebugUi() {
                         }
                     }
                     if (reflectionCamera != nullptr) {
-                        ImGui::Text(
-                            "%s, %s; authored xyz %.2f, %.2f, %.2f",
-                            reflectionCamera->kind == VehicleCameraKind::Reflexion2 ? "mirror2"
-                                                                                     : "mirror",
-                            reflectionCamera->followsViewer ? "follows viewer" : "static",
-                            reflectionCamera->position[0], reflectionCamera->position[1],
-                            reflectionCamera->position[2]);
+                        ImGui::Text("%s, %s; authored xyz %.2f, %.2f, %.2f",
+                                    reflectionCamera->kind == VehicleCameraKind::Reflexion2
+                                        ? "mirror2"
+                                        : "mirror",
+                                    reflectionCamera->followsViewer ? "follows viewer" : "static",
+                                    reflectionCamera->position[0], reflectionCamera->position[1],
+                                    reflectionCamera->position[2]);
                         ImGui::Text("Pan %.1f deg, tilt %.1f deg, FOV %.1f deg, offset %.2f m",
                                     reflectionCamera->pan, reflectionCamera->tilt,
-                                    reflectionCamera->fieldOfView,
-                                    reflectionCamera->orbitDistance);
+                                    reflectionCamera->fieldOfView, reflectionCamera->orbitDistance);
                     }
                     const auto& target = renderer->reflectionTarget(index);
                     const float imageSize =

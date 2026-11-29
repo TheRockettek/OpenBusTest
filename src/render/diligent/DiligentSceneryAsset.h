@@ -183,6 +183,7 @@ class DiligentSceneryAsset final {
 
   private:
     std::vector<double> lodThresholds_;
+    std::vector<std::size_t> availableLodIndices_;
     std::vector<DiligentSceneryBatch> batches_;
     std::vector<DiligentSceneryTreeBatch> trees_;
     std::vector<std::size_t> freeTextureBatchIndexes_;

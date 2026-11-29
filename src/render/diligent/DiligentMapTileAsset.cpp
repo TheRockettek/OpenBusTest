@@ -3,6 +3,7 @@
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/MapLighting.h"
 #include "render/MatrixMath.h"
+#include "render/map/SharedMapTextureImages.h"
 
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>
 
@@ -102,6 +103,7 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
                          std::unique_ptr<DiligentMapMeshBatch>& waterBatch,
                          std::vector<DiligentMapMeshBatch>& roadBatches, bool generateMipmaps,
                          double textureScale) {
+    SharedMapTextureImages seasonalPathCache;
     if (water != nullptr) {
         waterBatch = std::make_unique<DiligentMapMeshBatch>();
         waterBatch->tileX = tileX;
@@ -169,6 +171,18 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
         }
         batch.texture = uploadTexture(device, source.texture, texturePath, textureCache,
                                       pathTextureCache, generateMipmaps, textureScale);
+        if (!texturePath.empty()) {
+            const auto seasonalPaths = seasonalPathCache.seasonalPaths(texturePath);
+            if (seasonalPaths) {
+                for (std::size_t index = 0; index < seasonalPaths->size(); ++index) {
+                    if (!(*seasonalPaths)[index].empty()) {
+                        batch.seasonalTextures[index] =
+                            uploadTexture(device, (*seasonalPaths)[index], pathTextureCache,
+                                          generateMipmaps, textureScale);
+                    }
+                }
+            }
+        }
         if (geometry.textured && !batch.texture) {
             throw std::invalid_argument("Textured Diligent map road has no usable texture source");
         }
@@ -181,6 +195,17 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
 }
 
 } // namespace
+
+std::size_t diligentMapRoadTextureSeasonIndex(const DiligentMapWeather& weather) {
+    if (!std::isfinite(weather.roadSnow) || weather.roadSnow < 0.0F ||
+        weather.roadSnow > 1.0F || weather.seasonIndex > 4) {
+        throw std::invalid_argument("Diligent map road season or snow coverage is invalid");
+    }
+    if (weather.roadSnow >= map_detail::treeSnowThreshold) {
+        return 5;
+    }
+    return weather.seasonIndex;
+}
 
 DiligentMaterialState applyDiligentRoadWeather(DiligentMaterialState material,
                                                bool weatherClassified, bool supportsMoisture,

@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/diligent/DiligentMapTileAsset.h"
 #include "render/MatrixMath.h"
 #include "render/MapLighting.h"
 
@@ -45,6 +46,10 @@ int main() {
             buildDiligentSceneLighting(firstView, sun, 1.0, false);
         const DiligentLightingParameters second =
             buildDiligentSceneLighting(secondView, sun, 1.0, false);
+        const DiligentLightingParameters night =
+            buildDiligentSceneLighting(firstView, sun, 0.06, false);
+        const DiligentLightingParameters dawn =
+            buildDiligentSceneLighting(firstView, sun, 0.5, false);
 
         const double firstDiffuse =
             dot(transformedUp(first.normalTransform), normalized(first.lightDirectionView));
@@ -57,6 +62,10 @@ int main() {
                 "directional lighting changed when the camera rotated");
         require(first.objectToView == firstView && second.objectToView == secondView,
                 "scene lighting did not retain the view transform for world-space geometry");
+        require(night.ambientIntensity > 0.1F &&
+                    night.ambientIntensity < dawn.ambientIntensity &&
+                    dawn.ambientIntensity < first.ambientIntensity,
+                "ambient moonlight was missing or did not transition smoothly into daylight");
         require(mapLightStrengthForEnvironmentBrightness(1.0) == 0.0 &&
                     mapLightStrengthForEnvironmentBrightness(0.0) == 1.0 &&
                     mapLightStrengthForEnvironmentBrightness(0.25) == 0.75 &&
@@ -67,6 +76,8 @@ int main() {
         const double nightLightStrength = mapLightStrengthForEnvironmentBrightness(0.0);
         const auto nightLights =
             buildDiligentMapPointLights(mapLights, firstView, eye, nightLightStrength, 32);
+        const auto unlimitedNightLights =
+            buildDiligentMapPointLights(mapLights, firstView, eye, nightLightStrength, 0);
         const auto expectedLightPosition =
             transformPoint(firstView, {1.0, 2.0, 3.0, 1.0});
         require(nightLights.size() == 1 && nightLights.front().intensity == 1.0F &&
@@ -77,9 +88,15 @@ int main() {
                     std::abs(nightLights.front().positionView[2] -
                              expectedLightPosition[2] / expectedLightPosition[3]) < 1.0e-5,
                 "night map lights were not enabled or transformed into view space");
+        require(unlimitedNightLights.size() == mapLights.size(),
+                "zero map-light limit did not select all lights as documented");
         const auto dayLights = buildDiligentMapPointLights(
             mapLights, firstView, eye, mapLightStrengthForEnvironmentBrightness(1.0), 32);
         require(dayLights.empty(), "map point lights remained enabled at full daylight");
+        require(diligentMapRoadTextureSeasonIndex(DiligentMapWeather{0.0F, 0.5F, 0.0F, 2}) == 5 &&
+                    diligentMapRoadTextureSeasonIndex(DiligentMapWeather{0.0F, 0.0F, 0.0F, 4}) ==
+                        4,
+                "road texture selection did not prioritize WinterSnowfall only when road snow exists");
 
         const Matrix4 singular = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
                                   0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};

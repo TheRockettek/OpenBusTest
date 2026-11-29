@@ -64,8 +64,11 @@ buildDiligentSceneLighting(const Matrix4& view, std::optional<std::array<double,
     DiligentLightingParameters lighting;
     lighting.directionalEnabled = true;
     lighting = diligentLightingForObject(lighting, view);
+    constexpr double moonAmbientIntensity = 0.12;
+    const double ambientIntensity =
+        moonAmbientIntensity + (0.58 - moonAmbientIntensity) * brightness;
     lighting.ambientIntensity = static_cast<float>(
-        std::max(0.58 * brightness, reflectionPass ? reflectionAmbientFloor : 0.0));
+        std::max(ambientIntensity, reflectionPass ? reflectionAmbientFloor : 0.0));
     lighting.diffuseIntensity = static_cast<float>(0.42 * brightness);
     lighting.weatherBrightness = static_cast<float>(brightness);
     for (std::size_t row = 0; row < lighting.lightDirectionView.size(); ++row) {

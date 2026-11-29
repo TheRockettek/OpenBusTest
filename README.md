@@ -447,6 +447,9 @@ The following map behavior is **not implemented** or remains explicitly partial:
   overlapping road/terrain contacts still need tuning.
 - Per-tile/detail/seasonal ground-texture rendering, water rendering, tile
   lightmaps, Chrono map variants, and asynchronous map construction are absent.
+  Calendar-based tree/scenery and spline textures select their OMSI seasonal
+  variants, including `SummerDry`/legacy `Summer` and `WinterSnowfall` when
+  road snow is present; seasonal ground layers remain unsupported.
   Per-tile DDS filenames are inventoried, but their payloads and mapping to
   `[groundtex]` ordinals are unresolved. All map geometry stays resident after
   construction; active-window gating does not free GPU memory. `.map.water`
@@ -1108,17 +1111,19 @@ spotlight takes priority, followed by the nearest AI spotlights; reflection
 cameras build their own camera-relative selection. Beams do not cast shadows,
 and attenuation and cone behavior approximate the native Direct3D spotlight
 parameters.
-At night, mirror views retain a low ambient fill so scenery outside vehicle
-headlight beams remains visible; the main view keeps its normal night lighting.
+At night, the main view retains a low ambient moonlight contribution that
+smoothly increases with daylight; mirror views can apply an additional ambient
+floor so scenery outside vehicle headlight beams remains visible.
 The bus model defines the beam positions and parameters; vehicle scripts select
 which definition is active through `Spot_Select`. Low- and high-beam behavior
 therefore depends on the bus's spotlight definitions and script logic rather
 than a separate hard-coded high-beam renderer.
 Scenery `[maplight]` sources and scenery `[light_enh]`/`[light_enh_2]`
 sources now illuminate map and vehicle geometry with radius-based point lighting at night.
-The nearest 128 sources in active scenery tiles are evaluated per view, including
-in mirrors; this approximation has no shadows. Scenery `[light_enh]`/`[light_enh_2]` fixture
-effects are not yet rendered.
+The nearest configured number of sources in active scenery tiles are evaluated
+per view, including in mirrors; the default is unlimited, and this approximation
+has no shadows. Scenery `[light_enh]`/`[light_enh_2]` fixture effects are not
+yet rendered.
 
 The simulation clock drives approximate seasonal solar altitude, direction and
 daylight. `OPENBUS_SOLAR_LATITUDE` sets latitude in degrees from `-90` to `90`
@@ -1322,7 +1327,8 @@ Cashdesk, IBIS, and rollband actions are intentionally not assigned yet.
   as an orange wireframe, plus the bus fallback collision box. Static map
   collision streams around the bus (one-tile load radius, two-tile unload
   radius); the debug wireframe refreshes as tiles enter and leave that set.
-- Press `F2` to show traffic paths in the active map tiles, including authored
+- Press `F2`, or use **Show traffic route helpers (F2)** in the OpenBus Debug
+  Menu, to toggle traffic paths in the active map tiles, including authored
   lane offsets and scenery-object junction paths. SCO `[path]` records are
   tessellated as local spline segments from their position, heading, radius, and
   length fields. Road paths are colored by priority (0 purple, 64 blue, 128

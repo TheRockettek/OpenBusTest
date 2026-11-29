@@ -9,6 +9,7 @@
 #include "render/MaterialConstants.h"
 #include "render/MatrixMath.h"
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/diligent/DiligentTexture2D.h"
 
 #include <algorithm>
 #include <array>
@@ -844,6 +845,10 @@ std::size_t DiligentMapTileSet::drawRoads(
     const MotionDataFrame* motionFrame, MotionHistory* motionHistory,
     const DiligentMapWeather* weather) const {
     validateMotionHistoryPair(motionFrame, motionHistory);
+    const std::optional<std::size_t> seasonalTextureIndex =
+        weather != nullptr
+            ? std::optional<std::size_t>(diligentMapRoadTextureSeasonIndex(*weather))
+            : std::nullopt;
 
     struct RoadSubmission {
         const DiligentMapTileAsset* tile = nullptr;
@@ -895,6 +900,7 @@ std::size_t DiligentMapTileSet::drawRoads(
     DiligentMaterialState selectedMaterial;
     for (const RoadSubmission& road : submissions) {
         const DiligentMaterialState* material = materialOverride;
+        Diligent::ITextureView* textureOverride = nullptr;
         if (materialOverride != nullptr || weather != nullptr) {
             selectedMaterial =
                 materialOverride != nullptr ? *materialOverride : road.batch->material;
@@ -905,6 +911,22 @@ std::size_t DiligentMapTileSet::drawRoads(
             }
             selectedMaterial.alphaMode = road.batch->material.alphaMode;
             material = &selectedMaterial;
+        }
+        if (seasonalTextureIndex.has_value()) {
+            const auto selectSeasonalTexture = [&](std::size_t index) {
+                if (index >= road.batch->seasonalTextures.size()) {
+                    return static_cast<Diligent::ITextureView*>(nullptr);
+                }
+                const auto& texture = road.batch->seasonalTextures[index];
+                return texture ? &texture->shaderResourceView() : nullptr;
+            };
+            textureOverride = selectSeasonalTexture(*seasonalTextureIndex);
+            if (textureOverride == nullptr && *seasonalTextureIndex == 5) {
+                textureOverride = selectSeasonalTexture(weather->seasonIndex);
+            }
+            if (textureOverride == nullptr && weather->seasonIndex == 4) {
+                textureOverride = selectSeasonalTexture(3);
+            }
         }
         const Matrix4 modelViewProjection =
             road.tile->modelViewProjection(viewProjection, coordinates_.tileSize);
@@ -919,7 +941,7 @@ std::size_t DiligentMapTileSet::drawRoads(
         const DiligentMotionParameters* selectedMotion =
             tileMotion.has_value() ? &*tileMotion : motion;
         if (road.batch->draw(renderer, context, fallbackTexture, modelViewProjection, material,
-                             nullptr, tileLighting, selectedMotion)) {
+                             textureOverride, tileLighting, selectedMotion)) {
             ++submitted;
         }
     }

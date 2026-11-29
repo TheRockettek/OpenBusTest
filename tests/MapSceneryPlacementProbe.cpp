@@ -66,6 +66,12 @@ void runProbe() {
                 selectMapSceneryLod(sceneryLodThresholds,
                                     std::numeric_limits<double>::infinity()) == 0,
             "empty and invalid-distance LOD selection safely falls back to level zero");
+    const std::vector<std::size_t> availableSceneryLods = {1, 2};
+    const std::vector<std::size_t> sparseSceneryLods = {0, 2};
+    require(selectMapSceneryLod(sceneryLodThresholds, 24.9, availableSceneryLods) == 1 &&
+                selectMapSceneryLod(sceneryLodThresholds, 75.0, sparseSceneryLods) == 0 &&
+                selectMapSceneryLod(sceneryLodThresholds, 75.0, {}) == 1,
+            "scenery LOD selection falls back to the closest available level and prefers detail on ties");
     require(mapSceneryComplexityVisible(4, std::nullopt) &&
                 mapSceneryComplexityVisible(std::nullopt, 2) &&
                 mapSceneryComplexityVisible(2, 2) &&

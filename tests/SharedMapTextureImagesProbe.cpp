@@ -203,14 +203,23 @@ void checkSeasonalPathSharing() {
         ~Cleanup() { openbus::probe::removeProbeDirectory(path); }
     } cleanup{root};
     std::filesystem::create_directories(root / "texture" / "FaLl");
+    std::filesystem::create_directories(root / "texture" / "SummerDry");
+    std::filesystem::create_directories(root / "texture" / "WinterSnowfall");
     const auto base = root / "texture" / "leaf.tga";
     const auto fall = root / "texture" / "FaLl" / "leaf.dds";
+    const auto summer = root / "texture" / "SummerDry" / "leaf.dds";
+    const auto snowfall = root / "texture" / "WinterSnowfall" / "leaf.tga";
     {
         std::ofstream baseFile(base);
         std::ofstream fallFile(fall);
+        std::ofstream summerFile(summer);
+        std::ofstream snowfallFile(snowfall);
         baseFile.put('x');
         fallFile.put('x');
-        require(static_cast<bool>(baseFile) && static_cast<bool>(fallFile),
+        summerFile.put('x');
+        snowfallFile.put('x');
+        require(static_cast<bool>(baseFile) && static_cast<bool>(fallFile) &&
+                    static_cast<bool>(summerFile) && static_cast<bool>(snowfallFile),
                 "Could not write seasonal path fixtures");
     }
     SharedMapTextureImages cache;
@@ -222,11 +231,44 @@ void checkSeasonalPathSharing() {
     std::error_code error;
     require(paths && std::filesystem::equivalent((*paths)[2], fall, error) && !error,
             "Seasonal folder or alternate extension was not found");
+    error.clear();
+    require(std::filesystem::equivalent((*paths)[0], summer, error) && !error,
+            "SummerDry seasonal texture was not found");
+    error.clear();
+    require(std::filesystem::equivalent((*paths)[5], snowfall, error) && !error,
+            "WinterSnowfall seasonal texture was not found");
     for (std::size_t index = 1; index < tasks.size(); ++index) {
         require(tasks[index].get() == paths, "Concurrent seasonal lookups did not share paths");
     }
     require(!cache.seasonalPaths(root / "texture" / "missing.tga"),
             "Missing seasonal variants should not allocate path sets");
+
+    const auto legacyRoot = root / "legacy";
+    std::filesystem::create_directories(legacyRoot / "texture" / "Summer");
+    const auto legacyBase = legacyRoot / "texture" / "leaf.tga";
+    const auto legacySummer = legacyRoot / "texture" / "Summer" / "leaf.tga";
+    std::ofstream(legacyBase).put('x');
+    std::ofstream(legacySummer).put('x');
+    const auto legacyPaths = cache.seasonalPaths(legacyBase);
+    error.clear();
+    require(legacyPaths && std::filesystem::equivalent((*legacyPaths)[0], legacySummer, error) &&
+                !error,
+            "Legacy Summer seasonal folder was not used as a fallback");
+}
+
+void checkNumazuSeasonRanges() {
+    using openbus::rendering::map_detail::TreeSeasonPeriod;
+    using openbus::rendering::map_detail::treeSeasonIndex;
+    const std::vector<TreeSeasonPeriod> periods = {
+        {4, 0, 2}, {2, 3, 77}, {1, 78, 170}, {0, 171, 263}, {2, 264, 340}, {2, 341, 366}};
+    require(treeSeasonIndex(periods, 1, 0.0) == 4 &&
+                treeSeasonIndex(periods, 4, 0.0) == 2 &&
+                treeSeasonIndex(periods, 79, 0.0) == 1 &&
+                treeSeasonIndex(periods, 172, 0.0) == 0 &&
+                treeSeasonIndex(periods, 265, 0.0) == 2,
+            "Numazu day-of-year season definitions selected the wrong texture directory");
+    require(treeSeasonIndex(periods, 172, 0.5) == 4,
+            "Ground snow did not select the WinterSnow texture directory");
 }
 
 } // namespace
@@ -240,6 +282,7 @@ int main() {
         checkFailureRetry();
         checkCleanupPreservesLiveImages();
         checkSeasonalPathSharing();
+        checkNumazuSeasonRanges();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

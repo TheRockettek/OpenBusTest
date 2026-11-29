@@ -260,8 +260,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             openbus::rendering::multiplyMatrix4(view, vehicleWorldTransform(*vehicle));
         const Matrix4 visibilityModelView = openbus::rendering::multiplyMatrix4(
             modelView, openbus::rendering::translationMatrix({0.0, 0.0, -vehicle->modelOffsetZ}));
-        vehicle->prepareReflectionVisibility(
-            reflectionContext, visibilityModelView, projection, &vehicleVisibilityFrustum);
+        vehicle->prepareReflectionVisibility(reflectionContext, visibilityModelView, projection,
+                                             &vehicleVisibilityFrustum);
     }
     cameraSetupTrace.finish();
 
@@ -376,7 +376,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     const auto& roadWeather = sharedVariables.roadWeather();
     const openbus::rendering::DiligentMapWeather mapWeather{
         static_cast<float>(roadWeather.groundSnow), static_cast<float>(roadWeather.snow),
-        static_cast<float>(roadWeather.water)};
+        static_cast<float>(roadWeather.water),
+        mapRenderer_ != nullptr ? mapRenderer_->activeTreeSeason() : 0};
     const double groundHeight =
         mapRenderer_ != nullptr
             ? mapRenderer_->terrainHeightAt(cameraPosition[0], cameraPosition[1]).value_or(0.0)

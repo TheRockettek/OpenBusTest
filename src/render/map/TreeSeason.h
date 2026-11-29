@@ -10,8 +10,8 @@
 
 namespace openbus::rendering::map_detail {
 
-inline constexpr std::array<const char*, 5> treeSeasonDirectories = {"Summer", "Spring", "Fall",
-                                                                     "Winter", "WinterSnow"};
+inline constexpr std::array<const char*, 6> treeSeasonDirectories = {
+    "SummerDry", "Spring", "Fall", "Winter", "WinterSnow", "WinterSnowfall"};
 inline constexpr double treeSnowThreshold = 1.0 / 255.0;
 
 struct TreeSeasonPeriod {
@@ -46,7 +46,7 @@ inline std::size_t treeSeasonIndex(const std::vector<TreeSeasonPeriod>& periods,
     const int day = dayOfYear - 1;
     for (const TreeSeasonPeriod& period : periods) {
         if (day >= period.start && day < period.end) {
-            return static_cast<std::size_t>(period.season == 4 ? 3 : period.season);
+            return static_cast<std::size_t>(period.season);
         }
     }
     return 0;
