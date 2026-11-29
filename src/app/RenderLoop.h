@@ -303,11 +303,17 @@ class RenderLoop {
     double physicsWheelTorque() const;
     double physicsSteering() const;
     std::vector<double> physicsWheelBrakeForces(std::size_t axleCount) const;
+    void physicsWheelBrakeForces(std::size_t axleCount, std::vector<double>& forces) const;
     std::vector<double> physicsWheelBrakeForces(const Vehicle& vehicle,
                                                 std::size_t axleCount) const;
+    void physicsWheelBrakeForces(const Vehicle& vehicle, std::size_t axleCount,
+                                 std::vector<double>& forces) const;
     std::vector<double> physicsAxleSpringFactors(std::size_t axleCount) const;
+    void physicsAxleSpringFactors(std::size_t axleCount, std::vector<double>& factors) const;
     std::vector<double> physicsAxleSpringFactors(const Vehicle& vehicle,
                                                  std::size_t axleCount) const;
+    void physicsAxleSpringFactors(const Vehicle& vehicle, std::size_t axleCount,
+                                  std::vector<double>& factors) const;
 
   private:
     struct LightDebugSource {

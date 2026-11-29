@@ -175,6 +175,15 @@ void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTextu
     require(makeDiligentVehicleMaterialState(runtimeMaterialBatch, vehicleVariables, 1.0)
                     .depthMode == DiligentDepthMode::Disabled,
             "Production vehicle no-depth-check state was not preserved");
+    runtimeMaterialBatch.alphaMode = 2;
+    runtimeMaterialBatch.noZwrite = true;
+    const DiligentMaterialState transparentNoDepthWriteMaterial =
+        makeDiligentVehicleMaterialState(runtimeMaterialBatch, vehicleVariables, 1.0);
+    require(transparentNoDepthWriteMaterial.depthMode == DiligentDepthMode::LessEqual &&
+                !transparentNoDepthWriteMaterial.depthWrite,
+            "Production vehicle transparent no-Z-write material ignored foreground depth");
+    runtimeMaterialBatch.alphaMode = 0;
+    runtimeMaterialBatch.noZwrite = false;
     bool invalidRuntimeAlphaRejected = false;
     try {
         (void)makeDiligentVehicleMaterialState(runtimeMaterialBatch, vehicleVariables, 1.1);

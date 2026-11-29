@@ -256,9 +256,8 @@ bool DiligentSceneryBatch::drawPass(
     material.blendEnabled = material.blendEnabled || batch.noZwrite;
     if (pass == DiligentSceneryPass::Transparent) {
         material.depthMode = DiligentDepthMode::LessEqual;
-        material.depthWrite = usesTextTexture || (batch.alphaMode == 2 && !batch.noZwrite) ||
-                              (draw.visibilityFade < 1.0F && !batch.noZwrite &&
-                               (batch.alphaMode == 0 || batch.alphaMode == 1));
+        material.depthWrite = diligentSceneryTransparentDepthWrite(
+            batch.alphaMode, batch.noZwrite, usesTextTexture, draw.visibilityFade < 1.0F);
     } else if (pass == DiligentSceneryPass::Opaque &&
                diligentSceneryOpaqueDepthTestDisabled(batch.alphaMode, batch.noZcheck,
                                                       batch.noZwrite)) {
@@ -568,7 +567,12 @@ std::vector<DiligentScenerySubmission> orderDiligentTransparentScenery(
     const Matrix4& modelView) {
     DiligentSceneryTransparentOrderScratch scratch;
     orderDiligentTransparentScenery(batches, batchIndices, trees, treeIndices, modelView, scratch);
-    return std::move(scratch.submissions);
+    std::vector<DiligentScenerySubmission> submissions;
+    submissions.reserve(scratch.ordered.size());
+    for (const auto& ordered : scratch.ordered) {
+        submissions.push_back(ordered.submission);
+    }
+    return submissions;
 }
 
 void orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batches,
@@ -587,7 +591,7 @@ void orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batch
         if (!std::isfinite(depth)) {
             throw std::invalid_argument("Diligent transparent scenery has invalid view depth");
         }
-        ordered.emplace_back(depth, DiligentScenerySubmission{kind, index});
+        ordered.push_back({depth, ordered.size(), {kind, index}});
     };
     for (const std::size_t index : batchIndices) {
         if (index >= batches.size()) {
@@ -601,16 +605,15 @@ void orderDiligentTransparentScenery(std::span<const DiligentSceneryBatch> batch
         }
         append(trees[index].localCenter, DiligentScenerySubmissionKind::Tree, index);
     }
-    std::stable_sort(ordered.begin(), ordered.end(),
-                     [](const auto& left, const auto& right) { return left.first < right.first; });
-
-    auto& submissions = scratch.submissions;
-    submissions.clear();
-    submissions.reserve(ordered.size());
-    for (const auto& [depth, submission] : ordered) {
-        (void)depth;
-        submissions.push_back(submission);
-    }
+    std::sort(ordered.begin(), ordered.end(), [](const auto& left, const auto& right) {
+        if (left.depth < right.depth) {
+            return true;
+        }
+        if (right.depth < left.depth) {
+            return false;
+        }
+        return left.sequence < right.sequence;
+    });
 }
 
 } // namespace openbus::rendering

@@ -108,7 +108,10 @@ std::optional<CollisionSurface> loadRoadSurface(const MapDefinition& map,
         }
         const auto config = openbus::config::loadTextureSurfaceConfiguration(texture);
         for (const auto& diagnostic : config.diagnostics.entries) {
-            gameLog.Warning("Road texture surface " + openbus::pathToUtf8(texture) + ":" +
+            gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
+                            ? LogLevel::Error
+                            : LogLevel::Info,
+                        "Road texture surface " + openbus::pathToUtf8(texture) + ":" +
                             std::to_string(diagnostic.line) + ": " + diagnostic.message);
         }
         if (!config.configFound || config.diagnostics.hasErrors()) {

@@ -3,6 +3,7 @@
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 #include "assets/VehicleTextureResolver.h"
 #include "config/ScriptTextureLimits.h"
+#include "core/Utf8Path.h"
 
 bool Vehicle::prepareDiligentTextureRequests() {
     if (displayLists.empty()) {
@@ -11,7 +12,7 @@ bool Vehicle::prepareDiligentTextureRequests() {
 
     const auto findTexture = [](const std::filesystem::path& root,
                                 const std::filesystem::path& path, const std::string& name) {
-        return Vehicle::findTexture(root, name.empty() ? path.string() : name);
+        return Vehicle::findTexture(root, name.empty() ? openbus::pathToUtf8(path) : name);
     };
     const auto startRequest = [this](const std::shared_ptr<TextureCacheEntry>& entry) {
         if (entry) {

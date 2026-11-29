@@ -506,12 +506,15 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
         freeTextureSelectionTrace.finish();
     }
     placementTrace.finish();
-    openbus::rendering::TraceScope retainTrace("map", "updateDiligentMapScenery.retainResources");
-    update.removedRuntimeTextureCaches =
-        frameRenderer.retainMapSceneryRuntimeTextures(update.activeMotionObjectIds);
-    update.removedResources =
-        frameRenderer.retainSceneryAssets(sources.assets, update.retainedTexturePaths);
-    retainTrace.finish();
+    if (!reuseFreeTextureSelectionSnapshot) {
+        openbus::rendering::TraceScope retainTrace("map",
+                                                   "updateDiligentMapScenery.retainResources");
+        update.removedRuntimeTextureCaches =
+            frameRenderer.retainMapSceneryRuntimeTextures(update.activeMotionObjectIds);
+        update.removedResources =
+            frameRenderer.retainSceneryAssets(sources.assets, update.retainedTexturePaths);
+        retainTrace.finish();
+    }
     const std::size_t residentTextureBytes = frameRenderer.residentSceneryTextureBytes();
     const std::uint64_t textureQualityRevision = frameRenderer.sceneryTextureQualityRevision();
     const bool hasIncompleteResources = frameRenderer.hasIncompleteSceneryResources();

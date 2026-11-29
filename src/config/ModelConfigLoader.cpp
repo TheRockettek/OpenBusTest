@@ -3,6 +3,7 @@
 #include "core/AssetPath.h"
 #include "core/Utf8Path.h"
 #include "config/ConfigurationParser.h"
+#include "core/Logger.h"
 #include "core/PerfTrace.h"
 #include "config/ScriptTextureLimits.h"
 #include "core/Variables.h"
@@ -54,11 +55,13 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "illumination_interior",
                                                              "interiorlight",
                                                              "isshadow",
+                                                             "lightmapmapping",
                                                              "light_enh",
                                                              "light_enh_2",
                                                              "lod",
                                                              "matl",
                                                              "matl_alpha",
+                                                             "matl_allcolor",
                                                              "matl_bumpmap",
                                                              "matl_change",
                                                              "matl_envmap",
@@ -66,6 +69,7 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "matl_item",
                                                              "matl_lightmap",
                                                              "matl_nightmap",
+                                                             "matl_nozread",
                                                              "matl_nozcheck",
                                                              "matl_nozwrite",
                                                              "matl_texadress_border",
@@ -75,10 +79,30 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "matl_transmap",
                                                              "mesh",
                                                              "mesh_ident",
+                                                             "mass",
+                                                             "momentofintertia",
                                                              "mouseevent",
                                                              "newanim",
                                                              "new_attachment",
+                                                             "nomaplighting",
                                                              "nocollision",
+                                                             "onlyeditor",
+                                                             "particle_emitter",
+                                                             "ps_attachto",
+                                                             "crossingproblem",
+                                                             "crashmode_pole",
+                                                             "collisionmesh",
+                                                             "joinable",
+                                                             "sound",
+                                                             "splinehelper",
+                                                             "tree",
+                                                             "petrolstation",
+                                                             "maplight",
+                                                             "passengercabin",
+                                                             "carpark_p",
+                                                             "entrypoint",
+                                                             "busstop",
+                                                             "groups]",
                                                              "rendertype",
                                                              "scripttexture",
                                                              "setbone",
@@ -132,7 +156,27 @@ bool validForKind(const std::string& keyword, ModelConfigKind kind) {
     return true;
 }
 
+bool isCompatibilityOnlyKeyword(const std::string& keyword) {
+    static const std::unordered_set<std::string> compatibilityOnlyKeywords = {
+        "lightmapmapping", "crossingproblem",
+        "onlyeditor",      "tree",
+        "matl_nozread",    "particle_emitter",
+        "ps_attachto",     "sound",
+        "joinable",        "collisionmesh",
+        "splinehelper",    "crashmode_pole",
+        "matl_allcolor",   "nomaplighting",
+        "petrolstation",   "maplight",
+        "passengercabin",  "carpark_p",
+        "entrypoint",      "busstop",
+        "groups]",         "mass",
+        "momentofintertia"};
+    return compatibilityOnlyKeywords.contains(keyword);
+}
+
 const char* ignoredKeywordReason(const std::string& keyword) {
+    if (isCompatibilityOnlyKeyword(keyword)) {
+        return "recognized configuration record is not applied by the model loader";
+    }
     if (keyword == "helparrow") {
         return "scenery help-arrow metadata has no runtime behavior";
     }
@@ -398,9 +442,17 @@ bool parseNewAnimation(Reader& reader, const std::filesystem::path& configPath,
             continue;
         }
         if (openbus::config::isConfigurationIdentifier(field.text)) {
-            openbus::config::logUnhandledConfigurationTag("model.cfg animation", configPath,
-                                                          field.number, field.text,
-                                                          "animation operation is not implemented");
+            if (name == "scheiben") {
+                gameLog.Log(LogLevel::Info,
+                            "Configuration Unsupported model.cfg animation operation [Scheiben] "
+                            "in " +
+                                openbus::pathToUtf8(configPath) +
+                                " line=" + std::to_string(field.number));
+            } else {
+                openbus::config::logUnhandledConfigurationTag(
+                    "model.cfg animation", configPath, field.number, field.text,
+                    "animation operation is not implemented");
+            }
             break;
         }
     }
@@ -519,6 +571,9 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             ignoredReason == nullptr ? openbus::config::ConfigurationTagStatus::Active
                                      : openbus::config::ConfigurationTagStatus::Ignored,
             ignoredReason == nullptr ? "model CFG record has runtime handling" : ignoredReason);
+        if (isCompatibilityOnlyKeyword(keyword)) {
+            continue;
+        }
         if (!validForKind(keyword, kind)) {
             result.diagnostics.error(line.number, line.keyword(),
                                      "keyword is not valid in a " + kindName(kind) + " model");
@@ -689,8 +744,8 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             }
             continue;
         }
-        // [mesh_ident]: identifier used by later [animparent] records. OMSI
-        // configs may reuse one across mutually exclusive mesh variants.
+        // [mesh_ident]: identifier used by [animparent] records. OMSI configs
+        // may reuse one across mutually exclusive mesh variants.
         if (keyword == "mesh_ident") {
             ModelPart* current = requirePart();
             Line value;
@@ -706,7 +761,7 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             }
             continue;
         }
-        // [animparent]: one previously declared [mesh_ident] to inherit transforms from.
+        // [animparent]: a [mesh_ident] to inherit transforms from.
         if (keyword == "animparent") {
             ModelPart* current = requirePart();
             Line value;
@@ -715,10 +770,6 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 if (current->animationParent.empty()) {
                     result.diagnostics.error(value.number, "animparent",
                                              "parent identifier cannot be empty");
-                } else if (meshIdentifiers.find(current->animationParent) ==
-                           meshIdentifiers.end()) {
-                    result.diagnostics.error(value.number, "animparent",
-                                             "parent mesh identifier must be declared earlier");
                 }
             }
             continue;

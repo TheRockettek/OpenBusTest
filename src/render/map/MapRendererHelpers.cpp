@@ -25,16 +25,15 @@ std::string tileLabel(int x, int y) {
 
 void recordSkipped(SkipSummaries& summaries, const std::string& reason, const std::string& example,
                    std::size_t count, LogLevel level) {
+    const LogLevel diagnosticLevel = level == LogLevel::Error ? LogLevel::Error : LogLevel::Info;
     SkipSummary& summary = summaries[reason];
     summary.count += count;
-    if (level == LogLevel::Error) {
+    if (diagnosticLevel == LogLevel::Error) {
         summary.level = LogLevel::Error;
-    } else if (level == LogLevel::Warning && summary.level != LogLevel::Error) {
-        summary.level = LogLevel::Warning;
     }
     if (!example.empty() && summary.examples.size() < MAX_SKIP_EXAMPLES) {
         summary.examples.push_back(example);
-        gameLog.Log(level, "Map skip encountered: " + reason + "; example: " + example);
+        gameLog.Log(diagnosticLevel, "Map skip encountered: " + reason + "; example: " + example);
     }
 }
 

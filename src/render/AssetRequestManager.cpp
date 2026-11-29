@@ -96,7 +96,7 @@ AssetRequestManager::requestObj(const std::filesystem::path& path, const std::st
     }
     auto parseTask = workerPool_->submit(
         [path, bundleEntry] {
-            std::string extension = path.extension().string();
+            std::string extension = openbus::pathToUtf8(path.extension());
             std::transform(
                 extension.begin(), extension.end(), extension.begin(),
                 [](unsigned char character) { return static_cast<char>(std::tolower(character)); });

@@ -67,6 +67,11 @@ bool isIgnoredAiListLine(const std::string& value) {
            value.starts_with("//");
 }
 
+bool isAiListTemplateLine(const std::string& value) {
+    return (value.starts_with("<") && value.find('>') != std::string::npos) ||
+           value.starts_with("0 = all days");
+}
+
 bool hasExtension(const std::string& assetPath, std::string_view extension) {
     const std::string normalizedPath = lowerAscii(assetPath);
     const std::string normalizedExtension = lowerAscii(std::string(extension));
@@ -374,10 +379,15 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
     std::optional<std::size_t> currentSchedule;
     bool hasDaySchedule = false;
     bool invalidDaySchedule = false;
+    bool skippedTemplateLine = false;
     const auto readValue = [&](std::size_t& cursor) -> std::optional<std::string> {
         while (cursor < lines.size()) {
             const std::string value = trim(lines[cursor++]);
             if (isIgnoredAiListLine(value)) {
+                continue;
+            }
+            if (isAiListTemplateLine(value)) {
+                skippedTemplateLine = true;
                 continue;
             }
             if (isSectionHeaderLine(value)) {
@@ -397,13 +407,16 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
             currentSchedule.reset();
             hasDaySchedule = false;
             invalidDaySchedule = false;
+            skippedTemplateLine = false;
             const auto name = readValue(cursor);
             const auto factorText = readValue(cursor);
             double factor = 0.0;
             if (!name.has_value() || name->empty() || !factorText.has_value() ||
                 !parseReal(*factorText, factor) || factor < 0.0) {
-                diagnostics.warning(sectionLine + 1, "group",
-                                    "expected a group name and finite non-negative factor");
+                if (!skippedTemplateLine) {
+                    diagnostics.warning(sectionLine + 1, "group",
+                                        "expected a group name and finite non-negative factor");
+                }
                 continue;
             }
             aiTraffic.unscheduledTrafficDensityGroups.push_back({*name, factor, {}});
@@ -412,12 +425,15 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
             hasDaySchedule = true;
             currentSchedule.reset();
             invalidDaySchedule = true;
+            skippedTemplateLine = false;
             const auto maskText = readValue(cursor);
             int mask = 0;
             if (!currentGroup.has_value() || !maskText.has_value() ||
                 !parseInteger(*maskText, mask) || mask < 0 || (mask & ~7) != 0) {
-                diagnostics.warning(sectionLine + 1, "set_day_of_week",
-                                    "expected a group and weekday mask from 0 through 7");
+                if (!skippedTemplateLine) {
+                    diagnostics.warning(sectionLine + 1, "set_day_of_week",
+                                        "expected a group and weekday mask from 0 through 7");
+                }
                 continue;
             }
             aiTraffic.unscheduledTrafficDensityGroups[*currentGroup].schedules.push_back(
@@ -426,6 +442,7 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
                 aiTraffic.unscheduledTrafficDensityGroups[*currentGroup].schedules.size() - 1;
             invalidDaySchedule = false;
         } else if (section == "[trafficdensity]") {
+            skippedTemplateLine = false;
             const auto hourText = readValue(cursor);
             const auto densityText = readValue(cursor);
             double hour = 0.0;
@@ -433,8 +450,10 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
             if (!currentGroup.has_value() || !hourText.has_value() || !densityText.has_value() ||
                 !parseReal(*hourText, hour) || hour < 0.0 || hour > 24.0 ||
                 !parseReal(*densityText, density)) {
-                diagnostics.warning(sectionLine + 1, "trafficdensity",
-                                    "expected a group and finite hour/density values");
+                if (!skippedTemplateLine) {
+                    diagnostics.warning(sectionLine + 1, "trafficdensity",
+                                        "expected a group and finite hour/density values");
+                }
                 continue;
             }
             if (!currentSchedule.has_value() && !hasDaySchedule) {
@@ -1018,8 +1037,8 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                             ? "trip file has no station records and does not define a supported "
                               "timetable route: "
                             : "trip file exists but does not contain a supported timetable route: ";
-                    diagnostics.warning(lineIndex + 1, "addtrip",
-                                        reason + pathToUtf8(tripFile->second.filename()));
+                    gameLog.Log(LogLevel::Info, "Map Unsupported trip file: " + reason +
+                                                    pathToUtf8(tripFile->second.filename()));
                 }
             } else {
                 tripIndex = std::max(0, tripIndex);

@@ -951,12 +951,14 @@ int main() {
                     mapNameSummary + ".");
                 for (const ConfigurationDiagnostic& diagnostic :
                      mapDefinition.diagnostics.entries) {
-                    applicationLog.Log(diagnostic.severity ==
-                                               ConfigurationDiagnostic::Severity::Error
-                                           ? LogLevel::Error
-                                           : LogLevel::Warning,
-                                       "Map global.cfg line " + std::to_string(diagnostic.line) +
-                                           " [" + diagnostic.keyword + "]: " + diagnostic.message);
+                    const bool unsupportedTimetableSection =
+                        diagnostic.message.starts_with("unsupported timetable section in ");
+                    applicationLog.Log(
+                        diagnostic.severity == ConfigurationDiagnostic::Severity::Error
+                            ? LogLevel::Error
+                            : (unsupportedTimetableSection ? LogLevel::Info : LogLevel::Warning),
+                        "Map global.cfg line " + std::to_string(diagnostic.line) + " [" +
+                            diagnostic.keyword + "]: " + diagnostic.message);
                 }
                 const std::size_t spawnEntryPoint = startupSelection.spawnEntryPoint;
                 const std::size_t groundTextureIndex = openbus::map::selectMapGroundTextureIndex(
@@ -1294,11 +1296,13 @@ int main() {
                         }
                     }
                 };
+                std::vector<double> frontBrakes;
+                std::vector<double> frontSprings;
+                std::vector<double> rearBrakes;
+                std::vector<double> rearSprings;
                 const auto updatePlayerPhysics = [&](double elapsedSeconds) {
-                    const std::vector<double> frontBrakes =
-                        renderer.physicsWheelBrakeForces(simulation->axleCount());
-                    const std::vector<double> frontSprings =
-                        renderer.physicsAxleSpringFactors(simulation->axleCount());
+                    renderer.physicsWheelBrakeForces(simulation->axleCount(), frontBrakes);
+                    renderer.physicsAxleSpringFactors(simulation->axleCount(), frontSprings);
                     if (articulatedRear.simulation == nullptr) {
                         simulation->updateWithWheelTorqueAndBrakeForces(
                             elapsedSeconds, renderer.physicsWheelTorque(),
@@ -1308,13 +1312,13 @@ int main() {
                     const BusStepInput frontInput{renderer.physicsWheelTorque(),
                                                   renderer.physicsSteering(), frontBrakes,
                                                   frontSprings, true};
-                    const BusStepInput rearInput{
-                        0.0, 0.0,
-                        renderer.physicsWheelBrakeForces(*articulatedRear.vehicle,
-                                                         articulatedRear.simulation->axleCount()),
-                        renderer.physicsAxleSpringFactors(*articulatedRear.vehicle,
-                                                          articulatedRear.simulation->axleCount()),
-                        true};
+                    renderer.physicsWheelBrakeForces(*articulatedRear.vehicle,
+                                                     articulatedRear.simulation->axleCount(),
+                                                     rearBrakes);
+                    renderer.physicsAxleSpringFactors(*articulatedRear.vehicle,
+                                                      articulatedRear.simulation->axleCount(),
+                                                      rearSprings);
+                    const BusStepInput rearInput{0.0, 0.0, rearBrakes, rearSprings, true};
                     BusSimulation::updateTogether(*simulation, frontInput,
                                                   *articulatedRear.simulation, rearInput,
                                                   elapsedSeconds);

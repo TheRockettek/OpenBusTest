@@ -479,7 +479,7 @@ void VehicleSoundBank::trigger(SoundPlayback& playback, const std::string& name,
     const auto found = triggers_.find(triggerName);
     if (found == triggers_.end()) {
         if (warnedUnknownTriggers_.insert(triggerName).second) {
-            soundLog.Warning("Skipping unknown sound trigger: " + name);
+            soundLog.Info("Skipping unknown sound trigger: " + name);
         }
         return;
     }

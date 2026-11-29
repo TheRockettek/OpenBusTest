@@ -1080,6 +1080,12 @@ void RenderLoop::drawPauseMenuUi() {
             selectedPlayerTimetableSelection_.reset();
         }
     } else if (playerVehicle_ != nullptr) {
+        if (ImGui::Button("Start scheduled trip", ImVec2(260.0F, 36.0F))) {
+            openPlayerTimetablePopup_ = true;
+            pauseMenuOpen_ = false;
+            busOverridesEditorOpen_ = false;
+            setPausedState(false);
+        }
         if (ImGui::Button("Leave Bus", ImVec2(260.0F, 36.0F))) {
             leaveMapBusRequestPending_ = true;
             pauseMenuOpen_ = false;

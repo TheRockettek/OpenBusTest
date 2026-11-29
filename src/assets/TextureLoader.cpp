@@ -782,7 +782,7 @@ bool TextureLoader::readImageWithFormat(const std::filesystem::path& path, Image
     if (verboseTextureReadLogs) {
         gameLog.Debug("Reading image from path: " + openbus::pathToUtf8(path));
     }
-    const std::string extension = lower(path.extension().string());
+    const std::string extension = lower(openbus::pathToUtf8(path.extension()));
     switch (format) {
     case TextureFileFormat::Bmp:
         if (extension == ".dds" || extension == ".surf") {

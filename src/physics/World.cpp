@@ -23,7 +23,6 @@ constexpr double pi = 3.14159265358979323846;
 constexpr double poleBendSpeedRadiansPerSecond = 4.0;
 constexpr int roadBumpSegments = 12;
 constexpr int roadInclineSegments = 128;
-
 int checkedOdeCount(std::size_t count, const char* label) {
     if (!std::in_range<int>(count)) {
         throw std::runtime_error(std::string(label) + " exceeds ODE's integer limit");

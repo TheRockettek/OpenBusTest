@@ -115,6 +115,36 @@ int main(int argc, char** argv) {
         std::cerr << "unsupported terrainhole did not warn while preserving following mesh\n";
         return 1;
     }
+    const std::filesystem::path compatibilityPath = root / "compatibility_keywords.sco";
+    std::ofstream compatibility(compatibilityPath);
+    compatibility << "[LightMapMapping]\n0\n"
+                     "[crossingproblem]\n0\n"
+                     "[matl_noZread]\n0\n"
+                     "[mesh]\ndisplay.obj\n";
+    compatibility.close();
+    const ModelConfig compatibilityModel =
+        loadModelConfig(compatibilityPath, root, ModelConfigKind::SceneryObject, variables);
+    const SceneryObjectConfig compatibilityScenery =
+        loadSceneryObjectFile(compatibilityPath);
+    if (!compatibilityModel.diagnostics.entries.empty() ||
+        compatibilityModel.parts.size() != 1 ||
+        !compatibilityScenery.diagnostics.entries.empty()) {
+        std::cerr << "known unsupported Project_Numazu keywords were not consumed cleanly\n";
+        return 1;
+    }
+    const std::filesystem::path animationCompatibilityPath =
+        root / "animation_compatibility.cfg";
+    std::ofstream animationCompatibility(animationCompatibilityPath);
+    animationCompatibility << "[mesh]\ndisplay.obj\n[newanim]\nScheiben\n"
+                             "[mesh]\ndisplay.obj\n";
+    animationCompatibility.close();
+    const ModelConfig animationCompatibilityModel =
+        loadModelConfig(animationCompatibilityPath, root, ModelConfigKind::Bus, variables);
+    if (!animationCompatibilityModel.diagnostics.entries.empty() ||
+        animationCompatibilityModel.parts.size() != 2) {
+        std::cerr << "unsupported Scheiben animation operation was not classified cleanly\n";
+        return 1;
+    }
     const std::filesystem::path unterminatedDescriptionPath = root / "unterminated_description.sco";
     std::ofstream unterminatedDescription(unterminatedDescriptionPath);
     unterminatedDescription << "[description]\n[mesh]\ndisplay.obj\n";
@@ -461,6 +491,29 @@ int main(int argc, char** argv) {
         modelPartInheritsAnimationParent(duplicateIdentifierConfig.parts[3].fixed,
                                          duplicateIdentifierConfig.parts[3].animationParent)) {
         std::cerr << "reused mesh identifiers were not accepted for variant meshes\n";
+        return 1;
+    }
+    const std::filesystem::path forwardParentPath = root / "forward_parent.cfg";
+    std::ofstream forwardParent(forwardParentPath);
+    forwardParent << "[mesh]\nchild.obj\n[animparent]\nLaterParent\n"
+                     "[mesh]\nparent.obj\n[mesh_ident]\nLaterParent\n";
+    forwardParent.close();
+    const ModelConfig forwardParentConfig =
+        loadModelConfig(forwardParentPath, root, ModelConfigKind::Bus, variables);
+    if (forwardParentConfig.diagnostics.hasErrors() || forwardParentConfig.parts.size() != 2 ||
+        forwardParentConfig.parts[0].animationParent != "LaterParent" ||
+        forwardParentConfig.parts[1].meshIdentifier != "LaterParent") {
+        std::cerr << "forward-declared animation parent was not accepted\n";
+        return 1;
+    }
+    const std::filesystem::path missingParentPath = root / "missing_parent.cfg";
+    std::ofstream missingParent(missingParentPath);
+    missingParent << "[mesh]\nchild.obj\n[animparent]\nMissingParent\n";
+    missingParent.close();
+    const ModelConfig missingParentConfig =
+        loadModelConfig(missingParentPath, root, ModelConfigKind::Bus, variables);
+    if (!missingParentConfig.diagnostics.hasErrors()) {
+        std::cerr << "unknown animation parent was not rejected\n";
         return 1;
     }
     Variables sceneryVariables(ScriptObjectKind::SceneryObject);

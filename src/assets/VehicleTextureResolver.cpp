@@ -4,6 +4,7 @@
 #include "core/Environment.h"
 #include "core/Logger.h"
 #include "core/PerfTrace.h"
+#include "core/Utf8Path.h"
 
 #include <algorithm>
 #include <array>
@@ -35,12 +36,17 @@ bool isImageExtension(const std::string& extension) {
 }
 
 int textureFormatPriority(const std::filesystem::path& path) {
-    const std::string extension = lower(path.extension().string());
+    const std::string extension = lower(openbus::pathToUtf8(path.extension()));
     return extension == ".dds" ? 3 : extension == ".tga" ? 2 : 1;
 }
 
 std::string normalizedPathKey(const std::filesystem::path& path) {
-    return lower(std::filesystem::absolute(path).lexically_normal().generic_string());
+    return lower(openbus::pathToUtf8(std::filesystem::absolute(path).lexically_normal()));
+}
+
+bool isUnassignedLineListTexture(const std::filesystem::path& path) {
+    return lower(openbus::pathToUtf8(path.parent_path().filename())) == "linienlisten" &&
+           lower(openbus::pathToUtf8(path.filename())) == "_anx.jpg";
 }
 
 } // namespace
@@ -54,9 +60,9 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
     }
     static const bool verbose =
         rendering::parseEnabledFlag(openbus::getEnvironment("OPENBUS_VERBOSE_TEXTURE_LOOKUP"));
-    const auto normalizedRequest = std::filesystem::path(cleaned).lexically_normal();
+    const auto normalizedRequest = openbus::pathFromUtf8(cleaned).lexically_normal();
     const std::string resolutionKey =
-        normalizedPathKey(root) + "|" + lower(normalizedRequest.generic_string());
+        normalizedPathKey(root) + "|" + lower(openbus::pathToUtf8(normalizedRequest));
     {
         std::lock_guard<std::mutex> lock(mutex_);
         const auto cached = resolutions_.find(resolutionKey);
@@ -66,7 +72,7 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
     }
     if (verbose) {
         gameLog.Debug("Resolving texture with name: " + name +
-                      " in root: " + root.generic_string());
+                      " in root: " + openbus::pathToUtf8(root));
     }
     const auto cacheResult = [&](const std::filesystem::path& path) {
         std::lock_guard<std::mutex> lock(mutex_);
@@ -74,7 +80,7 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
         return path;
     };
     const auto preferCompressedSibling = [&](const std::filesystem::path& path) {
-        if (lower(path.extension().string()) == ".dds") {
+        if (lower(openbus::pathToUtf8(path.extension())) == ".dds") {
             return path;
         }
         std::filesystem::path compressed = path;
@@ -108,11 +114,12 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
                 for (const auto& entry :
                      std::filesystem::recursive_directory_iterator(textureRoot, options)) {
                     if (!entry.is_regular_file() ||
-                        !isImageExtension(lower(entry.path().extension().string()))) {
+                        !isImageExtension(lower(openbus::pathToUtf8(entry.path().extension())))) {
                         continue;
                     }
-                    const std::string fileName = lower(entry.path().filename().string());
-                    const std::string stem = lower(entry.path().stem().string());
+                    const std::string fileName =
+                        lower(openbus::pathToUtf8(entry.path().filename()));
+                    const std::string stem = lower(openbus::pathToUtf8(entry.path().stem()));
                     index->byFileName.emplace(fileName, entry.path());
                     const auto existing = index->byStem.find(stem);
                     if (existing == index->byStem.end() ||
@@ -160,10 +167,10 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
                                                                 entry->path(), statusError);
                     }
                     if (!regularFile || statusError ||
-                        !isImageExtension(lower(entry->path().extension().string()))) {
+                        !isImageExtension(lower(openbus::pathToUtf8(entry->path().extension())))) {
                         continue;
                     }
-                    const std::string stem = lower(entry->path().stem().string());
+                    const std::string stem = lower(openbus::pathToUtf8(entry->path().stem()));
                     const auto existing = index->byStem.find(stem);
                     if (existing == index->byStem.end() ||
                         textureFormatPriority(entry->path()) >
@@ -181,7 +188,7 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
         return index;
     };
 
-    std::filesystem::path direct = root / cleaned;
+    std::filesystem::path direct = root / normalizedRequest;
     if (std::filesystem::exists(direct)) {
         return cacheResult(preferCompressedSibling(direct));
     }
@@ -192,7 +199,7 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
             ancestor / "Texture", accessPolicy_ == VehicleTextureAccessPolicy::Strict);
         if (std::filesystem::exists(textureRoot)) {
             textureRoots.push_back(textureRoot);
-            direct = textureRoot / cleaned;
+            direct = textureRoot / normalizedRequest;
             if (std::filesystem::exists(direct)) {
                 return cacheResult(preferCompressedSibling(direct));
             }
@@ -202,15 +209,16 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
         }
     }
 
-    const std::string basename = lower(std::filesystem::path(cleaned).filename().string());
-    const std::string stem = lower(std::filesystem::path(cleaned).stem().string());
+    const std::string basename = lower(openbus::pathToUtf8(normalizedRequest.filename()));
+    const std::string stem = lower(openbus::pathToUtf8(normalizedRequest.stem()));
     if (std::filesystem::exists(root)) {
         const auto index = getRootIndex(root);
         std::lock_guard<std::mutex> lock(index->mutex);
         const auto found = index->byStem.find(stem);
         if (found != index->byStem.end()) {
             if (verbose) {
-                gameLog.Debug("Found texture directly at path: " + found->second.generic_string());
+                gameLog.Debug("Found texture directly at path: " +
+                              openbus::pathToUtf8(found->second));
             }
             return cacheResult(found->second);
         }
@@ -222,7 +230,7 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
         if (byName != index->byFileName.end()) {
             if (verbose) {
                 gameLog.Debug("Found texture at indexed filename path: " +
-                              byName->second.generic_string());
+                              openbus::pathToUtf8(byName->second));
             }
             return cacheResult(byName->second);
         }
@@ -230,12 +238,12 @@ std::filesystem::path VehicleTextureResolver::find(const std::filesystem::path& 
         if (byStem != index->byStem.end()) {
             if (verbose) {
                 gameLog.Debug("Found texture at indexed stem path: " +
-                              byStem->second.generic_string());
+                              openbus::pathToUtf8(byStem->second));
             }
             return cacheResult(byStem->second);
         }
     }
-    if (logMissing_) {
+    if (logMissing_ && !isUnassignedLineListTexture(normalizedRequest)) {
         textureLog.Warning("missing: " + cleaned);
     }
     return cacheResult({});

@@ -697,34 +697,62 @@ double RenderLoop::physicsSteering() const {
 }
 
 std::vector<double> RenderLoop::physicsWheelBrakeForces(std::size_t axleCount) const {
+    std::vector<double> forces;
+    physicsWheelBrakeForces(axleCount, forces);
+    return forces;
+}
+
+void RenderLoop::physicsWheelBrakeForces(std::size_t axleCount, std::vector<double>& forces) const {
     if (playerVehicle_ == nullptr) {
-        return std::vector<double>(axleCount * 2, 0.0);
+        forces.assign(axleCount * 2, 0.0);
+        return;
     }
-    return physicsWheelBrakeForces(*playerVehicle_, axleCount);
+    physicsWheelBrakeForces(*playerVehicle_, axleCount, forces);
 }
 
 std::vector<double> RenderLoop::physicsWheelBrakeForces(const Vehicle& vehicle,
                                                         std::size_t axleCount) const {
-    std::vector<double> forces(axleCount * 2, 0.0);
+    std::vector<double> forces;
+    physicsWheelBrakeForces(vehicle, axleCount, forces);
+    return forces;
+}
+
+void RenderLoop::physicsWheelBrakeForces(const Vehicle& vehicle, std::size_t axleCount,
+                                         std::vector<double>& forces) const {
+    forces.assign(axleCount * 2, 0.0);
     for (std::size_t axle = 0; axle < axleCount; ++axle) {
         const std::size_t variableAxle = axle + vehicle.odeWheelIndexOffset / 2;
         const std::string prefix = "axle_brakeforce_" + std::to_string(variableAxle) + "_";
         forces[axle * 2] = vehicle.variables.get(prefix + "l");
         forces[axle * 2 + 1] = vehicle.variables.get(prefix + "r");
     }
-    return forces;
 }
 
 std::vector<double> RenderLoop::physicsAxleSpringFactors(std::size_t axleCount) const {
+    std::vector<double> factors;
+    physicsAxleSpringFactors(axleCount, factors);
+    return factors;
+}
+
+void RenderLoop::physicsAxleSpringFactors(std::size_t axleCount,
+                                          std::vector<double>& factors) const {
     if (playerVehicle_ == nullptr) {
-        return std::vector<double>(axleCount * 2, 1.0);
+        factors.assign(axleCount * 2, 1.0);
+        return;
     }
-    return physicsAxleSpringFactors(*playerVehicle_, axleCount);
+    physicsAxleSpringFactors(*playerVehicle_, axleCount, factors);
 }
 
 std::vector<double> RenderLoop::physicsAxleSpringFactors(const Vehicle& vehicle,
                                                          std::size_t axleCount) const {
-    std::vector<double> factors(axleCount * 2, 1.0);
+    std::vector<double> factors;
+    physicsAxleSpringFactors(vehicle, axleCount, factors);
+    return factors;
+}
+
+void RenderLoop::physicsAxleSpringFactors(const Vehicle& vehicle, std::size_t axleCount,
+                                          std::vector<double>& factors) const {
+    factors.assign(axleCount * 2, 1.0);
     for (std::size_t axle = 0; axle < axleCount; ++axle) {
         const std::size_t variableAxle = axle + vehicle.odeWheelIndexOffset / 2;
         const std::string prefix = "axle_springfactor_" + std::to_string(variableAxle) + "_";
@@ -737,5 +765,4 @@ std::vector<double> RenderLoop::physicsAxleSpringFactors(const Vehicle& vehicle,
             factors[axle * 2 + 1] = vehicle.variables.get(rightName);
         }
     }
-    return factors;
 }

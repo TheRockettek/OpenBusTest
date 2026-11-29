@@ -1474,8 +1474,8 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
         preparationTrace.finish();
         openbus::rendering::TraceScope submissionTrace("render", submitTraceName);
         if (pass == DiligentSceneryPass::Transparent) {
-            for (const DiligentScenerySubmission& submission :
-                 drawScratch.transparentOrder.submissions) {
+            for (const auto& ordered : drawScratch.transparentOrder.ordered) {
+                const DiligentScenerySubmission& submission = ordered.submission;
                 if (submission.kind == DiligentScenerySubmissionKind::Batch) {
                     drawBatch(submission.index);
                 } else {

@@ -210,8 +210,11 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
         const openbus::config::TextureSurfaceConfiguration configuration =
             openbus::config::loadTextureSurfaceConfiguration(texturePath);
         for (const ConfigurationDiagnostic& diagnostic : configuration.diagnostics.entries) {
-            gameLog.Warning("Scenery texture surface " + key + ":" +
-                            std::to_string(diagnostic.line) + ": " + diagnostic.message);
+            gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
+                            ? LogLevel::Error
+                            : LogLevel::Info,
+                        "Scenery texture surface " + key + ":" + std::to_string(diagnostic.line) +
+                            ": " + diagnostic.message);
         }
         const std::optional<int> mode =
             configuration.diagnostics.hasErrors() ? std::nullopt : configuration.nightMapMode;

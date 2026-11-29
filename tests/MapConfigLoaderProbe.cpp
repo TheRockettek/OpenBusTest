@@ -1,5 +1,6 @@
 #include "map/MapConfigLoader.h"
 #include "map/MapSceneryPlacement.h"
+#include "config/TextureSurfaceConfigLoader.h"
 #include "core/Logger.h"
 #include "ProbeTempDirectory.h"
 
@@ -64,6 +65,12 @@ void runFixtureProbe() {
     try {
         const std::filesystem::path groundTextureDirectory = root / "texture" / "map";
         std::filesystem::create_directories(groundTextureDirectory);
+        writeUtf16Le(groundTextureDirectory / "terrain-mapped.bmp.cfg", "[terrainmapping]\n");
+        const auto terrainMappedSurface =
+            openbus::config::loadTextureSurfaceConfiguration(
+                groundTextureDirectory / "terrain-mapped.bmp");
+        require(terrainMappedSurface.configFound && terrainMappedSurface.diagnostics.entries.empty(),
+                "known unsupported terrainmapping sections are informational, not warnings");
         for (const std::string& sidecarName :
              {"tile_0_0.map.1.dds", "tile_0_0.map.09.dds", "tile_0_0.map.preview.dds"}) {
             std::ofstream(groundTextureDirectory / sidecarName, std::ios::binary);
@@ -171,7 +178,10 @@ void runFixtureProbe() {
                      "[group]\nNormalCars\n0\n[group]\nCommercials\n0\n"
                      "[group]\nAmbulance\n0\n[group]\nSudden Stop Vehicles\n0\n");
         writeUtf16Le(root / "unsched_trafficdens.txt",
-                     "[group]\nNormalCars\n2\n[set_day_of_week]\n0\n"
+                     "[group]\n<aigroup-name>\n<density factor> will be multiplied by map traffic density.\n"
+                     "\n[set_day_of_week]\n0 = all days - else the weekday mask is used.\n"
+                     "\n[trafficdensity]\n<time> (hours)\n<density> (can be greater than 1)\n"
+                     "\n[group]\nNormalCars\n2\n[set_day_of_week]\n0\n"
                      "[trafficdensity]\n0\n0.3\n[trafficdensity]\n12\n0.3\n"
                      "[set_day_of_week]\n8\n"
                      "[set_day_of_week]\n1\n"
@@ -326,6 +336,23 @@ void runFixtureProbe() {
         }
 
         const openbus::map::MapDefinition definition = openbus::map::loadMapDefinition(root);
+        require(std::none_of(definition.diagnostics.entries.begin(),
+                             definition.diagnostics.entries.end(),
+                             [](const ConfigurationDiagnostic& diagnostic) {
+                                 return diagnostic.line < 12 &&
+                                        ((diagnostic.keyword == "group" &&
+                                          diagnostic.message ==
+                                              "expected a group name and finite non-negative "
+                                              "factor") ||
+                                         (diagnostic.keyword == "set_day_of_week" &&
+                                          diagnostic.message ==
+                                              "expected a group and weekday mask from 0 through "
+                                              "7") ||
+                                         (diagnostic.keyword == "trafficdensity" &&
+                                          diagnostic.message ==
+                                              "expected a group and finite hour/density values"));
+                             }),
+                "documentation placeholders in unscheduled traffic density files are ignored");
         const std::filesystem::path standardAiListDirectory = root / "standard-ai-list";
         std::filesystem::create_directories(standardAiListDirectory);
         std::filesystem::copy_file(root / "global.cfg", standardAiListDirectory / "global.cfg");
@@ -1090,7 +1117,7 @@ void runFixtureProbe() {
                                                        "does not define a supported timetable "
                                                        "route: Unrouted.ttp") !=
                                    std::string::npos;
-                    }) == 1 &&
+                    }) == 0 &&
                     std::ranges::none_of(
                         definition.diagnostics.entries, [](const auto& diagnostic) {
                             return diagnostic.keyword == "addtrip" &&
@@ -1837,6 +1864,8 @@ void runFixtureProbe() {
                 statusLog.find("Configuration tag [startdate] recognized and active") !=
                     std::string::npos &&
                 statusLog.find("Configuration tag [unknown_environment] unknown") !=
+                    std::string::npos &&
+                statusLog.find("Map Unsupported trip file: trip file has no station records") !=
                     std::string::npos,
             "global, environment, and map tile records log active, ignored, and unknown statuses");
     } catch (...) {

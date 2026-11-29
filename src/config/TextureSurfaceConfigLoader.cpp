@@ -57,7 +57,7 @@ loadTextureSurfaceConfiguration(const std::filesystem::path& texturePath) {
         }
         const std::string keyword = lower(line.keyword());
         const bool known = keyword == "puddles" || keyword == "moisture" || keyword == "surface" ||
-                           keyword == "nightmapmode";
+                           keyword == "nightmapmode" || keyword == "terrainmapping";
         const bool roadPhysics =
             keyword == "puddles" || keyword == "moisture" || keyword == "surface";
         const ConfigurationTagStatus status =
@@ -68,8 +68,10 @@ loadTextureSurfaceConfiguration(const std::filesystem::path& texturePath) {
             roadPhysics ? "used for approximate spline-road wheel grip and moisture shading; "
                           "other surfaces are not yet supported"
             : keyword == "nightmapmode" ? "used to select the material night-map schedule"
-            : known                     ? "known texture surface section is not applied"
-                                        : "unknown texture surface configuration section";
+            : keyword == "terrainmapping"
+                ? "terrain-mapping behavior is not implemented for texture surfaces"
+            : known ? "known texture surface section is not applied"
+                    : "unknown texture surface configuration section";
         logConfigurationTagStatus("texture surface CFG", configPath, line.number, keyword, status,
                                   statusReason);
         if (keyword == "puddles") {
@@ -103,8 +105,11 @@ loadTextureSurfaceConfiguration(const std::filesystem::path& texturePath) {
                 }
             }
         } else {
-            result.diagnostics.warning(line.number, keyword,
-                                       "texture surface configuration section is not implemented");
+            if (!known) {
+                result.diagnostics.warning(
+                    line.number, keyword,
+                    "texture surface configuration section is not implemented");
+            }
             skipSectionPayload(reader);
         }
     }

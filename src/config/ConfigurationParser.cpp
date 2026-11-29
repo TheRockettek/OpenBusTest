@@ -138,6 +138,30 @@ void logUnhandledConfigurationTag(const std::string& format,
 void logConfigurationTagStatus(const std::string& format, const std::filesystem::path& sourcePath,
                                std::size_t line, const std::string& tag,
                                ConfigurationTagStatus status, const std::string& detail) {
+    const char* statusText = "unknown";
+    LogLevel level = LogLevel::Warning;
+    switch (status) {
+    case ConfigurationTagStatus::Active:
+        statusText = "recognized and active";
+        level = LogLevel::Info;
+        break;
+    case ConfigurationTagStatus::Ignored:
+        statusText = "recognized but ignored";
+        level = LogLevel::Info;
+        break;
+    case ConfigurationTagStatus::Unknown:
+        statusText = "unknown";
+        break;
+    }
+
+    const std::string key = format + "\n" + tag + "\n" + statusText + "\n" + detail;
+    {
+        std::lock_guard<std::mutex> lock(tagStatusMutex);
+        if (!loggedTagStatuses.insert(key).second) {
+            return;
+        }
+    }
+
     std::error_code error;
     std::filesystem::path normalizedPath = std::filesystem::weakly_canonical(sourcePath, error);
     if (error) {
@@ -148,29 +172,6 @@ void logConfigurationTagStatus(const std::string& format, const std::filesystem:
     }
     const std::string location = openbus::pathToUtf8(normalizedPath);
 
-    const char* statusText = "unknown";
-    LogLevel level = LogLevel::Warning;
-    switch (status) {
-    case ConfigurationTagStatus::Active:
-        statusText = "recognized and active";
-        level = LogLevel::Info;
-        break;
-    case ConfigurationTagStatus::Ignored:
-        statusText = "recognized but ignored";
-        break;
-    case ConfigurationTagStatus::Unknown:
-        statusText = "unknown";
-        break;
-    }
-
-    const std::string key =
-        format + "\n" + location + "\n" + tag + "\n" + statusText + "\n" + detail;
-    {
-        std::lock_guard<std::mutex> lock(tagStatusMutex);
-        if (!loggedTagStatuses.insert(key).second) {
-            return;
-        }
-    }
     configurationLog.Log(level, "Configuration tag [" + tag + "] " + statusText + ": " + detail +
                                     " in " + format + " file=" + location +
                                     " line=" + std::to_string(line));

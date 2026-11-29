@@ -522,9 +522,11 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
                                 static_cast<float>(ticket.value));
         }
         for (const ConfigurationDiagnostic& diagnostic : ticketPack.diagnostics.entries) {
+            const bool unsupportedTicketSection =
+                diagnostic.message.starts_with("unsupported ticket-pack section");
             gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
                             ? LogLevel::Error
-                            : LogLevel::Warning,
+                            : (unsupportedTicketSection ? LogLevel::Info : LogLevel::Warning),
                         "Map ticket-pack diagnostic line=" + std::to_string(diagnostic.line) +
                             " [" + diagnostic.keyword + "] " + diagnostic.message);
         }
@@ -540,9 +542,11 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
                                       currency.coins[index].modelPath);
         }
         for (const ConfigurationDiagnostic& diagnostic : currency.diagnostics.entries) {
+            const bool unsupportedCurrencySection =
+                diagnostic.message.starts_with("unsupported currency section");
             gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
                             ? LogLevel::Error
-                            : LogLevel::Warning,
+                            : (unsupportedCurrencySection ? LogLevel::Info : LogLevel::Warning),
                         "Map currency diagnostic line=" + std::to_string(diagnostic.line) + " [" +
                             diagnostic.keyword + "] " + diagnostic.message);
         }

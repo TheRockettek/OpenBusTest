@@ -15,6 +15,45 @@ int main() {
     using namespace openbus::app;
     using openbus::rendering::DiligentSceneryPass;
 
+    std::array<openbus::rendering::DiligentSceneryBatch, 2> transparentBatches{};
+    transparentBatches[0].localCenter = {0.0, 0.0, 3.0};
+    transparentBatches[1].localCenter = {0.0, 0.0, 1.0};
+    std::array<openbus::rendering::DiligentSceneryTreeBatch, 1> transparentTrees{};
+    transparentTrees[0].localCenter = {0.0, 0.0, 1.0};
+    const std::array<std::size_t, 2> transparentBatchIndices = {0, 1};
+    const std::array<std::size_t, 1> transparentTreeIndices = {0};
+    const auto transparentSubmissions = openbus::rendering::orderDiligentTransparentScenery(
+        transparentBatches, transparentBatchIndices, transparentTrees, transparentTreeIndices,
+        openbus::rendering::identityMatrix());
+    openbus::rendering::DiligentSceneryTransparentOrderScratch transparentScratch;
+    openbus::rendering::orderDiligentTransparentScenery(
+        transparentBatches, transparentBatchIndices, transparentTrees, transparentTreeIndices,
+        openbus::rendering::identityMatrix(), transparentScratch);
+    const std::array<openbus::rendering::DiligentScenerySubmission, 3> expectedSubmissions = {{
+        {openbus::rendering::DiligentScenerySubmissionKind::Batch, 1},
+        {openbus::rendering::DiligentScenerySubmissionKind::Tree, 0},
+        {openbus::rendering::DiligentScenerySubmissionKind::Batch, 0},
+    }};
+    const std::array<std::size_t, 3> expectedSequences = {1, 2, 0};
+    bool transparentOrderMatches =
+        transparentSubmissions.size() == expectedSubmissions.size() &&
+        transparentScratch.ordered.size() == expectedSubmissions.size();
+    for (std::size_t index = 0; transparentOrderMatches && index < expectedSubmissions.size();
+         ++index) {
+        const auto& expected = expectedSubmissions[index];
+        const auto& submission = transparentSubmissions[index];
+        const auto& scratchSubmission = transparentScratch.ordered[index];
+        transparentOrderMatches =
+            submission.kind == expected.kind && submission.index == expected.index &&
+            scratchSubmission.sequence == expectedSequences[index] &&
+            scratchSubmission.submission.kind == expected.kind &&
+            scratchSubmission.submission.index == expected.index;
+    }
+    if (!transparentOrderMatches) {
+        std::cerr << "Transparent scenery ordering did not preserve depth and stable ties\n";
+        return 1;
+    }
+
     DiligentOpaqueSceneryBatchGroupKey baseGroupKey;
     baseGroupKey.batchIndex = 3;
     baseGroupKey.visibilityFade = 1.0F;
@@ -54,6 +93,14 @@ int main() {
         !openbus::rendering::diligentSceneryOpaqueDepthTestDisabled(0, true, false) ||
         openbus::rendering::diligentSceneryOpaqueDepthTestDisabled(0, true, true)) {
         std::cerr << "Cutout scenery disabled depth testing and became visible through objects\n";
+        return 1;
+    }
+    if (openbus::rendering::diligentSceneryTransparentDepthWrite(2, false, false, false) ||
+        openbus::rendering::diligentSceneryTransparentDepthWrite(3, false, false, false) ||
+        !openbus::rendering::diligentSceneryTransparentDepthWrite(0, false, false, true) ||
+        openbus::rendering::diligentSceneryTransparentDepthWrite(0, true, false, true) ||
+        !openbus::rendering::diligentSceneryTransparentDepthWrite(2, false, true, false)) {
+        std::cerr << "Transparent scenery depth-write policy hid intersecting glass surfaces\n";
         return 1;
     }
 

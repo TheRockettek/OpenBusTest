@@ -179,10 +179,11 @@ makeDiligentVehicleMaterialState(const Vehicle::Batch& batch, const Variables& v
     material.blendEnabled = batch.noZwrite;
     material.depthWrite =
         !batch.noZwrite && alpha > 0.0 && visibilityFade >= 1.0 && batch.alphaMode != 2;
-    material.depthMode = batch.noZcheck ? openbus::rendering::DiligentDepthMode::Disabled
-                                        : ((batch.alphaMode == 2 || visibilityFade < 1.0)
-                                               ? openbus::rendering::DiligentDepthMode::LessEqual
-                                               : openbus::rendering::DiligentDepthMode::Less);
+    const bool disableDepthTest = batch.alphaMode == 0 && batch.noZcheck && !batch.noZwrite;
+    material.depthMode = disableDepthTest ? openbus::rendering::DiligentDepthMode::Disabled
+                                          : ((batch.alphaMode == 2 || visibilityFade < 1.0)
+                                                 ? openbus::rendering::DiligentDepthMode::LessEqual
+                                                 : openbus::rendering::DiligentDepthMode::Less);
     material.visibilityFade = toDiligentFloat(visibilityFade, "visibility fade");
     const double lightmapStrength =
         batch.lightmapStrengthVariable.empty()

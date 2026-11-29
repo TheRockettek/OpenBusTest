@@ -72,10 +72,10 @@ sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
             continue;
         }
         const std::string severity =
-            diagnostic.severity == ConfigurationDiagnostic::Severity::Error ? "error" : "warning";
+            diagnostic.severity == ConfigurationDiagnostic::Severity::Error ? "error" : "info";
         gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
                         ? LogLevel::Error
-                        : LogLevel::Warning,
+                        : LogLevel::Info,
                     "CFG " + severity + " file=" + busConfigPath.generic_string() + " line " +
                         std::to_string(diagnostic.line) + " [" + diagnostic.keyword +
                         "]: " + diagnostic.message);
@@ -98,11 +98,14 @@ sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
     }
     for (const ConfigurationDiagnostic& diagnostic :
          definition->modelConfiguration.diagnostics.entries) {
-        const std::string severity =
-            diagnostic.severity == ConfigurationDiagnostic::Severity::Error ? "error" : "warning";
+        const bool knownIncompleteKeyword =
+            diagnostic.keyword == "tex_detail_factor" || diagnostic.keyword == "vfdmaxmin";
+        const std::string severity = diagnostic.severity == ConfigurationDiagnostic::Severity::Error
+                                         ? "error"
+                                         : (knownIncompleteKeyword ? "info" : "warning");
         gameLog.Log(diagnostic.severity == ConfigurationDiagnostic::Severity::Error
                         ? LogLevel::Error
-                        : LogLevel::Warning,
+                        : (knownIncompleteKeyword ? LogLevel::Info : LogLevel::Warning),
                     "CFG " + severity + " file=" + modelConfigPath.generic_string() + " line " +
                         std::to_string(diagnostic.line) + " [" + diagnostic.keyword +
                         "]: " + diagnostic.message);

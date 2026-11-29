@@ -182,7 +182,7 @@ struct ScriptRuntime::Impl {
     const std::string& nativePeekString() const;
 
     void executeSystemMacro(const std::string& name);
-    void warnUnavailableMacro(const std::string& name);
+    void logUnavailableMacro(const std::string& name);
     float heightAbovePoint(float x, float y, float z);
     void loadHofData();
     float nrSpecRandom(float seed);

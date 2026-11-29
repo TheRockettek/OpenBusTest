@@ -1,4 +1,5 @@
 #include "assets/VehicleTextureResolver.h"
+#include "core/Utf8Path.h"
 #include "ProbeTempDirectory.h"
 
 #include <filesystem>
@@ -95,6 +96,19 @@ void run(const std::filesystem::path& root) {
         require(sameFile(result.get(), texture / "nested" / "Plate.png"),
                 "concurrent texture lookup returned a different path");
     }
+
+    const auto unicodeRoot = root / openbus::pathFromUtf8("\xE6\x97\xA5\xE6\x9C\xAC");
+    const auto unicodeModel = unicodeRoot / "model";
+    const auto unicodeTexture = unicodeRoot / "texture";
+    const auto unicodeImage = openbus::pathFromUtf8("\xE7\x94\xBB\xE5\x83\x8F.png");
+    auto requestedUnicodeImage = unicodeImage;
+    requestedUnicodeImage.replace_extension(".jpg");
+    write(unicodeTexture / unicodeImage);
+    openbus::assets::VehicleTextureResolver unicodeResolver(false);
+    require(sameFile(unicodeResolver.find(unicodeModel,
+                                          openbus::pathToUtf8(requestedUnicodeImage)),
+                     unicodeTexture / unicodeImage),
+            "UTF-8 directory and texture-name lookup failed");
 }
 
 } // namespace

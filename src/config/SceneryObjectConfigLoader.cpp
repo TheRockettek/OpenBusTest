@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace {
@@ -48,6 +49,36 @@ bool readDoubles(Reader& reader, const std::string& keyword, std::size_t count,
         values.push_back(value);
     }
     return true;
+}
+
+const char* unsupportedSceneryObjectKeywordReason(const std::string& keyword) {
+    static const std::unordered_map<std::string, std::string> unsupported = {
+        {"lightmapmapping", "light-map mapping is not applied to scenery objects"},
+        {"crossingproblem", "crossing-problem metadata has no runtime behavior"},
+        {"matl_nozread", "material depth-read overrides are not implemented"},
+        {"particle_emitter", "particle emitters are not implemented"},
+        {"ps_attachto", "particle attachment directives are not implemented"},
+        {"detail_factor", "scenery detail-factor filtering is not implemented"},
+        {"sound", "scenery-object sound playback is not implemented"},
+        {"joinable", "scenery-object join behavior is not implemented"},
+        {"collisionmesh", "legacy collision-mesh directives are not applied"},
+        {"splinehelper", "spline-helper directives are not applied"},
+        {"mass", "scenery-object mass metadata has no runtime behavior"},
+        {"momentofintertia", "scenery-object inertia metadata has no runtime behavior"},
+        {"newanim", "scenery-object animation directives are not implemented"},
+        {"matl_allcolor", "material color overrides are not implemented"},
+        {"light_enh_2", "enhanced-light variant 2 is not implemented for scenery objects"},
+        {"nomaplighting", "map-lighting overrides are not implemented"},
+        {"petrolstation", "petrol-station behavior is not implemented"},
+        {"ctc", "scenery-object texture-change selection is not implemented"},
+        {"ctctexture", "scenery-object texture-change selection is not implemented"},
+        {"vfdmaxmin", "VFD display-region behavior is not implemented"},
+        {"illumination_interior", "interior lighting is not implemented for scenery objects"},
+        {"smoke", "smoke rendering is not implemented"},
+        {"tex_detail_factor", "texture-detail rendering is not implemented"},
+        {"groups]", "malformed editor metadata has no runtime behavior"}};
+    const auto found = unsupported.find(keyword);
+    return found == unsupported.end() ? nullptr : found->second.c_str();
 }
 
 } // namespace
@@ -138,15 +169,18 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
             continue;
         }
         const std::string keyword = lower(line.keyword());
+        const char* unsupportedReason = unsupportedSceneryObjectKeywordReason(keyword);
         if (keyword != "end" && !inlineModelKeywords.contains(keyword)) {
-            if (!knownSceneryObjectKeywords.contains(keyword)) {
+            if (!knownSceneryObjectKeywords.contains(keyword) && unsupportedReason == nullptr) {
                 openbus::config::logConfigurationTagStatus(
                     "scenery object (.sco)", configPath, line.number, line.keyword(),
                     openbus::config::ConfigurationTagStatus::Unknown,
                     "unknown scenery-object keyword");
             } else {
                 const char* ignoredReason = nullptr;
-                if (keyword == "description") {
+                if (unsupportedReason != nullptr) {
+                    ignoredReason = unsupportedReason;
+                } else if (keyword == "description") {
                     ignoredReason = "description text is consumed but not retained";
                 } else if (keyword == "helparrow") {
                     ignoredReason = "flag is retained but has no runtime behavior";
@@ -163,6 +197,9 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                     ignoredReason == nullptr ? "scenery-object record has runtime handling"
                                              : ignoredReason);
             }
+        }
+        if (unsupportedReason != nullptr) {
+            continue;
         }
         if (keyword == "end") {
             continue;

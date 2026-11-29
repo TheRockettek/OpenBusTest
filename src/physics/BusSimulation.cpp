@@ -584,9 +584,6 @@ struct BusSimulation::Impl {
         std::string wheelSummary;
         for (std::size_t index = 0; index < corners.size(); ++index) {
             const Corner& corner = corners[index];
-            if (corner.collisionCalls == 0) {
-                continue;
-            }
             if (!wheelSummary.empty()) {
                 wheelSummary += ", ";
             }
@@ -597,6 +594,10 @@ struct BusSimulation::Impl {
                           static_cast<double>(corner.collisionContactPoints);
             const std::array<double, 3> deepestPosition =
                 world.toWorldCoordinates(corner.deepestCollisionPosition);
+            const dReal* wheelPosition = dBodyGetPosition(corner.wheelBody);
+            const std::array<double, 3> wheelWorldPosition =
+                world.toWorldCoordinates({wheelPosition[0], wheelPosition[1], wheelPosition[2]});
+            constexpr double radiansPerSecondToRpm = 60.0 / (2.0 * PI);
             wheelSummary +=
                 "wheel" + std::to_string(index) + "=" + std::to_string(corner.collisionCalls) +
                 " calls/" + std::to_string(corner.collisionHits) + " hits/" +
@@ -605,11 +606,19 @@ struct BusSimulation::Impl {
                 std::to_string(averageDepth * 1000.0) + " mm at (" +
                 std::to_string(deepestPosition[0]) + "," + std::to_string(deepestPosition[1]) +
                 "," + std::to_string(deepestPosition[2]) +
-                "), |normal.z|=" + std::to_string(corner.deepestCollisionNormalZ);
+                "), |normal.z|=" + std::to_string(corner.deepestCollisionNormalZ) +
+                ", rpm=" + std::to_string(corner.wheelOmega * radiansPerSecondToRpm) +
+                ", suspension=" + std::to_string(corner.springCompression) +
+                " m, verticalSpeed=" + std::to_string(corner.verticalVelocity) +
+                " m/s, brake=" + std::to_string(corner.brakeForce) +
+                " N, steering=" + std::to_string(dJointGetHingeAngle(corner.steeringJoint)) +
+                " rad, wheelPos=(" + std::to_string(wheelWorldPosition[0]) + "," +
+                std::to_string(wheelWorldPosition[1]) + "," +
+                std::to_string(wheelWorldPosition[2]) + ")";
         }
         simulationLog.Log(
             LogLevel::Info,
-            "Physics collision profile (" + std::to_string(elapsedSeconds) +
+            "Physics wheel/collision profile (" + std::to_string(elapsedSeconds) +
                 " s): callback pairs=" + std::to_string(collisionProfileCounters.callbackPairs) +
                 ", filtered pairs=" + std::to_string(collisionProfileCounters.filteredPairs) +
                 ", dCollide calls=" + std::to_string(collisionProfileCounters.narrowphaseCalls) +

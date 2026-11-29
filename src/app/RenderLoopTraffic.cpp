@@ -187,15 +187,16 @@ void RenderLoop::RegisterPlayerTimetableRoutes(const openbus::map::MapAiTrafficD
                 std::to_string(passengerNetwork_.routes.size()) +
                 "; courses: " + std::to_string(passengerTimetableCourses_.size()));
     if (report.missingStops != 0) {
-        gameLog.Warning(
+        gameLog.Log(
+            LogLevel::Info,
             "Player timetable cannot locate " + std::to_string(report.missingStops) + " stops on " +
-            std::to_string(report.routesWithMissingStops) + " routes, including " +
-            std::to_string(report.routesWithoutStops) +
-            " with no located stops; those stops cannot be serviced. Examples: " +
-            report.missingExamples +
-            (report.routesWithoutStopExamples.empty()
-                 ? ""
-                 : ". Routes with no located stops: " + report.routesWithoutStopExamples));
+                std::to_string(report.routesWithMissingStops) + " routes, including " +
+                std::to_string(report.routesWithoutStops) +
+                " with no located stops; those stops cannot be serviced. Examples: " +
+                report.missingExamples +
+                (report.routesWithoutStopExamples.empty()
+                     ? ""
+                     : ". Routes with no located stops: " + report.routesWithoutStopExamples));
     }
     if (report.routesMissingStopDefinitions != 0) {
         gameLog.Warning("Player timetable cannot register " +

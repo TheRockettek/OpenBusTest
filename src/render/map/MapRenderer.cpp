@@ -1130,26 +1130,28 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
             skin = resolveHumanSkinWeights(*parsedPart.mesh, part.boneBindings);
             if (skin.invalidRecords != 0 || skin.unboundBones != 0 ||
                 skin.unweightedVertices != 0) {
-                gameLog.Warning("Human skin weights for " + openbus::pathToUtf8(part.objPath) +
+                gameLog.Log(LogLevel::Info,
+                            "Human skin weights for " + openbus::pathToUtf8(part.objPath) +
                                 ": invalid records=" + std::to_string(skin.invalidRecords) +
                                 ", unbound bones=" + std::to_string(skin.unboundBones) +
                                 ", unweighted vertices=" + std::to_string(skin.unweightedVertices));
             }
             if (skin.hasWeights && !hasCompleteHumanSkinWeights(skin)) {
-                gameLog.Warning(
-                    "Using approximate bone skinning instead of incomplete weights for " +
-                    openbus::pathToUtf8(part.objPath));
+                gameLog.Log(LogLevel::Info,
+                            "Using approximate bone skinning instead of incomplete weights for " +
+                                openbus::pathToUtf8(part.objPath));
                 skin.hasWeights = false;
             }
         } else if (!parsedPart.mesh->bones.empty() || !part.boneBindings.empty()) {
-            gameLog.Warning("Human mesh is using approximate bone skinning without valid [links] "
-                            "and bone bindings: " +
+            gameLog.Log(LogLevel::Info,
+                        "Human mesh is using approximate bone skinning without valid [links] "
+                        "and bone bindings: " +
                             openbus::pathToUtf8(part.objPath));
         }
         const bool inferSeatedWeights = !skin.hasWeights || skin.unweightedVertices != 0;
         if (inferSeatedWeights) {
-            gameLog.Warning("Using approximate seated skin weights for human mesh: " +
-                            openbus::pathToUtf8(part.objPath));
+            gameLog.Log(LogLevel::Info, "Using approximate seated skin weights for human mesh: " +
+                                            openbus::pathToUtf8(part.objPath));
         }
         auto geometry =
             prepareHumanMeshGeometry(*parsedPart.mesh, skin, seatedJoints, inferSeatedWeights,

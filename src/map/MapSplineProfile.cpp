@@ -14,6 +14,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <vector>
 
 namespace openbus::map {
@@ -268,9 +269,6 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                       applied ? "default material binding matches the active profile texture"
                               : "custom or malformed material binding is not applied");
             if (!applied) {
-                openbus::config::logUnhandledConfigurationTag(
-                    "spline profile (.sli)", path, sectionLine, "matl",
-                    "custom or malformed material binding is not applied");
                 profile.unsupportedDirectives.push_back({"matl", sectionLine});
             }
         } else if (section == "[matl_alpha]" && hasCurrentTexture) {
@@ -357,13 +355,21 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                 "directive has no applicable preceding texture mapping");
         } else if (section.size() > 2 && section.front() == '[' && section.back() == ']') {
             const std::string keyword = sourceLine.substr(1, sourceLine.size() - 2);
+            static const std::unordered_set<std::string> recognizedUnsupported = {
+                "length", "rail_enh", "matl_envmap"};
+            const bool knownUnsupported =
+                recognizedUnsupported.contains(section.substr(1, section.size() - 2));
             profile.unsupportedDirectives.push_back({keyword, sectionLine});
             logStatus(sectionLine, section.substr(1, section.size() - 2),
-                      openbus::config::ConfigurationTagStatus::Unknown,
-                      "unknown spline-profile directive");
-            openbus::config::logUnhandledConfigurationTag("spline profile (.sli)", path,
-                                                          sectionLine, keyword,
-                                                          "directive is not implemented");
+                      knownUnsupported ? openbus::config::ConfigurationTagStatus::Ignored
+                                       : openbus::config::ConfigurationTagStatus::Unknown,
+                      knownUnsupported ? "recognized spline directive is not implemented"
+                                       : "unknown spline-profile directive");
+            if (!knownUnsupported) {
+                openbus::config::logUnhandledConfigurationTag("spline profile (.sli)", path,
+                                                              sectionLine, keyword,
+                                                              "directive is not implemented");
+            }
         }
     }
 

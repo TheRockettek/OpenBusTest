@@ -69,6 +69,13 @@ enum class DiligentSceneryPass : std::uint8_t {
     return alphaMode == 0 && noZcheck && !noZwrite;
 }
 
+// Alpha-mode 2 coverage is handled by its transmap prepass, not the blend pass.
+[[nodiscard]] inline bool diligentSceneryTransparentDepthWrite(int alphaMode, bool noZwrite,
+                                                               bool usesTextTexture,
+                                                               bool visibilityFaded) noexcept {
+    return usesTextTexture || (visibilityFaded && !noZwrite && (alphaMode == 0 || alphaMode == 1));
+}
+
 struct DiligentSceneryDrawResult {
     std::size_t batchesDrawn = 0;
     std::size_t treesDrawn = 0;
@@ -156,8 +163,13 @@ struct DiligentScenerySubmission {
 };
 
 struct DiligentSceneryTransparentOrderScratch {
-    std::vector<std::pair<double, DiligentScenerySubmission>> ordered;
-    std::vector<DiligentScenerySubmission> submissions;
+    struct OrderedSubmission {
+        double depth = 0.0;
+        std::size_t sequence = 0;
+        DiligentScenerySubmission submission;
+    };
+
+    std::vector<OrderedSubmission> ordered;
 };
 
 [[nodiscard]] std::vector<DiligentScenerySubmission>

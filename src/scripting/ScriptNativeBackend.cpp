@@ -44,11 +44,10 @@ const std::string& ScriptRuntime::Impl::nativePeekString() const {
     return stringStack.empty() ? empty : stringStack.back();
 }
 
-void ScriptRuntime::Impl::warnUnavailableMacro(const std::string& name) {
+void ScriptRuntime::Impl::logUnavailableMacro(const std::string& name) {
     if (warnedUnavailableMacros.insert(name).second) {
-        log(LogLevel::Warning,
-            "system macro " + name +
-                " has no provider data available; returning its fallback result");
+        log(LogLevel::Info, "system macro " + name +
+                                " has no provider data available; returning its fallback result");
     }
 }
 
@@ -79,7 +78,7 @@ float ScriptRuntime::Impl::heightAbovePoint(float x, float y, float z) {
             return *height;
         }
     }
-    warnUnavailableMacro("getheightabovepoint");
+    logUnavailableMacro("getheightabovepoint");
     return 0.0F;
 }
 
@@ -157,7 +156,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         int code = -1;
         const bool validCode = popNonnegativeIndex(code);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const auto found = validCode ? std::find_if(hofData.termini.begin(), hofData.termini.end(),
                                                     [code](const HofTerminus& terminus) {
@@ -171,7 +170,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         int index = -1;
         const bool validIndex = popNonnegativeIndex(index);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         pushNumber(validIndex && static_cast<std::size_t>(index) < hofData.termini.size()
                        ? static_cast<float>(hofData.termini[static_cast<std::size_t>(index)].code)
@@ -182,7 +181,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         const bool validStringIndex = popNonnegativeIndex(stringIndex);
         const bool validItemIndex = popNonnegativeIndex(itemIndex);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const std::vector<std::string>* strings = nullptr;
         if (validStringIndex && validItemIndex) {
@@ -200,7 +199,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
     } else if (name == "getbusstopindex") {
         const std::string ident = openbus::config::trim(nativePopString());
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const auto found = std::find_if(
             hofData.busstops.begin(), hofData.busstops.end(), [&ident](const HofBusstop& busstop) {
@@ -213,7 +212,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         int code = -1;
         const bool validCode = popNonnegativeIndex(code);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const auto found =
             validCode ? std::find_if(hofData.routes.begin(), hofData.routes.end(),
@@ -230,7 +229,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         int routeIndex = -1;
         const bool validIndex = popNonnegativeIndex(routeIndex);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const HofRoute* route =
             validIndex && static_cast<std::size_t>(routeIndex) < hofData.routes.size()
@@ -248,7 +247,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         const bool validStopIndex = popNonnegativeIndex(stopIndex);
         const bool validRouteIndex = popNonnegativeIndex(routeIndex);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         const HofRoute* route =
             validRouteIndex && static_cast<std::size_t>(routeIndex) < hofData.routes.size()
@@ -270,7 +269,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
         int stringIndex = -1;
         const bool validIndex = popNonnegativeIndex(stringIndex);
         if (!hasHofData) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         stringStack.push_back(validIndex && static_cast<std::size_t>(stringIndex) <
                                                 hofData.globalStrings.size()
@@ -286,7 +285,7 @@ void ScriptRuntime::Impl::executeSystemMacro(const std::string& name) {
                                 arrivalCount > 0.0F &&
                                 static_cast<float>(arrivalIndex) < arrivalCount;
         if (!hasArrivalProvider) {
-            warnUnavailableMacro(name);
+            logUnavailableMacro(name);
         }
         if (name == "getarrbusline" || name == "getarrbusterminus") {
             const std::string key =

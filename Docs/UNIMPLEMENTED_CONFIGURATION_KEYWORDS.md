@@ -17,7 +17,7 @@ These are the known bus-model keyword gaps:
 | Keyword(s) | Status | Details |
 | --- | --- | --- |
 | `[matl_bumpmap]`, `[matl_envmap]`, `[matl_freetex]`, `[matl_lightmap]`, `[matl_nightmap]` | Partial | Material loading and shader paths exist, but some controller, blending, binding, or visual-parity behavior remains incomplete. |
-| `[matl_transmap]`, `[matl_alpha]` | Partial | Transmap sampling and alpha mode 2 depth writes work; remaining native visual parity is unverified. |
+| `[matl_transmap]`, `[matl_alpha]` | Partial | Transmap sampling and alpha mode 2 depth prepass work; transparent blending does not write depth, avoiding one glass pane occluding later panes. Remaining native visual parity is unverified. |
 | `[matl_item]` | Partial | Controller-based item selection works; independent texture replacement and full native item scope do not. |
 | `[CTC]`, `[CTCTexture]` | Partial | Startup paint selection maps CTI slots through model default texture names to mesh textures, including a matching default paint when available; CTI `[setvar]` values apply before script initialization. Full `[CTC]` template semantics and representative asset parity remain unverified; metadata is serialized. |
 | `[texchanges]`, `[newtexchangemaster]`, `[entries]` | Partial | Variable-length payloads are retained in source order and serialized; count validation and replacement selection are not implemented. |
@@ -33,6 +33,7 @@ These are the known bus-model keyword gaps:
 | `[illumination_interior]`, `[interiorlight]` | Partial | Point-light shading and metadata serialization work, but controller integration and native intensity parity remain incomplete or unverified. |
 | `[mouseevent]` | Partial | Vehicle picking and basic event transitions work; configurable key maps and scenery-object dispatch are incomplete. |
 | `[terrainmapping]` | Partial | Variable-length payloads are retained verbatim and serialized; terrain/material rendering is not implemented. |
+| `[Scheiben]` (animation operation) | Unsupported | Recognized as an unsupported animation operation and reported at INFO; no runtime behavior is provided. |
 
 See [BUS and bus-model status](IMPLEMENTATION_STATUS_BUS.md#bus-model-cfg)
 and [scenery status](IMPLEMENTATION_STATUS_SCENERY.md) for full limitations.
@@ -118,6 +119,7 @@ validation notes.
 | `[maplight]` | Partial | Scenery placements create tile-indexed point lights that are selected for active views and uploaded for GPU shading, with strength following environment brightness. Runtime lightmap generation, native attenuation, and visual parity remain unverified. |
 | `[rendertype]` | Partial | Render-pass routing works for supported values; precedence and native ordering parity are unverified. |
 | `[terrainmapping]` | Not implemented | Terrain/material mapping is not handled by the shared model-config loader. |
+| Project_Numazu compatibility records in `.sco` / `model.cfg` | Recognized, not applied | `[LightMapMapping]`, `[crossingproblem]`, `[matl_noZread]`, `[particle_emitter]`, `[PS_attachTo]`, `[detail_factor]`, `[sound]`, `[joinable]`, `[collisionmesh]`, `[splinehelper]`, `[mass]`, `[momentofintertia]`, `[newanim]`, `[matl_allcolor]`, `[light_enh_2]`, `[nomaplighting]`, `[petrolstation]`, `[CTC]`, `[CTCTexture]`, `[VFDmaxmin]`, `[illumination_interior]`, `[smoke]`, and `[tex_detail_factor]` are recognized and skipped where the current loader has no behavior for them. |
 | Scenery sound and mouse-event dispatch | Not implemented | Playback/callbacks and scenery-object interaction are not connected. |
 
 See [scenery status](IMPLEMENTATION_STATUS_SCENERY.md).
@@ -139,9 +141,13 @@ See [audio status](IMPLEMENTATION_STATUS_AUDIO.md).
 
 ## Runtime diagnostics
 
-For a keyword encountered in a loaded file that is not recognized or has no
-implemented behavior, OpenBus can log an `Unhandled configuration tag [...]`
-warning with the format, file, and line. The exact set depends on the files
-being loaded. Such a warning is useful for identifying a gap, but the absence
-of a warning does not imply complete runtime or OMSI-compatible behavior: some
-keywords are parsed or partially applied and are documented above instead.
+Known-but-ignored tags are logged at INFO, once per format and keyword, with an
+example file and line. Truly unknown tags remain warnings, also emitted once
+per format and keyword, so repeated scenery assets do not flood `game.log` or
+delay startup with redundant flushes. The exact set depends on the files being
+loaded. The absence of a warning does not imply complete runtime or
+OMSI-compatible behavior: unsupported and partially applied keywords are
+documented above. Unsupported timetable trip files and system-macro fallback
+results, unlocated player-timetable stops, unknown sound triggers, and
+approximate human skinning fallbacks are informational; missing trip references
+and malformed configuration records remain warnings.
