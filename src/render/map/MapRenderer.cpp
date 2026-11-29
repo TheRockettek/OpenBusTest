@@ -653,7 +653,9 @@ std::vector<std::array<double, 3>> MapRenderer::sceneryObjectDebugPositions(int 
     for (const auto& [key, chunk] : impl_->sceneryChunks) {
         (void)key;
         for (const auto& instance : chunk.instances) {
-            if (instance.mapObjectId == objectId) {
+            if (impl_->activeTileKeys.contains(tileKey(instance.sourceTileX,
+                                                       instance.sourceTileY)) &&
+                instance.mapObjectId == objectId) {
                 positions.push_back({instance.x, instance.y, instance.z});
             }
         }

@@ -65,6 +65,9 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE)
         SKIP_RETURN_CODE 77
         ENVIRONMENT "OPENBUS_REFLECTION_AMBIENT_FLOOR=0.37"
     )
+    add_test(NAME OpenBusDiligentMapTileCacheProbe COMMAND OpenBusDiligentVulkanProbe
+        --tile-cache-only)
+    set_tests_properties(OpenBusDiligentMapTileCacheProbe PROPERTIES SKIP_RETURN_CODE 77)
     add_test(NAME OpenBusDiligentVulkanProbe.invalid-arguments
         COMMAND OpenBusDiligentVulkanProbe ignored extra)
     set_tests_properties(OpenBusDiligentVulkanProbe.invalid-arguments PROPERTIES WILL_FAIL TRUE)

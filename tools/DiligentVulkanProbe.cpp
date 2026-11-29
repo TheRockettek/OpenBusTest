@@ -1,3 +1,6 @@
+#include "map/MapConfigLoader.h"
+#include "render/diligent/DiligentMapTileSet.h"
+
 #define GLFW_INCLUDE_NONE
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3.h>
@@ -23,6 +26,7 @@
 #include "render/diligent/DiligentSceneFrame.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentTexture2D.h"
+#include "ProbeTempDirectory.h"
 #include "DiligentPrimitiveRendering.h"
 #include "DiligentColorPresent.h"
 #include "DiligentImGuiRendering.h"
@@ -30,11 +34,18 @@
 #include "DiligentTexturedMeshRendering.h"
 
 #include <atomic>
+#include <array>
+#include <chrono>
+#include <cstdint>
 #include <exception>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <memory>
+#include <span>
 #include <stdexcept>
+#include <string_view>
+#include <thread>
 
 namespace {
 
@@ -164,7 +175,114 @@ void drawTriangle(Diligent::IDeviceContext* context, Diligent::IPipelineState* p
     context->Draw(drawAttributes);
 }
 
-void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath) {
+void verifyDiligentMapTileWindowCache(Diligent::IRenderDevice& device) {
+    using namespace openbus::rendering;
+
+    const std::filesystem::path root =
+        openbus::probe::makeProbeDirectory("openbus_diligent_tile_cache", false);
+    struct DirectoryCleanup {
+        std::filesystem::path path;
+        ~DirectoryCleanup() {
+            openbus::probe::removeProbeDirectory(path);
+        }
+    } cleanup{root};
+    const std::array<std::uint8_t, 20> terrainBytes = {
+        1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+    {
+        std::ofstream output(root / "tile.terrain", std::ios::binary);
+        output.write(reinterpret_cast<const char*>(terrainBytes.data()),
+                     static_cast<std::streamsize>(terrainBytes.size()));
+        require(static_cast<bool>(output), "Failed to write Diligent tile-cache terrain fixture");
+    }
+    std::array<std::uint8_t, 22> textureBytes = {};
+    textureBytes[2] = 2;
+    textureBytes[12] = 1;
+    textureBytes[14] = 1;
+    textureBytes[16] = 32;
+    textureBytes[17] = 0x20;
+    textureBytes[18] = 255;
+    textureBytes[19] = 255;
+    textureBytes[20] = 255;
+    textureBytes[21] = 255;
+    {
+        std::ofstream output(root / "tile.tga", std::ios::binary);
+        output.write(reinterpret_cast<const char*>(textureBytes.data()),
+                     static_cast<std::streamsize>(textureBytes.size()));
+        require(static_cast<bool>(output), "Failed to write Diligent tile-cache texture fixture");
+    }
+
+    openbus::map::MapDefinition map;
+    map.rootPath = root;
+    map.groundTextures.push_back({"tile.tga", "", {}});
+    for (int tileX = 7; tileX <= 12; ++tileX) {
+        openbus::map::MapTileReference tile;
+        tile.x = tileX;
+        tile.y = -2;
+        tile.terrainPath = root / "tile.terrain";
+        tile.hasTerrainFile = true;
+        map.tiles.push_back(tile);
+    }
+
+    DiligentMapTileSet tileSet(device, map.coordinates);
+    require(tileSet.requestTerrainWindow(map, 2101.0, -599.0, 5, root, 0) == 4,
+            "Diligent map tile cache probe did not schedule its terrain window");
+    std::size_t totalPublished = 0;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (tileSet.tileCount() < map.tiles.size() &&
+           std::chrono::steady_clock::now() < deadline) {
+        const std::size_t publishedThisFrame = tileSet.publishReadyTerrainTiles(1);
+        require(publishedThisFrame <= 1,
+                "Diligent map terrain publication exceeded its per-frame budget");
+        totalPublished += publishedThisFrame;
+        if (tileSet.tileCount() < map.tiles.size()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    require(tileSet.tileCount() == map.tiles.size() && totalPublished == map.tiles.size(),
+            "Diligent map tile cache probe did not publish its prepared terrain window");
+    require(tileSet.updateTerrainWindow(map, 2101.0, -599.0, 0, root, 0) == 0 &&
+                tileSet.removeInactiveTiles(1, 1) == 1 && tileSet.tileCount() == 5,
+            "Diligent map tile cache did not enforce incremental bounded eviction");
+    while (tileSet.tileCount() > 2) {
+        require(tileSet.removeInactiveTiles() <= 1,
+                "Diligent map tile retirement exceeded its per-call budget");
+    }
+    require(tileSet.tileCount() == 2,
+            "Diligent map tile cache did not preserve the one-tile margin");
+    require(tileSet.updateTerrainWindow(map, 2401.0, -599.0, 0, root, 0) == 0 &&
+                tileSet.tileCount() == 2 && tileSet.activeTiles().size() == 1 &&
+                tileSet.activeTiles().front()->tileX() == 8,
+            "Diligent map tile cache did not reuse a recently traversed tile after reversal");
+
+    DiligentMapTileSet staleTileSet(device, map.coordinates);
+    require(staleTileSet.requestTerrainWindow(map, 2101.0, -599.0, 0, root, 0) == 1 &&
+                staleTileSet.requestTerrainWindow(map, 3601.0, -599.0, 0, root, 0) == 1,
+            "Diligent map tile cache probe did not schedule and supersede its stale window");
+    const auto staleDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    std::size_t staleWindowPublished = 0;
+    while (!staleTileSet.terrainWindowReady() &&
+           std::chrono::steady_clock::now() < staleDeadline) {
+        const std::size_t publishedThisFrame = staleTileSet.publishReadyTerrainTiles(1);
+        require(publishedThisFrame <= 1,
+                "Diligent stale-window publication exceeded its per-frame budget");
+        staleWindowPublished += publishedThisFrame;
+        if (!staleTileSet.terrainWindowReady()) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    for (int attempt = 0; attempt < 100; ++attempt) {
+        require(staleTileSet.publishReadyTerrainTiles(1) <= 1 &&
+                    staleTileSet.tileCount() == 1 &&
+                    staleTileSet.activeTiles().size() == 1 &&
+                    staleTileSet.activeTiles().front()->tileX() == 12,
+                "A stale asynchronous result replaced the current Diligent tile window");
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    require(staleTileSet.terrainWindowReady() && staleWindowPublished == 1,
+            "Diligent map tile cache probe did not publish only the superseding window");
+}
+
+void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool mapTileCacheOnly) {
     using namespace Diligent;
 
     IEngineFactoryVk* factory = GetEngineFactoryVk();
@@ -211,6 +329,12 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath) {
     presenter.resize(swapChainDesc.Width, swapChainDesc.Height);
     require(!presenter.isSuspended(),
             "Diligent Vulkan frame did not resume after a nonzero resize");
+
+    if (mapTileCacheOnly) {
+        verifyDiligentMapTileWindowCache(device);
+        frame.waitForIdle();
+        return;
+    }
 
     verifyDiligentPrimitiveRendering(device, context, meshPath);
     verifyDiligentTexturedMeshRendering(device, context);
@@ -369,12 +493,13 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath) {
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc > 2) {
-        std::cerr << "Usage: OpenBusDiligentVulkanProbe [O3D fixture path]\n";
+    const bool mapTileCacheOnly = argc == 2 && std::string_view(argv[1]) == "--tile-cache-only";
+    if (argc > 2 || (argc == 2 && !mapTileCacheOnly)) {
+        std::cerr << "Usage: OpenBusDiligentVulkanProbe [O3D fixture path | --tile-cache-only]\n";
         return 1;
     }
     const std::filesystem::path meshPath =
-        argc == 2 ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+        argc == 2 && !mapTileCacheOnly ? std::filesystem::path(argv[1]) : std::filesystem::path{};
     if (glfwInit() != GLFW_TRUE || glfwVulkanSupported() != GLFW_TRUE) {
         std::cerr << "GLFW could not initialize Vulkan for the Diligent probe.\n";
         glfwTerminate();
@@ -392,7 +517,7 @@ int main(int argc, char** argv) {
 
     int result = 0;
     try {
-        runProbe(window, argc == 2 ? &meshPath : nullptr);
+        runProbe(window, argc == 2 && !mapTileCacheOnly ? &meshPath : nullptr, mapTileCacheOnly);
         if (diligentErrors.load() != 0) {
             std::cerr << "Diligent Vulkan probe reported engine errors.\n";
             result = 1;

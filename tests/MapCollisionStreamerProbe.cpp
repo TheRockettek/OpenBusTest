@@ -203,6 +203,8 @@ void runProbe() {
     streamer.setRadius(0);
     updateUntilSettled(905.0, 5.0, mapTileCoordinates, 1,
                        "shrinking the collision radius must unload non-player chunks");
+    updateUntilSettled(605.0, 5.0, mapTileCoordinates, 2,
+                       "collision tiles should remain resident one tile beyond the load radius");
     streamer.setRadius(2);
     updateUntilSettled(905.0, 5.0, mapTileCoordinates, 3,
                        "increasing the collision radius must load nearby chunks without restart");

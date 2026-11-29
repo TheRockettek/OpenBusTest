@@ -293,7 +293,7 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
         LIBS openbus_diligent_render openbus_render)
     target_include_directories(OpenBusDiligentSceneLightingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
     openbus_add_probe(OpenBusDiligentMapSceneryPassProbe DiligentMapSceneryPassProbe.cpp
-        LIBS openbus_diligent_render openbus_render)
+        LIBS openbus_diligent_render openbus_diligent_ui openbus_render)
     target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
@@ -301,6 +301,8 @@ openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion
 openbus_add_probe(OpenBusHumanGaitProbe HumanGaitProbe.cpp LIBS openbus_human_geometry)
 openbus_add_probe(OpenBusAssetRequestManagerProbe AssetRequestManagerProbe.cpp
     LIBS openbus_render)
+set_tests_properties(OpenBusAssetRequestManagerProbe PROPERTIES
+    ENVIRONMENT "OPENBUS_ASSET_WORKERS=;OPENBUS_OBJ_WORKERS=24")
 openbus_add_probe(OpenBusReflectionSettingsProbe ReflectionSettingsProbe.cpp
     LIBS openbus_render NO_TEST)
 foreach(mode IN ITEMS default enabled disabled)

@@ -32,6 +32,7 @@ constexpr dReal LEGACY_ROLLING_RESIST_COEFFICIENT = 0.012;
 constexpr dReal WHEEL_MASS = 180.0;
 constexpr dReal KNUCKLE_MASS = 40.0;
 constexpr dReal ROAD_FRICTION_COEFFICIENT = 0.85;
+constexpr dReal TIRE_FRICTION_COEFFICIENT = 0.95;
 constexpr dReal OMSI_INERTIA_SCALE = 1000.0;
 constexpr dReal WHEELSPIN_SLIP_RATIO = 0.15;
 constexpr dReal ARB_STIFFNESS_FRONT = 35000.0;
@@ -503,6 +504,7 @@ struct BusSimulation::Impl {
                 contacts[index].surface.mode = dContactSoftERP | dContactSoftCFM | dContactApprox1;
                 contacts[index].surface.mu = ROAD_FRICTION_COEFFICIENT;
                 if (isWheelStaticContact) {
+                    contacts[index].surface.mu = TIRE_FRICTION_COEFFICIENT;
                     const dContactGeom& geom = contacts[index].geom;
                     const auto surface = simulation->wheelGeometries.contains(geom.g1)
                                              ? world.collisionSurface(geom.g2, geom.side2)
@@ -1034,7 +1036,7 @@ struct BusSimulation::Impl {
                 totalMassKg() * std::abs(GRAVITY) / static_cast<dReal>(corners.size());
             const dReal effectiveNormalLoad = std::max(supportForce, staticWheelLoad);
             const dReal tireForceLimit =
-                std::min(TIRE_GRIP_LONG, effectiveNormalLoad) * ROAD_FRICTION_COEFFICIENT;
+                std::min(TIRE_GRIP_LONG, effectiveNormalLoad) * TIRE_FRICTION_COEFFICIENT;
             const dReal driveTorqueLimit = tireForceLimit * corners[index].wheelRadius;
             const dReal driveTorquePerWheel =
                 std::copysign(std::min(std::abs(requestedDriveTorquePerWheel), driveTorqueLimit),

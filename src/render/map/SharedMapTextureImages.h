@@ -86,8 +86,7 @@ class SharedMapTextureImages {
                     auto candidate = openbus::assets::resolveCaseInsensitivePath(
                         parent / map_detail::treeSeasonDirectories[index]);
                     if (index == 0 && !std::filesystem::is_directory(candidate)) {
-                        candidate =
-                            openbus::assets::resolveCaseInsensitivePath(parent / "Summer");
+                        candidate = openbus::assets::resolveCaseInsensitivePath(parent / "Summer");
                     }
                     if (std::filesystem::is_directory(candidate)) {
                         discovered[index] = std::move(candidate);

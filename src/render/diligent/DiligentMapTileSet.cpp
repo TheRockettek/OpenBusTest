@@ -15,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <map>
 #include <optional>
 #include <stdexcept>
@@ -621,25 +622,67 @@ std::size_t DiligentMapTileSet::schedulePendingTerrainTiles() {
     return scheduled;
 }
 
-std::size_t DiligentMapTileSet::publishReadyTerrainTiles() {
+std::size_t DiligentMapTileSet::publishReadyTerrainTiles(std::size_t maxPublications) {
     std::unordered_map<openbus::map::MapTileCoordinate, std::string, TileKeyHash>
         requestedSignatures;
+    std::vector<openbus::map::MapTileCoordinate> publicationOrder;
     if (terrainWindow_) {
         requestedSignatures.insert(terrainWindow_->sourceSignatures.begin(),
                                    terrainWindow_->sourceSignatures.end());
+        publicationOrder.reserve(pendingTerrainTiles_.size());
+        for (const auto& [coordinate, signature] : terrainWindow_->sourceSignatures) {
+            (void)signature;
+            publicationOrder.push_back(coordinate);
+        }
+        const int centerX =
+            openbus::map::mapWorldTile(terrainWindow_->worldX, coordinates_.tileSize);
+        const int centerY =
+            openbus::map::mapWorldTile(terrainWindow_->worldY, coordinates_.tileSize);
+        std::sort(publicationOrder.begin(), publicationOrder.end(),
+                  [centerX, centerY](const auto& left, const auto& right) {
+                      const auto distance = [centerX, centerY](const auto& coordinate) {
+                          return std::abs(static_cast<long long>(coordinate.first) - centerX) +
+                                 std::abs(static_cast<long long>(coordinate.second) - centerY);
+                      };
+                      const long long leftDistance = distance(left);
+                      const long long rightDistance = distance(right);
+                      return leftDistance != rightDistance ? leftDistance < rightDistance
+                                                           : left < right;
+                  });
+    }
+    std::unordered_set<openbus::map::MapTileCoordinate, TileKeyHash> orderedCoordinates(
+        publicationOrder.begin(), publicationOrder.end());
+    for (const auto& [coordinate, pending] : pendingTerrainTiles_) {
+        (void)pending;
+        if (orderedCoordinates.insert(coordinate).second) {
+            publicationOrder.push_back(coordinate);
+        }
     }
 
     std::size_t published = 0;
-    for (auto pending = pendingTerrainTiles_.begin(); pending != pendingTerrainTiles_.end();) {
-        if (pending->second.preparation.wait_for(std::chrono::seconds(0)) !=
-            std::future_status::ready) {
-            ++pending;
+    for (const openbus::map::MapTileCoordinate& coordinate : publicationOrder) {
+        auto pending = pendingTerrainTiles_.find(coordinate);
+        if (pending == pendingTerrainTiles_.end()) {
             continue;
         }
-        const openbus::map::MapTileCoordinate coordinate = pending->first;
+        if (pending->second.preparation.wait_for(std::chrono::seconds(0)) !=
+            std::future_status::ready) {
+            continue;
+        }
         const std::string sourceSignature = pending->second.sourceSignature;
+        const auto requestedSignature = requestedSignatures.find(coordinate);
+        const auto loadedSignature = terrainSourceSignatures_.find(coordinate);
+        const bool shouldPublish =
+            requestedSignature != requestedSignatures.end() &&
+            requestedSignature->second == sourceSignature &&
+            (!tiles_.contains(coordinate) ||
+             (loadedSignature != terrainSourceSignatures_.end() &&
+              loadedSignature->second != sourceSignature));
+        if (shouldPublish && published >= maxPublications) {
+            continue;
+        }
         std::future<PreparedTerrainTile> preparation = std::move(pending->second.preparation);
-        pending = pendingTerrainTiles_.erase(pending);
+        pendingTerrainTiles_.erase(pending);
         PreparedTerrainTile prepared;
         try {
             prepared = preparation.get();
@@ -654,13 +697,7 @@ std::size_t DiligentMapTileSet::publishReadyTerrainTiles() {
             failure.retryAfter = std::chrono::steady_clock::now() + retryDelay;
             throw;
         }
-        const auto requestedSignature = requestedSignatures.find(coordinate);
-        const auto loadedSignature = terrainSourceSignatures_.find(coordinate);
-        if (requestedSignature != requestedSignatures.end() &&
-            requestedSignature->second == prepared.sourceSignature &&
-            (!tiles_.contains(coordinate) ||
-             (loadedSignature != terrainSourceSignatures_.end() &&
-              loadedSignature->second != prepared.sourceSignature))) {
+        if (shouldPublish && prepared.sourceSignature == sourceSignature) {
             addPreparedTerrainTile(std::move(prepared));
             ++published;
         }
@@ -690,8 +727,10 @@ bool DiligentMapTileSet::terrainWindowReady() const noexcept {
 void DiligentMapTileSet::removeTile(int tileX, int tileY) {
     const openbus::map::MapTileCoordinate coordinate{tileX, tileY};
     terrainPreparationFailures_.erase(coordinate);
+    tileLastUseSequence_.erase(coordinate);
     const auto found = tiles_.find(coordinate);
     if (found == tiles_.end()) {
+        terrainSourceSignatures_.erase(coordinate);
         return;
     }
     const DiligentMapTileAsset* removed = found->second.get();
@@ -712,25 +751,69 @@ void DiligentMapTileSet::updateActiveTiles(double worldX, double worldY, int rad
         loadedCoordinates, worldX, worldY, radius, coordinates_.tileSize);
     activeTiles_.clear();
     activeTiles_.reserve(selected.size());
+    ++tileUseSequence_;
     for (const auto& coordinate : selected) {
         activeTiles_.push_back(tiles_.at(coordinate).get());
+        tileLastUseSequence_[coordinate] = tileUseSequence_;
     }
 }
 
-std::size_t DiligentMapTileSet::removeInactiveTiles() {
+std::size_t DiligentMapTileSet::removeInactiveTiles(std::size_t maxInactiveTiles,
+                                                    std::size_t maxRemovals) {
     std::unordered_set<const DiligentMapTileAsset*> activeAssets(activeTiles_.begin(),
                                                                  activeTiles_.end());
-    std::size_t removed = 0;
-    for (auto tile = tiles_.begin(); tile != tiles_.end();) {
-        if (activeAssets.contains(tile->second.get())) {
-            ++tile;
-        } else {
-            terrainSourceSignatures_.erase(tile->first);
-            tile = tiles_.erase(tile);
-            ++removed;
+    std::unordered_set<openbus::map::MapTileCoordinate, TileKeyHash> retainedCoordinates;
+    if (terrainWindow_ && maxInactiveTiles > 0) {
+        std::vector<openbus::map::MapTileCoordinate> loadedCoordinates;
+        loadedCoordinates.reserve(tiles_.size());
+        for (const auto& [coordinate, asset] : tiles_) {
+            if (!activeAssets.contains(asset.get())) {
+                loadedCoordinates.push_back(coordinate);
+            }
         }
+        const int retentionRadius =
+            terrainWindow_->radius == (std::numeric_limits<int>::max)()
+                ? terrainWindow_->radius
+                : terrainWindow_->radius + 1;
+        const auto nearbyCoordinates = openbus::map::selectMapTilesWithinRadius(
+            loadedCoordinates, terrainWindow_->worldX, terrainWindow_->worldY, retentionRadius,
+            coordinates_.tileSize);
+        std::vector<openbus::map::MapTileCoordinate> recentCoordinates = nearbyCoordinates;
+        std::sort(recentCoordinates.begin(), recentCoordinates.end(),
+                  [this](const auto& left, const auto& right) {
+                      const auto leftUse = tileLastUseSequence_.find(left);
+                      const auto rightUse = tileLastUseSequence_.find(right);
+                      const std::uint64_t leftSequence =
+                          leftUse == tileLastUseSequence_.end() ? 0 : leftUse->second;
+                      const std::uint64_t rightSequence =
+                          rightUse == tileLastUseSequence_.end() ? 0 : rightUse->second;
+                      return leftSequence != rightSequence ? leftSequence > rightSequence
+                                                           : left < right;
+                  });
+        const std::size_t retainedCount = (std::min)(maxInactiveTiles, recentCoordinates.size());
+        retainedCoordinates.insert(recentCoordinates.begin(),
+                                    recentCoordinates.begin() +
+                                        static_cast<std::ptrdiff_t>(retainedCount));
     }
-    return removed;
+
+    std::vector<std::pair<std::uint64_t, openbus::map::MapTileCoordinate>> evictionOrder;
+    for (const auto& [coordinate, asset] : tiles_) {
+        if (activeAssets.contains(asset.get()) || retainedCoordinates.contains(coordinate)) {
+            continue;
+        }
+        const auto lastUse = tileLastUseSequence_.find(coordinate);
+        evictionOrder.emplace_back(lastUse == tileLastUseSequence_.end() ? 0 : lastUse->second,
+                                   coordinate);
+    }
+    std::sort(evictionOrder.begin(), evictionOrder.end());
+    const std::size_t removalCount = (std::min)(maxRemovals, evictionOrder.size());
+    for (std::size_t index = 0; index < removalCount; ++index) {
+        const auto& coordinate = evictionOrder[index].second;
+        tiles_.erase(coordinate);
+        terrainSourceSignatures_.erase(coordinate);
+        tileLastUseSequence_.erase(coordinate);
+    }
+    return removalCount;
 }
 
 std::size_t DiligentMapTileSet::tileCount() const noexcept {
@@ -846,9 +929,8 @@ std::size_t DiligentMapTileSet::drawRoads(
     const DiligentMapWeather* weather) const {
     validateMotionHistoryPair(motionFrame, motionHistory);
     const std::optional<std::size_t> seasonalTextureIndex =
-        weather != nullptr
-            ? std::optional<std::size_t>(diligentMapRoadTextureSeasonIndex(*weather))
-            : std::nullopt;
+        weather != nullptr ? std::optional<std::size_t>(diligentMapRoadTextureSeasonIndex(*weather))
+                           : std::nullopt;
 
     struct RoadSubmission {
         const DiligentMapTileAsset* tile = nullptr;

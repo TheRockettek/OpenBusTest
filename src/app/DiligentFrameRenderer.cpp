@@ -1104,9 +1104,16 @@ std::size_t DiligentFrameRenderer::publishReadyMapTiles() {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot upload Diligent map tiles during scene drawing");
     }
-    std::size_t published = impl_->mapTiles ? impl_->mapTiles->publishReadyTerrainTiles() : 0;
+    constexpr std::size_t maxPublicationsPerFrame = 1;
+    std::size_t published =
+        impl_->mapTiles
+            ? impl_->mapTiles->publishReadyTerrainTiles(maxPublicationsPerFrame)
+            : 0;
     if (impl_->pendingMapTiles) {
-        published += impl_->pendingMapTiles->publishReadyTerrainTiles();
+        if (published < maxPublicationsPerFrame) {
+            published += impl_->pendingMapTiles->publishReadyTerrainTiles(
+                maxPublicationsPerFrame - published);
+        }
         if (impl_->pendingMapTiles->terrainWindowReady()) {
             impl_->mapTiles = std::move(impl_->pendingMapTiles);
             impl_->mapTileQualityRefreshPending = false;
@@ -1119,9 +1126,12 @@ std::size_t DiligentFrameRenderer::removeInactiveMapTiles() {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot evict Diligent map tiles during scene drawing");
     }
-    std::size_t removed = impl_->mapTiles ? impl_->mapTiles->removeInactiveTiles() : 0;
-    if (impl_->pendingMapTiles) {
-        removed += impl_->pendingMapTiles->removeInactiveTiles();
+    constexpr std::size_t maxRemovalsPerFrame = 1;
+    std::size_t removed =
+        impl_->mapTiles ? impl_->mapTiles->removeInactiveTiles(8, maxRemovalsPerFrame) : 0;
+    if (impl_->pendingMapTiles && removed < maxRemovalsPerFrame) {
+        removed += impl_->pendingMapTiles->removeInactiveTiles(
+            8, maxRemovalsPerFrame - removed);
     }
     return removed;
 }

@@ -68,7 +68,7 @@ bool alignMapSceneryPoseToTerrainNormal(MapSceneryPose& pose,
 std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double distance) noexcept;
 // If the selected level has no usable geometry, use the closest level the asset provides.
 std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double distance,
-                               std::span<const std::size_t> availableLods) noexcept;
+                                std::span<const std::size_t> availableLods) noexcept;
 
 // Scenery complexity limits affect visual placements only. Missing authored values remain visible.
 bool mapSceneryComplexityVisible(std::optional<int> authoredComplexity,

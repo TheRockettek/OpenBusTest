@@ -52,8 +52,9 @@ class MapSceneLoader {
                                    const openbus::map::MapTileCoordinate& priorityCenter,
                                    bool waitForCompletion = false,
                                    bool failOnExhaustedRetries = false);
-    // Call after the replacement window is ready; inactive tile resources are released and
-    // placement scripts restart if their owner tile is loaded again.
+    // Call after the replacement window is ready; up to eight recently used inactive tiles within
+    // one tile of the active window remain cached. Inactive placement scripts are restarted when
+    // their owner tile becomes active again.
     void evictInactiveTileContent(const std::vector<std::pair<int, int>>& activeTileCoordinates);
     // Logs totals and skip summaries; call after the initial streaming update.
     void logSummary() const;
@@ -312,6 +313,8 @@ class MapSceneLoader {
     std::unordered_set<int> resolvingPlacementIds;
     std::unordered_set<std::uint64_t> loadedTerrainTileKeys;
     std::unordered_set<std::uint64_t> loadedContentTileKeys;
+    std::unordered_map<std::uint64_t, std::uint64_t> contentTileLastUseSequence_;
+    std::uint64_t contentTileUseSequence_ = 0;
 };
 
 } // namespace openbus::rendering

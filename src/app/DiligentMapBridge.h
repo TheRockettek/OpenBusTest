@@ -1236,6 +1236,11 @@ appendDiligentMapSceneryPassIndices(std::array<std::vector<std::size_t>, 3>& ind
     }
 }
 
+inline bool isDiligentMapSceneryOpaquePlacementFullyInstanced(
+    bool hasTreeBatches, std::size_t opaqueBatchCount, std::size_t instancedBatchCount) noexcept {
+    return !hasTreeBatches && opaqueBatchCount == instancedBatchCount;
+}
+
 inline std::size_t
 selectDiligentMapSceneryLod(const openbus::rendering::DiligentSceneryAsset& asset,
                             const openbus::rendering::Matrix4& modelView) {
@@ -1258,8 +1263,8 @@ inline DiligentMapSceneryDrawStates makeDiligentMapSceneryDrawStates(
     std::optional<double> weatherBrightness = std::nullopt, bool reverseWinding = false,
     std::optional<std::size_t> sceneryLodIndex = std::nullopt,
     std::span<const std::uint8_t> visibleBatchMask = {},
-    std::span<const std::uint8_t> visibleTreeMask = {},
-    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
+    std::span<const std::uint8_t> visibleTreeMask = {}, std::optional<int> dayOfWeek = std::nullopt,
+    bool schoolHoliday = false) {
     const auto validateCount = [](std::size_t supplied, std::size_t expected,
                                   const char* resourceName) {
         if (supplied != 0 && supplied != expected) {
@@ -1655,9 +1660,9 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
         opaqueBatchGroupLookup;
     const bool collectOpaqueBatchInstances =
         !collectResults && pass == openbus::rendering::DiligentSceneryPass::Opaque;
-    std::vector<std::size_t> eligibleOpaqueBatchCounts;
+    std::vector<std::size_t> opaqueBatchCounts;
     if (collectOpaqueBatchInstances) {
-        eligibleOpaqueBatchCounts.resize(preparedView.placements.size(), 0);
+        opaqueBatchCounts.resize(preparedView.placements.size(), 0);
         const std::size_t passIndex = diligentMapSceneryPassIndex(pass);
         const auto& placementIndices = preparedView.eligiblePlacementIndices[passIndex];
         opaqueBatchGroupLookup.reserve(placementIndices.size());
@@ -1685,7 +1690,7 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                     placement.variables != nullptr ? placement.variables : draw.variables;
                 const bool opaqueBatch =
                     batch.mesh != nullptr && (source.alphaMode == 0 || source.alphaMode == 1) &&
-                    source.textTextureIndex < 0 && !source.noZwrite && !source.noZcheck &&
+                    source.textTextureIndex < 0 && !source.noZwrite &&
                     draw.visibilityFade == 1.0F &&
                     (!draw.sceneryLodIndex || source.sceneryLodIndex == *draw.sceneryLodIndex) &&
                     (source.visibilityVariable.empty() ||
@@ -1703,10 +1708,13 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                 if (!opaqueBatch || (!draw.viewBoundsTested && !isBatchVisible())) {
                     continue;
                 }
-                ++eligibleOpaqueBatchCounts[placementIndex];
-                const auto runtime = batch.resolveRuntime(
-                    selectedVariables, draw.weatherBrightness, draw.scheduleVariationSeed,
-                    draw.dayOfWeek, draw.schoolHoliday);
+                ++opaqueBatchCounts[placementIndex];
+                if (source.noZcheck) {
+                    continue;
+                }
+                const auto runtime = batch.resolveRuntime(selectedVariables, draw.weatherBrightness,
+                                                          draw.scheduleVariationSeed,
+                                                          draw.dayOfWeek, draw.schoolHoliday);
                 DiligentOpaqueSceneryBatchGroupKey key;
                 key.asset = prepared.asset;
                 key.batchIndex = batchIndex;
@@ -1804,8 +1812,10 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
         if (prepared.asset == nullptr) {
             throw std::logic_error("Ready Diligent map scenery placement has no asset");
         }
-        if (collectOpaqueBatchInstances && prepared.asset->trees().empty() &&
-            eligibleOpaqueBatchCounts[index] == instancedBatchesByPlacement[index].size()) {
+        if (collectOpaqueBatchInstances &&
+            isDiligentMapSceneryOpaquePlacementFullyInstanced(
+                !prepared.asset->trees().empty(), opaqueBatchCounts[index],
+                instancedBatchesByPlacement[index].size())) {
             return;
         }
 

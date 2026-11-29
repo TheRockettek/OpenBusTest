@@ -7,6 +7,7 @@
 
 #include <deque>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -49,14 +50,17 @@ class DiligentMapTileSet final {
         const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
         const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections = {});
-    // Publishes completed CPU preparations on the calling thread, then fills free slots in the
-    // four-job worker limit. Call regularly to keep the requested window moving. Uploads therefore
-    // stay on the renderer thread, and preparation failures are rethrown to the caller.
-    std::size_t publishReadyTerrainTiles();
+    // Publishes at most maxPublications completed preparations on the calling thread, then fills
+    // free slots in the four-job worker limit. Call regularly to keep the requested window moving.
+    // Uploads therefore stay on the renderer thread, and preparation failures are rethrown.
+    std::size_t publishReadyTerrainTiles(std::size_t maxPublications = 1);
     [[nodiscard]] bool terrainWindowReady() const noexcept;
     void removeTile(int tileX, int tileY);
     void updateActiveTiles(double worldX, double worldY, int radius);
-    std::size_t removeInactiveTiles();
+    // Keeps up to maxInactiveTiles recently used tiles within one tile of the requested window.
+    // Excess assets are removed incrementally on the calling (renderer) thread.
+    std::size_t removeInactiveTiles(std::size_t maxInactiveTiles = 8,
+                                    std::size_t maxRemovals = 1);
 
     [[nodiscard]] std::size_t tileCount() const noexcept;
     [[nodiscard]] std::span<const DiligentMapTileAsset* const> activeTiles() const noexcept;
@@ -153,6 +157,9 @@ class DiligentMapTileSet final {
                        TileKeyHash>
         tiles_;
     std::vector<const DiligentMapTileAsset*> activeTiles_;
+    std::unordered_map<openbus::map::MapTileCoordinate, std::uint64_t, TileKeyHash>
+        tileLastUseSequence_;
+    std::uint64_t tileUseSequence_ = 0;
     std::unordered_map<openbus::map::MapTileCoordinate, PendingTerrainTile, TileKeyHash>
         pendingTerrainTiles_;
     std::deque<TerrainPreparationRequest> queuedTerrainTiles_;

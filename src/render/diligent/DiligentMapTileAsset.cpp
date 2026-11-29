@@ -197,8 +197,8 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
 } // namespace
 
 std::size_t diligentMapRoadTextureSeasonIndex(const DiligentMapWeather& weather) {
-    if (!std::isfinite(weather.roadSnow) || weather.roadSnow < 0.0F ||
-        weather.roadSnow > 1.0F || weather.seasonIndex > 4) {
+    if (!std::isfinite(weather.roadSnow) || weather.roadSnow < 0.0F || weather.roadSnow > 1.0F ||
+        weather.seasonIndex > 4) {
         throw std::invalid_argument("Diligent map road season or snow coverage is invalid");
     }
     if (weather.roadSnow >= map_detail::treeSnowThreshold) {

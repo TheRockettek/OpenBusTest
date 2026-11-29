@@ -4489,7 +4489,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     const auto multiTileDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
     while (boundedAsyncTileSet.tileCount() < multiTileAsyncMap.tiles.size() &&
            std::chrono::steady_clock::now() < multiTileDeadline) {
-        boundedAsyncTileSet.publishReadyTerrainTiles();
+        require(boundedAsyncTileSet.publishReadyTerrainTiles() <= 1,
+                "Diligent map tile publication exceeded its per-call upload budget");
         if (boundedAsyncTileSet.tileCount() < multiTileAsyncMap.tiles.size()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
         }
@@ -4497,6 +4498,27 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(boundedAsyncTileSet.tileCount() == multiTileAsyncMap.tiles.size() &&
                 boundedAsyncTileSet.activeTiles().size() == multiTileAsyncMap.tiles.size(),
             "Diligent map tile set did not drain its bounded terrain-preparation queue");
+
+    openbus::map::MapDefinition recentTileMap = fileBackedMap;
+    for (int tileX = 8; tileX <= 9; ++tileX) {
+        openbus::map::MapTileReference tile = fileBackedTile;
+        tile.x = tileX;
+        recentTileMap.tiles.push_back(std::move(tile));
+    }
+    DiligentMapTileSet recentTileSet(device, recentTileMap.coordinates.tileSize);
+    require(recentTileSet.updateTerrainWindow(recentTileMap, 2101.0, -599.0, 2,
+                                               textureDirectory, 0) == 3 &&
+                recentTileSet.updateTerrainWindow(recentTileMap, 2101.0, -599.0, 0,
+                                                  textureDirectory, 0) == 0 &&
+                recentTileSet.removeInactiveTiles(1, 8) == 1 &&
+                recentTileSet.tileCount() == 2,
+            "Diligent map tile cache did not retain only a bounded one-tile margin");
+    require(recentTileSet.updateTerrainWindow(recentTileMap, 2401.0, -599.0, 0,
+                                              textureDirectory, 0) == 0 &&
+                recentTileSet.tileCount() == 2 &&
+                recentTileSet.activeTiles().size() == 1 &&
+                recentTileSet.activeTiles()[0]->tileX() == 8,
+            "Diligent map tile cache did not reuse a recently traversed tile after reversal");
 
     openbus::map::MapDefinition invalidAsyncMap = fileBackedMap;
     invalidAsyncMap.tiles[0].terrainPath = textureDirectory / "missing-terrain.terrain";

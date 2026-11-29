@@ -58,7 +58,12 @@ std::size_t configuredWorkerCount() {
     const std::size_t defaultWorkers = std::min<std::size_t>(4, hardwareWorkers);
     const char* configuredWorkers = openbus::getEnvironment("OPENBUS_ASSET_WORKERS");
     if (configuredWorkers == nullptr || *configuredWorkers == '\0') {
-        return defaultWorkers;
+        // Keep the model-worker setting useful as the shared pool size when no
+        // broader asset-pool override has been supplied.
+        configuredWorkers = openbus::getEnvironment("OPENBUS_OBJ_WORKERS");
+        if (configuredWorkers == nullptr || *configuredWorkers == '\0') {
+            return defaultWorkers;
+        }
     }
 
     const std::string_view value(configuredWorkers);

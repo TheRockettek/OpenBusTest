@@ -33,8 +33,7 @@ double smoothstep(double start, double end, double value) {
     return position * position * (3.0 - 2.0 * position);
 }
 
-float scheduledNightMapStrength(int mode, double secondsOfDay,
-                                std::uint64_t variationSeed) {
+float scheduledNightMapStrength(int mode, double secondsOfDay, std::uint64_t variationSeed) {
     double activeStartHour = 0.0;
     double activeEndHour = 0.0;
     switch (mode) {
@@ -55,10 +54,10 @@ float scheduledNightMapStrength(int mode, double secondsOfDay,
     }
 
     const std::uint64_t domain = static_cast<std::uint64_t>(mode) * 2U;
-    const double activeStart = activeStartHour * secondsPerHour +
-                               scheduleVariationSeconds(variationSeed, domain);
-    const double activeEnd = activeEndHour * secondsPerHour +
-                             scheduleVariationSeconds(variationSeed, domain + 1U);
+    const double activeStart =
+        activeStartHour * secondsPerHour + scheduleVariationSeconds(variationSeed, domain);
+    const double activeEnd =
+        activeEndHour * secondsPerHour + scheduleVariationSeconds(variationSeed, domain + 1U);
     const double fadeHalf = scheduleFadeSeconds * 0.5;
     const double fadeIn = smoothstep(activeStart - fadeHalf, activeStart + fadeHalf, secondsOfDay);
     const double fadeOut =
@@ -80,8 +79,8 @@ float resolveNightMapStrength(const SceneryMaterialRuntimeConfig& config,
         return weatherStrength;
     }
     if (*config.nightMapMode == 4 &&
-        (config.schoolHoliday || (config.dayOfWeek && (*config.dayOfWeek == 0 ||
-                                                       *config.dayOfWeek == 6)))) {
+        (config.schoolHoliday ||
+         (config.dayOfWeek && (*config.dayOfWeek == 0 || *config.dayOfWeek == 6)))) {
         return 0.0F;
     }
     if (variables == nullptr || !variables->has("time")) {
@@ -96,9 +95,8 @@ float resolveNightMapStrength(const SceneryMaterialRuntimeConfig& config,
     if (secondsOfDay < 0.0) {
         secondsOfDay += 86400.0;
     }
-    return weatherStrength *
-           scheduledNightMapStrength(*config.nightMapMode, secondsOfDay,
-                                     config.scheduleVariationSeed);
+    return weatherStrength * scheduledNightMapStrength(*config.nightMapMode, secondsOfDay,
+                                                       config.scheduleVariationSeed);
 }
 
 } // namespace

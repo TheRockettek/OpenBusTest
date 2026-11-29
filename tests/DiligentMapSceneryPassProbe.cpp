@@ -44,6 +44,18 @@ int main() {
         std::cerr << "Opaque batch states with different runtime UVs did not split groups\n";
         return 1;
     }
+    if (isDiligentMapSceneryOpaquePlacementFullyInstanced(false, 1, 0) ||
+        !isDiligentMapSceneryOpaquePlacementFullyInstanced(false, 1, 1) ||
+        isDiligentMapSceneryOpaquePlacementFullyInstanced(true, 1, 1)) {
+        std::cerr << "Opaque placement skipping ignored non-instanced batches or trees\n";
+        return 1;
+    }
+    if (openbus::rendering::diligentSceneryOpaqueDepthTestDisabled(1, true, false) ||
+        !openbus::rendering::diligentSceneryOpaqueDepthTestDisabled(0, true, false) ||
+        openbus::rendering::diligentSceneryOpaqueDepthTestDisabled(0, true, true)) {
+        std::cerr << "Cutout scenery disabled depth testing and became visible through objects\n";
+        return 1;
+    }
 
     std::vector<DiligentMapSceneryPlacement> placements(5);
     placements[0].worldPosition[2] = 5.0;

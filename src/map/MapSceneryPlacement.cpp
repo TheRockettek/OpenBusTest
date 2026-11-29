@@ -292,7 +292,7 @@ std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double di
 }
 
 std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double distance,
-                               std::span<const std::size_t> availableLods) noexcept {
+                                std::span<const std::size_t> availableLods) noexcept {
     const std::size_t selected = selectMapSceneryLod(thresholds, distance);
     if (availableLods.empty() ||
         std::find(availableLods.begin(), availableLods.end(), selected) != availableLods.end()) {

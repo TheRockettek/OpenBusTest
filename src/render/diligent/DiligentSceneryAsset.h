@@ -63,6 +63,12 @@ enum class DiligentSceneryPass : std::uint8_t {
     TransmapDepthPrepass,
 };
 
+// Cutout materials must retain depth testing so opaque scenery can occlude them.
+[[nodiscard]] inline bool diligentSceneryOpaqueDepthTestDisabled(
+    int alphaMode, bool noZcheck, bool noZwrite) noexcept {
+    return alphaMode == 0 && noZcheck && !noZwrite;
+}
+
 struct DiligentSceneryDrawResult {
     std::size_t batchesDrawn = 0;
     std::size_t treesDrawn = 0;
@@ -81,8 +87,7 @@ struct DiligentSceneryBatch {
     [[nodiscard]] openbus::map::SceneryMaterialRuntimeState
     resolveRuntime(const Variables* variables, std::optional<double> weatherBrightness,
                    std::uint64_t scheduleVariationSeed = 0,
-                   std::optional<int> dayOfWeek = std::nullopt,
-                   bool schoolHoliday = false) const;
+                   std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) const;
 
     // The caller owns pass ordering (including back-to-front sorting of transparent
     // draws), visibility/LOD culling, fallback texture, and temporal history.

@@ -204,7 +204,14 @@ a value already set in the environment; set it to `1.0` for normal scheduled
 density. Pedestrian `.hum` and model CFG parsing, mesh parsing, and texture
 decoding also use workers. Diligent Vulkan uploads and script initialization
 remain on the main/render thread. Road vehicles and buses wait in an inactive queue until
-their model and scripts are ready. Road traffic may be admitted at clear,
+their model and scripts are ready. `OPENBUS_ASSET_WORKERS` sets the shared
+asset thread-pool size and takes precedence; when unset, `OPENBUS_OBJ_WORKERS`
+also sizes that pool while limiting outstanding mesh requests per vehicle.
+The pool defaults to at most four threads and is capped by detected hardware
+concurrency. These values set capacity, not guaranteed occupancy: workers are
+active only while enough independent asset tasks are queued.
+`OPENBUS_OBJ_LOADS_PER_FRAME` separately limits how many parsed model parts are
+integrated per frame. Road traffic may be admitted at clear,
 off-screen interior positions on connected lanes; scheduled buses remain
 restricted to connected endpoints or their authored timetable origins. Candidate
 tile ownership is derived from each sampled world position, so interior

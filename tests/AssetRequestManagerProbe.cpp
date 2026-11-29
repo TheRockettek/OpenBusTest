@@ -1,6 +1,7 @@
 #include "render/AssetRequestManager.h"
 #include "ProbeTempDirectory.h"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -54,6 +55,15 @@ int main() {
     bool passed = true;
     {
         openbus::rendering::AssetRequestManager assets;
+        const std::size_t hardwareWorkers =
+            std::max<std::size_t>(1, std::thread::hardware_concurrency());
+        const std::size_t expectedWorkerCount = std::min<std::size_t>(24, hardwareWorkers);
+        const std::size_t workerCount = assets.queueStats().workerCount;
+        if (workerCount != expectedWorkerCount) {
+            std::cerr << "model worker setting did not size the shared asset pool: expected "
+                      << expectedWorkerCount << ", got " << workerCount << '\n';
+            passed = false;
+        }
         std::promise<void> taskEntered;
         std::promise<void> releaseTask;
         const std::shared_future<void> taskRelease = releaseTask.get_future().share();
@@ -75,7 +85,6 @@ int main() {
             passed = false;
         }
 
-        const std::size_t workerCount = assets.queueStats().workerCount;
         std::atomic<std::size_t> enteredWorkers = 0;
         std::promise<void> releaseWorkers;
         const std::shared_future<void> workersRelease = releaseWorkers.get_future().share();

@@ -46,11 +46,9 @@ double geometryRadius(std::span<const ModelVertex> vertices, const std::array<do
 
 } // namespace
 
-openbus::map::SceneryMaterialRuntimeState
-DiligentSceneryBatch::resolveRuntime(const Variables* variables,
-                                     std::optional<double> weatherBrightness,
-                                     std::uint64_t scheduleVariationSeed,
-                                     std::optional<int> dayOfWeek, bool schoolHoliday) const {
+openbus::map::SceneryMaterialRuntimeState DiligentSceneryBatch::resolveRuntime(
+    const Variables* variables, std::optional<double> weatherBrightness,
+    std::uint64_t scheduleVariationSeed, std::optional<int> dayOfWeek, bool schoolHoliday) const {
     const auto& batch = source.batch;
     const openbus::map::SceneryMaterialRuntimeConfig config{
         batch.lightmapStrengthVariable,
@@ -173,9 +171,9 @@ bool DiligentSceneryBatch::drawPass(
     if (usesDynamicTexture && draw.dynamicTexture == nullptr) {
         throw std::logic_error("Diligent scenery dynamic batch requires its runtime texture");
     }
-    const auto runtime = resolveRuntime(draw.variables, draw.weatherBrightness,
-                                        draw.scheduleVariationSeed, draw.dayOfWeek,
-                                        draw.schoolHoliday);
+    const auto runtime =
+        resolveRuntime(draw.variables, draw.weatherBrightness, draw.scheduleVariationSeed,
+                       draw.dayOfWeek, draw.schoolHoliday);
     const auto textureView = [](const std::shared_ptr<DiligentTexture2D>& texture) {
         return texture ? &texture->shaderResourceView() : nullptr;
     };
@@ -261,8 +259,9 @@ bool DiligentSceneryBatch::drawPass(
         material.depthWrite = usesTextTexture || (batch.alphaMode == 2 && !batch.noZwrite) ||
                               (draw.visibilityFade < 1.0F && !batch.noZwrite &&
                                (batch.alphaMode == 0 || batch.alphaMode == 1));
-    } else if (pass == DiligentSceneryPass::Opaque && batch.noZcheck && !batch.noZwrite &&
-               batch.alphaMode == 0) {
+    } else if (pass == DiligentSceneryPass::Opaque &&
+               diligentSceneryOpaqueDepthTestDisabled(batch.alphaMode, batch.noZcheck,
+                                                       batch.noZwrite)) {
         material.depthMode = DiligentDepthMode::Disabled;
     }
     Diligent::ITextureView* base =

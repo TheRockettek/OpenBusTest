@@ -944,6 +944,7 @@ MapSceneLoader::loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoor
 
 void MapSceneLoader::evictInactiveTileContent(
     const std::vector<std::pair<int, int>>& activeTileCoordinates) {
+    constexpr std::size_t maxCachedInactiveTiles = 8;
     std::unordered_set<std::uint64_t> activeTileKeys;
     activeTileKeys.reserve(activeTileCoordinates.size());
     std::unordered_set<std::uint64_t> terrainTileKeys;
@@ -956,6 +957,34 @@ void MapSceneLoader::evictInactiveTileContent(
             }
         }
     }
+    ++contentTileUseSequence_;
+    for (const std::uint64_t key : activeTileKeys) {
+        contentTileLastUseSequence_[key] = contentTileUseSequence_;
+    }
+    std::unordered_set<std::uint64_t> retainedContentTileKeys = activeTileKeys;
+    std::vector<std::pair<std::uint64_t, std::uint64_t>> recentInactiveTiles;
+    recentInactiveTiles.reserve(maxCachedInactiveTiles);
+    for (const std::uint64_t key : loadedContentTileKeys) {
+        if (activeTileKeys.contains(key) || !terrainTileKeys.contains(key)) {
+            continue;
+        }
+        const auto lastUse = contentTileLastUseSequence_.find(key);
+        recentInactiveTiles.emplace_back(
+            lastUse == contentTileLastUseSequence_.end() ? 0 : lastUse->second, key);
+    }
+    std::sort(recentInactiveTiles.begin(), recentInactiveTiles.end(),
+              [](const auto& left, const auto& right) {
+                  return left.first != right.first ? left.first > right.first
+                                                   : left.second < right.second;
+              });
+    const std::size_t retainedInactiveCount =
+        (std::min)(maxCachedInactiveTiles, recentInactiveTiles.size());
+    for (std::size_t index = 0; index < retainedInactiveCount; ++index) {
+        retainedContentTileKeys.insert(recentInactiveTiles[index].second);
+    }
+    std::erase_if(contentTileLastUseSequence_, [&retainedContentTileKeys](const auto& entry) {
+        return !retainedContentTileKeys.contains(entry.first);
+    });
 
     std::erase_if(impl_->terrainBuffers, [&](const Impl::TileBuffer& tile) {
         if (terrainTileKeys.contains(tileKey(tile.tileX, tile.tileY))) {
@@ -963,8 +992,9 @@ void MapSceneLoader::evictInactiveTileContent(
         }
         return true;
     });
-    std::erase_if(loadedContentTileKeys,
-                  [&activeTileKeys](std::uint64_t key) { return !activeTileKeys.contains(key); });
+    std::erase_if(loadedContentTileKeys, [&retainedContentTileKeys](std::uint64_t key) {
+        return !retainedContentTileKeys.contains(key);
+    });
     std::erase_if(loadedTerrainTileKeys,
                   [&terrainTileKeys](std::uint64_t key) { return !terrainTileKeys.contains(key); });
     std::erase_if(terrainByCoordinate, [&terrainTileKeys](const auto& entry) {
@@ -978,9 +1008,10 @@ void MapSceneLoader::evictInactiveTileContent(
 
     for (auto chunk = impl_->sceneryChunks.begin(); chunk != impl_->sceneryChunks.end();) {
         Impl::SceneryChunk& sceneryChunk = chunk->second;
-        std::erase_if(sceneryChunk.instances, [&activeTileKeys](
+        std::erase_if(sceneryChunk.instances, [&retainedContentTileKeys](
                                                   const Impl::SceneryInstance& instance) {
-            return !activeTileKeys.contains(tileKey(instance.sourceTileX, instance.sourceTileY));
+            return !retainedContentTileKeys.contains(
+                tileKey(instance.sourceTileX, instance.sourceTileY));
         });
         if (sceneryChunk.instances.empty()) {
             chunk = impl_->sceneryChunks.erase(chunk);

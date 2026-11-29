@@ -241,7 +241,7 @@ void MapCollisionStreamer::setRadius(int radius) {
         throw std::invalid_argument("Map collision radius must be between 0 and 5");
     }
     loadRadius_ = radius;
-    unloadRadius_ = radius;
+    unloadRadius_ = radius + 1;
 }
 
 void MapCollisionStreamer::update(double worldX, double worldY,

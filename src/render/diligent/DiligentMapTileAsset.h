@@ -36,8 +36,7 @@ struct DiligentMapWeather {
     std::size_t seasonIndex = 0;
 };
 
-[[nodiscard]] std::size_t
-diligentMapRoadTextureSeasonIndex(const DiligentMapWeather& weather);
+[[nodiscard]] std::size_t diligentMapRoadTextureSeasonIndex(const DiligentMapWeather& weather);
 
 struct DiligentMapRoadSource {
     const openbus::map::RoadMeshGeometry* geometry = nullptr;
