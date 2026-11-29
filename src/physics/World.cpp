@@ -111,6 +111,7 @@ struct World::Impl {
     };
 
     OdeRuntime ode;
+    std::array<double, 3> physicsOrigin = {};
     dGeomID ground = nullptr;
     std::vector<dGeomID> roadGeometries;
     std::vector<dGeomID> roadMeshGeometries;
@@ -203,9 +204,11 @@ struct World::Impl {
                     throw std::invalid_argument("Map terrain contains a non-finite height");
                 }
                 vertices.push_back(static_cast<double>(terrain.tileX) * terrain.tileSizeMeters +
-                                   static_cast<double>(column) * sampleSpacing);
+                                   static_cast<double>(column) * sampleSpacing -
+                                   physicsOrigin[0]);
                 vertices.push_back(static_cast<double>(terrain.tileY) * terrain.tileSizeMeters +
-                                   static_cast<double>(row) * sampleSpacing);
+                                   static_cast<double>(row) * sampleSpacing -
+                                   physicsOrigin[1]);
                 vertices.push_back(height);
             }
         }
@@ -286,6 +289,11 @@ struct World::Impl {
                 throw std::invalid_argument("Map static collision mesh has an invalid index");
             }
         }
+        for (std::size_t index = 0; index < mesh.vertices.size(); index += 3) {
+            mesh.vertices[index] -= physicsOrigin[0];
+            mesh.vertices[index + 1] -= physicsOrigin[1];
+            mesh.vertices[index + 2] -= physicsOrigin[2];
+        }
         std::vector<dGeomID>& geometries =
             streamedTile != nullptr ? streamedTile->geometries : staticGeometries;
         std::vector<dTriMeshDataID>& meshDataStorage =
@@ -338,8 +346,8 @@ struct World::Impl {
         const std::array<double, 3> newUp =
             rotatedVector(pole.up, pole.rotationAxis, pole.angleRadians);
         const std::array<double, 3> center = {
-            pole.definition.basePosition[0] + newUp[0] * pole.length * 0.5,
-            pole.definition.basePosition[1] + newUp[1] * pole.length * 0.5,
+            pole.definition.basePosition[0] - physicsOrigin[0] + newUp[0] * pole.length * 0.5,
+            pole.definition.basePosition[1] - physicsOrigin[1] + newUp[1] * pole.length * 0.5,
             pole.definition.basePosition[2] + newUp[2] * pole.length * 0.5};
         dBodySetPosition(pole.body, center[0], center[1], center[2]);
         dMatrix3 rotation;
@@ -665,6 +673,11 @@ World::World(double groundPlaneZ, std::vector<TerrainCollisionGrid> terrain,
     if (!std::isfinite(groundPlaneZ)) {
         throw std::invalid_argument("World ground plane must be finite");
     }
+    if (!terrain.empty()) {
+        impl_->physicsOrigin = {
+            static_cast<double>(terrain.front().tileX) * terrain.front().tileSizeMeters,
+            static_cast<double>(terrain.front().tileY) * terrain.front().tileSizeMeters, 0.0};
+    }
     if (terrain.empty() && createDefaultGround) {
         impl_->ground = dCreatePlane(impl_->ode.space, 0.0, 0.0, 1.0, groundPlaneZ);
         if (!impl_->ground) {
@@ -716,6 +729,7 @@ void World::updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRa
     if (duration == 0.0) {
         return;
     }
+    state.feetPosition = toPhysicsCoordinates(state.feetPosition);
     const double inputLength = std::max(1.0, std::hypot(forward, right));
     const double velocityX = walkingSpeed * movementSpeedMultiplier *
                              (std::cos(yawRadians) * forward + std::sin(yawRadians) * right) /
@@ -783,9 +797,11 @@ void World::updateOnFoot(OnFootState& state, double elapsedSeconds, double yawRa
         }
     } catch (...) {
         dGeomDestroy(capsule);
+        state.feetPosition = toWorldCoordinates(state.feetPosition);
         throw;
     }
     dGeomDestroy(capsule);
+    state.feetPosition = toWorldCoordinates(state.feetPosition);
 }
 
 std::optional<double> World::raycastStatic(const std::array<double, 3>& origin,
@@ -810,7 +826,8 @@ std::optional<double> World::raycastStatic(const std::array<double, 3>& origin,
     const double normalizedDirection[3] = {direction[0] / directionLength,
                                            direction[1] / directionLength,
                                            direction[2] / directionLength};
-    dGeomRaySet(ray, origin[0], origin[1], origin[2], normalizedDirection[0],
+    const std::array<double, 3> localOrigin = toPhysicsCoordinates(origin);
+    dGeomRaySet(ray, localOrigin[0], localOrigin[1], localOrigin[2], normalizedDirection[0],
                 normalizedDirection[1], normalizedDirection[2]);
     dGeomRaySetLength(ray, maxDistance);
     struct RayQuery {
@@ -982,7 +999,32 @@ std::vector<StaticCollisionMesh> World::collisionDebugMeshes() const {
         }
         meshes.insert(meshes.end(), tile.staticMeshes.begin(), tile.staticMeshes.end());
     }
+    for (StaticCollisionMesh& mesh : meshes) {
+        for (std::size_t index = 0; index < mesh.vertices.size(); index += 3) {
+            mesh.vertices[index] += impl_->physicsOrigin[0];
+            mesh.vertices[index + 1] += impl_->physicsOrigin[1];
+            mesh.vertices[index + 2] += impl_->physicsOrigin[2];
+        }
+    }
     return meshes;
+}
+
+std::array<double, 3> World::physicsOrigin() const {
+    return impl_->physicsOrigin;
+}
+
+std::array<double, 3>
+World::toPhysicsCoordinates(const std::array<double, 3>& worldPosition) const {
+    return {worldPosition[0] - impl_->physicsOrigin[0],
+            worldPosition[1] - impl_->physicsOrigin[1],
+            worldPosition[2] - impl_->physicsOrigin[2]};
+}
+
+std::array<double, 3>
+World::toWorldCoordinates(const std::array<double, 3>& physicsPosition) const {
+    return {physicsPosition[0] + impl_->physicsOrigin[0],
+            physicsPosition[1] + impl_->physicsOrigin[1],
+            physicsPosition[2] + impl_->physicsOrigin[2]};
 }
 
 std::vector<MapPoleState> World::mapPoleStates() const {

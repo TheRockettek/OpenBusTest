@@ -418,14 +418,21 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
     }
     impl_->reflectionFrameInterval = frameInterval;
     impl_->reflectionMaximumFrameRate = maximumFrameRate;
-    if (sizes.size() == impl_->reflectionPasses.size() &&
+    openbus::rendering::TraceScope comparisonTrace(
+        "render", "DiligentFrameRenderer.configureReflectionTargets.compareSizes");
+    const bool sizesUnchanged =
+        sizes.size() == impl_->reflectionPasses.size() &&
         std::equal(sizes.begin(), sizes.end(), impl_->reflectionPasses.begin(),
                    [](Diligent::Uint32 size, const Impl::ReflectionPassResources& resources) {
                        return size == resources.target->size();
-                   })) {
+                   });
+    comparisonTrace.finish();
+    if (sizesUnchanged) {
         return;
     }
 
+    openbus::rendering::TraceScope preparationTrace(
+        "render", "DiligentFrameRenderer.configureReflectionTargets.prepareReplacements");
     std::vector<bool> unchanged(sizes.size(), false);
     for (std::size_t index = 0; index < std::min(sizes.size(), impl_->reflectionPasses.size());
          ++index) {
@@ -433,10 +440,14 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
     }
 
     std::vector<Impl::ReflectionPassResources> replacement(sizes.size());
+    openbus::rendering::TraceScope allocationTrace(
+        "render", "DiligentFrameRenderer.configureReflectionTargets.allocateChangedTargets");
     for (std::size_t index = 0; index < sizes.size(); ++index) {
         if (unchanged[index]) {
             continue;
         }
+        openbus::rendering::TraceScope targetAllocationTrace(
+            "render", "DiligentFrameRenderer.configureReflectionTargets.allocateChangedTarget");
         Impl::ReflectionPassResources& resources = replacement[index];
         resources.target = std::make_unique<DiligentReflectionTarget>(
             impl_->frame.device(), sizes[index], Diligent::TEX_FORMAT_RGBA8_UNORM,
@@ -445,8 +456,21 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
             impl_->frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM,
             Diligent::TEX_FORMAT_D32_FLOAT);
     }
-    if (!impl_->reflectionPasses.empty()) {
+    allocationTrace.finish();
+    preparationTrace.finish();
+
+    bool releasesExistingResources = false;
+    for (std::size_t index = 0; index < impl_->reflectionPasses.size(); ++index) {
+        if (index >= unchanged.size() || !unchanged[index]) {
+            releasesExistingResources = true;
+            break;
+        }
+    }
+    if (releasesExistingResources) {
+        openbus::rendering::TraceScope waitTrace(
+            "render", "DiligentFrameRenderer.configureReflectionTargets.waitForIdle");
         impl_->frame.immediateContext().WaitForIdle();
+        waitTrace.finish();
     }
     for (std::size_t index = 0; index < impl_->reflectionPasses.size(); ++index) {
         if (index >= unchanged.size() || !unchanged[index]) {
@@ -878,8 +902,12 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
         record = &runtimeRecord;
     }
 
-    std::vector<Diligent::ITextureView*> synchronizedDynamicTextures(batches.size(), nullptr);
-    std::vector<Diligent::ITextureView*> synchronizedTextTextures(batches.size(), nullptr);
+    dynamicBatchTextures.assign(batches.size(), nullptr);
+    textBatchTextures.assign(batches.size(), nullptr);
+    const auto clearOutputTextures = [&] {
+        dynamicBatchTextures.clear();
+        textBatchTextures.clear();
+    };
     bool hasDynamicTextures = false;
     bool hasTextTextures = false;
     const auto synchronizeSlot = [&](openbus::app::DiligentScriptTextureKind kind, int index) {
@@ -907,9 +935,10 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
         const openbus::map::MapSceneryBatch& source = batches[index].source.batch;
         if (source.scriptTextureIndex >= 0) {
             hasDynamicTextures = true;
-            synchronizedDynamicTextures[index] = synchronizeSlot(
+            dynamicBatchTextures[index] = synchronizeSlot(
                 openbus::app::DiligentScriptTextureKind::Script, source.scriptTextureIndex);
-            if (synchronizedDynamicTextures[index] == nullptr) {
+            if (dynamicBatchTextures[index] == nullptr) {
+                clearOutputTextures();
                 return false;
             }
         } else if (!source.freeTextureVariable.empty()) {
@@ -925,34 +954,36 @@ bool DiligentFrameRenderer::synchronizeMapSceneryRuntimeTextures(
                     const DiligentTexture2D* texture =
                         impl_->sceneryAssets.seasonalTexture(texturePath);
                     if (texture != nullptr) {
-                        synchronizedDynamicTextures[index] = &texture->shaderResourceView();
+                        dynamicBatchTextures[index] = &texture->shaderResourceView();
                     }
                 }
             }
-            if (synchronizedDynamicTextures[index] == nullptr &&
+            if (dynamicBatchTextures[index] == nullptr &&
                 batches[index].textures.freeTexture != nullptr) {
-                synchronizedDynamicTextures[index] =
+                dynamicBatchTextures[index] =
                     &batches[index].textures.freeTexture->shaderResourceView();
             }
-            if (synchronizedDynamicTextures[index] == nullptr) {
+            if (dynamicBatchTextures[index] == nullptr) {
+                clearOutputTextures();
                 return false;
             }
         }
         if (source.textTextureIndex >= 0) {
             hasTextTextures = true;
-            synchronizedTextTextures[index] = synchronizeSlot(
+            textBatchTextures[index] = synchronizeSlot(
                 openbus::app::DiligentScriptTextureKind::Text, source.textTextureIndex);
-            if (synchronizedTextTextures[index] == nullptr) {
+            if (textBatchTextures[index] == nullptr) {
+                clearOutputTextures();
                 return false;
             }
         }
     }
 
-    if (hasDynamicTextures) {
-        dynamicBatchTextures = std::move(synchronizedDynamicTextures);
+    if (!hasDynamicTextures) {
+        dynamicBatchTextures.clear();
     }
-    if (hasTextTextures) {
-        textBatchTextures = std::move(synchronizedTextTextures);
+    if (!hasTextTextures) {
+        textBatchTextures.clear();
     }
     return true;
 }

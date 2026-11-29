@@ -43,6 +43,9 @@ class World {
     std::size_t loadedMapCollisionTileCount() const;
     std::vector<StaticCollisionMesh> collisionDebugMeshes() const;
     std::vector<MapPoleState> mapPoleStates() const;
+    std::array<double, 3> physicsOrigin() const;
+    std::array<double, 3> toPhysicsCoordinates(const std::array<double, 3>& worldPosition) const;
+    std::array<double, 3> toWorldCoordinates(const std::array<double, 3>& physicsPosition) const;
 
   public:
     struct Impl;

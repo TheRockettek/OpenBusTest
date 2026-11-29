@@ -1,4 +1,6 @@
+#include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/MatrixMath.h"
 #include "render/MapLighting.h"
 
 #include <array>
@@ -60,6 +62,24 @@ int main() {
                     mapLightStrengthForEnvironmentBrightness(0.25) == 0.75 &&
                     mapLightStrengthForEnvironmentBrightness(std::nullopt) == 0.0,
                 "terrain lightmap strength did not follow environment brightness");
+        const std::array<MapPointLight, 1> mapLights = {
+            MapPointLight{{1.0, 2.0, 3.0}, {1.0, 0.75, 0.5}, 10.0}};
+        const double nightLightStrength = mapLightStrengthForEnvironmentBrightness(0.0);
+        const auto nightLights =
+            buildDiligentMapPointLights(mapLights, firstView, eye, nightLightStrength, 32);
+        const auto expectedLightPosition =
+            transformPoint(firstView, {1.0, 2.0, 3.0, 1.0});
+        require(nightLights.size() == 1 && nightLights.front().intensity == 1.0F &&
+                    std::abs(nightLights.front().positionView[0] -
+                             expectedLightPosition[0] / expectedLightPosition[3]) < 1.0e-5 &&
+                    std::abs(nightLights.front().positionView[1] -
+                             expectedLightPosition[1] / expectedLightPosition[3]) < 1.0e-5 &&
+                    std::abs(nightLights.front().positionView[2] -
+                             expectedLightPosition[2] / expectedLightPosition[3]) < 1.0e-5,
+                "night map lights were not enabled or transformed into view space");
+        const auto dayLights = buildDiligentMapPointLights(
+            mapLights, firstView, eye, mapLightStrengthForEnvironmentBrightness(1.0), 32);
+        require(dayLights.empty(), "map point lights remained enabled at full daylight");
 
         const Matrix4 singular = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
                                   0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};

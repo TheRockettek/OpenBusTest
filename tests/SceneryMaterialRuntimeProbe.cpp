@@ -79,6 +79,19 @@ int main() {
     if (result.nightmapStrength != 0.0F) {
         return fail("School night-map mode remained active at 15:00");
     }
+    clock.set("time", 0.0F);
+    for (const int mode : {2, 3, 4}) {
+        scheduledConfig.nightMapMode = mode;
+        result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+        if (result.nightmapStrength != 0.0F) {
+            return fail("Scheduled building night-map remained active at midnight");
+        }
+    }
+    scheduledConfig.nightMapMode = 1;
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 1.0F) {
+        return fail("Always-on building night-map was disabled at midnight");
+    }
     scheduledConfig.nightMapMode = 0;
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 0.75F) {

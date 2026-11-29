@@ -1398,6 +1398,8 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     preparedView.preparedPlacements.reserve(placements.size());
     std::vector<std::uint8_t> visibleBatchMask;
     std::vector<std::uint8_t> visibleTreeMask;
+    std::vector<Diligent::ITextureView*> dynamicBatchTextures;
+    std::vector<Diligent::ITextureView*> textBatchTextures;
     for (std::size_t index = 0; index < placements.size(); ++index) {
         const DiligentMapSceneryPlacement& placement = placements[index];
         DiligentMapSceneryPreparedPlacement prepared;
@@ -1532,8 +1534,6 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
         }
 
         preflightTrace.finish();
-        std::vector<Diligent::ITextureView*> dynamicBatchTextures;
-        std::vector<Diligent::ITextureView*> textBatchTextures;
         if (runtimeStates.empty()) {
             openbus::rendering::TraceScope runtimeTextureTrace(
                 "render", "drawDiligentMapSceneryPlacements.syncRuntimeTextures");
@@ -2003,6 +2003,8 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
     }
     std::vector<DiligentMapSceneryPlacementDrawResult> results;
     results.reserve(order.size());
+    std::vector<Diligent::ITextureView*> dynamicBatchTextures;
+    std::vector<Diligent::ITextureView*> textBatchTextures;
     for (const std::size_t index : order) {
         const DiligentMapSceneryPlacement& placement = placements[index];
         if (placement.motionObjectId == 0) {
@@ -2055,8 +2057,6 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
             continue;
         }
 
-        std::vector<Diligent::ITextureView*> dynamicBatchTextures;
-        std::vector<Diligent::ITextureView*> textBatchTextures;
         if (runtimeStates.empty() &&
             !frameRenderer.synchronizeMapSceneryRuntimeTextures(
                 placement.motionObjectId, *asset, placement.scriptRuntime, placement.variables,

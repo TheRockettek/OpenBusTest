@@ -1,7 +1,6 @@
 // Per-frame part visibility, LOD and reflection texture requirements.
 
 #include "app/vehicle/Vehicle.h"
-#include "app/vehicle/VehicleVisibility.h"
 
 const std::vector<int>& Vehicle::reflectionTextureIndicesForPart(const DisplayPart& part) const {
     return part.reflectionTextureIndices;
@@ -57,22 +56,11 @@ void Vehicle::prepareVisiblePartLists(RenderViewContext context) {
     }
 }
 
-void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewportWidth,
-                                          int viewportHeight, double minimumObjectViewportFraction,
+void Vehicle::prepareReflectionVisibility(RenderViewContext context,
                                           const openbus::rendering::Matrix4& modelView,
                                           const openbus::rendering::Matrix4& projection,
                                           std::optional<ViewFrustum>* sharedFrustum) {
     visibleReflectionTextureIndices.clear();
-    reflectionRequiredSizes.clear();
-    const double viewportWidthPixels = static_cast<double>(std::max(viewportWidth, 1));
-    const double viewportHeightPixels = static_cast<double>(std::max(viewportHeight, 1));
-    const double detailFactor =
-        sharedDefinition && sharedDefinition->modelConfiguration.detailFactor.has_value()
-            ? *sharedDefinition->modelConfiguration.detailFactor
-            : 1.0;
-    const double effectiveMinimumObjectViewportFraction =
-        openbus::app::vehicle::vehicleReflectionMinimumViewportFraction(
-            minimumObjectViewportFraction, detailFactor);
     std::optional<ViewFrustum> localFrustum;
     auto& frustum = sharedFrustum != nullptr ? *sharedFrustum : localFrustum;
 
@@ -91,11 +79,6 @@ void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewpor
             continue;
         }
         const std::array<double, 3> center = animatedPartCenter(part);
-        if (openbus::rendering::sphereBelowMinimumViewportFraction(
-                modelView, projection, center, part.radius,
-                effectiveMinimumObjectViewportFraction)) {
-            continue;
-        }
         const std::array<double, 4> local = {center[0], center[1], center[2], 1.0};
         const std::array<double, 4> eye = transformPoint(modelView, local);
         if (frustumCulling) {
@@ -107,59 +90,8 @@ void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewpor
             }
         }
 
-        const Matrix4 animation = animationTransformForPart(part);
-        const std::array<double, 3> halfSize = {std::max(part.size[0] * 0.5, 0.0),
-                                                std::max(part.size[1] * 0.5, 0.0),
-                                                std::max(part.size[2] * 0.5, 0.0)};
-        double minimumNdcX = std::numeric_limits<double>::max();
-        double maximumNdcX = std::numeric_limits<double>::lowest();
-        double minimumNdcY = std::numeric_limits<double>::max();
-        double maximumNdcY = std::numeric_limits<double>::lowest();
-        bool hasProjectedCorner = false;
-        bool intersectsNearPlane = false;
-        for (int corner = 0; corner < 8; ++corner) {
-            const std::array<double, 4> cornerLocal = {
-                part.center[0] + ((corner & 1) == 0 ? -halfSize[0] : halfSize[0]),
-                part.center[1] + ((corner & 2) == 0 ? -halfSize[1] : halfSize[1]),
-                part.center[2] + ((corner & 4) == 0 ? -halfSize[2] : halfSize[2]), 1.0};
-            std::array<double, 4> animated = transformPoint(animation, cornerLocal);
-            animated[2] += modelOffsetZ;
-            const std::array<double, 4> cornerEye = transformPoint(modelView, animated);
-            const double depth = -cornerEye[2];
-            if (depth <= openbus::rendering::kReflectionNearPlane) {
-                intersectsNearPlane = true;
-                continue;
-            }
-            const double clipX = projection[0] * cornerEye[0] + projection[4] * cornerEye[1] +
-                                 projection[8] * cornerEye[2] + projection[12] * cornerEye[3];
-            const double clipY = projection[1] * cornerEye[0] + projection[5] * cornerEye[1] +
-                                 projection[9] * cornerEye[2] + projection[13] * cornerEye[3];
-            minimumNdcX = std::min(minimumNdcX, clipX / depth);
-            maximumNdcX = std::max(maximumNdcX, clipX / depth);
-            minimumNdcY = std::min(minimumNdcY, clipY / depth);
-            maximumNdcY = std::max(maximumNdcY, clipY / depth);
-            hasProjectedCorner = true;
-        }
-        if (!hasProjectedCorner) {
-            continue;
-        }
-        const double projectedWidth =
-            intersectsNearPlane
-                ? viewportWidthPixels
-                : std::clamp((maximumNdcX - minimumNdcX) * 0.5 * viewportWidthPixels, 0.0,
-                             viewportWidthPixels);
-        const double projectedHeight =
-            intersectsNearPlane
-                ? viewportHeightPixels
-                : std::clamp((maximumNdcY - minimumNdcY) * 0.5 * viewportHeightPixels, 0.0,
-                             viewportHeightPixels);
-        const double screenBoundedDiameter = std::max(projectedWidth, projectedHeight);
-        const int requiredSize = std::max(openbus::rendering::kMinReflectionTargetSize,
-                                          static_cast<int>(std::ceil(screenBoundedDiameter)));
         for (const int reflectionIndex : partReflectionIndices) {
             visibleReflectionTextureIndices.insert(reflectionIndex);
-            reflectionRequiredSizes[reflectionIndex] =
-                std::max(reflectionRequiredSizes[reflectionIndex], requiredSize);
         }
     }
 }
@@ -167,12 +99,6 @@ void Vehicle::prepareReflectionVisibility(RenderViewContext context, int viewpor
 bool Vehicle::needsReflectionTexture(std::size_t reflectionIndex) const {
     return visibleReflectionTextureIndices.find(static_cast<int>(reflectionIndex)) !=
            visibleReflectionTextureIndices.end();
-}
-
-int Vehicle::requiredReflectionSize(std::size_t reflectionIndex) const {
-    const auto required = reflectionRequiredSizes.find(static_cast<int>(reflectionIndex));
-    return required == reflectionRequiredSizes.end() ? openbus::rendering::kMinReflectionTargetSize
-                                                     : required->second;
 }
 
 int Vehicle::lodForDistance(double distance) const {

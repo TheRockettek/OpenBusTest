@@ -164,6 +164,13 @@ struct BusSimulation::Impl {
         dReal driveTorque = 0.0;
         dReal brakeTorque = 0.0;
         dReal brakeForce = 0.0;
+        std::uint64_t collisionCalls = 0;
+        std::uint64_t collisionHits = 0;
+        std::uint64_t collisionContactPoints = 0;
+        dReal maximumCollisionDepth = 0.0;
+        dReal totalCollisionDepth = 0.0;
+        std::array<dReal, 3> deepestCollisionPosition = {};
+        dReal deepestCollisionNormalZ = 0.0;
         bool wheelspin = false;
         bool skid = false;
     };
@@ -446,6 +453,28 @@ struct BusSimulation::Impl {
                 pair = &counters.chassisPole;
             } else if (isWheelStaticContact) {
                 pair = &counters.wheelStatic;
+                const dGeomID wheelGeometry = firstIsWheel ? first : second;
+                for (Corner& corner : simulation->corners) {
+                    if (corner.wheelGeom != wheelGeometry) {
+                        continue;
+                    }
+                    ++corner.collisionCalls;
+                    corner.collisionHits += count > 0 ? 1U : 0U;
+                    corner.collisionContactPoints += static_cast<std::uint64_t>(count);
+                    for (int index = 0; index < count; ++index) {
+                        const dReal depth = contacts[index].geom.depth;
+                        if (depth > corner.maximumCollisionDepth) {
+                            corner.maximumCollisionDepth = depth;
+                            std::copy_n(contacts[index].geom.pos,
+                                        corner.deepestCollisionPosition.size(),
+                                        corner.deepestCollisionPosition.begin());
+                            corner.deepestCollisionNormalZ =
+                                std::abs(contacts[index].geom.normal[2]);
+                        }
+                        corner.totalCollisionDepth += depth;
+                    }
+                    break;
+                }
             } else if ((firstIsChassis && !secondHasBody) || (secondIsChassis && !firstHasBody)) {
                 pair = &counters.chassisStatic;
             }
@@ -524,6 +553,15 @@ struct BusSimulation::Impl {
         if (!profileRecording) {
             collisionProfileCounters = {};
             collisionProfileWindowStarted = false;
+            for (Corner& corner : corners) {
+                corner.collisionCalls = 0;
+                corner.collisionHits = 0;
+                corner.collisionContactPoints = 0;
+                corner.maximumCollisionDepth = 0.0;
+                corner.totalCollisionDepth = 0.0;
+                corner.deepestCollisionPosition = {};
+                corner.deepestCollisionNormalZ = 0.0;
+            }
             return;
         }
         const auto now = std::chrono::steady_clock::now();
@@ -541,6 +579,34 @@ struct BusSimulation::Impl {
             return std::string(label) + "=" + std::to_string(pair.calls) + " calls/" +
                    std::to_string(pair.hits) + " hits";
         };
+        std::string wheelSummary;
+        for (std::size_t index = 0; index < corners.size(); ++index) {
+            const Corner& corner = corners[index];
+            if (corner.collisionCalls == 0) {
+                continue;
+            }
+            if (!wheelSummary.empty()) {
+                wheelSummary += ", ";
+            }
+            const double averageDepth =
+                corner.collisionContactPoints == 0
+                    ? 0.0
+                    : corner.totalCollisionDepth /
+                          static_cast<double>(corner.collisionContactPoints);
+            const std::array<double, 3> deepestPosition =
+                world.toWorldCoordinates(corner.deepestCollisionPosition);
+            wheelSummary +=
+                "wheel" + std::to_string(index) + "=" +
+                std::to_string(corner.collisionCalls) + " calls/" +
+                std::to_string(corner.collisionHits) + " hits/" +
+                std::to_string(corner.collisionContactPoints) + " contacts, max/avg depth=" +
+                std::to_string(corner.maximumCollisionDepth * 1000.0) + "/" +
+                std::to_string(averageDepth * 1000.0) + " mm at (" +
+                std::to_string(deepestPosition[0]) + "," +
+                std::to_string(deepestPosition[1]) + "," +
+                std::to_string(deepestPosition[2]) + "), |normal.z|=" +
+                std::to_string(corner.deepestCollisionNormalZ);
+        }
         simulationLog.Log(
             LogLevel::Info,
             "Physics collision profile (" + std::to_string(elapsedSeconds) +
@@ -553,8 +619,18 @@ struct BusSimulation::Impl {
                 pairSummary("chassis-static", collisionProfileCounters.chassisStatic) + ", " +
                 pairSummary("wheel-pole", collisionProfileCounters.wheelPole) + ", " +
                 pairSummary("chassis-pole", collisionProfileCounters.chassisPole) + ", " +
-                pairSummary("other", collisionProfileCounters.other));
+                pairSummary("other", collisionProfileCounters.other) +
+                (wheelSummary.empty() ? "" : "; " + wheelSummary));
         collisionProfileCounters = {};
+        for (Corner& corner : corners) {
+            corner.collisionCalls = 0;
+            corner.collisionHits = 0;
+            corner.collisionContactPoints = 0;
+            corner.maximumCollisionDepth = 0.0;
+            corner.totalCollisionDepth = 0.0;
+            corner.deepestCollisionPosition = {};
+            corner.deepestCollisionNormalZ = 0.0;
+        }
         collisionProfileWindowStart = now;
     }
 
@@ -657,7 +733,9 @@ struct BusSimulation::Impl {
         const dReal placementYaw = static_cast<dReal>(placement.yawDegrees * PI / 180.0);
         dMatrix3 placementRotation;
         dRFromAxisAndAngle(placementRotation, 0.0, 0.0, 1.0, placementYaw);
-        dBodySetPosition(chassis, placement.position[0], placement.position[1],
+        const std::array<double, 3> physicsPlacement =
+            world.toPhysicsCoordinates(placement.position);
+        dBodySetPosition(chassis, physicsPlacement[0], physicsPlacement[1],
                          placement.position[2] + configuration.centerOfGravityHeight);
         dBodySetRotation(chassis, placementRotation);
         if (configuration.collisionEnabled && configuration.hasCollisionMesh) {
@@ -722,9 +800,9 @@ struct BusSimulation::Impl {
 
             const dReal localX = configuration.axles[axleIndex].position;
             const dReal localY = corner.y;
-            const dReal worldX = placement.position[0] + placementRotation[0] * localX +
+            const dReal worldX = physicsPlacement[0] + placementRotation[0] * localX +
                                  placementRotation[1] * localY;
-            const dReal worldY = placement.position[1] + placementRotation[4] * localX +
+            const dReal worldY = physicsPlacement[1] + placementRotation[4] * localX +
                                  placementRotation[5] * localY;
             const dReal worldZ = dBodyGetPosition(chassis)[2] + wheelLocalZ;
             dBodySetPosition(corner.suspensionBody, worldX, worldY, worldZ);
@@ -1407,7 +1485,9 @@ void BusSimulation::updateVariables(openbus::scripting::Vehicle& variables, doub
 }
 
 double BusSimulation::positionX() const {
-    return dBodyGetPosition(impl_->chassis)[0];
+    return impl_->world.toWorldCoordinates(
+        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
+         dBodyGetPosition(impl_->chassis)[2]})[0];
 }
 
 void BusSimulation::translateVertically(double meters) {
@@ -1430,11 +1510,15 @@ void BusSimulation::translateVertically(double meters) {
 }
 
 double BusSimulation::positionY() const {
-    return dBodyGetPosition(impl_->chassis)[1];
+    return impl_->world.toWorldCoordinates(
+        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
+         dBodyGetPosition(impl_->chassis)[2]})[1];
 }
 
 double BusSimulation::positionZ() const {
-    return dBodyGetPosition(impl_->chassis)[2];
+    return impl_->world.toWorldCoordinates(
+        {dBodyGetPosition(impl_->chassis)[0], dBodyGetPosition(impl_->chassis)[1],
+         dBodyGetPosition(impl_->chassis)[2]})[2];
 }
 
 double BusSimulation::yaw() const {
@@ -1466,7 +1550,8 @@ std::array<double, 3> BusSimulation::centerOfGravity() const {
         addBody(passenger.body, static_cast<dReal>(passenger.massKg));
     }
     const dReal inverseMass = 1.0 / impl_->totalMassKg();
-    return {center[0] * inverseMass, center[1] * inverseMass, center[2] * inverseMass};
+    return impl_->world.toWorldCoordinates(
+        {center[0] * inverseMass, center[1] * inverseMass, center[2] * inverseMass});
 }
 
 std::array<double, 3> BusSimulation::outsideCameraCenter() const {
@@ -1480,7 +1565,7 @@ std::array<double, 3> BusSimulation::outsideCameraCenter() const {
 BodyPose BusSimulation::chassisPose() const {
     const dReal* position = dBodyGetPosition(impl_->chassis);
     const dReal* rotation = dBodyGetRotation(impl_->chassis);
-    return {{position[0], position[1], position[2]},
+    return {impl_->world.toWorldCoordinates({position[0], position[1], position[2]}),
             {rotation[0], rotation[1], rotation[2], rotation[4], rotation[5], rotation[6],
              rotation[8], rotation[9], rotation[10]}};
 }
@@ -1534,7 +1619,7 @@ BodyPose BusSimulation::wheelPose(std::size_t index) const {
     }
     const dReal* position = dBodyGetPosition(impl_->corners[index].wheelBody);
     const dReal* rotation = dBodyGetRotation(impl_->corners[index].wheelBody);
-    return {{position[0], position[1], position[2]},
+    return {impl_->world.toWorldCoordinates({position[0], position[1], position[2]}),
             {rotation[0], rotation[1], rotation[2], rotation[4], rotation[5], rotation[6],
              rotation[8], rotation[9], rotation[10]}};
 }
@@ -1561,7 +1646,7 @@ BodyPose BusSimulation::wheelMountPose(std::size_t index) const {
             }
         }
     }
-    return {{position[0], position[1], position[2]},
+    return {impl_->world.toWorldCoordinates({position[0], position[1], position[2]}),
             {rotation[0][0], rotation[0][1], rotation[0][2], rotation[1][0], rotation[1][1],
              rotation[1][2], rotation[2][0], rotation[2][1], rotation[2][2]}};
 }

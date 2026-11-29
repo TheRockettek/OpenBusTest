@@ -22,6 +22,7 @@
 #include <array>
 
 #include <cctype>
+#include <cmath>
 #include <chrono>
 #include <ctime>
 #include <future>
@@ -2108,6 +2109,26 @@ void RenderLoop::drawDebugMenuUi() {
         ImGui::Checkbox("Show mirror render targets", &mirrorDebugView_);
         ImGui::TextDisabled(
             "Markers and cones are overlaid on the scene; only active lights are shown.");
+        if (playerVehicle_ != nullptr && playerVehicle_->odeSimulation != nullptr) {
+            const BusSimulation& simulation = *playerVehicle_->odeSimulation;
+            const BodyPose chassis = simulation.chassisPose();
+            const double pitch = std::asin(std::clamp(-chassis.rotation[6], -1.0, 1.0));
+            const double roll = std::atan2(chassis.rotation[7], chassis.rotation[8]);
+            ImGui::Separator();
+            ImGui::Text("Idle physics: %.3f m/s; pitch %.3f deg; roll %.3f deg",
+                        simulation.speed(), pitch * 180.0 / std::numbers::pi,
+                        roll * 180.0 / std::numbers::pi);
+            const std::vector<double> springFactors =
+                physicsAxleSpringFactors(*playerVehicle_, simulation.axleCount());
+            for (std::size_t wheel = 0; wheel < simulation.wheelCount(); ++wheel) {
+                const double springFactor =
+                    wheel < springFactors.size() ? springFactors[wheel] : 1.0;
+                ImGui::Text("Wheel %zu (%s): travel %.3f m, compression %.3f m, spring %.2f",
+                            wheel, wheel % 2 == 0 ? "L" : "R",
+                            simulation.wheelSuspensionSliderTravel(wheel),
+                            simulation.wheelSuspensionCompression(wheel), springFactor);
+            }
+        }
         static constexpr const char* debugViews[] = {
             "Scene color", "Motion vectors", "Motion magnitude", "Motion validity", "Linear depth"};
         int selectedView = static_cast<int>(diligentDebugView_);
@@ -2185,6 +2206,31 @@ void RenderLoop::drawMirrorDebugUi() {
                 for (std::size_t index = 0; index < targetCount; ++index) {
                     ImGui::TableNextColumn();
                     ImGui::Text("Mirror %zu", index + 1);
+                    std::size_t mirrorIndex = 0;
+                    const VehicleCamera* reflectionCamera = nullptr;
+                    for (const VehicleCamera& camera : vehicleCameras_) {
+                        if (camera.kind != VehicleCameraKind::Reflexion &&
+                            camera.kind != VehicleCameraKind::Reflexion2) {
+                            continue;
+                        }
+                        if (mirrorIndex++ == index) {
+                            reflectionCamera = &camera;
+                            break;
+                        }
+                    }
+                    if (reflectionCamera != nullptr) {
+                        ImGui::Text(
+                            "%s, %s; authored xyz %.2f, %.2f, %.2f",
+                            reflectionCamera->kind == VehicleCameraKind::Reflexion2 ? "mirror2"
+                                                                                     : "mirror",
+                            reflectionCamera->followsViewer ? "follows viewer" : "static",
+                            reflectionCamera->position[0], reflectionCamera->position[1],
+                            reflectionCamera->position[2]);
+                        ImGui::Text("Pan %.1f deg, tilt %.1f deg, FOV %.1f deg, offset %.2f m",
+                                    reflectionCamera->pan, reflectionCamera->tilt,
+                                    reflectionCamera->fieldOfView,
+                                    reflectionCamera->orbitDistance);
+                    }
                     const auto& target = renderer->reflectionTarget(index);
                     const float imageSize =
                         std::max(1.0F, std::min(ImGui::GetContentRegionAvail().x, 320.0F));

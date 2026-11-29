@@ -83,15 +83,15 @@ std::vector<TestBump> makeBumps() {
             {118.0, roadCenterY, 2.5, 144.0, 0.10}};
 }
 
-TerrainCollisionGrid makeTerrain() {
+TerrainCollisionGrid makeTerrain(int tileX = 0, int tileY = -1) {
     constexpr std::size_t intervals = 288;
     constexpr double tileSize = 144.0;
     constexpr double spacing = tileSize / intervals;
     const std::vector<TestBump> bumps = makeBumps();
 
     TerrainCollisionGrid terrain;
-    terrain.tileX = 0;
-    terrain.tileY = -1;
+    terrain.tileX = tileX;
+    terrain.tileY = tileY;
     terrain.tileSizeMeters = tileSize;
     terrain.intervals = intervals;
     terrain.heights.reserve((intervals + 1) * (intervals + 1));
@@ -442,11 +442,20 @@ bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
     return true;
 }
 
-bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, double brake) {
+bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, double brake,
+                      double placementX = 15.0, int tileX = 0, int tileY = -1) {
     const BusConfiguration alignmentConfiguration = configuration;
-    World world(0.0, {makeTerrain()});
+    World world(0.0, {makeTerrain(tileX, tileY)});
     BusSimulation simulation(world, std::move(configuration),
-                             VehiclePlacement{{15.0, -72.0, 0.0}, 0.0}, 60.0, 8);
+                             VehiclePlacement{{tileX * 144.0 + placementX,
+                                               tileY * 144.0 + 72.0, 0.0},
+                                              0.0},
+                             60.0, 8);
+    if (std::abs(simulation.positionX() - (tileX * 144.0 + placementX)) > 1.0e-6 ||
+        std::abs(simulation.positionY() - (tileY * 144.0 + 72.0)) > 1.0e-6) {
+        std::cerr << name << ": simulation did not preserve world-space placement\n";
+        return false;
+    }
     for (int step = 0; step < 240; ++step) {
         simulation.step(0.0, 0.0, brake);
     }
@@ -524,7 +533,13 @@ int main() {
     if (!runIdleWheelCase("two-axle-braked-idle", twoAxleConfiguration(), 1.0) ||
         !runIdleWheelCase("three-axle-braked-idle", threeAxleConfiguration(), 1.0) ||
         !runIdleWheelCase("two-axle-free-idle", twoAxleConfiguration(), 0.0) ||
-        !runIdleWheelCase("three-axle-free-idle", threeAxleConfiguration(), 0.0)) {
+        !runIdleWheelCase("three-axle-free-idle", threeAxleConfiguration(), 0.0) ||
+        !runIdleWheelCase("two-axle-inclined-braked-idle", twoAxleConfiguration(), 1.0, 30.0) ||
+        !runIdleWheelCase("three-axle-inclined-braked-idle", threeAxleConfiguration(), 1.0, 30.0) ||
+        !runIdleWheelCase("two-axle-large-world-idle", twoAxleConfiguration(), 1.0, 30.0,
+                          87832, 23733) ||
+        !runIdleWheelCase("three-axle-large-world-idle", threeAxleConfiguration(), 1.0, 30.0,
+                          87832, 23733)) {
         return 1;
     }
     StressMetrics twoAxleMetrics;

@@ -404,7 +404,6 @@ struct Vehicle {
     std::vector<std::size_t> visibleClickablePartIndices;
     std::vector<std::size_t> visibleOpaquePickPartIndices;
     std::unordered_set<int> visibleReflectionTextureIndices;
-    std::unordered_map<int, int> reflectionRequiredSizes;
     openbus::scripting::Vehicle variables;
     std::optional<VehicleCouplingReference> rearCouplingReference;
     std::vector<VehicleControlCable> frontControlCables;
@@ -537,15 +536,12 @@ struct Vehicle {
 
     void prepareVisiblePartLists(RenderViewContext context);
 
-    void prepareReflectionVisibility(RenderViewContext context, int viewportWidth,
-                                     int viewportHeight, double minimumObjectViewportFraction,
+    void prepareReflectionVisibility(RenderViewContext context,
                                      const openbus::rendering::Matrix4& modelView,
                                      const openbus::rendering::Matrix4& projection,
                                      std::optional<ViewFrustum>* sharedFrustum = nullptr);
 
     bool needsReflectionTexture(std::size_t reflectionIndex) const;
-
-    int requiredReflectionSize(std::size_t reflectionIndex) const;
 
     void updateSimulationVariables(const BusSimulation& simulation, double throttle,
                                    double steering, double brake);
