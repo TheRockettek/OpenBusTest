@@ -48,7 +48,9 @@ double geometryRadius(std::span<const ModelVertex> vertices, const std::array<do
 
 openbus::map::SceneryMaterialRuntimeState
 DiligentSceneryBatch::resolveRuntime(const Variables* variables,
-                                     std::optional<double> weatherBrightness) const {
+                                     std::optional<double> weatherBrightness,
+                                     std::uint64_t scheduleVariationSeed,
+                                     std::optional<int> dayOfWeek, bool schoolHoliday) const {
     const auto& batch = source.batch;
     const openbus::map::SceneryMaterialRuntimeConfig config{
         batch.lightmapStrengthVariable,
@@ -59,7 +61,10 @@ DiligentSceneryBatch::resolveRuntime(const Variables* variables,
         batch.auxiliaryMaterialSelection ? &*batch.auxiliaryMaterialSelection : nullptr,
         batch.material.lightmapStrength,
         0.0F,
-        batch.nightMapMode};
+        batch.nightMapMode,
+        scheduleVariationSeed,
+        dayOfWeek,
+        schoolHoliday};
     return openbus::map::resolveSceneryMaterialRuntime(config, variables, weatherBrightness);
 }
 
@@ -168,7 +173,9 @@ bool DiligentSceneryBatch::drawPass(
     if (usesDynamicTexture && draw.dynamicTexture == nullptr) {
         throw std::logic_error("Diligent scenery dynamic batch requires its runtime texture");
     }
-    const auto runtime = resolveRuntime(draw.variables, draw.weatherBrightness);
+    const auto runtime = resolveRuntime(draw.variables, draw.weatherBrightness,
+                                        draw.scheduleVariationSeed, draw.dayOfWeek,
+                                        draw.schoolHoliday);
     const auto textureView = [](const std::shared_ptr<DiligentTexture2D>& texture) {
         return texture ? &texture->shaderResourceView() : nullptr;
     };

@@ -2,6 +2,7 @@
 
 #include "config/ModelConfigTypes.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
@@ -19,6 +20,9 @@ struct SceneryMaterialRuntimeConfig {
     float lightmapStrength;
     float nightmapStrength;
     std::optional<int> nightMapMode;
+    std::uint64_t scheduleVariationSeed = 0;
+    std::optional<int> dayOfWeek;
+    bool schoolHoliday = false;
 };
 
 struct SceneryMaterialRuntimeState {

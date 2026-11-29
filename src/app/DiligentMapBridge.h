@@ -1258,7 +1258,8 @@ inline DiligentMapSceneryDrawStates makeDiligentMapSceneryDrawStates(
     std::optional<double> weatherBrightness = std::nullopt, bool reverseWinding = false,
     std::optional<std::size_t> sceneryLodIndex = std::nullopt,
     std::span<const std::uint8_t> visibleBatchMask = {},
-    std::span<const std::uint8_t> visibleTreeMask = {}) {
+    std::span<const std::uint8_t> visibleTreeMask = {},
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     const auto validateCount = [](std::size_t supplied, std::size_t expected,
                                   const char* resourceName) {
         if (supplied != 0 && supplied != expected) {
@@ -1314,6 +1315,9 @@ inline DiligentMapSceneryDrawStates makeDiligentMapSceneryDrawStates(
             openbus::rendering::DiligentSceneryOpaqueDraw draw;
             draw.variables = placement.variables;
             draw.weatherBrightness = weatherBrightness;
+            draw.scheduleVariationSeed = placement.motionObjectId;
+            draw.dayOfWeek = dayOfWeek;
+            draw.schoolHoliday = schoolHoliday;
             draw.visibilityFade = visibilityFade;
             draw.reverseWinding = reverseWinding;
             draw.sceneryLodIndex = sceneryLodIndex;
@@ -1371,7 +1375,8 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     std::optional<double> weatherBrightness = std::nullopt,
     double minimumObjectViewportFraction = 0.0,
     std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {},
-    const openbus::rendering::Matrix4* projectionOverride = nullptr) {
+    const openbus::rendering::Matrix4* projectionOverride = nullptr,
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     if (!runtimeStates.empty() && runtimeStates.size() != placements.size()) {
         throw std::invalid_argument(
             "Diligent map scenery runtime states do not match the placement count");
@@ -1559,13 +1564,14 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
                           frameRenderer, placement, *prepared.asset, runtime.seasonalBatchTextures,
                           dynamicBatchTextures, textBatchTextures, runtime.seasonalTreeTextures,
                           runtime.visibilityFade, runtime.weatherBrightness, runtime.reverseWinding,
-                          sceneryLodIndex, visibleBatchMask, visibleTreeMask)
+                          sceneryLodIndex, visibleBatchMask, visibleTreeMask, dayOfWeek,
+                          schoolHoliday)
                     : makeDiligentMapSceneryDrawStates(
                           frameRenderer, placement, *prepared.asset, runtime.seasonalBatchTextures,
                           runtime.dynamicBatchTextures, runtime.textBatchTextures,
                           runtime.seasonalTreeTextures, runtime.visibilityFade,
                           runtime.weatherBrightness, runtime.reverseWinding, sceneryLodIndex,
-                          visibleBatchMask, visibleTreeMask);
+                          visibleBatchMask, visibleTreeMask, dayOfWeek, schoolHoliday);
             drawStatesTrace.finish();
         }
 
@@ -1698,8 +1704,9 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                     continue;
                 }
                 ++eligibleOpaqueBatchCounts[placementIndex];
-                const auto runtime =
-                    batch.resolveRuntime(selectedVariables, draw.weatherBrightness);
+                const auto runtime = batch.resolveRuntime(
+                    selectedVariables, draw.weatherBrightness, draw.scheduleVariationSeed,
+                    draw.dayOfWeek, draw.schoolHoliday);
                 DiligentOpaqueSceneryBatchGroupKey key;
                 key.asset = prepared.asset;
                 key.batchIndex = batchIndex;
@@ -1860,7 +1867,8 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryPlace
     std::span<Diligent::ITextureView* const> seasonalTreeTextures = {}, std::uint64_t viewId = 0,
     float visibilityFade = 1.0F, std::optional<double> weatherBrightness = std::nullopt,
     bool reverseWinding = false, bool geometryHistoryValid = true,
-    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     openbus::rendering::TraceScope drawStatesTrace(
         "render", "drawDiligentMapSceneryPlacementWithResources.prepareDrawStates");
     DiligentMapSceneryDrawStates states = makeDiligentMapSceneryDrawStates(
@@ -1868,7 +1876,8 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryPlace
         textBatchTextures, seasonalTreeTextures, visibilityFade, weatherBrightness, reverseWinding,
         selectDiligentMapSceneryLod(
             asset, openbus::rendering::multiplyMatrix4(frameRenderer.frameData().currentView,
-                                                       placement.worldTransform)));
+                                                       placement.worldTransform)),
+        {}, {}, dayOfWeek, schoolHoliday);
     drawStatesTrace.finish();
     openbus::rendering::TraceScope submissionTrace(
         "render", "drawDiligentMapSceneryPlacementWithResources.rendererDraw");
@@ -1895,11 +1904,12 @@ drawDiligentMapSceneryPlacementInViewWithResources(
     std::span<Diligent::ITextureView* const> textBatchTextures = {},
     std::span<Diligent::ITextureView* const> seasonalTreeTextures = {}, float visibilityFade = 1.0F,
     std::optional<double> weatherBrightness = std::nullopt, bool reverseWinding = false,
-    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     const DiligentMapSceneryDrawStates states = makeDiligentMapSceneryDrawStates(
         frameRenderer, placement, asset, seasonalBatchTextures, dynamicBatchTextures,
         textBatchTextures, seasonalTreeTextures, visibilityFade, weatherBrightness, reverseWinding,
-        selectDiligentMapSceneryLod(asset, modelView));
+        selectDiligentMapSceneryLod(asset, modelView), {}, {}, dayOfWeek, schoolHoliday);
     return drawDiligentMapSceneryInView(asset, pass, meshes, context, fallbackTexture,
                                         modelViewProjection, modelView, viewFrustum, states.batches,
                                         states.trees, lighting, placement.variables);
@@ -1916,7 +1926,8 @@ drawCachedDiligentMapSceneryPlacement(
     std::span<Diligent::ITextureView* const> seasonalTreeTextures = {}, std::uint64_t viewId = 0,
     float visibilityFade = 1.0F, std::optional<double> weatherBrightness = std::nullopt,
     bool reverseWinding = false, bool geometryHistoryValid = true,
-    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     const auto* asset =
         frameRenderer.sceneryAsset(placement.configPathValue(), placement.assetRootValue());
     if (asset == nullptr) {
@@ -1925,7 +1936,8 @@ drawCachedDiligentMapSceneryPlacement(
     return drawDiligentMapSceneryPlacementWithResources(
         frameRenderer, placement, *asset, pass, fallbackTexture, seasonalBatchTextures,
         dynamicBatchTextures, textBatchTextures, seasonalTreeTextures, viewId, visibilityFade,
-        weatherBrightness, reverseWinding, geometryHistoryValid, lighting);
+        weatherBrightness, reverseWinding, geometryHistoryValid, lighting, dayOfWeek,
+        schoolHoliday);
 }
 
 inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapSceneryPlacements(
@@ -1938,11 +1950,12 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
     const openbus::rendering::DiligentLightingParameters& lighting = {},
     std::optional<double> weatherBrightness = std::nullopt,
     double minimumObjectViewportFraction = 0.0,
-    std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {}) {
+    std::span<const openbus::rendering::DiligentSceneryAsset* const> resolvedAssets = {},
+    std::optional<int> dayOfWeek = std::nullopt, bool schoolHoliday = false) {
     const std::array<openbus::rendering::DiligentSceneryPass, 1> passes = {pass};
     const DiligentMapSceneryPreparedView preparedView = prepareDiligentMapSceneryPlacements(
         frameRenderer, placements, passes, view, runtimeStates, weatherBrightness,
-        minimumObjectViewportFraction, resolvedAssets);
+        minimumObjectViewportFraction, resolvedAssets, nullptr, dayOfWeek, schoolHoliday);
     return drawDiligentMapSceneryPreparedPlacements(
         frameRenderer, preparedView, pass, fallbackTexture, viewId, geometryHistoryValid, lighting);
 }

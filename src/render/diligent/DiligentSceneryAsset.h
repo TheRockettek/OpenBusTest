@@ -37,6 +37,9 @@ struct DiligentSceneryTextures {
 struct DiligentSceneryOpaqueDraw {
     const Variables* variables = nullptr;
     std::optional<double> weatherBrightness;
+    std::uint64_t scheduleVariationSeed = 0;
+    std::optional<int> dayOfWeek;
+    bool schoolHoliday = false;
     // Override the uploaded base texture with a streamed seasonal texture.
     Diligent::ITextureView* seasonalTexture = nullptr;
     // Runtime views for script/free and text-atlas materials; their updates and
@@ -76,7 +79,10 @@ struct DiligentSceneryBatch {
 
     // The returned selectedItem, if any, is valid while this batch's selection remains alive.
     [[nodiscard]] openbus::map::SceneryMaterialRuntimeState
-    resolveRuntime(const Variables* variables, std::optional<double> weatherBrightness) const;
+    resolveRuntime(const Variables* variables, std::optional<double> weatherBrightness,
+                   std::uint64_t scheduleVariationSeed = 0,
+                   std::optional<int> dayOfWeek = std::nullopt,
+                   bool schoolHoliday = false) const;
 
     // The caller owns pass ordering (including back-to-front sorting of transparent
     // draws), visibility/LOD culling, fallback texture, and temporal history.

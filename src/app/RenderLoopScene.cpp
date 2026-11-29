@@ -373,6 +373,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         "map", "RenderLoop::drawDiligentScene.updateMapSceneryResources");
     const auto& sharedVariables = simulationState_.sharedVariables();
     const auto weatherBrightness = sharedVariables.environmentBrightness();
+    const int dayOfWeek = static_cast<int>(sharedVariables.get("dayofweek"));
     const auto& roadWeather = sharedVariables.roadWeather();
     const openbus::rendering::DiligentMapWeather mapWeather{
         static_cast<float>(roadWeather.groundSnow), static_cast<float>(roadWeather.snow),
@@ -1578,7 +1579,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         renderer, sceneryUpdate.placements,
                                         reflectionMapSceneryPasses, reflectionView, {},
                                         std::nullopt, reflectionMinimumObjectViewportFraction_,
-                                        sceneryUpdate.resolvedAssets, &reflectionProjection);
+                                        sceneryUpdate.resolvedAssets, &reflectionProjection,
+                                        dayOfWeek, false);
                                 static_cast<void>(renderer.drawWeatherCloudsInReflection(
                                     reflectionView, reflectionProjection, reflectionEnvironment.fog,
                                     sharedVariables.weatherCloudType(),
@@ -1777,7 +1779,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             auto preparedMainMapScenery = openbus::app::prepareDiligentMapSceneryPlacements(
                 renderer, sceneryUpdate.placements, mainMapSceneryPasses, view, {},
                 weatherBrightness, mainViewMinimumObjectViewportFraction_,
-                sceneryUpdate.resolvedAssets);
+                sceneryUpdate.resolvedAssets, nullptr, dayOfWeek, false);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(

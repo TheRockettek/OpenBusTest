@@ -403,8 +403,9 @@ int main() {
                          simulation.sharedVariables().get("month") == 2.0F &&
                          simulation.sharedVariables().get("day") == 29.0F &&
                          simulation.sharedVariables().get("dayofyear") == 60.0F &&
+                         simulation.sharedVariables().get("dayofweek") == 4.0F &&
                          simulation.sharedVariables().get("time") == 1.0F,
-                     "simulation clock advances across leap-day midnight");
+                     "simulation clock advances across leap-day midnight and updates weekday");
     simulation.sharedVariables().configureSimulationClock(2024, 12, 31, 86399.0);
     valid &= require(simulation.sharedVariables().get("dayofyear") == 366.0F,
                      "leap year ends on day 366");
@@ -413,8 +414,9 @@ int main() {
                          simulation.sharedVariables().get("month") == 1.0F &&
                          simulation.sharedVariables().get("day") == 1.0F &&
                          simulation.sharedVariables().get("dayofyear") == 1.0F &&
+                         simulation.sharedVariables().get("dayofweek") == 3.0F &&
                          simulation.sharedVariables().get("time") == 0.0F,
-                     "simulation clock advances across year boundary");
+                     "simulation clock advances across year boundary and updates weekday");
     simulation.sharedVariables().configureSimulationClock(2024, 12, 31, 86399.75);
     simulation.sharedVariables().updateSimulationClock(0.20);
     valid &= require(simulation.sharedVariables().get("day") == 31.0F &&

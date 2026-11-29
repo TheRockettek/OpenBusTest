@@ -290,6 +290,7 @@ void SystemVariables::updateSimulationClock(double elapsedSeconds) {
         {"month", static_cast<float>(static_cast<unsigned>(calendarDate.month()))},
         {"year", static_cast<float>(static_cast<int>(calendarDate.year()))},
         {"dayofyear", static_cast<float>((currentDate - sys_days{firstDayOfYear}).count() + 1)},
+        {"dayofweek", static_cast<float>(weekday{currentDate}.c_encoding())},
     });
     if (solarLatitude_) {
         solarLighting_ = openbus::solarLighting(

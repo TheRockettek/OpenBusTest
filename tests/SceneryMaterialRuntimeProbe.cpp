@@ -49,13 +49,28 @@ int main() {
     }
     clock.set("time", 23.0F * 3600.0F);
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.375F) {
+        return fail("Residential night-map mode did not fade out at 23:00");
+    }
+    clock.set("time", 23.5F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 0.0F) {
-        return fail("Residential night-map mode remained active at 23:00");
+        return fail("Residential night-map mode remained active after its fade-out");
     }
     clock.set("time", 5.0F * 3600.0F);
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 0.0F) {
         return fail("Residential night-map mode remained active before 06:00");
+    }
+    clock.set("time", 6.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.375F) {
+        return fail("Residential night-map mode did not fade in at 06:00");
+    }
+    clock.set("time", 6.5F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.75F) {
+        return fail("Residential night-map mode did not finish fading in");
     }
     scheduledConfig.nightMapMode = 3;
     clock.set("time", 17.0F * 3600.0F);
@@ -65,10 +80,16 @@ int main() {
     }
     clock.set("time", 18.0F * 3600.0F);
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.375F) {
+        return fail("Commercial night-map mode did not fade out at 18:00");
+    }
+    clock.set("time", 18.5F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 0.0F) {
-        return fail("Commercial night-map mode remained active at 18:00");
+        return fail("Commercial night-map mode remained active after its fade-out");
     }
     scheduledConfig.nightMapMode = 4;
+    scheduledConfig.dayOfWeek = 2;
     clock.set("time", 14.0F * 3600.0F);
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 0.75F) {
@@ -76,9 +97,33 @@ int main() {
     }
     clock.set("time", 15.0F * 3600.0F);
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
-    if (result.nightmapStrength != 0.0F) {
-        return fail("School night-map mode remained active at 15:00");
+    if (result.nightmapStrength != 0.375F) {
+        return fail("School night-map mode did not fade out at 15:00");
     }
+    clock.set("time", 15.5F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("School night-map mode remained active after its fade-out");
+    }
+    scheduledConfig.dayOfWeek = 0;
+    clock.set("time", 12.0F * 3600.0F);
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("School night-map mode remained active on Sunday");
+    }
+    scheduledConfig.dayOfWeek = 6;
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("School night-map mode remained active on Saturday");
+    }
+    scheduledConfig.dayOfWeek = 2;
+    scheduledConfig.schoolHoliday = true;
+    result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (result.nightmapStrength != 0.0F) {
+        return fail("School night-map mode remained active during a school holiday");
+    }
+    scheduledConfig.schoolHoliday = false;
+    scheduledConfig.dayOfWeek.reset();
     clock.set("time", 0.0F);
     for (const int mode : {2, 3, 4}) {
         scheduledConfig.nightMapMode = mode;
@@ -87,6 +132,28 @@ int main() {
             return fail("Scheduled building night-map remained active at midnight");
         }
     }
+    scheduledConfig.nightMapMode = 2;
+    scheduledConfig.scheduleVariationSeed = 42;
+    clock.set("time", 6.0F * 3600.0F);
+    const auto variedSchedule =
+        openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    const auto repeatedSchedule =
+        openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+    if (variedSchedule.nightmapStrength != repeatedSchedule.nightmapStrength) {
+        return fail("Building light schedule variation was not deterministic");
+    }
+    bool scheduleVariationObserved = false;
+    for (std::uint64_t seed = 43; seed < 59; ++seed) {
+        scheduledConfig.scheduleVariationSeed = seed;
+        const auto candidate =
+            openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
+        scheduleVariationObserved |=
+            candidate.nightmapStrength != variedSchedule.nightmapStrength;
+    }
+    if (!scheduleVariationObserved) {
+        return fail("Building light schedules did not vary between placement seeds");
+    }
+    scheduledConfig.scheduleVariationSeed = 0;
     scheduledConfig.nightMapMode = 1;
     result = openbus::map::resolveSceneryMaterialRuntime(scheduledConfig, &clock, 0.25);
     if (result.nightmapStrength != 1.0F) {
