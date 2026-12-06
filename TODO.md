@@ -2146,11 +2146,13 @@ platforms have a reproducible build-and-smoke procedure.
 
 ## 7. Final release gate
 
-- [ ] Run the complete screenshot matrix for MAN DL05 and E400, retaining the
-  build revision, asset revision, logs, and expected results. This remains
-  blocked in the current checkout: `OPENBUS_OMSI_ROOT` is unset, and the five
-  existing files under `screenshots/` are basic automated captures rather than
-  the paired MAN DL05/E400 comparison matrix.
+- [~] Run the complete screenshot matrix for MAN DL05 and E400, retaining the
+  build revision, asset revision, logs, and expected results. MAN DL05 has
+  native HTTP captures for clear, fog, rain, and snow at noon and 23:00 on BRT
+  Berlin; a post-fix E400 capture on BotW 2.9 also completed with all standard
+  views. The E400 run used the installed OMSI root and code at `bd523c24`, but
+  the two buses do not yet have a paired same-map/weather comparison, and the
+  asset revision and expected-result baseline are not recorded.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording

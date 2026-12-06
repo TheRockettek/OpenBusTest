@@ -294,7 +294,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   The HTTP API does not expose a way to instantiate each scenery object, so
   representative in-scenario validation remains necessary.
 - **TODO backlog:** The backlog still contains unchecked and partial items.
-  The current count is 13 unchecked and 158 partial items. Existing
+  The current count is 12 unchecked and 159 partial items. Existing
   partial/unsupported behavior must not be changed to complete without
   implementation evidence and the required runtime checks.
 
