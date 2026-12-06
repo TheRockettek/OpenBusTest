@@ -34,6 +34,12 @@ repeatable evidence.
   were inspected. This is a local rendering/API smoke matrix for one
   map/vehicle pair, not visual OMSI parity or validation of ice accumulation
   or cabin heating.
+- A native HTTP run also loaded Grundorf with
+  `Vehicles/MAN_DL05/MAN_DL05.bus`. The API reached `ready`,
+  `capture_ready=true`, and an empty `last_error`; the capture manifest
+  recorded three passenger routes, 81 traffic vehicles, 52 waiting passengers,
+  and produced all six standard-view PNGs. Timetable line/course/trip counts
+  were zero, so this is a startup/rendering smoke test, not service validation.
 - Native HTTP captures also loaded Bad Karlstein with
   `Vehicles/MAN_DL05/MAN_DL05.bus` and `BotW 2.9` with
   `Vehicles/Dennis_Enviro400/E400_NWFB_fictional.bus` plus

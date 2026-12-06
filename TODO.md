@@ -172,8 +172,13 @@ verified OMSI parity:
   are recorded in `Docs/INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md`.
   Bad Kinzau 3 also reached ready with MAN DL05 (37 passenger routes, 30
   traffic vehicles, 460 waiting passengers) and completed a standard-view
-  capture. In contrast, HTTP scenario attempts for Baumgarten and
-  Berlin-Gatow und Kladow did not reach ready within bounded waits: both jobs
+  capture. A further native HTTP run loaded Grundorf with MAN DL05; it reported
+  three passenger routes, 81 traffic vehicles in the capture manifest, and 52
+  waiting passengers, then produced all six standard-view PNGs with an empty
+  runtime error. Timetable line/course/trip counts were zero, so it was a
+  rendering/startup check only. In contrast, HTTP scenario attempts for
+  Baumgarten and Berlin-Gatow und Kladow did not reach ready within bounded
+  waits: both jobs
   remained running while the API stayed at the menu with no selected map.
   Baumgarten's runtime log reached scene loading for 111 tiles before
   progress stopped; Berlin-Gatow emitted configuration diagnostics but no
