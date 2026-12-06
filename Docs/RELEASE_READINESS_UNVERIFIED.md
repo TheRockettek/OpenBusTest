@@ -156,6 +156,15 @@ repeatable evidence.
   stops. Separately, stop-pose registration reported 62 missing stops on 25
   routes, including 14 with no located stops. This validates a selected
   map/HOF pair and catalog availability, not every route or stop.
+- A separate native HTTP run loaded Berlin-Spandau with the Gemini Roadcar
+  (`Vehicles/[BP] Gemini/G1_B7_10.6m_ZF_Roadcar_FX06_NewDashGasket.bus`).
+  It reached `ready` and `capture_ready=true`, reported 129 passenger routes,
+  900 waiting passengers, and an empty `last_error`, then captured all six
+  standard views and a manifest. Native OSC was enabled for 32 scripts, with
+  no Lua selection or fallback observed and no error-level log entries. No HOF
+  was selected: the timetable catalog remained empty, and the route-search log
+  found zero complete routes and 45 partial prefix fallbacks. This validates
+  startup/rendering for this map/bus pair, not timetable eligibility.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
