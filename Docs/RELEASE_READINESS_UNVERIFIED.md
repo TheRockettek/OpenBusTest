@@ -130,10 +130,11 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
 - **Maps:** The all-map asset scan has not produced a complete, successful
   report for all 48 maps. Reports produced so far exit with findings and state
   that transitive assets, runtime-selected variants, and some OMSI formats are
-  not fully checked. The current report contains only five maps: Bad Karlstein,
-  Bad Kinzau 3, Baumgarten, Berlin 300, and Berlin-Gatow und Kladow. All five
-  reports exit with findings and are explicitly marked incomplete. HTTP
-  scenarios have not been run for every map. Direct `global.cfg` validation
+  not fully checked. The last combined report contains five maps: Bad
+  Karlstein, Bad Kinzau 3, Baumgarten, Berlin 300, and Berlin-Gatow und Kladow.
+  Focused HTTP and asset-check runs have since added evidence for representative
+  map/bus pairs, but have not completed whole-corpus coverage. HTTP scenarios
+  have not been run for every map. Direct `global.cfg` validation
   through `OpenBusConfigAudit` is explicitly reported as unsupported and
   deferred to map-asset validation and HTTP runtime checks; it is not evidence
   that any map passed. The full installation audit found 54 `global.cfg` paths,
@@ -146,7 +147,12 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   remains explicitly incomplete, including 216 unsupported-section findings
   such as timetable `path_2`, `newtour`, `priority`, and
   `profile_otherstopping`. This audit correction improves diagnostics but does
-  not certify the map. A recent Berlin-300 HTTP scenario job reached
+  not certify the map. The focused Berlin-Gatow asset scan checked 206 tiles
+  and reported 4,756 findings, including 3,663 missing placed-object
+  references, 474 unsupported sections, and 331 unsupported tile sidecars.
+  Its output is also explicitly incomplete; examples of missing trees under
+  `Sceneryobjects\Trees_MC` were absent from the installed asset tree. A recent
+  Berlin-300 HTTP scenario job reached
   runtime-ready, but the application exited before state inspection or capture
   while drawing the static `Taxi3.o3d` scenery model with a negative specular
   channel. This

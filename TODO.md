@@ -1728,6 +1728,9 @@ the outstanding implementation and validation tasks:
   the map dependency audit; the focused validation probe covers the regression.
   A fresh Baumgarten scan dropped from 2,223 findings to 504 after this fix,
   but remains explicitly incomplete with 216 unsupported-section findings.
+  A focused Berlin-Gatow scan checked 206 tiles and reported 4,756 findings,
+  including 3,663 missing placed-object references and 474 unsupported
+  sections; it is also incomplete and does not establish runtime readiness.
   Base AI lists and discovered `ailists_#upd.cfg` files have supported `.bus`
   and `.ovh` references checked in `[ailist]`, `[aigroup_2]`, and
   `[aigroup_depot_typgroup_*]` records. Base `.zug` consists in `[ailist]` and
