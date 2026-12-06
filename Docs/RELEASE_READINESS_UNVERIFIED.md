@@ -70,6 +70,14 @@ repeatable evidence.
   and six tasks queued. No further progress appeared during the final bounded
   wait. The exact blocking work is unknown; this is not evidence that the map
   failed parsing or reached ready, and Haren is not counted as validated.
+- A second Haren attempt after the scenery model-config fixes started loading
+  the 76-tile scene and parsed its tile index, but the last log entry was
+  `Map tile index parsed; connecting road and traffic route networks.` The job
+  remained `running`, API state stayed at `phase=menu` with no selected map or
+  bus, and neither index-phase completion nor a capture appeared during a
+  further four-minute wait. This points to a stall during road/traffic network
+  finalization, but does not isolate the blocking operation. Haren remains
+  unvalidated.
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a
@@ -159,7 +167,13 @@ repeatable evidence.
   collision geometry; a focused builder probe verifies the fallback rather
   than degenerate triangles. Bus-model bounds remain strictly positive to
   prevent overriding a validated BUS collision box with zero dimensions.
-  Native OMSI collision parity remains unverified.
+  Native OMSI collision parity remains unverified. A post-fix native HTTP run
+  on BotW 2.9 with `E400_NWFB_fictional.bus` and selected `BoTW.hof` also
+  completed: scenario job `job-1` and capture job `job-2` succeeded, producing
+  all six views and a manifest with `ready=true`, `capture_ready=true`, and an
+  empty `last_error`. Runtime logs confirmed the native OSC backend was enabled
+  for map and vehicle scripts; no Lua selection/fallback or script compilation
+  failure appeared in this run log. This remains a single map/bus scenario.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -273,8 +287,12 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   records. Their unresolved semantics are tracked in
   [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
   Other missing variable/constant files and parser findings still require
-  classification. The HTTP API does not expose a way to instantiate each
-  scenery object, so representative in-scenario validation remains necessary.
+  classification. The Haren runtime attempt also reported unknown `[depot]`,
+  `[nocolission]`, and `[collisionsmesh]` tags in installed SCOs; they are
+  cataloged without assuming aliases in
+  [UNIMPLEMENTED_CONFIGURATION_KEYWORDS.md](UNIMPLEMENTED_CONFIGURATION_KEYWORDS.md).
+  The HTTP API does not expose a way to instantiate each scenery object, so
+  representative in-scenario validation remains necessary.
 - **TODO backlog:** The backlog still contains unchecked and partial items.
   The current count is 13 unchecked and 158 partial items. Existing
   partial/unsupported behavior must not be changed to complete without
