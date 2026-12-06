@@ -61,12 +61,15 @@ repeatable evidence.
   scene loading for 111 tiles; Berlin-Gatow emitted configuration diagnostics
   but no ready state or capture. Neither map is counted as validated, and
   these runtime-load blockers require separate diagnosis.
-- Haren with MAN DL05 was also submitted through the HTTP API, but the job
-  remained `running` with `scenario selection is being applied` for a bounded
-  four-minute wait. The API state remained `phase=menu` with no selected map or
-  bus and `capture_ready=false`; no capture was produced. This is an unresolved
-  scenario-selection/runtime result, not evidence that Haren loaded or failed
-  map parsing, and Haren is not counted as validated.
+- A fresh bounded HTTP attempt on Haren with MAN DL05 remained `running` with
+  `scenario selection is being applied` for four minutes. The API state stayed
+  at `phase=menu` with no selected map or bus and `capture_ready=false`; no
+  capture was produced. Logs show that the 76-tile map index phase completed
+  and active-tile loading began, but progress stopped after five terrain tiles:
+  six parsed items were waiting for assets, with all four asset workers active
+  and six tasks queued. No further progress appeared during the final bounded
+  wait. The exact blocking work is unknown; this is not evidence that the map
+  failed parsing or reached ready, and Haren is not counted as validated.
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a
