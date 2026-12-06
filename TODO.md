@@ -152,6 +152,10 @@ verified OMSI parity:
   `MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus` at noon in clear weather
   (`capture_ready=true`, capture job succeeded); the other weather/lighting
   conditions, additional map/vehicle pairs and OMSI comparisons remain open.
+  A native-backend HTTP capture also covers Cotterell with
+  `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
+  timetable lines/courses/trips and two itinerary-inaccurate AI prefix
+  fallbacks, so timetable service remains unverified.
 
 ## 1. Lock down physics and wheel stability
 

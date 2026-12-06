@@ -29,6 +29,15 @@ repeatable evidence.
   capture containing the standard views, driver view 7, and manifest. This
   exercised the installed two-value `[CTC]` model form and articulated startup;
   it covers one map/vehicle pair only.
+- An additional HTTP scenario loaded Cotterell with
+  `Vehicles/MAN_DL05/MAN_DL05.bus` using `OPENBUS_SCRIPT_BACKEND=native`.
+  Runtime logs confirmed the native OSC backend was enabled for 25 scripts;
+  the API reported `ready`, `capture_ready=true`, and an empty `last_error`,
+  and capture job `job-2` produced the standard views, driver view 7, and
+  manifest. The state had 11 passenger routes, 136 traffic vehicles, and 196
+  waiting passengers, but zero timetable lines/courses/trips. Logs reported
+  zero complete timetable routes and two partial prefix fallbacks, so this is
+  not timetable-service validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
