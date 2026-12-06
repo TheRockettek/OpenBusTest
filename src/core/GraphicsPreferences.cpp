@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 24> keys = {"display.mode",
+constexpr std::array<std::string_view, 26> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -51,7 +51,9 @@ constexpr std::array<std::string_view, 24> keys = {"display.mode",
                                                    "debug.temporal_view",
                                                    "streaming.map_chunk_radius",
                                                    "visibility.scenery_complexity_limit",
-                                                   "visibility.show_help_arrows"};
+                                                   "visibility.show_help_arrows",
+                                                   "lighting.directional_shadows",
+                                                   "lighting.directional_shadow_quality"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -72,6 +74,18 @@ double parseNumber(std::string_view value) {
 }
 
 void assign(GraphicsPreferences& preferences, std::string_view key, std::string_view value) {
+    if (key == keys[25]) {
+        if (value == "low") {
+            preferences.directionalShadowQuality = DirectionalShadowQuality::Low;
+        } else if (value == "medium") {
+            preferences.directionalShadowQuality = DirectionalShadowQuality::Medium;
+        } else if (value == "high") {
+            preferences.directionalShadowQuality = DirectionalShadowQuality::High;
+        } else {
+            throw std::invalid_argument("quality must be low, medium or high");
+        }
+        return;
+    }
     if (key == keys[0]) {
         if (value != "windowed" && value != "borderless" && value != "exclusive") {
             throw std::invalid_argument("mode must be windowed, borderless or exclusive");
@@ -79,11 +93,13 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         preferences.windowMode = std::string(value);
         return;
     }
-    if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23]) {
+    if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23] ||
+        key == keys[24]) {
         bool* setting = key == keys[5]    ? &preferences.vsync
                         : key == keys[16] ? &preferences.vehicleFrustumCulling
                         : key == keys[17] ? &preferences.generateTextureMipmaps
-                                          : &preferences.showHelpArrows;
+                        : key == keys[23] ? &preferences.showHelpArrows
+                                          : &preferences.directionalShadows;
         if (value == "true" || value == "1") {
             *setting = true;
         } else if (value == "false" || value == "0") {
@@ -258,6 +274,21 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
     }
     if (key == keys[23])
         stream << (preferences.showHelpArrows ? "true" : "false");
+    if (key == keys[24])
+        stream << (preferences.directionalShadows ? "true" : "false");
+    if (key == keys[25]) {
+        switch (preferences.directionalShadowQuality) {
+        case DirectionalShadowQuality::Low:
+            stream << "low";
+            break;
+        case DirectionalShadowQuality::Medium:
+            stream << "medium";
+            break;
+        case DirectionalShadowQuality::High:
+            stream << "high";
+            break;
+        }
+    }
     return stream.str();
 }
 
@@ -426,6 +457,10 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.sceneryComplexityLimit = edited.sceneryComplexityLimit;
     if (edited.showHelpArrows != baseline.showHelpArrows)
         disk.showHelpArrows = edited.showHelpArrows;
+    if (edited.directionalShadows != baseline.directionalShadows)
+        disk.directionalShadows = edited.directionalShadows;
+    if (edited.directionalShadowQuality != baseline.directionalShadowQuality)
+        disk.directionalShadowQuality = edited.directionalShadowQuality;
     return disk;
 }
 

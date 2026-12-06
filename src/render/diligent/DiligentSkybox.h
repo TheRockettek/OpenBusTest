@@ -30,7 +30,8 @@ class DiligentSkybox final {
     void draw(Diligent::IDeviceContext& context, const Matrix4& view, const Matrix4& projection,
               const std::array<Diligent::ITextureView*, 3>& textures,
               const std::array<double, 3>& stageWeights, const std::array<double, 3>& sunDirection,
-              bool useStages, bool hasSkyTexture);
+              const std::array<double, 3>& moonDirection, double moonIlluminatedFraction,
+              Diligent::ITextureView* moonTexture, bool useStages, bool hasSkyTexture);
 
   private:
     struct Impl;

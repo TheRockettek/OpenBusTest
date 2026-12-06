@@ -86,6 +86,11 @@ inline std::array<float, 16> clipTransformRows(const Matrix4& matrix, float mini
     return rows;
 }
 
+inline std::array<float, 16> shadowClipTransformRows(const Matrix4& matrix, float minimumNdcZ,
+                                                     bool depthAlreadyInDeviceNdc) {
+    return depthAlreadyInDeviceNdc ? matrixRows(matrix) : clipTransformRows(matrix, minimumNdcZ);
+}
+
 inline std::array<float, 16> deviceNdcTransformRows(const Matrix4& matrix) {
     return matrixRows(matrix);
 }

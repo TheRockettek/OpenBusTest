@@ -41,6 +41,7 @@ vehicle_texture_scale = 1.0
 
 [lighting]
 scenery_light_limit = 0
+directional_shadows = true
 
 [antialiasing]
 mode = off
@@ -76,6 +77,7 @@ vehicle_frustum_culling = true
 | `textures.vehicle_texture_scale` | Vehicle texture resolution factor, `0.25`–`1.0` | Live after saving |
 | `streaming.map_chunk_radius` | Number of map tiles kept in each direction around the player, `0`–`5`; radius `2` is up to a `5x5` tile window | Live after saving |
 | `lighting.scenery_light_limit` | Maximum scenery lights affecting active map tiles; `0` is unlimited, otherwise `1`–`16384` nearest lights | Live after saving |
+| `lighting.directional_shadows` | `true` enables three cascades for sunlit map geometry and scenery: Low uses 1024x1024 texels per cascade, Medium 2048x2048, and High 4096x4096. The shadowed direct-sun term is complemented by an unshadowed upper-sky diffuse fill that grows with daylight, softening shadow contrast without changing the sun or shadow direction. Approximate moonlight shadows are used when the sun is below -6°, the moon is above 2°, and it is more than 2% illuminated. Lunar position and phase follow the simulation calendar and configured latitude; `Texture\mond.bmp` is used for the sky disk when available. Shadow refreshes start on the selected quality preset's cadence, process at most four map-tile/scenery sources and draw at most eight casters per frame into a staging map set; the complete set is published when all cascades finish, so a large scene can take longer to refresh while the previous complete shadows remain visible. `false` disables directional shadows. | Live after saving |
 | `antialiasing.mode` | `off`, `fxaa`, `msaa` or `smaa` | Live after saving |
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
@@ -135,11 +137,11 @@ used.
 The quality preset selector in either menu applies a starting point to implemented world render,
 reflection, visibility, texture-resolution, and scenery-light controls:
 
-| Preset | World render scale | Map texture scale | Vehicle texture scale | Scenery-light cap | Reflection target | Update interval | Reflection cap | Main/mirror culling threshold |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Low | 50% | 50% | 50% | 128 | 256 | 3 frames | 30 FPS | 0.25% / 0.5% |
-| Medium | 75% | 75% | 75% | 512 | 512 | 2 frames | 45 FPS | 0.1% / 0.2% |
-| High | 100% | 100% | 100% | Unlimited | 1024 | Every frame | Unlimited | Disabled |
+| Preset | World render scale | Map texture scale | Vehicle texture scale | Scenery-light cap | Directional shadows | Reflection target | Update interval | Reflection cap | Main/mirror culling threshold |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
+| Low | 50% | 50% | 50% | 128 | Off | 256 | 3 frames | 30 FPS | 0.25% / 0.5% |
+| Medium | 75% | 75% | 75% | 512 | On | 512 | 2 frames | 45 FPS | 0.1% / 0.2% |
+| High | 100% | 100% | 100% | Unlimited | On | 1024 | Every frame | Unlimited | Disabled |
 
 Presets do not change display settings, VSync, the main frame-rate cap, anti-aliasing, anisotropic
 filtering, mipmap generation, or advanced vehicle frustum culling. They skip values controlled by

@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstring>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 #include <vector>
 
@@ -51,6 +52,8 @@ cbuffer SkyParameters
     float4 ProjectionAndTextureMode;
     float4 SunDirectionAndEnabled;
     float4 SkyStageWeights;
+    float4 MoonDirectionAndVisibility;
+    float4 MoonPhaseAndAngularRadius;
     float4 SkyMvpRow0;
     float4 SkyMvpRow1;
     float4 SkyMvpRow2;
@@ -92,11 +95,14 @@ cbuffer SkyParameters
     float4 ProjectionAndTextureMode;
     float4 SunDirectionAndEnabled;
     float4 SkyStageWeights;
+    float4 MoonDirectionAndVisibility;
+    float4 MoonPhaseAndAngularRadius;
 };
 
 Texture2D SkyTexture0;
 Texture2D SkyTexture1;
 Texture2D SkyTexture2;
+Texture2D MoonTexture;
 SamplerState SkySampler;
 
 float3 proceduralSky(float3 ray)
@@ -116,6 +122,35 @@ float2 skyTextureCoordinates(float3 ray)
                   1.0 - elevation * 0.6366197724);
 }
 
+float3 addMoon(float3 skyColor, float3 worldRay)
+{
+    if (MoonDirectionAndVisibility.w < 0.5)
+        return skyColor;
+    float3 moonDirection = normalize(MoonDirectionAndVisibility.xyz);
+    float moonCosine = dot(worldRay, moonDirection);
+    float angularRadius = MoonPhaseAndAngularRadius.y;
+    if (moonCosine <= cos(angularRadius))
+        return skyColor;
+    float3 right = cross(float3(0.0, 0.0, 1.0), moonDirection);
+    if (dot(right, right) < 0.000001)
+        right = float3(1.0, 0.0, 0.0);
+    right = normalize(right);
+    float3 up = normalize(cross(moonDirection, right));
+    float2 disk = float2(dot(worldRay, right), dot(worldRay, up)) / sin(angularRadius);
+    float radiusSquared = dot(disk, disk);
+    float edge = 1.0 - smoothstep(0.94, 1.0, radiusSquared);
+    float3 surfaceNormal =
+        normalize(right * disk.x + up * disk.y -
+                  moonDirection * sqrt(max(1.0 - radiusSquared, 0.0)));
+    float illuminated = smoothstep(-0.12, 0.12,
+                                   dot(surfaceNormal, normalize(SunDirectionAndEnabled.xyz)));
+    float2 uv = float2(disk.x * 0.5 + 0.5, 0.5 - disk.y * 0.5);
+    float3 albedo = MoonTexture.Sample(SkySampler, uv).rgb;
+    float nightVisibility = SunDirectionAndEnabled.w > 0.5 ? 0.18 : 0.85;
+    float brightness = nightVisibility * sqrt(MoonPhaseAndAngularRadius.x);
+    return skyColor + albedo * illuminated * edge * brightness;
+}
+
 float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
 {
     float3 viewRay = normalize(float3(positionNdc / ProjectionAndTextureMode.xy, -1.0));
@@ -129,6 +164,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
     if (textureMode > 2.5)
     {
         float2 uv = skyTextureCoordinates(worldRay);
+        uv.x -= ProjectionAndTextureMode.w;
         skyColor = float3(0.0, 0.0, 0.0);
         if (SkyStageWeights.x > 0.0)
             skyColor += SkyTexture0.Sample(SkySampler, uv).rgb * SkyStageWeights.x;
@@ -140,6 +176,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
     else if (textureMode > 0.5)
     {
         float2 uv = skyTextureCoordinates(worldRay);
+        uv.x -= ProjectionAndTextureMode.w;
         skyColor = SkyTexture0.Sample(SkySampler, uv).rgb;
     }
     else
@@ -160,7 +197,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
         }
     }
 
-    return float4(skyColor, 1.0);
+    return float4(addMoon(skyColor, worldRay), 1.0);
 }
 )";
 
@@ -173,6 +210,8 @@ cbuffer SkyParameters
     float4 ProjectionAndTextureMode;
     float4 SunDirectionAndEnabled;
     float4 SkyStageWeights;
+    float4 MoonDirectionAndVisibility;
+    float4 MoonPhaseAndAngularRadius;
     float4 SkyMvpRow0;
     float4 SkyMvpRow1;
     float4 SkyMvpRow2;
@@ -182,6 +221,7 @@ cbuffer SkyParameters
 Texture2D SkyTexture0;
 Texture2D SkyTexture1;
 Texture2D SkyTexture2;
+Texture2D MoonTexture;
 SamplerState SkySampler;
 
 struct PixelInput
@@ -192,25 +232,27 @@ struct PixelInput
 };
 float4 main(PixelInput input) : SV_TARGET0
 {
+    float2 uv = input.TexCoord;
+    uv.x -= ProjectionAndTextureMode.w;
     float3 skyColor;
     if (ProjectionAndTextureMode.z > 2.5)
     {
         skyColor = float3(0.0, 0.0, 0.0);
         if (SkyStageWeights.x > 0.0)
-            skyColor += SkyTexture0.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.x;
+            skyColor += SkyTexture0.Sample(SkySampler, uv).rgb * SkyStageWeights.x;
         if (SkyStageWeights.y > 0.0)
-            skyColor += SkyTexture1.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.y;
+            skyColor += SkyTexture1.Sample(SkySampler, uv).rgb * SkyStageWeights.y;
         if (SkyStageWeights.z > 0.0)
-            skyColor += SkyTexture2.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.z;
+            skyColor += SkyTexture2.Sample(SkySampler, uv).rgb * SkyStageWeights.z;
     }
     else
     {
-        skyColor = SkyTexture0.Sample(SkySampler, input.TexCoord).rgb;
+        skyColor = SkyTexture0.Sample(SkySampler, uv).rgb;
     }
 
+    float3 worldRay = normalize(input.WorldRay);
     if (SunDirectionAndEnabled.w > 0.5)
     {
-        float3 worldRay = normalize(input.WorldRay);
         float sunCosine = dot(worldRay, SunDirectionAndEnabled.xyz);
         if (sunCosine > 0.985)
         {
@@ -219,6 +261,35 @@ float4 main(PixelInput input) : SV_TARGET0
             skyColor = skyColor * (1.0 - halo * 0.45)
                      + float3(1.0, 0.84, 0.53) * halo
                      + float3(1.0, 0.91, 0.72) * disk;
+        }
+    }
+    if (MoonDirectionAndVisibility.w > 0.5)
+    {
+        float3 moonDirection = normalize(MoonDirectionAndVisibility.xyz);
+        float moonCosine = dot(worldRay, moonDirection);
+        float angularRadius = MoonPhaseAndAngularRadius.y;
+        if (moonCosine > cos(angularRadius))
+        {
+            float3 right = cross(float3(0.0, 0.0, 1.0), moonDirection);
+            if (dot(right, right) < 0.000001)
+                right = float3(1.0, 0.0, 0.0);
+            right = normalize(right);
+            float3 up = normalize(cross(moonDirection, right));
+            float2 disk = float2(dot(worldRay, right), dot(worldRay, up)) /
+                          sin(angularRadius);
+            float radiusSquared = dot(disk, disk);
+            float edge = 1.0 - smoothstep(0.94, 1.0, radiusSquared);
+            float3 surfaceNormal =
+                normalize(right * disk.x + up * disk.y -
+                          moonDirection * sqrt(max(1.0 - radiusSquared, 0.0)));
+            float illuminated =
+                smoothstep(-0.12, 0.12,
+                           dot(surfaceNormal, normalize(SunDirectionAndEnabled.xyz)));
+            float2 uv = float2(disk.x * 0.5 + 0.5, 0.5 - disk.y * 0.5);
+            float3 albedo = MoonTexture.Sample(SkySampler, uv).rgb;
+            float nightVisibility = SunDirectionAndEnabled.w > 0.5 ? 0.18 : 0.85;
+            float brightness = nightVisibility * sqrt(MoonPhaseAndAngularRadius.x);
+            skyColor += albedo * illuminated * edge * brightness;
         }
     }
     return float4(skyColor, 1.0);
@@ -240,6 +311,8 @@ struct alignas(16) SkyParameters {
     std::array<float, 4> projectionAndTextureMode;
     std::array<float, 4> sunDirectionAndEnabled;
     std::array<float, 4> stageWeights;
+    std::array<float, 4> moonDirectionAndVisibility;
+    std::array<float, 4> moonPhaseAndAngularRadius;
     std::array<float, 4> skyMvpRow0;
     std::array<float, 4> skyMvpRow1;
     std::array<float, 4> skyMvpRow2;
@@ -247,7 +320,7 @@ struct alignas(16) SkyParameters {
 };
 
 static_assert(sizeof(SkyMeshVertex) == sizeof(float) * 5);
-static_assert(sizeof(SkyParameters) == sizeof(float) * 40);
+static_assert(sizeof(SkyParameters) == sizeof(float) * 48);
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -321,6 +394,7 @@ struct DiligentSkybox::Impl {
             {SHADER_TYPE_PIXEL, "SkyTexture0", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "SkyTexture1", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "SkyTexture2", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_PIXEL, "MoonTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
         };
         info.PSODesc.ResourceLayout.Variables = variables;
         info.PSODesc.ResourceLayout.NumVariables = static_cast<Uint32>(std::size(variables));
@@ -446,14 +520,20 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
                           const Matrix4& projection,
                           const std::array<Diligent::ITextureView*, 3>& textures,
                           const std::array<double, 3>& stageWeights,
-                          const std::array<double, 3>& sunDirection, bool useStages,
-                          bool hasSkyTexture) {
+                          const std::array<double, 3>& sunDirection,
+                          const std::array<double, 3>& moonDirection,
+                          double moonIlluminatedFraction, Diligent::ITextureView* moonTexture,
+                          bool useStages, bool hasSkyTexture) {
     if (!std::all_of(view.begin(), view.end(), [](double value) { return std::isfinite(value); }) ||
         !std::all_of(projection.begin(), projection.end(),
                      [](double value) { return std::isfinite(value); }) ||
         projection[0] == 0.0 || projection[5] == 0.0 ||
         !std::all_of(sunDirection.begin(), sunDirection.end(),
                      [](double value) { return std::isfinite(value); }) ||
+        !std::all_of(moonDirection.begin(), moonDirection.end(),
+                     [](double value) { return std::isfinite(value); }) ||
+        !std::isfinite(moonIlluminatedFraction) || moonIlluminatedFraction < 0.0 ||
+        moonIlluminatedFraction > 1.0 ||
         !std::all_of(stageWeights.begin(), stageWeights.end(),
                      [](double value) { return std::isfinite(value) && value >= 0.0; })) {
         throw std::invalid_argument("Diligent skybox camera, sun, or stage weights are invalid");
@@ -467,6 +547,10 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
     if (sunLength <= 1.0e-8) {
         throw std::invalid_argument("Diligent skybox sun direction must be non-zero");
     }
+    const double moonLength = std::hypot(moonDirection[0], moonDirection[1], moonDirection[2]);
+    if (moonIlluminatedFraction > 0.0 && moonLength <= 1.0e-8) {
+        throw std::invalid_argument("Diligent skybox moon direction must be non-zero");
+    }
     const auto rows = diligent_detail::matrixRows(view);
     Matrix4 cameraCenteredView = view;
     cameraCenteredView[12] = 0.0;
@@ -476,16 +560,31 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
         diligent_detail::matrixRows(multiplyMatrix4(projection, cameraCenteredView));
     const auto normalizedSun = std::array<double, 3>{
         sunDirection[0] / sunLength, sunDirection[1] / sunLength, sunDirection[2] / sunLength};
+    const auto normalizedMoon =
+        moonLength > 1.0e-8
+            ? std::array<double, 3>{moonDirection[0] / moonLength, moonDirection[1] / moonLength,
+                                    moonDirection[2] / moonLength}
+            : std::array<double, 3>{0.0, 0.0, 1.0};
+    const float skyTextureRotation = static_cast<float>(
+        -std::atan2(normalizedSun[1], normalizedSun[0]) / (2.0 * std::numbers::pi_v<double>));
+    constexpr double moonAngularRadiusRadians = 0.00465;
+    const bool moonVisible =
+        moonTexture != nullptr && normalizedMoon[2] > 0.0 && moonIlluminatedFraction > 0.01;
     const float textureMode = useStages ? 3.0F : hasSkyTexture ? 1.0F : 0.0F;
     const SkyParameters values{
         {rows[0], rows[1], rows[2], rows[3]},
         {rows[4], rows[5], rows[6], rows[7]},
         {rows[8], rows[9], rows[10], rows[11]},
-        {static_cast<float>(projection[0]), static_cast<float>(projection[5]), textureMode, 0.0F},
+        {static_cast<float>(projection[0]), static_cast<float>(projection[5]), textureMode,
+         skyTextureRotation},
         {static_cast<float>(normalizedSun[0]), static_cast<float>(normalizedSun[1]),
          static_cast<float>(normalizedSun[2]), normalizedSun[2] > 0.0 ? 1.0F : 0.0F},
         {static_cast<float>(stageWeights[0]), static_cast<float>(stageWeights[1]),
          static_cast<float>(stageWeights[2]), 0.0F},
+        {static_cast<float>(normalizedMoon[0]), static_cast<float>(normalizedMoon[1]),
+         static_cast<float>(normalizedMoon[2]), moonVisible ? 1.0F : 0.0F},
+        {static_cast<float>(moonIlluminatedFraction), static_cast<float>(moonAngularRadiusRadians),
+         0.0F, 0.0F},
         {skyMvpRows[0], skyMvpRows[1], skyMvpRows[2], skyMvpRows[3]},
         {skyMvpRows[4], skyMvpRows[5], skyMvpRows[6], skyMvpRows[7]},
         {skyMvpRows[8], skyMvpRows[9], skyMvpRows[10], skyMvpRows[11]},
@@ -501,6 +600,10 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
         require(variable != nullptr, "Diligent skybox texture binding is missing");
         variable->Set(textures[index]);
     }
+    auto* moonTextureVariable =
+        activeBindings.GetVariableByName(Diligent::SHADER_TYPE_PIXEL, "MoonTexture");
+    require(moonTextureVariable != nullptr, "Diligent skybox moon texture binding is missing");
+    moonTextureVariable->Set(moonTexture != nullptr ? moonTexture : textures[0]);
     void* mapped = nullptr;
     context.MapBuffer(impl_->parameters, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD, mapped);
     require(mapped != nullptr, "Failed to map Diligent skybox parameters");

@@ -13,17 +13,16 @@ struct ITextureView;
 
 namespace openbus::rendering {
 
-// One depth-array slice per scheduled spotlight lets a render pass clear a
-// single light without clearing neighboring lights' shadow data.
-class DiligentSpotlightShadowMaps final {
+// A depth-array slice belongs to one shadow camera and can be cleared independently.
+class DiligentShadowMapArray final {
   public:
-    static constexpr Diligent::Uint32 MAX_LIGHTS = 64;
+    static constexpr Diligent::Uint32 MAX_LAYERS = 64;
 
-    DiligentSpotlightShadowMaps(Diligent::IRenderDevice& device, Diligent::Uint32 resolution,
-                                Diligent::Uint32 capacity);
-    ~DiligentSpotlightShadowMaps();
-    DiligentSpotlightShadowMaps(const DiligentSpotlightShadowMaps&) = delete;
-    DiligentSpotlightShadowMaps& operator=(const DiligentSpotlightShadowMaps&) = delete;
+    DiligentShadowMapArray(Diligent::IRenderDevice& device, Diligent::Uint32 resolution,
+                           Diligent::Uint32 capacity);
+    ~DiligentShadowMapArray();
+    DiligentShadowMapArray(const DiligentShadowMapArray&) = delete;
+    DiligentShadowMapArray& operator=(const DiligentShadowMapArray&) = delete;
 
     [[nodiscard]] Diligent::Uint32 resolution() const noexcept;
     [[nodiscard]] Diligent::Uint32 capacity() const noexcept;

@@ -70,7 +70,25 @@ buildDiligentSceneLighting(const Matrix4& view, std::optional<std::array<double,
     lighting.ambientIntensity = static_cast<float>(
         std::max(ambientIntensity, reflectionPass ? reflectionAmbientFloor : 0.0));
     lighting.diffuseIntensity = static_cast<float>(0.42 * brightness);
+    lighting.skyLightIntensity = static_cast<float>(0.12 * brightness);
     lighting.weatherBrightness = static_cast<float>(brightness);
+    std::array<double, 3> worldUpView = {};
+    for (std::size_t row = 0; row < worldUpView.size(); ++row) {
+        worldUpView[row] = view[row + 8];
+    }
+    const double worldUpLength = std::hypot(worldUpView[0], worldUpView[1], worldUpView[2]);
+    if (!isFinite(worldUpLength) || worldUpLength < 1.0e-12) {
+        throw std::invalid_argument("Diligent view-space world-up direction is invalid");
+    }
+    for (std::size_t row = 0; row < lighting.skyLightDirectionView.size(); ++row) {
+        const double component = worldUpView[row] / worldUpLength;
+        if (!isFinite(component) ||
+            std::abs(component) > static_cast<double>(std::numeric_limits<float>::max())) {
+            throw std::invalid_argument(
+                "Diligent view-space world-up direction exceeds float range");
+        }
+        lighting.skyLightDirectionView[row] = static_cast<float>(component);
+    }
     for (std::size_t row = 0; row < lighting.lightDirectionView.size(); ++row) {
         const double component = view[row] * worldDirection[0] + view[row + 4] * worldDirection[1] +
                                  view[row + 8] * worldDirection[2];

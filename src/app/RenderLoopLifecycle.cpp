@@ -511,6 +511,13 @@ RenderLoop::~RenderLoop() {
         glfwSetInputMode(window_, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
     }
     diligentMapSceneryUpdateCache_.reset();
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    diligentDirectionalShadowCameras_.reset();
+    diligentDirectionalShadowActiveCameras_.reset();
+    diligentDirectionalShadowRefresh_.reset();
+    diligentDirectionalShadowUsesMoon_ = false;
+    diligentDirectionalShadowLastUpdateFrame_ = 0;
+#endif
     mapRenderer_.reset();
     playerVehicle_ = nullptr;
     assetRequestManager_->join();

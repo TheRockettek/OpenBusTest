@@ -1907,7 +1907,7 @@ void RenderLoop::updatePostPhysicsVariables(BusSimulation& simulation) {
     const double simulationTime = simulation.simulationTime();
     if (hasPreviousCalendarSimulationTime_ && simulationTime >= previousCalendarSimulationTime_) {
         const double elapsed = simulationTime - previousCalendarSimulationTime_;
-        calendarElapsedSeconds_ += elapsed;
+        calendarElapsedSeconds_ += elapsed * (debugFastMapClock_ ? 60.0 : 1.0);
         simulationState_.sharedVariables().advanceRoadWeather(elapsed);
     }
     previousCalendarSimulationTime_ = simulationTime;

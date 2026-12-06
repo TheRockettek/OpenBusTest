@@ -8,13 +8,59 @@
 #include "render/diligent/DiligentMapTileSet.h"
 #include "render/diligent/DiligentTexture2D.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 
 namespace openbus::app {
+namespace {
+
+bool outsideShadowClipXY(const openbus::rendering::Matrix4& clipFromTile, double tileSize,
+                         double minimumHeight, double maximumHeight) {
+    if (!std::isfinite(tileSize) || tileSize <= 0.0 || !std::isfinite(minimumHeight) ||
+        !std::isfinite(maximumHeight) || minimumHeight > maximumHeight) {
+        return false;
+    }
+
+    const double padding = std::max(1.0, tileSize * 0.05);
+    const std::array<double, 2> horizontalBounds = {-padding, tileSize + padding};
+    const std::array<double, 2> verticalBounds = {minimumHeight, maximumHeight};
+    std::array<std::array<double, 4>, 8> clipCorners = {};
+    std::size_t cornerIndex = 0;
+    for (double z : verticalBounds) {
+        for (double y : horizontalBounds) {
+            for (double x : horizontalBounds) {
+                clipCorners[cornerIndex++] =
+                    openbus::rendering::transformPoint(clipFromTile, {x, y, z, 1.0});
+            }
+        }
+    }
+    if (!std::all_of(clipCorners.begin(), clipCorners.end(), [](const auto& corner) {
+            return std::all_of(corner.begin(), corner.end(),
+                               [](double value) { return std::isfinite(value); }) &&
+                   corner[3] > 0.0;
+        })) {
+        return false;
+    }
+
+    for (std::size_t axis = 0; axis < 2; ++axis) {
+        for (const double direction : {-1.0, 1.0}) {
+            if (std::all_of(clipCorners.begin(), clipCorners.end(), [&](const auto& corner) {
+                    return direction * corner[axis] + corner[3] < 0.0;
+                })) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 std::vector<openbus::rendering::DiligentShadowCaster>
-buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileSet& tiles,
+buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset& tile,
                                   double tileSize, const openbus::rendering::Matrix4& view,
                                   const openbus::rendering::Matrix4& lightClipFromView) {
     using namespace openbus::rendering;
@@ -59,18 +105,51 @@ buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileSet& 
         casters.push_back(caster);
     };
 
+    const Matrix4 modelView = multiplyMatrix4(view, tile.worldTransform(tileSize));
+    const Matrix4 lightClipFromTile = multiplyMatrix4(lightClipFromView, modelView);
+    double minimumHeight = 0.0;
+    double maximumHeight = 0.0;
+    for (const DiligentMapMeshBatch& terrain : tile.terrainLayers()) {
+        minimumHeight = std::min(minimumHeight, terrain.minimumHeight);
+        maximumHeight = std::max(maximumHeight, terrain.maximumHeight);
+    }
+    for (const DiligentMapMeshBatch& road : tile.roads()) {
+        minimumHeight = std::min(minimumHeight, road.minimumHeight);
+        maximumHeight = std::max(maximumHeight, road.maximumHeight);
+    }
+    if (!outsideShadowClipXY(lightClipFromTile, tileSize, minimumHeight, maximumHeight)) {
+        for (const DiligentMapMeshBatch& terrain : tile.terrainLayers()) {
+            appendBatch(terrain, lightClipFromTile);
+        }
+        for (const DiligentMapMeshBatch& road : tile.roads()) {
+            appendBatch(road, lightClipFromTile);
+        }
+    }
+    return casters;
+}
+
+std::vector<openbus::rendering::DiligentShadowCaster>
+buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileSet& tiles,
+                                  double tileSize, const openbus::rendering::Matrix4& view,
+                                  const openbus::rendering::Matrix4& lightClipFromView) {
+    using namespace openbus::rendering;
+    const auto validMatrix = [](const Matrix4& matrix) {
+        return std::all_of(matrix.begin(), matrix.end(),
+                           [](double value) { return std::isfinite(value); });
+    };
+    if (!std::isfinite(tileSize) || tileSize <= 0.0 || !validMatrix(view) ||
+        !validMatrix(lightClipFromView)) {
+        throw std::invalid_argument("Invalid Diligent map shadow view or tile size");
+    }
+
+    std::vector<DiligentShadowCaster> casters;
     for (const DiligentMapTileAsset* tile : tiles.activeTiles()) {
         if (tile == nullptr) {
             throw std::logic_error("Diligent map shadow tile set contains a null active tile");
         }
-        const Matrix4 modelView = multiplyMatrix4(view, tile->worldTransform(tileSize));
-        const Matrix4 lightClipFromTile = multiplyMatrix4(lightClipFromView, modelView);
-        for (const DiligentMapMeshBatch& terrain : tile->terrainLayers()) {
-            appendBatch(terrain, lightClipFromTile);
-        }
-        for (const DiligentMapMeshBatch& road : tile->roads()) {
-            appendBatch(road, lightClipFromTile);
-        }
+        auto tileCasters =
+            buildDiligentMapTileShadowCasters(*tile, tileSize, view, lightClipFromView);
+        casters.insert(casters.end(), tileCasters.begin(), tileCasters.end());
     }
     return casters;
 }

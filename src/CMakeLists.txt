@@ -268,6 +268,7 @@ openbus_add_module(openbus_render
     SOURCES
         render/AssetRequestManager.cpp
         render/BusModelLoader.cpp
+        render/DirectionalShadowCamera.cpp
         render/LightSelectionSettings.cpp
         render/ReflectionSettings.cpp
         render/SpotlightShadowCamera.cpp
@@ -335,7 +336,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         render/diligent/DiligentHiZOcclusionGpu.cpp
         render/diligent/DiligentMapLighting.cpp
         render/diligent/DiligentSceneLighting.cpp
-        render/diligent/DiligentSpotlightShadowMaps.cpp
+        render/diligent/DiligentShadowMapArray.cpp
         render/diligent/DiligentMapTileAsset.cpp
         render/diligent/DiligentMapTileSet.cpp
         render/diligent/DiligentMotionRenderTargets.cpp

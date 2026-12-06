@@ -47,6 +47,10 @@ int main() {
         require(empty.values == GraphicsPreferences{}, "missing INI must use defaults");
         require(empty.values.sceneryLightLimit == 0,
                 "scenery lights must remain unlimited by default");
+        require(empty.values.directionalShadows,
+                "directional sun shadows must be enabled by default");
+        require(empty.values.directionalShadowQuality == DirectionalShadowQuality::Medium,
+                "directional shadows must default to medium quality");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
         require(!empty.values.showHelpArrows,
@@ -63,7 +67,8 @@ int main() {
                     "future_option = keep\n[unknown]\nkey = value\n"
                     "[textures]\nanisotropic_filtering = 8\ngenerate_mipmaps = true\n"
                     "vehicle_texture_scale = 0.5\nmap_texture_scale = 0.75\n"
-                    "[lighting]\nscenery_light_limit = 128\n"
+                    "[lighting]\nscenery_light_limit = 128\ndirectional_shadows = false\n"
+                    "directional_shadow_quality = high\n"
                     "[antialiasing]\nmode = smaa\n"
                     "[rendering]\nscale = 2.0\n"
                     "[streaming]\nmap_chunk_radius = 3\n"
@@ -77,6 +82,8 @@ int main() {
                     file.values.generateTextureMipmaps &&
                     file.values.mapTextureScale == 0.75 &&
                     file.values.sceneryLightLimit == 128 &&
+                    !file.values.directionalShadows &&
+                    file.values.directionalShadowQuality == DirectionalShadowQuality::High &&
                     file.values.vehicleTextureScale == 0.5 &&
                     file.values.antiAliasingMode == "smaa" &&
                     file.values.renderScale == 2.0 &&
@@ -121,6 +128,8 @@ int main() {
         externalValues.generateTextureMipmaps = false;
         externalValues.mapTextureScale = 1.0;
         externalValues.sceneryLightLimit = 0;
+        externalValues.directionalShadows = true;
+        externalValues.directionalShadowQuality = DirectionalShadowQuality::Low;
         externalValues.vehicleTextureScale = 1.0;
         externalValues.antiAliasingMode = "off";
         externalValues.renderScale = 0.5;
@@ -138,6 +147,8 @@ int main() {
         editedValues.mapChunkRadius = 1;
         editedValues.sceneryComplexityLimit = 4;
         editedValues.showHelpArrows = false;
+        editedValues.directionalShadows = true;
+        editedValues.directionalShadowQuality = DirectionalShadowQuality::Medium;
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -150,19 +161,25 @@ int main() {
                     merged.mapChunkRadius == 1 &&
                     merged.sceneryComplexityLimit == std::optional<int>(4) &&
                     !merged.showHelpArrows &&
+                    merged.directionalShadows &&
+                    merged.directionalShadowQuality == DirectionalShadowQuality::Medium &&
                     merged.temporalDebugView == "motion_vectors",
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;
         changedValues.generateTextureMipmaps = false;
         changedValues.mapTextureScale = 0.5;
         changedValues.sceneryLightLimit = 1024;
+        changedValues.directionalShadows = true;
+        changedValues.directionalShadowQuality = DirectionalShadowQuality::Low;
         changedValues.mapChunkRadius = 0;
         changedValues.sceneryComplexityLimit = 1;
         const auto editedMerge =
             mergeGraphicsPreferences(file.values, changedValues, file.values);
         require(!editedMerge.generateTextureMipmaps && editedMerge.mapTextureScale == 0.5 &&
                     editedMerge.sceneryLightLimit == 1024 && editedMerge.mapChunkRadius == 0 &&
-                    editedMerge.sceneryComplexityLimit == std::optional<int>(1),
+                    editedMerge.sceneryComplexityLimit == std::optional<int>(1) &&
+                    editedMerge.directionalShadows &&
+                    editedMerge.directionalShadowQuality == DirectionalShadowQuality::Low,
                 "edited texture, lighting and visibility preferences must be saved");
         file.values.fpsCap = std::numeric_limits<double>::quiet_NaN();
         bool rejected = false;
@@ -185,6 +202,8 @@ int main() {
                                           "[lighting]\nscenery_light_limit = -1\n",
                                           "[lighting]\nscenery_light_limit = 1.5\n",
                                           "[lighting]\nscenery_light_limit = 16385\n",
+                                          "[lighting]\ndirectional_shadows = maybe\n",
+                                          "[lighting]\ndirectional_shadow_quality = ultra\n",
                                           "[textures]\nvehicle_texture_scale = 0.1\n",
                                           "[advanced]\nvehicle_frustum_culling = maybe\n",
                                           "[antialiasing]\nmode = dlss\n",

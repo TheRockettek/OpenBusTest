@@ -3,7 +3,7 @@
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
-#include "render/diligent/DiligentSpotlightShadowMaps.h"
+#include "render/diligent/DiligentShadowMapArray.h"
 #include "render/MaterialConstants.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
@@ -49,6 +49,7 @@ cbuffer ModelDrawParameters
     float4 TextureTransform;
     float4 LightDirectionAmbient;
     float4 LightDiffuseParameters;
+    float4 SkyLightParameters;
     float4 SpecularParameters;
     float4 EmissionParameters;
     float4 NormalMapParameters;
@@ -70,6 +71,9 @@ cbuffer ModelDrawParameters
     float4 InteriorLightPositions[4];
     float4 InteriorLightColors[4];
     float4 InteriorLightStrengths;
+    float4 DirectionalShadowRows[12];
+    float4 DirectionalShadowParameters;
+    float4 DirectionalShadowQualityParameters;
 };
 cbuffer HumanBones
 {
@@ -221,9 +225,11 @@ VertexOutput mainSkinned(SkinVertexInput input)
 )";
 
 constexpr char shadowVertexSource[] = R"(
-cbuffer ShadowTransform
+cbuffer ShadowDrawParameters
 {
     float4 Row0, Row1, Row2, Row3;
+    float4 TextureTransform;
+    float4 AlphaParameters;
 };
 struct VertexInput
 {
@@ -249,9 +255,11 @@ VertexOutput main(VertexInput input)
 )";
 
 constexpr char shadowSkinnedVertexSource[] = R"(
-cbuffer ShadowTransform
+cbuffer ShadowDrawParameters
 {
     float4 Row0, Row1, Row2, Row3;
+    float4 TextureTransform;
+    float4 AlphaParameters;
 };
 cbuffer HumanBones
 {
@@ -316,8 +324,9 @@ VertexOutput main(VertexInput input)
 constexpr char shadowPixelSource[] = R"(
 Texture2D ShadowAlphaTexture;
 SamplerState ShadowAlphaTexture_sampler;
-cbuffer ShadowMaterial
+cbuffer ShadowDrawParameters
 {
+    float4 Row0, Row1, Row2, Row3;
     float4 TextureTransform;
     float4 AlphaParameters;
 };
@@ -337,8 +346,9 @@ void main(float4 position : SV_POSITION, float2 texCoord : TEXCOORD0)
 constexpr char shadowArrayPixelSource[] = R"(
 Texture2DArray ShadowAlphaTextureArray;
 SamplerState ShadowAlphaTextureArray_sampler;
-cbuffer ShadowMaterial
+cbuffer ShadowDrawParameters
 {
+    float4 Row0, Row1, Row2, Row3;
     float4 TextureTransform;
     float4 AlphaParameters;
 };
@@ -372,6 +382,7 @@ Texture2D ArrayReflectionTexture5;
 Texture2D ArrayReflectionTexture6;
 Texture2D ArrayReflectionTexture7;
 Texture2DArray<float> SpotlightShadowMaps;
+Texture2DArray<float> DirectionalShadowMaps;
 Texture2D NormalTexture;
 Texture2D LightmapTexture;
 Texture2D NightmapTexture;
@@ -392,6 +403,7 @@ SamplerState ArrayReflectionTexture5_sampler;
 SamplerState ArrayReflectionTexture6_sampler;
 SamplerState ArrayReflectionTexture7_sampler;
 SamplerState SpotlightShadowMaps_sampler;
+SamplerState DirectionalShadowMaps_sampler;
 SamplerState NormalTexture_sampler;
 SamplerState LightmapTexture_sampler;
 SamplerState NightmapTexture_sampler;
@@ -489,6 +501,7 @@ cbuffer ModelDrawParameters
     float4 TextureTransform;
     float4 LightDirectionAmbient;
     float4 LightDiffuseParameters;
+    float4 SkyLightParameters;
     float4 SpecularParameters;
     float4 EmissionParameters;
     float4 NormalMapParameters;
@@ -510,7 +523,105 @@ cbuffer ModelDrawParameters
     float4 InteriorLightPositions[4];
     float4 InteriorLightColors[4];
     float4 InteriorLightStrengths;
+    float4 DirectionalShadowRows[12];
+    float4 DirectionalShadowParameters;
+    float4 DirectionalShadowQualityParameters;
 };
+float directionalShadowCompare(float2 uv, float receiverDepth, uint cascade,
+                               float2 texelOffset, float2 texel)
+{
+    float storedDepth = DirectionalShadowMaps.SampleLevel(
+        DirectionalShadowMaps_sampler,
+        float3(uv + texelOffset * texel, cascade), 0.0);
+    return receiverDepth - 0.0015 <= storedDepth ? 1.0 : 0.0;
+}
+float directionalShadowCascadeVisibility(float3 viewPosition, uint cascade,
+                                         uint width, uint height, uint layers)
+{
+    if (cascade >= layers || width == 0 || height == 0)
+        return 1.0;
+    uint row = cascade * 4;
+    float4 position = float4(viewPosition, 1.0);
+    float4 shadowClip = float4(dot(DirectionalShadowRows[row], position),
+                               dot(DirectionalShadowRows[row + 1], position),
+                               dot(DirectionalShadowRows[row + 2], position),
+                               dot(DirectionalShadowRows[row + 3], position));
+    if (shadowClip.w <= 0.000001)
+    {
+        return 1.0;
+    }
+    float3 shadowNdc = shadowClip.xyz / shadowClip.w;
+    if (any(abs(shadowNdc.xy) > 1.0) || shadowNdc.z < 0.0 || shadowNdc.z > 1.0)
+    {
+        return 1.0;
+    }
+
+    float2 uv = float2(shadowNdc.x * 0.5 + 0.5, 0.5 - shadowNdc.y * 0.5);
+    float2 texel = 1.0 / float2(width, height);
+    float visible = 0.0;
+    if (DirectionalShadowQualityParameters.x < 1.5)
+    {
+        return directionalShadowCompare(uv, shadowNdc.z, cascade, float2(0.0, 0.0), texel);
+    }
+    if (DirectionalShadowQualityParameters.x < 8.0)
+    {
+        visible += directionalShadowCompare(uv, shadowNdc.z, cascade,
+                                            float2(-0.75, -0.75), texel);
+        visible += directionalShadowCompare(uv, shadowNdc.z, cascade,
+                                            float2(0.75, -0.75), texel);
+        visible += directionalShadowCompare(uv, shadowNdc.z, cascade,
+                                            float2(-0.75, 0.75), texel);
+        visible += directionalShadowCompare(uv, shadowNdc.z, cascade,
+                                            float2(0.75, 0.75), texel);
+        return visible * 0.25;
+    }
+    [unroll]
+    for (int y = -1; y <= 1; ++y)
+    {
+        [unroll]
+        for (int x = -1; x <= 1; ++x)
+        {
+            visible += directionalShadowCompare(uv, shadowNdc.z, cascade,
+                                                float2(x, y), texel);
+        }
+    }
+    return visible / 9.0;
+}
+float directionalShadowVisibility(float3 viewPosition)
+{
+    if (DirectionalShadowParameters.x < 0.5)
+        return 1.0;
+
+    uint width, height, layers;
+    DirectionalShadowMaps.GetDimensions(width, height, layers);
+    if (width == 0 || height == 0 || layers == 0)
+        return 1.0;
+
+    float viewDepth = -viewPosition.z;
+    uint cascade = viewDepth <= DirectionalShadowParameters.y ? 0
+                   : viewDepth <= DirectionalShadowParameters.z ? 1
+                   : viewDepth <= DirectionalShadowParameters.w ? 2 : 3;
+    if (cascade >= 3)
+        return 1.0;
+
+    float visibility =
+        directionalShadowCascadeVisibility(viewPosition, cascade, width, height, layers);
+    if (cascade < 2)
+    {
+        float splitDepth = cascade == 0 ? DirectionalShadowParameters.y
+                                        : DirectionalShadowParameters.z;
+        float blendWidth = max(2.0, splitDepth * 0.05);
+        float blendStart = splitDepth - blendWidth;
+        if (viewDepth > blendStart)
+        {
+            float nextVisibility = directionalShadowCascadeVisibility(
+                viewPosition, cascade + 1, width, height, layers);
+            float blend = saturate((viewDepth - blendStart) / blendWidth);
+            visibility = lerp(visibility, nextVisibility, blend);
+        }
+    }
+    return visibility;
+}
 float4 sampleBaseTextureArray(float2 uv, float3 texCoord)
 {
     float2 reflectionUv = (texCoord.xy + TextureTransform.zw) * TextureTransform.xy;
@@ -668,10 +779,15 @@ float4 shade(PixelInput input)
         clip(surface.a * AlphaParameters.y - AlphaParameters.x);
     }
     bool twoSidedLighting = WeatherParameters.z < -0.5;
+    float directionalShadow = directionalShadowVisibility(input.ViewPosition);
     float directionalNdotL = dot(surfaceNormal, normalize(LightDirectionAmbient.xyz));
     float diffuse = twoSidedLighting ? abs(directionalNdotL) : max(directionalNdotL, 0.0);
+    float skyNdotL = dot(surfaceNormal, normalize(SkyLightParameters.xyz));
+    float skyDiffuse = twoSidedLighting ? abs(skyNdotL) : max(skyNdotL, 0.0);
     float3 lighting = LightDirectionAmbient.w.xxx +
-                      LightDiffuseParameters.rgb * (LightDiffuseParameters.w * diffuse);
+                      LightDiffuseParameters.rgb *
+                          (LightDiffuseParameters.w * diffuse * directionalShadow +
+                           SkyLightParameters.w * skyDiffuse);
     float3 diffuseReflectance = surface.rgb;
     float3 directionalColor =
         dynamicTexture
@@ -682,7 +798,8 @@ float4 shade(PixelInput input)
     {
         directionalColor = saturate(ambientReflectance * LightDirectionAmbient.w +
                                     diffuseReflectance * LightDiffuseParameters.rgb *
-                                        (LightDiffuseParameters.w * diffuse));
+                                        (LightDiffuseParameters.w * diffuse * directionalShadow +
+                                         SkyLightParameters.w * skyDiffuse));
     }
     float3 lightmapRestore = float3(0.0, 0.0, 0.0);
     if (LightmapParameters.x > 0.5 && !useTextTexture)
@@ -722,7 +839,7 @@ float4 shade(PixelInput input)
             float specularNdotH = dot(specularNormal, halfVector / halfLength);
             float specular = pow(max(specularNdotH, 0.0), max(SpecularParameters.w, 1.0));
             surface.rgb += SpecularParameters.rgb * LightDiffuseParameters.rgb *
-                           (specular * LightDiffuseParameters.w);
+                           (specular * LightDiffuseParameters.w * directionalShadow);
         }
     }
     float3 localLightReflectance = diffuseReflectance;
@@ -1092,15 +1209,18 @@ template <typename Element> class DiligentDynamicStructuredBuffer {
 };
 
 struct alignas(16) DiligentMaterialParameters {
-    std::array<float, 80> material = {};
+    std::array<float, 84> material = {};
     std::array<std::uint32_t, 4> pointLights = {};
     std::array<std::uint32_t, 4> spotLights = {};
     std::array<std::uint32_t, 4> interiorLights = {};
     std::array<std::array<float, 4>, DILIGENT_MAX_INTERIOR_LIGHTS> interiorLightPositions = {};
     std::array<std::array<float, 4>, DILIGENT_MAX_INTERIOR_LIGHTS> interiorLightColors = {};
     std::array<float, 4> interiorLightStrengths = {};
+    std::array<std::array<float, 4>, 12> directionalShadowRows = {};
+    std::array<float, 4> directionalShadowParameters = {};
+    std::array<float, 4> directionalShadowQualityParameters = {};
 };
-static_assert(sizeof(DiligentMaterialParameters) == 128 * sizeof(float));
+static_assert(sizeof(DiligentMaterialParameters) == 188 * sizeof(float));
 
 // Keep this field order aligned with the ModelTransform HLSL constant buffer.
 struct alignas(16) DiligentModelTransform {
@@ -1121,16 +1241,12 @@ static_assert(offsetof(DiligentDrawParameters, material) == sizeof(DiligentModel
 static_assert(sizeof(DiligentDrawParameters) ==
               sizeof(DiligentModelTransform) + sizeof(DiligentMaterialParameters));
 
-struct alignas(16) DiligentShadowTransform {
+struct alignas(16) DiligentShadowDrawParameters {
     std::array<float, 16> rows = {};
-};
-static_assert(sizeof(DiligentShadowTransform) == 16 * sizeof(float));
-
-struct alignas(16) DiligentShadowMaterial {
     std::array<float, 4> textureTransform = {};
     std::array<float, 4> alphaParameters = {};
 };
-static_assert(sizeof(DiligentShadowMaterial) == 8 * sizeof(float));
+static_assert(sizeof(DiligentShadowDrawParameters) == 24 * sizeof(float));
 
 struct alignas(16) DiligentHumanBones {
     std::array<float, HUMAN_BONE_COUNT * 16> current = {};
@@ -1273,6 +1389,7 @@ struct DiligentTexturedMeshRenderer::Impl {
         std::array<Diligent::IShaderResourceVariable*, DILIGENT_MAX_MATERIAL_ARRAY_LAYERS>
             arrayReflectionVariables = {};
         Diligent::IShaderResourceVariable* shadowMapVariable = nullptr;
+        Diligent::IShaderResourceVariable* directionalShadowMapVariable = nullptr;
         Diligent::IShaderResourceVariable* normalMapVariable = nullptr;
         Diligent::IShaderResourceVariable* lightMapVariable = nullptr;
         Diligent::IShaderResourceVariable* nightMapVariable = nullptr;
@@ -1317,8 +1434,7 @@ struct DiligentTexturedMeshRenderer::Impl {
     Diligent::Uint32 sampleCount;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> drawParameters;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> bones;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> shadowTransform;
-    Diligent::RefCntAutoPtr<Diligent::IBuffer> shadowMaterial;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> shadowDrawParameters;
     DiligentDynamicStructuredBuffer<DiligentGpuPointLight> pointLightBuffer{
         "OpenBus dynamic view-space point lights"};
     DiligentDynamicStructuredBuffer<DiligentGpuSpotLight> spotLightBuffer{
@@ -1332,6 +1448,7 @@ struct DiligentTexturedMeshRenderer::Impl {
     Diligent::RefCntAutoPtr<Diligent::ITexture> fallbackArrayTexture;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> fallbackArrayView;
     Diligent::ITextureView* spotlightShadowMapView = nullptr;
+    Diligent::ITextureView* directionalShadowMapView = nullptr;
     Diligent::RefCntAutoPtr<Diligent::ITexture> fallbackNormalTexture;
     Diligent::RefCntAutoPtr<Diligent::ITextureView> fallbackNormalView;
     Diligent::RefCntAutoPtr<Diligent::ITexture> fallbackNightmapTexture;
@@ -1423,16 +1540,11 @@ struct DiligentTexturedMeshRenderer::Impl {
         transformDesc.Size = sizeof(DiligentHumanBones);
         renderDevice.CreateBuffer(transformDesc, nullptr, &bones);
         require(static_cast<bool>(bones), "Failed to create Diligent human bone buffer");
-        transformDesc.Name = "OpenBus spotlight shadow transform";
-        transformDesc.Size = sizeof(DiligentShadowTransform);
-        renderDevice.CreateBuffer(transformDesc, nullptr, &shadowTransform);
-        require(static_cast<bool>(shadowTransform),
-                "Failed to create Diligent spotlight shadow transform buffer");
-        transformDesc.Name = "OpenBus spotlight shadow material";
-        transformDesc.Size = sizeof(DiligentShadowMaterial);
-        renderDevice.CreateBuffer(transformDesc, nullptr, &shadowMaterial);
-        require(static_cast<bool>(shadowMaterial),
-                "Failed to create Diligent spotlight shadow material buffer");
+        transformDesc.Name = "OpenBus shadow draw parameters";
+        transformDesc.Size = sizeof(DiligentShadowDrawParameters);
+        renderDevice.CreateBuffer(transformDesc, nullptr, &shadowDrawParameters);
+        require(static_cast<bool>(shadowDrawParameters),
+                "Failed to create Diligent shadow draw-parameter buffer");
         pointLightBuffer.ensureCapacity(renderDevice, 1);
         spotLightBuffer.ensureCapacity(renderDevice, 1);
 
@@ -1454,8 +1566,8 @@ struct DiligentTexturedMeshRenderer::Impl {
                                               Diligent::IShader* pixelShader, bool skinned,
                                               bool cutout, Pipeline& pipeline) {
             const ShaderResourceVariableDesc variables[] = {
-                {SHADER_TYPE_VERTEX, "ShadowTransform", SHADER_RESOURCE_VARIABLE_TYPE_STATIC},
-                {SHADER_TYPE_PIXEL, "ShadowMaterial", SHADER_RESOURCE_VARIABLE_TYPE_STATIC},
+                {SHADER_TYPE_VERTEX, "ShadowDrawParameters", SHADER_RESOURCE_VARIABLE_TYPE_STATIC},
+                {SHADER_TYPE_PIXEL, "ShadowDrawParameters", SHADER_RESOURCE_VARIABLE_TYPE_STATIC},
                 {SHADER_TYPE_PIXEL, textureName, SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
                 {SHADER_TYPE_VERTEX, "HumanBones", SHADER_RESOURCE_VARIABLE_TYPE_STATIC}};
             const ImmutableSamplerDesc samplers[] = {
@@ -1491,18 +1603,18 @@ struct DiligentTexturedMeshRenderer::Impl {
             renderDevice.CreateGraphicsPipelineState(info, &pipeline.state);
             require(static_cast<bool>(pipeline.state),
                     "Failed to create Diligent spotlight shadow pipeline");
-            auto* transformVariable =
-                pipeline.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "ShadowTransform");
-            auto* materialVariable =
-                pipeline.state->GetStaticVariableByName(SHADER_TYPE_PIXEL, "ShadowMaterial");
+            auto* vertexParametersVariable =
+                pipeline.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "ShadowDrawParameters");
+            auto* pixelParametersVariable =
+                pipeline.state->GetStaticVariableByName(SHADER_TYPE_PIXEL, "ShadowDrawParameters");
             auto* boneVariable =
                 skinned ? pipeline.state->GetStaticVariableByName(SHADER_TYPE_VERTEX, "HumanBones")
                         : nullptr;
-            require(transformVariable != nullptr && materialVariable != nullptr &&
+            require(vertexParametersVariable != nullptr && pixelParametersVariable != nullptr &&
                         (!skinned || boneVariable != nullptr),
                     "Diligent spotlight shadow constant-buffer binding is missing");
-            transformVariable->Set(shadowTransform);
-            materialVariable->Set(shadowMaterial);
+            vertexParametersVariable->Set(shadowDrawParameters);
+            pixelParametersVariable->Set(shadowDrawParameters);
             if (boneVariable != nullptr) {
                 boneVariable->Set(bones);
             }
@@ -1639,6 +1751,7 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "ArrayReflectionTexture6", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "ArrayReflectionTexture7", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "SpotlightShadowMaps", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_PIXEL, "DirectionalShadowMaps", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "NormalTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "LightmapTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "NightmapTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -1698,6 +1811,7 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "ArrayReflectionTexture6", baseSampler},
             {SHADER_TYPE_PIXEL, "ArrayReflectionTexture7", baseSampler},
             {SHADER_TYPE_PIXEL, "SpotlightShadowMaps", shadowMapSampler},
+            {SHADER_TYPE_PIXEL, "DirectionalShadowMaps", shadowMapSampler},
             {SHADER_TYPE_PIXEL, "NormalTexture", auxiliarySampler},
             {SHADER_TYPE_PIXEL, "LightmapTexture", auxiliarySampler},
             {SHADER_TYPE_PIXEL, "NightmapTexture", auxiliarySampler},
@@ -1800,6 +1914,8 @@ struct DiligentTexturedMeshRenderer::Impl {
         }
         created.shadowMapVariable =
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SpotlightShadowMaps");
+        created.directionalShadowMapVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "DirectionalShadowMaps");
         created.normalMapVariable =
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "NormalTexture");
         created.lightMapVariable =
@@ -1832,10 +1948,11 @@ struct DiligentTexturedMeshRenderer::Impl {
                     created.arrayReflectionVariables.begin(),
                     created.arrayReflectionVariables.end(),
                     [](const IShaderResourceVariable* variable) { return variable != nullptr; }) &&
-                created.shadowMapVariable != nullptr && created.normalMapVariable != nullptr &&
-                created.lightMapVariable != nullptr && created.nightMapVariable != nullptr &&
-                created.transMapVariable != nullptr && created.detailMapVariable != nullptr &&
-                created.environmentVariable != nullptr &&
+                created.shadowMapVariable != nullptr &&
+                created.directionalShadowMapVariable != nullptr &&
+                created.normalMapVariable != nullptr && created.lightMapVariable != nullptr &&
+                created.nightMapVariable != nullptr && created.transMapVariable != nullptr &&
+                created.detailMapVariable != nullptr && created.environmentVariable != nullptr &&
                 created.environmentMaskVariable != nullptr &&
                 created.freeTextureVariable != nullptr && created.textTextureVariable != nullptr &&
                 created.pointLightVariable != nullptr && created.spotLightVariable != nullptr &&
@@ -2043,7 +2160,7 @@ void DiligentTexturedMeshRenderer::setSpotLights(Diligent::IDeviceContext& conte
         }
         std::array<float, 16> shadowRows = {};
         if (spotLight.shadowValid) {
-            if (spotLight.shadowMapIndex >= DiligentSpotlightShadowMaps::MAX_LIGHTS ||
+            if (spotLight.shadowMapIndex >= DiligentShadowMapArray::MAX_LAYERS ||
                 impl_->spotlightShadowMapView == nullptr) {
                 throw std::invalid_argument(
                     "Diligent spotlight shadow layer or texture array is unavailable");
@@ -2083,14 +2200,21 @@ void DiligentTexturedMeshRenderer::setSpotlightShadowMapView(Diligent::ITextureV
     impl_->spotlightShadowMapView = shadowMaps;
 }
 
+void DiligentTexturedMeshRenderer::setDirectionalShadowMapView(Diligent::ITextureView* shadowMaps) {
+    if (shadowMaps != nullptr &&
+        shadowMaps->GetDesc().TextureDim != Diligent::RESOURCE_DIM_TEX_2D_ARRAY) {
+        throw std::invalid_argument("Diligent directional shadows require a 2D-array shader view");
+    }
+    impl_->directionalShadowMapView = shadowMaps;
+}
+
 std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
     Diligent::IDeviceContext& context, DiligentMotionRenderTargets& sceneTargets,
-    DiligentSpotlightShadowMaps& shadowMaps, Diligent::Uint32 lightIndex,
-    std::span<const DiligentShadowCaster> casters) {
+    DiligentShadowMapArray& shadowMaps, Diligent::Uint32 lightIndex,
+    std::span<const DiligentShadowCaster> casters, bool depthAlreadyInDeviceNdc, bool clearLayer) {
     struct PreparedCaster {
         const DiligentTexturedMesh* mesh;
-        DiligentShadowTransform transform;
-        DiligentShadowMaterial material;
+        DiligentShadowDrawParameters parameters;
         Diligent::ITextureView* alphaTexture;
         bool alphaTextureArray;
         bool alphaCutout;
@@ -2164,20 +2288,20 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
                 std::copy(rows.begin(), rows.end(), currentBones->previous.begin() + bone * 16);
             }
         }
-        preparedCasters.push_back(
-            {caster.mesh,
-             {diligent_detail::clipTransformRows(caster.modelViewProjection, impl_->minimumNdcZ)},
-             {caster.textureTransform,
-              {caster.alphaCutoff > 0.0F ? 1.0F : 0.0F, caster.alphaCutoff,
-               static_cast<float>(caster.alphaArrayLayer),
-               caster.useVertexArrayLayer ? 1.0F : 0.0F}},
-             caster.alphaTexture,
-             alphaTextureArray,
-             caster.alphaCutoff > 0.0F,
-             std::move(currentBones)});
+        DiligentShadowDrawParameters parameters;
+        parameters.rows = diligent_detail::shadowClipTransformRows(
+            caster.modelViewProjection, impl_->minimumNdcZ, depthAlreadyInDeviceNdc);
+        parameters.textureTransform = caster.textureTransform;
+        parameters.alphaParameters = {caster.alphaCutoff > 0.0F ? 1.0F : 0.0F, caster.alphaCutoff,
+                                      static_cast<float>(caster.alphaArrayLayer),
+                                      caster.useVertexArrayLayer ? 1.0F : 0.0F};
+        preparedCasters.push_back({caster.mesh, parameters, caster.alphaTexture, alphaTextureArray,
+                                   caster.alphaCutoff > 0.0F, std::move(currentBones)});
     }
 
-    shadowMaps.clearLayer(context, lightIndex);
+    if (clearLayer) {
+        shadowMaps.clearLayer(context, lightIndex);
+    }
     struct RestoreSceneTargets {
         Diligent::IDeviceContext& context;
         DiligentMotionRenderTargets& targets;
@@ -2219,12 +2343,9 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
             pipeline.binding->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, textureResource);
         require(alphaTextureVariable != nullptr,
                 "Diligent spotlight shadow alpha-texture binding is missing");
-        updateDynamicBuffer(context, *impl_->shadowTransform, &caster.transform,
-                            sizeof(caster.transform),
-                            "Failed to map Diligent spotlight shadow transform");
-        updateDynamicBuffer(context, *impl_->shadowMaterial, &caster.material,
-                            sizeof(caster.material),
-                            "Failed to map Diligent spotlight shadow material");
+        updateDynamicBuffer(context, *impl_->shadowDrawParameters, &caster.parameters,
+                            sizeof(caster.parameters),
+                            "Failed to map Diligent shadow draw parameters");
         if (caster.bones) {
             updateDynamicBuffer(context, *impl_->bones, &*caster.bones, sizeof(*caster.bones),
                                 "Failed to map Diligent spotlight shadow bone palette");
@@ -2482,6 +2603,22 @@ void DiligentTexturedMeshRenderer::drawImpl(
         throw std::invalid_argument(
             "Diligent material contains non-finite color, UV, lighting, weather, or fade data");
     }
+    if (lighting.directionalShadowsEnabled) {
+        if (lighting.directionalShadowPcfTaps != 1 && lighting.directionalShadowPcfTaps != 4 &&
+            lighting.directionalShadowPcfTaps != 9) {
+            throw std::invalid_argument("Diligent directional shadow PCF tap count is invalid");
+        }
+        float previousSplit = 0.0F;
+        for (std::size_t cascade = 0; cascade < DIRECTIONAL_SHADOW_CASCADE_COUNT; ++cascade) {
+            if (!std::all_of(lighting.directionalShadowClipFromView[cascade].begin(),
+                             lighting.directionalShadowClipFromView[cascade].end(), isFinite) ||
+                !isFinite(lighting.directionalShadowSplitDepths[cascade]) ||
+                lighting.directionalShadowSplitDepths[cascade] <= previousSplit) {
+                throw std::invalid_argument("Diligent directional shadow cascades are invalid");
+            }
+            previousSplit = lighting.directionalShadowSplitDepths[cascade];
+        }
+    }
     if (material.specularPower <= 0.0F) {
         throw std::invalid_argument("Diligent material specular power is out of range");
     }
@@ -2537,22 +2674,30 @@ void DiligentTexturedMeshRenderer::drawImpl(
         throw std::invalid_argument("Diligent weather-fog parameters are out of range");
     }
     float lightDirectionLength = 1.0F;
+    float skyLightDirectionLength = 1.0F;
     if (lighting.directionalEnabled) {
         if (!std::all_of(lighting.lightDirectionView.begin(), lighting.lightDirectionView.end(),
                          isFinite) ||
+            !std::all_of(lighting.skyLightDirectionView.begin(),
+                         lighting.skyLightDirectionView.end(), isFinite) ||
             !std::all_of(lighting.diffuseColor.begin(), lighting.diffuseColor.end(), isFinite) ||
-            !isFinite(lighting.ambientIntensity) || !isFinite(lighting.diffuseIntensity)) {
+            !isFinite(lighting.ambientIntensity) || !isFinite(lighting.diffuseIntensity) ||
+            !isFinite(lighting.skyLightIntensity)) {
             throw std::invalid_argument("Diligent directional lighting contains non-finite data");
         }
         lightDirectionLength =
             std::hypot(lighting.lightDirectionView[0], lighting.lightDirectionView[1],
                        lighting.lightDirectionView[2]);
+        skyLightDirectionLength =
+            std::hypot(lighting.skyLightDirectionView[0], lighting.skyLightDirectionView[1],
+                       lighting.skyLightDirectionView[2]);
         if (!isFinite(lightDirectionLength) || lightDirectionLength <= 0.000001F ||
+            !isFinite(skyLightDirectionLength) || skyLightDirectionLength <= 0.000001F ||
             lighting.ambientIntensity < 0.0F || lighting.ambientIntensity > 1.0F ||
-            lighting.diffuseIntensity < 0.0F ||
-            std::any_of(
-                lighting.diffuseColor.begin(), lighting.diffuseColor.end(),
-                [](float value) { return value < 0.0F; }) ||
+            lighting.diffuseIntensity < 0.0F || lighting.skyLightIntensity < 0.0F ||
+            lighting.skyLightIntensity > 1.0F ||
+            std::any_of(lighting.diffuseColor.begin(), lighting.diffuseColor.end(),
+                        [](float value) { return value < 0.0F; }) ||
             !std::all_of(lighting.normalTransform.begin(), lighting.normalTransform.end(),
                          isFinite)) {
             throw std::invalid_argument(
@@ -2581,6 +2726,13 @@ void DiligentTexturedMeshRenderer::drawImpl(
         lighting.directionalEnabled ? lighting.diffuseColor[1] : 0.0F,
         lighting.directionalEnabled ? lighting.diffuseColor[2] : 0.0F,
         lighting.directionalEnabled ? lighting.diffuseIntensity : 0.0F,
+        lighting.directionalEnabled ? lighting.skyLightDirectionView[0] / skyLightDirectionLength
+                                    : 0.0F,
+        lighting.directionalEnabled ? lighting.skyLightDirectionView[1] / skyLightDirectionLength
+                                    : 0.0F,
+        lighting.directionalEnabled ? lighting.skyLightDirectionView[2] / skyLightDirectionLength
+                                    : 1.0F,
+        lighting.directionalEnabled ? lighting.skyLightIntensity : 0.0F,
         material.specularColor[0],
         material.specularColor[1],
         material.specularColor[2],
@@ -2656,6 +2808,23 @@ void DiligentTexturedMeshRenderer::drawImpl(
                   materialParameters.interiorLightColors[index].begin());
         materialParameters.interiorLightStrengths[index] = material.interiorLightStrengths[index];
     }
+    const bool directionalShadowsEnabled =
+        lighting.directionalShadowsEnabled && impl_->directionalShadowMapView != nullptr;
+    materialParameters.directionalShadowParameters = {
+        directionalShadowsEnabled ? 1.0F : 0.0F, lighting.directionalShadowSplitDepths[0],
+        lighting.directionalShadowSplitDepths[1], lighting.directionalShadowSplitDepths[2]};
+    materialParameters.directionalShadowQualityParameters = {
+        static_cast<float>(lighting.directionalShadowPcfTaps), 0.0F, 0.0F, 0.0F};
+    if (directionalShadowsEnabled) {
+        for (std::size_t cascade = 0; cascade < DIRECTIONAL_SHADOW_CASCADE_COUNT; ++cascade) {
+            const auto rows =
+                diligent_detail::matrixRows(lighting.directionalShadowClipFromView[cascade]);
+            for (std::size_t row = 0; row < 4; ++row) {
+                std::copy_n(rows.begin() + row * 4, 4,
+                            materialParameters.directionalShadowRows[cascade * 4 + row].begin());
+            }
+        }
+    }
     if (skin != nullptr) {
         DiligentHumanBones bones;
         const auto& previousBones = skin->previous != nullptr ? *skin->previous : skin->current;
@@ -2677,6 +2846,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
     auto* arrayVariable = pipeline.baseTextureArrayVariable;
     auto& arrayReflectionVariables = pipeline.arrayReflectionVariables;
     auto* shadowMapVariable = pipeline.shadowMapVariable;
+    auto* directionalShadowMapVariable = pipeline.directionalShadowMapVariable;
     auto* normalMapVariable = pipeline.normalMapVariable;
     auto* lightMapVariable = pipeline.lightMapVariable;
     auto* nightMapVariable = pipeline.nightMapVariable;
@@ -2698,6 +2868,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
     shadowMapVariable->Set(impl_->spotlightShadowMapView != nullptr
                                ? impl_->spotlightShadowMapView
                                : impl_->fallbackArrayView.RawPtr());
+    directionalShadowMapVariable->Set(impl_->directionalShadowMapView != nullptr
+                                          ? impl_->directionalShadowMapView
+                                          : impl_->fallbackArrayView.RawPtr());
     normalMapVariable->Set(normalMap != nullptr ? normalMap : impl_->fallbackNormalView.RawPtr());
     lightMapVariable->Set(material.lightMap != nullptr ? material.lightMap
                                                        : impl_->fallback2DView.RawPtr());

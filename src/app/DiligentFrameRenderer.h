@@ -12,7 +12,7 @@
 #include "render/diligent/DiligentReflectionTarget.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentSceneFrame.h"
-#include "render/diligent/DiligentSpotlightShadowMaps.h"
+#include "render/diligent/DiligentShadowMapArray.h"
 #include "render/diligent/DiligentVehicleAsset.h"
 #include "render/diligent/DiligentVulkanFrame.h"
 #include "render/PrimitiveVertex.h"
@@ -107,10 +107,15 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     [[nodiscard]] Diligent::Uint32 maximumAnisotropy() const noexcept;
     // Reconfiguration is outside scene submission; a changed configuration invalidates prior
     // pointers and views returned by this host.
-    DiligentSpotlightShadowMaps& configureSpotlightShadowMaps(Diligent::Uint32 resolution,
-                                                              Diligent::Uint32 capacity);
-    [[nodiscard]] DiligentSpotlightShadowMaps* spotlightShadowMaps() noexcept;
-    [[nodiscard]] const DiligentSpotlightShadowMaps* spotlightShadowMaps() const noexcept;
+    DiligentShadowMapArray& configureSpotlightShadowMaps(Diligent::Uint32 resolution,
+                                                         Diligent::Uint32 capacity);
+    DiligentShadowMapArray& configureDirectionalShadowMaps(Diligent::Uint32 resolution);
+    void publishDirectionalShadowMaps();
+    [[nodiscard]] bool directionalShadowsEnabled() const noexcept;
+    [[nodiscard]] DiligentShadowMapArray* spotlightShadowMaps() noexcept;
+    [[nodiscard]] const DiligentShadowMapArray* spotlightShadowMaps() const noexcept;
+    [[nodiscard]] DiligentShadowMapArray* directionalShadowMaps() noexcept;
+    [[nodiscard]] const DiligentShadowMapArray* directionalShadowMaps() const noexcept;
     // Configure reflection targets outside scene submission. Replacing the set waits for
     // immediate-context work; an unchanged size list preserves existing target contents.
     void configureReflectionTargets(std::span<const Diligent::Uint32> sizes,
@@ -129,6 +134,9 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                         const Matrix4& modelViewProjection, const Matrix4& modelView);
     std::size_t drawOpaqueSpotlightShadowLayer(Diligent::Uint32 lightIndex,
                                                std::span<const DiligentShadowCaster> casters);
+    std::size_t drawOpaqueDirectionalShadowLayer(Diligent::Uint32 cascadeIndex,
+                                                 std::span<const DiligentShadowCaster> casters,
+                                                 bool clearLayer = true);
     bool drawWeatherClouds(std::optional<WeatherCloudType> type,
                            std::optional<double> baseAboveGroundMeters,
                            std::optional<double> windDirectionDegrees,

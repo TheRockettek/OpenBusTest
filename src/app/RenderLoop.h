@@ -14,6 +14,7 @@
 #include "render/CameraMath.h"
 #include "render/MotionData.h"
 #include "render/SpotlightShadowCamera.h"
+#include "render/DirectionalShadowCamera.h"
 #include "render/ReflectionSettings.h"
 #include "map/MapConfigLoader.h"
 #include "map/MapTrafficRuntime.h"
@@ -464,6 +465,7 @@ class RenderLoop {
     bool debugMenuOpen_ = false;
     bool mirrorDebugView_ = false;
     bool debugCalendarInitialized_ = false;
+    bool debugFastMapClock_ = false;
     openbus::WeatherSelection weatherSelection_;
     openbus::ActiveMetarStations activeMetarStations_;
     std::vector<openbus::MetarStation> weatherStations_;
@@ -627,6 +629,18 @@ class RenderLoop {
         bool valid = false;
     };
     std::array<DiligentSpotlightShadowSlot, 4> diligentSpotlightShadowSlots_ = {};
+    std::optional<std::array<openbus::rendering::DirectionalShadowCascadeCamera,
+                             openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>>
+        diligentDirectionalShadowCameras_;
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    struct DiligentDirectionalShadowRefresh;
+    std::shared_ptr<DiligentDirectionalShadowRefresh> diligentDirectionalShadowRefresh_;
+    std::optional<std::array<openbus::rendering::DirectionalShadowCascadeCamera,
+                             openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>>
+        diligentDirectionalShadowActiveCameras_;
+#endif
+    bool diligentDirectionalShadowUsesMoon_ = false;
+    std::uint64_t diligentDirectionalShadowLastUpdateFrame_ = 0;
     std::size_t spotlightShadowUpdateBudget_ = 8;
     std::uint64_t aiSpotlightRefreshesSinceLog_ = 0;
     std::uint64_t aiSpotlightIntervalFramesSinceLog_ = 0;

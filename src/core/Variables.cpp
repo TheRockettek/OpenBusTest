@@ -419,6 +419,24 @@ std::optional<std::array<double, 3>> SystemVariables::sunDirection() const {
     return solarLighting_ ? std::optional{solarLighting_->direction} : std::nullopt;
 }
 
+std::optional<openbus::LunarLighting> SystemVariables::moonLighting() const {
+    if (!solarLatitude_) {
+        return std::nullopt;
+    }
+
+    const double yearValue = get("year");
+    const double dayOfYearValue = get("dayofyear");
+    const double timeSeconds = get("time");
+    if (!std::isfinite(yearValue) || std::floor(yearValue) != yearValue || yearValue < 1800.0 ||
+        yearValue > 2200.0 || !std::isfinite(dayOfYearValue) ||
+        std::floor(dayOfYearValue) != dayOfYearValue || dayOfYearValue < 1.0 ||
+        dayOfYearValue > 366.0) {
+        throw std::invalid_argument("System lunar calendar values are invalid");
+    }
+    return openbus::lunarLighting(static_cast<int>(yearValue), static_cast<int>(dayOfYearValue),
+                                  timeSeconds, *solarLatitude_);
+}
+
 void SystemVariables::setPaused(bool paused) {
     set("pause", paused ? 1.0F : 0.0F);
 }

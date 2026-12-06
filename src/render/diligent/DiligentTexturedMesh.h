@@ -1,6 +1,7 @@
 #pragma once
 
 #include "render/CameraMath.h"
+#include "render/DirectionalShadowCamera.h"
 #include "config/TextureAddressMode.h"
 #include "render/ModelVertex.h"
 #include "render/HumanSkinTypes.h"
@@ -66,7 +67,7 @@ class DiligentTexture2D;
 class DiligentTexture2DArray;
 class DiligentTexturedMesh;
 class DiligentMotionRenderTargets;
-class DiligentSpotlightShadowMaps;
+class DiligentShadowMapArray;
 
 inline constexpr std::size_t DILIGENT_MAX_MATERIAL_ARRAY_LAYERS = 8;
 inline constexpr std::size_t DILIGENT_MAX_INTERIOR_LIGHTS = 4;
@@ -235,11 +236,17 @@ struct DiligentLightingParameters {
     Matrix4 normalTransform = {1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0,
                                0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0};
     std::array<float, 3> lightDirectionView = {0.0F, 0.0F, 1.0F};
+    std::array<float, 3> skyLightDirectionView = {0.0F, 0.0F, 1.0F};
     std::array<float, 3> diffuseColor = {1.0F, 1.0F, 1.0F};
     float ambientIntensity = 0.25F;
     float diffuseIntensity = 0.75F;
+    float skyLightIntensity = 0.0F;
     float weatherBrightness = 1.0F;
     DiligentWeatherFog weatherFog;
+    std::array<Matrix4, DIRECTIONAL_SHADOW_CASCADE_COUNT> directionalShadowClipFromView = {};
+    std::array<float, DIRECTIONAL_SHADOW_CASCADE_COUNT> directionalShadowSplitDepths = {};
+    std::uint32_t directionalShadowPcfTaps = 9;
+    bool directionalShadowsEnabled = false;
 };
 
 // Previous-frame data for a motion-vector draw. The viewport is in target pixels.
@@ -330,13 +337,15 @@ class DiligentTexturedMeshRenderer {
     void setSpotLights(Diligent::IDeviceContext& context,
                        std::span<const DiligentSpotLight> spotLights);
     void setSpotlightShadowMapView(Diligent::ITextureView* shadowMaps);
+    void setDirectionalShadowMapView(Diligent::ITextureView* shadowMaps);
     // Draws caller-filtered opaque/cutout, undeformed casters into one light layer and restores
     // the scene targets and viewport before returning.
     std::size_t drawOpaqueShadowLayer(Diligent::IDeviceContext& context,
                                       DiligentMotionRenderTargets& sceneTargets,
-                                      DiligentSpotlightShadowMaps& shadowMaps,
+                                      DiligentShadowMapArray& shadowMaps,
                                       Diligent::Uint32 lightIndex,
-                                      std::span<const DiligentShadowCaster> casters);
+                                      std::span<const DiligentShadowCaster> casters,
+                                      bool depthAlreadyInDeviceNdc = false, bool clearLayer = true);
     [[nodiscard]] Diligent::Uint32 maximumAnisotropy() const noexcept;
     void setDefaultAnisotropy(Diligent::Uint32 anisotropy);
 

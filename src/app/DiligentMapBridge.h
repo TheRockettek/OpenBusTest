@@ -33,6 +33,10 @@
 class Variables;
 class ScriptRuntime;
 
+namespace openbus::rendering {
+class DiligentMapTileAsset;
+}
+
 namespace openbus::app {
 
 struct DiligentMapStreamingUpdate {
@@ -188,6 +192,10 @@ struct DiligentMapMainViewDrawResult {
 // Water and transparent road materials do not cast into the production opaque shadow pass.
 [[nodiscard]] std::vector<openbus::rendering::DiligentShadowCaster>
 buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileSet& tiles,
+                                  double tileSize, const openbus::rendering::Matrix4& view,
+                                  const openbus::rendering::Matrix4& lightClipFromView);
+[[nodiscard]] std::vector<openbus::rendering::DiligentShadowCaster>
+buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset& tile,
                                   double tileSize, const openbus::rendering::Matrix4& view,
                                   const openbus::rendering::Matrix4& lightClipFromView);
 
@@ -889,6 +897,32 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
     const Matrix4 lightClipFromWorld = multiplyMatrix4(lightClipFromView, view);
     const Matrix4 lightClipFromPlacement =
         multiplyMatrix4(lightClipFromWorld, placement.worldTransform);
+    const auto outsideLightClipXY = [&](const std::array<double, 3>& center, double radius) {
+        if (!std::isfinite(radius) || radius < 0.0) {
+            return false;
+        }
+        for (std::size_t axis = 0; axis < 2; ++axis) {
+            for (const double direction : {-1.0, 1.0}) {
+                std::array<double, 3> planeNormal = {};
+                for (std::size_t component = 0; component < 3; ++component) {
+                    planeNormal[component] =
+                        direction * lightClipFromPlacement[component * 4 + axis] +
+                        lightClipFromPlacement[component * 4 + 3];
+                }
+                const double planeOffset =
+                    direction * lightClipFromPlacement[12 + axis] + lightClipFromPlacement[15];
+                const double signedDistance = planeNormal[0] * center[0] +
+                                              planeNormal[1] * center[1] +
+                                              planeNormal[2] * center[2] + planeOffset;
+                const double radiusInPlane =
+                    radius * std::hypot(planeNormal[0], planeNormal[1], planeNormal[2]);
+                if (signedDistance + radiusInPlane < 0.0) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
     std::vector<DiligentShadowCaster> casters;
     const auto visible = [&](const openbus::map::MapSceneryBatch& batch) {
         return batch.visibilityVariable.empty() ||
@@ -923,7 +957,8 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
     for (std::size_t index = 0; index < batches.size(); ++index) {
         const DiligentSceneryBatch& batch = batches[index];
         const auto& source = batch.source.batch;
-        if (source.textTextureIndex >= 0 || source.sceneryLodIndex != selectedLod ||
+        if (outsideLightClipXY(batch.localCenter, batch.localRadius) ||
+            source.textTextureIndex >= 0 || source.sceneryLodIndex != selectedLod ||
             source.noZwrite || source.noZcheck ||
             (hasExplicitShadowMeshes && !source.castsShadow)) {
             continue;
@@ -964,7 +999,8 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
     }
     for (std::size_t index = 0; index < trees.size(); ++index) {
         const DiligentSceneryTreeBatch& tree = trees[index];
-        if (tree.source.sceneryLodIndex != selectedLod || tree.source.noZwrite ||
+        if (outsideLightClipXY(tree.localCenter, tree.localRadius) ||
+            tree.source.sceneryLodIndex != selectedLod || tree.source.noZwrite ||
             tree.source.noZcheck ||
             (visibilityFade < 1.0F && (tree.source.alphaMode == 0 || tree.source.alphaMode == 1))) {
             continue;

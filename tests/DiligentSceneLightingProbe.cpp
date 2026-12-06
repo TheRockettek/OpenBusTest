@@ -1,6 +1,8 @@
+#include "app/DiligentGraphicsPreferences.h"
 #include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentMapTileAsset.h"
+#include "render/diligent/DiligentRenderUtils.h"
 #include "render/MatrixMath.h"
 #include "render/MapLighting.h"
 
@@ -37,6 +39,47 @@ std::array<float, 3> transformedUp(const openbus::rendering::Matrix4& transform)
 int main() {
     using namespace openbus::rendering;
     try {
+        const Matrix4 identity = identityMatrix();
+        const auto deviceAdjusted = diligent_detail::clipTransformRows(identity, 0.0F);
+        Matrix4 preAdjusted = identity;
+        preAdjusted[10] = 0.5;
+        preAdjusted[14] = 0.5;
+        const auto retainedAdjusted =
+            diligent_detail::shadowClipTransformRows(preAdjusted, 0.0F, true);
+        const auto adjustedOnce =
+            diligent_detail::shadowClipTransformRows(identity, 0.0F, false);
+        require(deviceAdjusted == retainedAdjusted && deviceAdjusted == adjustedOnce,
+                "directional shadow depth must be converted to zero-to-one exactly once");
+        const auto negativeOneToOne =
+            diligent_detail::shadowClipTransformRows(identity, -1.0F, false);
+        require(negativeOneToOne == diligent_detail::matrixRows(identity),
+                "negative-one-to-one device depth must not be remapped");
+
+        openbus::core::GraphicsPreferences shadowPreferences;
+        auto shadowOptions = openbus::app::makeDiligentGraphicsOptions(shadowPreferences);
+        require(shadowOptions.directionalShadows &&
+                    shadowOptions.directionalShadowResolution == 2048 &&
+                    shadowOptions.directionalShadowDistance == 650.0 &&
+                    shadowOptions.directionalShadowUpdateInterval == 6 &&
+                    shadowOptions.directionalShadowPcfTaps == 4,
+                "medium directional-shadow quality must use balanced defaults");
+        shadowPreferences.directionalShadowQuality =
+            openbus::core::DirectionalShadowQuality::Low;
+        shadowOptions = openbus::app::makeDiligentGraphicsOptions(shadowPreferences);
+        require(shadowOptions.directionalShadowResolution == 1024 &&
+                    shadowOptions.directionalShadowDistance == 350.0 &&
+                    shadowOptions.directionalShadowUpdateInterval == 8 &&
+                    shadowOptions.directionalShadowPcfTaps == 1,
+                "low directional-shadow quality must reduce rendering cost");
+        shadowPreferences.directionalShadowQuality =
+            openbus::core::DirectionalShadowQuality::High;
+        shadowOptions = openbus::app::makeDiligentGraphicsOptions(shadowPreferences);
+        require(shadowOptions.directionalShadowResolution == 4096 &&
+                    shadowOptions.directionalShadowDistance == 1200.0 &&
+                    shadowOptions.directionalShadowUpdateInterval == 4 &&
+                    shadowOptions.directionalShadowPcfTaps == 9,
+                "high directional-shadow quality must retain full settings");
+
         const std::array<double, 3> eye = {0.0, 0.0, 0.0};
         const std::array<double, 3> up = {0.0, 0.0, 1.0};
         const std::array<double, 3> sun = {-0.3, 0.5, 0.8};
@@ -59,6 +102,9 @@ int main() {
             dot(transformedUp(second.normalTransform), normalized(second.lightDirectionView));
         const double expected =
             sun[2] / std::hypot(sun[0], sun[1], sun[2]);
+        const auto expectedSkyDirection =
+            normalized({static_cast<float>(firstView[8]), static_cast<float>(firstView[9]),
+                        static_cast<float>(firstView[10])});
         const double expectedAltitude =
             std::asin(expected) * (180.0 / 3.14159265358979323846);
         require(std::abs(firstDiffuse - expected) < 1.0e-5 &&
@@ -68,6 +114,11 @@ int main() {
                 "scene environment did not preserve sun altitude for sky stage selection");
         require(first.objectToView == firstView && second.objectToView == secondView,
                 "scene lighting did not retain the view transform for world-space geometry");
+        require(std::abs(dot(first.skyLightDirectionView, expectedSkyDirection) - 1.0) < 1.0e-5 &&
+                    first.skyLightIntensity > dawn.skyLightIntensity &&
+                    dawn.skyLightIntensity > night.skyLightIntensity &&
+                    std::abs(first.skyLightIntensity - 0.12F) < 1.0e-6F,
+                "upper-sky diffuse fill did not follow world-up and daylight brightness");
         require(night.ambientIntensity > 0.1F &&
                     night.ambientIntensity < dawn.ambientIntensity &&
                     dawn.ambientIntensity < first.ambientIntensity,

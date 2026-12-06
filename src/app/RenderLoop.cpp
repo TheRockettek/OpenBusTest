@@ -437,6 +437,13 @@ void RenderLoop::ResetForStartupMenu() {
     playerTimetableStopVisitLatch_.reset();
     ++playerPassengerServiceGeneration_;
     diligentMapSceneryUpdateCache_.reset();
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    diligentDirectionalShadowCameras_.reset();
+    diligentDirectionalShadowActiveCameras_.reset();
+    diligentDirectionalShadowRefresh_.reset();
+    diligentDirectionalShadowUsesMoon_ = false;
+    diligentDirectionalShadowLastUpdateFrame_ = 0;
+#endif
     mapRenderer_.reset();
     initialSceneryLoadingScreenPending_ = false;
     diligentHumanRenderSources_.clear();
@@ -521,6 +528,13 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
     playerTimetableMapKeys_.clear();
     if (prepareInitialWindowAsync) {
         diligentMapSceneryUpdateCache_.reset();
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+        diligentDirectionalShadowCameras_.reset();
+        diligentDirectionalShadowActiveCameras_.reset();
+        diligentDirectionalShadowRefresh_.reset();
+        diligentDirectionalShadowUsesMoon_ = false;
+        diligentDirectionalShadowLastUpdateFrame_ = 0;
+#endif
         mapRenderer_.reset();
     }
     if (!mapRenderer_) {

@@ -293,11 +293,16 @@ void RenderLoop::drawPauseMenuUi() {
                 double vehicleTextureScale;
                 double mapTextureScale;
                 int sceneryLightLimit;
+                bool directionalShadows;
+                openbus::core::DirectionalShadowQuality directionalShadowQuality;
             };
             constexpr std::array<QualityPreset, 3> qualityPresets = {{
-                {"Low", 256, 3, 30.0, 5.0, 0.5, 0.5, 0.5, 0.5, 128},
-                {"Medium", 512, 2, 45.0, 3.0, 0.2, 0.75, 0.75, 0.75, 512},
-                {"High", 1024, 1, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 0},
+                {"Low", 256, 3, 30.0, 5.0, 0.5, 0.5, 0.5, 0.5, 128, false,
+                 openbus::core::DirectionalShadowQuality::Low},
+                {"Medium", 512, 2, 45.0, 3.0, 0.2, 0.75, 0.75, 0.75, 512, true,
+                 openbus::core::DirectionalShadowQuality::Medium},
+                {"High", 1024, 1, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 0, true,
+                 openbus::core::DirectionalShadowQuality::High},
             }};
             const bool sceneryLightLimitOverridden =
                 openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") != nullptr;
@@ -311,6 +316,8 @@ void RenderLoop::drawPauseMenuUi() {
                        preferences.renderScale == preset.renderScale &&
                        preferences.vehicleTextureScale == preset.vehicleTextureScale &&
                        preferences.mapTextureScale == preset.mapTextureScale &&
+                       preferences.directionalShadows == preset.directionalShadows &&
+                       preferences.directionalShadowQuality == preset.directionalShadowQuality &&
                        (sceneryLightLimitOverridden ||
                         preferences.sceneryLightLimit == preset.sceneryLightLimit);
             };
@@ -343,13 +350,16 @@ void RenderLoop::drawPauseMenuUi() {
                         preferences.mapTextureScale = preset.mapTextureScale;
                         if (openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") == nullptr)
                             preferences.sceneryLightLimit = preset.sceneryLightLimit;
+                        preferences.directionalShadows = preset.directionalShadows;
+                        preferences.directionalShadowQuality = preset.directionalShadowQuality;
                     }
                 }
                 ImGui::EndCombo();
             }
             ImGui::TextWrapped("Presets adjust implemented world render scale, map/vehicle "
-                               "texture quality, reflection, visibility, and scenery-light "
-                               "limits. Edit individual values for a custom configuration.");
+                               "texture quality, reflection, visibility, scenery-light limits, "
+                               "directional shadow enablement and shadow quality. Edit individual "
+                               "values for a custom configuration.");
             const auto beginOverride = [](const char* name) {
                 const bool overridden = openbus::getEnvironment(name) != nullptr;
                 ImGui::BeginDisabled(overridden);
@@ -618,6 +628,34 @@ void RenderLoop::drawPauseMenuUi() {
 
             ImGui::Separator();
             ImGui::TextUnformatted("Lighting performance");
+            ImGui::Checkbox("Directional sun shadows", &preferences.directionalShadows);
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            constexpr std::array<const char*, 3> directionalShadowQualityLabels = {"Low", "Medium",
+                                                                                   "High"};
+            const auto shadowQualityIndex =
+                static_cast<std::size_t>(preferences.directionalShadowQuality);
+            const char* shadowQualityLabel =
+                shadowQualityIndex < directionalShadowQualityLabels.size()
+                    ? directionalShadowQualityLabels[shadowQualityIndex]
+                    : "Invalid";
+            if (ImGui::BeginCombo("Directional shadow quality", shadowQualityLabel)) {
+                for (std::size_t index = 0; index < directionalShadowQualityLabels.size();
+                     ++index) {
+                    if (ImGui::Selectable(directionalShadowQualityLabels[index],
+                                          shadowQualityIndex == index)) {
+                        preferences.directionalShadowQuality =
+                            static_cast<openbus::core::DirectionalShadowQuality>(index);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            ImGui::TextWrapped(
+                "Cascaded shadows from the current sun direction affect map "
+                "geometry and scenery while the sun is above the horizon. Higher "
+                "quality uses sharper maps, a longer range, and smoother filtering.");
             overridden = beginOverride("OPENBUS_MAP_LIGHT_LIMIT");
             constexpr std::array<const char*, 8> sceneryLightLimitOptions = {
                 "Unlimited", "64", "128", "256", "512", "1024", "2048", "4096"};
@@ -2136,6 +2174,9 @@ void RenderLoop::drawDebugMenuUi() {
     ImGui::TextWrapped("Changing the date updates the simulation clock and traffic population, "
                        "but does not reload Chrono tile or timetable overlays. Reload the map "
                        "to apply a different Chrono scenario.");
+    ImGui::Checkbox("Fast-forward map clock (60x)", &debugFastMapClock_);
+    ImGui::TextDisabled(
+        "Only the map clock and sun cycle are accelerated; physics and traffic are unchanged.");
     ImGui::Checkbox("Show traffic route helpers (F2)", &trafficSplineDebugOverlay_);
 
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)

@@ -28,7 +28,23 @@ int main() {
     check(openbus::solarLighting(172, 0, 80).altitudeDegrees > 0 &&
               openbus::solarLighting(355, 43200, 80).altitudeDegrees < 0,
           "polar day and night are incorrect");
+    const auto fullMoon = openbus::lunarLighting(2024, 85, 7 * 3600.0, 0.0);
+    const auto newMoon = openbus::lunarLighting(2024, 99, 18 * 3600.0, 0.0);
+    check(fullMoon.illuminatedFraction > 0.97 && newMoon.illuminatedFraction < 0.03,
+          "lunar illumination does not follow the simulation calendar");
+    const double moonDirectionLength =
+        std::hypot(fullMoon.direction[0], fullMoon.direction[1], fullMoon.direction[2]);
+    check(std::abs(moonDirectionLength - 1.0) < 1.0e-10 &&
+              fullMoon.altitudeDegrees >= -90.0 && fullMoon.altitudeDegrees <= 90.0,
+          "lunar direction is not a normalized local direction");
     bool invalid = false;
+    try {
+        static_cast<void>(openbus::lunarLighting(2023, 366, 0.0, 0.0));
+    } catch (const std::invalid_argument&) {
+        invalid = true;
+    }
+    check(invalid, "non-leap-year lunar date was accepted");
+    invalid = false;
     try {
         static_cast<void>(openbus::solarLighting(1, 0, std::numeric_limits<double>::quiet_NaN()));
     } catch (const std::invalid_argument&) {
@@ -41,11 +57,19 @@ int main() {
     system.configureDayNight(0);
     check(system.get("sunalt") > 89 && system.environmentBrightness().value() > 0.99,
           "clock did not publish midday sunlight");
+    const auto moonAtNoon = system.moonLighting();
+    check(moonAtNoon && moonAtNoon->illuminatedFraction >= 0.0 &&
+              moonAtNoon->illuminatedFraction <= 1.0,
+          "simulation clock did not publish lunar position");
     const auto dayDirection = system.sunDirection();
     system.updateSimulationClock(43200);
     check(system.get("sunalt") < -89 && system.environmentBrightness().value() < 0.07 &&
               system.sunDirection() != dayDirection,
           "simulation clock did not advance to night");
+    const auto moonAtMidnight = system.moonLighting();
+    check(moonAtMidnight && moonAtNoon &&
+              moonAtMidnight->direction != moonAtNoon->direction,
+          "lunar direction did not advance with the simulation clock");
     const auto frozenBrightness = system.environmentBrightness();
     system.updateSimulationClock(43200);
     check(system.environmentBrightness() == frozenBrightness, "unchanged clock advanced daylight");

@@ -93,6 +93,8 @@ openbus_add_probe(OpenBusSpotlightShadowSchedulingProbe SpotlightShadowSchedulin
 target_include_directories(OpenBusSpotlightShadowSchedulingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusSpotlightShadowCameraProbe SpotlightShadowCameraProbe.cpp
     LIBS openbus_render)
+openbus_add_probe(OpenBusDirectionalShadowCameraProbe DirectionalShadowCameraProbe.cpp
+    LIBS openbus_render)
 add_executable(OpenBusVehiclePreferencesProbe VehiclePreferencesProbe.cpp
     "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehiclePreferences.cpp")
 target_include_directories(OpenBusVehiclePreferencesProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")

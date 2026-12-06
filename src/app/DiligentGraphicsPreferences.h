@@ -4,6 +4,7 @@
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/diligent/DiligentMultisampling.h"
 
+#include <cstdint>
 #include <stdexcept>
 #include <string_view>
 
@@ -47,6 +48,11 @@ struct DiligentGraphicsOptions {
         openbus::rendering::DiligentColorFilter::None;
     Diligent::Uint32 anisotropy = 1;
     bool generateTextureMipmaps = false;
+    bool directionalShadows = true;
+    Diligent::Uint32 directionalShadowResolution = 2048;
+    double directionalShadowDistance = 650.0;
+    std::uint64_t directionalShadowUpdateInterval = 6;
+    Diligent::Uint32 directionalShadowPcfTaps = 4;
     double mapTextureScale = 1.0;
     double renderScale = 1.0;
     bool verticalSync = true;
@@ -56,6 +62,27 @@ struct DiligentGraphicsOptions {
 makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preferences) {
     DiligentGraphicsOptions options;
     options.generateTextureMipmaps = preferences.generateTextureMipmaps;
+    options.directionalShadows = preferences.directionalShadows;
+    switch (preferences.directionalShadowQuality) {
+    case openbus::core::DirectionalShadowQuality::Low:
+        options.directionalShadowResolution = 1024;
+        options.directionalShadowDistance = 350.0;
+        options.directionalShadowUpdateInterval = 8;
+        options.directionalShadowPcfTaps = 1;
+        break;
+    case openbus::core::DirectionalShadowQuality::Medium:
+        options.directionalShadowResolution = 2048;
+        options.directionalShadowDistance = 650.0;
+        options.directionalShadowUpdateInterval = 6;
+        options.directionalShadowPcfTaps = 4;
+        break;
+    case openbus::core::DirectionalShadowQuality::High:
+        options.directionalShadowResolution = 4096;
+        options.directionalShadowDistance = 1200.0;
+        options.directionalShadowUpdateInterval = 4;
+        options.directionalShadowPcfTaps = 9;
+        break;
+    }
     options.mapTextureScale = preferences.mapTextureScale;
     options.renderScale = preferences.renderScale;
     options.verticalSync = preferences.vsync;

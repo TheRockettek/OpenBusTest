@@ -15,6 +15,7 @@
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/diligent/DiligentMapTileSet.h"
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/DirectionalShadowCamera.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
 #include "render/diligent/DiligentSkybox.h"
 #include "render/diligent/DiligentTexture2D.h"
@@ -196,6 +197,7 @@ struct DiligentFrameRenderer::Impl {
     std::unique_ptr<DiligentSkybox> skybox;
     std::unique_ptr<DiligentTexture2D> mapSkyBackgroundTexture;
     std::array<std::unique_ptr<DiligentTexture2D>, 3> omsiSkyStageTextures;
+    std::unique_ptr<DiligentTexture2D> omsiMoonTexture;
     std::optional<openbus::config::OmsiSkyConfiguration> omsiSkyConfiguration;
     std::filesystem::path mapSkyMapRoot;
     std::filesystem::path mapSkyOmsiRoot;
@@ -206,7 +208,10 @@ struct DiligentFrameRenderer::Impl {
     DiligentImGuiLayer gui;
     DiligentHumanPoseHistory humanPoseHistory;
     DiligentSceneryAssetCache sceneryAssets;
-    std::unique_ptr<DiligentSpotlightShadowMaps> spotlightShadowMaps;
+    std::unique_ptr<DiligentShadowMapArray> spotlightShadowMaps;
+    std::unique_ptr<DiligentShadowMapArray> directionalShadowMaps;
+    std::unique_ptr<DiligentShadowMapArray> directionalShadowBuildMaps;
+    bool directionalShadowsEnabled = false;
     std::vector<ReflectionPassResources> reflectionPasses;
     std::uint64_t reflectionFrameInterval = 1;
     double reflectionMaximumFrameRate = 0.0;
@@ -299,6 +304,7 @@ struct DiligentFrameRenderer::Impl {
         for (auto& skyTexture : omsiSkyStageTextures) {
             skyTexture.reset();
         }
+        omsiMoonTexture.reset();
         omsiSkyConfiguration.reset();
 
         skybox->clearNativeGeometry();
@@ -320,6 +326,22 @@ struct DiligentFrameRenderer::Impl {
         } else {
             gameLog.Info(
                 "OMSI helper/skybox.x is unavailable; using the screen-space sky backdrop");
+        }
+
+        try {
+            const std::filesystem::path moonTexture = openbus::assets::findMapEnvironmentTexture(
+                normalizedMapRoot, normalizedOmsiRoot, "mond.bmp");
+            if (moonTexture.empty()) {
+                gameLog.Info(
+                    "OMSI moon texture mond.bmp is unavailable; omitting the sky moon disk");
+            } else {
+                omsiMoonTexture = DiligentTexture2D::load(frame.device(), moonTexture,
+                                                          generateMipmaps, mapTextureScale);
+                gameLog.Info("Using OMSI moon texture '" + moonTexture.string() + "'");
+            }
+        } catch (const std::exception& error) {
+            gameLog.Warning("OMSI moon texture mond.bmp failed to load: " +
+                            std::string(error.what()) + "; omitting the sky moon disk");
         }
 
         const std::filesystem::path environmentConfig = normalizedOmsiRoot / "envir.cfg";
@@ -412,8 +434,15 @@ struct DiligentFrameRenderer::Impl {
         const auto sunDirection = activeEnvironment.has_value()
                                       ? activeEnvironment->sunDirection
                                       : std::array<double, 3>{-0.35, 0.5, 0.8};
+        const auto moonDirection = activeEnvironment.has_value()
+                                       ? activeEnvironment->moonDirection
+                                       : std::array<double, 3>{0.0, 0.0, 0.0};
+        const double moonIlluminatedFraction =
+            activeEnvironment.has_value() ? activeEnvironment->moonIlluminatedFraction : 0.0;
         skybox->draw(frame.immediateContext(), frameData.currentView, frameData.currentProjection,
-                     textures, weights, sunDirection, useStages, hasSkyTexture);
+                     textures, weights, sunDirection, moonDirection, moonIlluminatedFraction,
+                     omsiMoonTexture ? &omsiMoonTexture->shaderResourceView() : nullptr, useStages,
+                     hasSkyTexture);
     }
 
     void requireActiveScene(const char* operation) const {
@@ -542,7 +571,7 @@ Diligent::ITextureView& DiligentFrameRenderer::fallbackTexture() const {
     return impl_->fallbackTexture->shaderResourceView();
 }
 
-DiligentSpotlightShadowMaps&
+DiligentShadowMapArray&
 DiligentFrameRenderer::configureSpotlightShadowMaps(Diligent::Uint32 resolution,
                                                     Diligent::Uint32 capacity) {
     if (impl_->sceneActive) {
@@ -554,17 +583,64 @@ DiligentFrameRenderer::configureSpotlightShadowMaps(Diligent::Uint32 resolution,
         return *impl_->spotlightShadowMaps;
     }
     auto shadowMaps =
-        std::make_unique<DiligentSpotlightShadowMaps>(impl_->frame.device(), resolution, capacity);
+        std::make_unique<DiligentShadowMapArray>(impl_->frame.device(), resolution, capacity);
     impl_->spotlightShadowMaps = std::move(shadowMaps);
     return *impl_->spotlightShadowMaps;
 }
 
-DiligentSpotlightShadowMaps* DiligentFrameRenderer::spotlightShadowMaps() noexcept {
+DiligentShadowMapArray&
+DiligentFrameRenderer::configureDirectionalShadowMaps(Diligent::Uint32 resolution) {
+    if (impl_->sceneActive) {
+        throw std::logic_error(
+            "Cannot configure Diligent directional shadow maps during scene drawing");
+    }
+    if (impl_->directionalShadowMaps && impl_->directionalShadowBuildMaps &&
+        impl_->directionalShadowMaps->resolution() == resolution &&
+        impl_->directionalShadowBuildMaps->resolution() == resolution &&
+        impl_->directionalShadowMaps->capacity() == DIRECTIONAL_SHADOW_CASCADE_COUNT &&
+        impl_->directionalShadowBuildMaps->capacity() == DIRECTIONAL_SHADOW_CASCADE_COUNT) {
+        return *impl_->directionalShadowMaps;
+    }
+    auto activeShadowMaps = std::make_unique<DiligentShadowMapArray>(
+        impl_->frame.device(), resolution,
+        static_cast<Diligent::Uint32>(DIRECTIONAL_SHADOW_CASCADE_COUNT));
+    auto buildShadowMaps = std::make_unique<DiligentShadowMapArray>(
+        impl_->frame.device(), resolution,
+        static_cast<Diligent::Uint32>(DIRECTIONAL_SHADOW_CASCADE_COUNT));
+    impl_->directionalShadowMaps = std::move(activeShadowMaps);
+    impl_->directionalShadowBuildMaps = std::move(buildShadowMaps);
+    return *impl_->directionalShadowMaps;
+}
+
+void DiligentFrameRenderer::publishDirectionalShadowMaps() {
+    if (impl_->sceneActive) {
+        throw std::logic_error(
+            "Cannot publish Diligent directional shadow maps during scene drawing");
+    }
+    if (!impl_->directionalShadowMaps || !impl_->directionalShadowBuildMaps) {
+        throw std::logic_error("Diligent directional shadow maps are not configured");
+    }
+    std::swap(impl_->directionalShadowMaps, impl_->directionalShadowBuildMaps);
+}
+
+bool DiligentFrameRenderer::directionalShadowsEnabled() const noexcept {
+    return impl_->directionalShadowsEnabled;
+}
+
+DiligentShadowMapArray* DiligentFrameRenderer::spotlightShadowMaps() noexcept {
     return impl_->spotlightShadowMaps.get();
 }
 
-const DiligentSpotlightShadowMaps* DiligentFrameRenderer::spotlightShadowMaps() const noexcept {
+const DiligentShadowMapArray* DiligentFrameRenderer::spotlightShadowMaps() const noexcept {
     return impl_->spotlightShadowMaps.get();
+}
+
+DiligentShadowMapArray* DiligentFrameRenderer::directionalShadowMaps() noexcept {
+    return impl_->directionalShadowMaps.get();
+}
+
+const DiligentShadowMapArray* DiligentFrameRenderer::directionalShadowMaps() const noexcept {
+    return impl_->directionalShadowMaps.get();
 }
 
 void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent::Uint32> sizes,
@@ -771,6 +847,17 @@ std::size_t DiligentFrameRenderer::drawOpaqueSpotlightShadowLayer(
     return impl_->scene.meshes().drawOpaqueShadowLayer(
         impl_->frame.immediateContext(), impl_->scene.targets(), *impl_->spotlightShadowMaps,
         lightIndex, casters);
+}
+
+std::size_t DiligentFrameRenderer::drawOpaqueDirectionalShadowLayer(
+    Diligent::Uint32 cascadeIndex, std::span<const DiligentShadowCaster> casters, bool clearLayer) {
+    impl_->requireActiveScene("Directional shadow pass");
+    if (!impl_->directionalShadowBuildMaps) {
+        throw std::logic_error("Diligent directional shadow maps are not configured");
+    }
+    return impl_->scene.meshes().drawOpaqueShadowLayer(
+        impl_->frame.immediateContext(), impl_->scene.targets(), *impl_->directionalShadowBuildMaps,
+        cascadeIndex, casters, true, clearLayer);
 }
 
 bool DiligentFrameRenderer::drawWeatherClouds(std::optional<WeatherCloudType> type,
@@ -2169,6 +2256,10 @@ void DiligentFrameRenderer::applyGraphicsOptions(
     setRenderingScale(options.renderScale);
     setMultisampling(options.multisampling);
     setTextureQuality(options.generateTextureMipmaps, options.mapTextureScale);
+    impl_->directionalShadowsEnabled = options.directionalShadows;
+    if (!options.directionalShadows) {
+        impl_->directionalShadowMaps.reset();
+    }
     impl_->defaultAnisotropy = (std::min)(options.anisotropy, maximumAnisotropy());
     setVerticalSync(options.verticalSync);
     setDefaultColorFilter(options.colorFilter, options.multisampling.samples > 1);
@@ -2345,6 +2436,10 @@ bool DiligentFrameRenderer::beginFrame(const MotionDataFrame& frame,
         impl_->scene.meshes().setSpotlightShadowMapView(
             impl_->spotlightShadowMaps != nullptr
                 ? &impl_->spotlightShadowMaps->shaderResourceView()
+                : nullptr);
+        impl_->scene.meshes().setDirectionalShadowMapView(
+            impl_->directionalShadowMaps != nullptr
+                ? &impl_->directionalShadowMaps->shaderResourceView()
                 : nullptr);
         impl_->scene.meshes().setPointLights(context, {});
         impl_->scene.meshes().setSpotLights(context, {});

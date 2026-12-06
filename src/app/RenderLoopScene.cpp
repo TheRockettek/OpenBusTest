@@ -10,17 +10,20 @@
 #include "core/PerfTrace.h"
 #include "render/LightSelectionSettings.h"
 #include "render/ReflectionSettings.h"
+#include "render/DirectionalShadowCamera.h"
 #include "render/map/MapRenderer.h"
 #include "map/MapSplineProfile.h"
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
 #include "app/DiligentCameraBridge.h"
 #include "app/DiligentFrameRenderer.h"
+#include "app/DiligentGraphicsPreferences.h"
 #include "app/DiligentHumanBridge.h"
 #include "app/DiligentMapBridge.h"
 #include "app/DiligentWindowBridge.h"
 #include "app/vehicle/DiligentVehicleBridge.h"
 #include "app/vehicle/DiligentVehicleSceneBridge.h"
 #include "render/diligent/DiligentMapTileAsset.h"
+#include "render/diligent/DiligentMapTileSet.h"
 #endif
 
 #include <algorithm>
@@ -29,6 +32,32 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+struct RenderLoop::DiligentDirectionalShadowRefresh {
+    struct ScenerySource {
+        openbus::app::DiligentMapSceneryPlacement placement;
+        std::filesystem::path configPath;
+        std::filesystem::path assetRoot;
+    };
+
+    std::array<openbus::rendering::DirectionalShadowCascadeCamera,
+               openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
+        cameras;
+    std::array<openbus::rendering::Matrix4, openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
+        clipFromView;
+    std::array<bool, openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT> layersCleared = {};
+    std::array<std::size_t, openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT> casterOffsets =
+        {};
+    std::vector<std::pair<int, int>> tileCoordinates;
+    std::vector<ScenerySource> placements;
+    openbus::rendering::Matrix4 view;
+    openbus::rendering::Matrix4 projection;
+    std::size_t workItemIndex = 0;
+    bool usesMoon = false;
+    bool readyToPublish = false;
+};
+#endif
+
 void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     auto* diligentRenderer =
@@ -37,6 +66,31 @@ void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {
         return;
     }
     static_cast<void>(diligentRenderer->configureSpotlightShadowMaps(256, 4));
+    if (diligentRenderer->directionalShadowsEnabled()) {
+        const auto graphicsOptions =
+            openbus::app::makeDiligentGraphicsOptions(graphicsPreferences_.values);
+        const auto* existingShadowMaps = diligentRenderer->directionalShadowMaps();
+        const bool shadowMapChanged =
+            existingShadowMaps == nullptr ||
+            existingShadowMaps->resolution() != graphicsOptions.directionalShadowResolution;
+        static_cast<void>(diligentRenderer->configureDirectionalShadowMaps(
+            graphicsOptions.directionalShadowResolution));
+        if (shadowMapChanged) {
+            diligentDirectionalShadowCameras_.reset();
+            diligentDirectionalShadowActiveCameras_.reset();
+            diligentDirectionalShadowRefresh_.reset();
+            diligentDirectionalShadowUsesMoon_ = false;
+            diligentDirectionalShadowLastUpdateFrame_ = 0;
+        } else if (diligentDirectionalShadowRefresh_ &&
+                   diligentDirectionalShadowRefresh_->readyToPublish) {
+            diligentRenderer->publishDirectionalShadowMaps();
+            diligentDirectionalShadowActiveCameras_ = diligentDirectionalShadowRefresh_->cameras;
+            diligentDirectionalShadowCameras_ = diligentDirectionalShadowRefresh_->cameras;
+            diligentDirectionalShadowUsesMoon_ = diligentDirectionalShadowRefresh_->usesMoon;
+            diligentDirectionalShadowLastUpdateFrame_ = lightingFrameIndex_;
+            diligentDirectionalShadowRefresh_.reset();
+        }
+    }
 
     const BodyPose chassis = simulation.chassisPose();
     const auto view = buildCameraViewMatrix(simulation, chassis);
@@ -157,6 +211,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     if (diligentFrameId_ == std::numeric_limits<std::uint64_t>::max()) {
         throw std::overflow_error("Diligent frame identifier space is exhausted");
     }
+    const auto graphicsOptions =
+        openbus::app::makeDiligentGraphicsOptions(graphicsPreferences_.values);
 
     openbus::rendering::TraceScope setupTrace("render", "RenderLoop::drawDiligentScene.setup");
     openbus::rendering::TraceScope cameraSetupTrace(
@@ -384,10 +440,87 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         mapRenderer_ != nullptr
             ? mapRenderer_->terrainHeightAt(cameraPosition[0], cameraPosition[1]).value_or(0.0)
             : 0.0;
-    const auto environment = openbus::rendering::buildDiligentSceneEnvironment(
+    auto environment = openbus::rendering::buildDiligentSceneEnvironment(
         view, sharedVariables.sunDirection(), weatherBrightness, false,
         cameraPosition[2] - groundHeight, sharedVariables.effectiveWeatherVisibilityMeters(),
         sharedVariables.weatherFogTopAboveGroundMeters());
+    const auto worldSunDirection = sharedVariables.sunDirection();
+    const auto lunarLighting = sharedVariables.moonLighting();
+    const bool moonAboveHorizon = lunarLighting && lunarLighting->altitudeDegrees > 2.0 &&
+                                  lunarLighting->illuminatedFraction > 0.02;
+    if (lunarLighting) {
+        environment.moonDirection = lunarLighting->direction;
+        environment.moonIlluminatedFraction = lunarLighting->illuminatedFraction;
+    }
+    constexpr double lunarSunAltitudeCutoverDegrees = -6.0;
+    const bool useMoonForLighting =
+        worldSunDirection && environment.sunAltitudeDegrees <= lunarSunAltitudeCutoverDegrees &&
+        moonAboveHorizon;
+    if (useMoonForLighting) {
+        const double moonDiffuseIntensity = 0.08 * lunarLighting->illuminatedFraction;
+        for (std::size_t row = 0; row < environment.lighting.lightDirectionView.size(); ++row) {
+            environment.lighting.lightDirectionView[row] =
+                static_cast<float>(view[row] * lunarLighting->direction[0] +
+                                   view[row + 4] * lunarLighting->direction[1] +
+                                   view[row + 8] * lunarLighting->direction[2]);
+        }
+        environment.lighting.diffuseIntensity = static_cast<float>(moonDiffuseIntensity);
+    }
+    std::optional<std::array<openbus::rendering::DirectionalShadowCascadeCamera,
+                             openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>>
+        directionalShadowCameras;
+    bool directionalShadowCascadesNeedUpdate = false;
+    const bool useSunForDirectionalShadows =
+        worldSunDirection && environment.sunAltitudeDegrees > lunarSunAltitudeCutoverDegrees;
+    const bool hasDirectionalShadowLight = diligentRenderer->directionalShadowsEnabled() &&
+                                           (useSunForDirectionalShadows || useMoonForLighting);
+    const auto& directionalShadowLightDirection =
+        useMoonForLighting ? lunarLighting->direction : environment.sunDirection;
+    if (!hasDirectionalShadowLight) {
+        diligentDirectionalShadowCameras_.reset();
+        diligentDirectionalShadowActiveCameras_.reset();
+        diligentDirectionalShadowRefresh_.reset();
+        diligentDirectionalShadowUsesMoon_ = false;
+        diligentDirectionalShadowLastUpdateFrame_ = 0;
+    } else {
+        environment.lighting.directionalShadowPcfTaps = graphicsOptions.directionalShadowPcfTaps;
+        if (diligentDirectionalShadowRefresh_ &&
+            diligentDirectionalShadowRefresh_->usesMoon != useMoonForLighting) {
+            diligentDirectionalShadowRefresh_.reset();
+        }
+        directionalShadowCascadesNeedUpdate =
+            !diligentDirectionalShadowRefresh_ &&
+            (!diligentDirectionalShadowActiveCameras_ ||
+             diligentDirectionalShadowUsesMoon_ != useMoonForLighting ||
+             lightingFrameIndex_ - diligentDirectionalShadowLastUpdateFrame_ >=
+                 graphicsOptions.directionalShadowUpdateInterval);
+        if (directionalShadowCascadesNeedUpdate) {
+            diligentDirectionalShadowCameras_ =
+                openbus::rendering::makeDirectionalShadowCascadeCameras(
+                    view, projection, cameraNearPlane, graphicsOptions.directionalShadowDistance,
+                    directionalShadowLightDirection, graphicsOptions.directionalShadowResolution,
+                    diligentRenderer->device().GetDeviceInfo().NDC.MinZ);
+            directionalShadowCameras = diligentDirectionalShadowCameras_;
+        }
+        if (diligentDirectionalShadowActiveCameras_ &&
+            diligentDirectionalShadowUsesMoon_ == useMoonForLighting) {
+            Matrix4 worldFromView = {};
+            if (!openbus::rendering::invertAffineMatrix(view, worldFromView)) {
+                throw std::runtime_error(
+                    "Directional shadow preparation requires an invertible camera view");
+            }
+            for (std::size_t cascade = 0;
+                 cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT; ++cascade) {
+                environment.lighting.directionalShadowClipFromView[cascade] =
+                    openbus::rendering::multiplyMatrix4(
+                        (*diligentDirectionalShadowActiveCameras_)[cascade].clipFromWorld,
+                        worldFromView);
+                environment.lighting.directionalShadowSplitDepths[cascade] = static_cast<float>(
+                    (*diligentDirectionalShadowActiveCameras_)[cascade].splitDepth);
+            }
+            environment.lighting.directionalShadowsEnabled = true;
+        }
+    }
     openbus::app::DiligentMapSceneryUpdate emptySceneryUpdate;
     if (mapRenderer_ != nullptr) {
         if (diligentMapSceneryUpdateCache_ == nullptr) {
@@ -1359,56 +1492,68 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             }
             humanPreparationTrace.finish();
             drawStateTrace.finish();
+            const auto buildSceneryPlacementShadowCasters =
+                [&](const openbus::app::DiligentMapSceneryPlacement& placement,
+                    const Matrix4& sourceView, const Matrix4& sourceProjection,
+                    const Matrix4& clipFromView)
+                -> std::vector<openbus::rendering::DiligentShadowCaster> {
+                const auto* asset =
+                    renderer.sceneryAsset(placement.configPathValue(), placement.assetRootValue());
+                if (asset == nullptr) {
+                    return {};
+                }
+                const auto resolveSeasonalTexture = [&renderer,
+                                                     &placement](const auto& seasonalPaths) {
+                    if (!seasonalPaths) {
+                        return static_cast<Diligent::ITextureView*>(nullptr);
+                    }
+                    return openbus::app::resolveDiligentMapSeasonalTexture(
+                        placement.seasonIndex, *seasonalPaths,
+                        [&renderer](const std::filesystem::path& path) {
+                            const auto* texture = renderer.seasonalSceneryTexture(path);
+                            return texture ? &texture->shaderResourceView() : nullptr;
+                        });
+                };
+                std::vector<Diligent::ITextureView*> seasonalBatchTextures;
+                seasonalBatchTextures.reserve(asset->batches().size());
+                for (const auto& batch : asset->batches()) {
+                    seasonalBatchTextures.push_back(
+                        resolveSeasonalTexture(batch.source.seasonTexturePaths));
+                }
+                std::vector<Diligent::ITextureView*> seasonalTreeTextures;
+                seasonalTreeTextures.reserve(asset->trees().size());
+                for (const auto& tree : asset->trees()) {
+                    seasonalTreeTextures.push_back(resolveSeasonalTexture(tree.seasonTexturePaths));
+                }
+                const float visibilityFade = openbus::app::diligentMapSceneryVisibilityFade(
+                    placement, sourceView, sourceProjection,
+                    mainViewMinimumObjectViewportFraction_);
+                return openbus::app::buildDiligentMapSceneryShadowCasters(
+                    placement, *asset, sourceView, clipFromView, seasonalBatchTextures,
+                    seasonalTreeTextures, visibilityFade);
+            };
+            const auto appendStaticShadowCasters =
+                [&](std::vector<openbus::rendering::DiligentShadowCaster>& shadowCasters,
+                    const Matrix4& clipFromView) {
+                    if (mapRenderer_ != nullptr) {
+                        auto mapCasters = openbus::app::buildDiligentMapTileShadowCasters(
+                            renderer.mapTiles(), mapRenderer_->mapDefinition().coordinates.tileSize,
+                            view, clipFromView);
+                        shadowCasters.insert(shadowCasters.end(), mapCasters.begin(),
+                                             mapCasters.end());
+                    }
+                    for (const auto& placement : sceneryUpdate.placements) {
+                        auto sceneryCasters = buildSceneryPlacementShadowCasters(
+                            placement, view, projection, clipFromView);
+                        shadowCasters.insert(shadowCasters.end(), sceneryCasters.begin(),
+                                             sceneryCasters.end());
+                    }
+                };
             openbus::rendering::TraceScope shadowTrace(
                 "render", "RenderLoop::drawDiligentScene.shadowUpdates");
             for (const PendingDiligentShadowUpdate& update : pendingShadowUpdates) {
                 std::vector<openbus::rendering::DiligentShadowCaster> shadowCasters;
-                if (mapRenderer_ != nullptr) {
-                    auto mapCasters = openbus::app::buildDiligentMapTileShadowCasters(
-                        renderer.mapTiles(), mapRenderer_->mapDefinition().coordinates.tileSize,
-                        view, update.clipFromView);
-                    shadowCasters.insert(shadowCasters.end(), mapCasters.begin(), mapCasters.end());
-                }
-                for (std::size_t placementIndex = 0;
-                     placementIndex < sceneryUpdate.placements.size(); ++placementIndex) {
-                    const auto& placement = sceneryUpdate.placements[placementIndex];
-                    const auto* asset = renderer.sceneryAsset(placement.configPathValue(),
-                                                              placement.assetRootValue());
-                    if (asset == nullptr) {
-                        continue;
-                    }
-                    const auto resolveSeasonalTexture = [&renderer,
-                                                         &placement](const auto& seasonalPaths) {
-                        if (!seasonalPaths) {
-                            return static_cast<Diligent::ITextureView*>(nullptr);
-                        }
-                        return openbus::app::resolveDiligentMapSeasonalTexture(
-                            placement.seasonIndex, *seasonalPaths,
-                            [&renderer](const std::filesystem::path& path) {
-                                const auto* texture = renderer.seasonalSceneryTexture(path);
-                                return texture ? &texture->shaderResourceView() : nullptr;
-                            });
-                    };
-                    std::vector<Diligent::ITextureView*> seasonalBatchTextures;
-                    seasonalBatchTextures.reserve(asset->batches().size());
-                    for (const auto& batch : asset->batches()) {
-                        seasonalBatchTextures.push_back(
-                            resolveSeasonalTexture(batch.source.seasonTexturePaths));
-                    }
-                    std::vector<Diligent::ITextureView*> seasonalTreeTextures;
-                    seasonalTreeTextures.reserve(asset->trees().size());
-                    for (const auto& tree : asset->trees()) {
-                        seasonalTreeTextures.push_back(
-                            resolveSeasonalTexture(tree.seasonTexturePaths));
-                    }
-                    const float visibilityFade = openbus::app::diligentMapSceneryVisibilityFade(
-                        placement, view, projection, mainViewMinimumObjectViewportFraction_);
-                    auto sceneryCasters = openbus::app::buildDiligentMapSceneryShadowCasters(
-                        placement, *asset, view, update.clipFromView, seasonalBatchTextures,
-                        seasonalTreeTextures, visibilityFade);
-                    shadowCasters.insert(shadowCasters.end(), sceneryCasters.begin(),
-                                         sceneryCasters.end());
-                }
+                appendStaticShadowCasters(shadowCasters, update.clipFromView);
                 for (const auto& vehicleState : vehicleDrawStates) {
                     if (vehicleState.vehicleObjectId ==
                         diligentSpotlightShadowSlots_[update.slot].vehicleId) {
@@ -1462,6 +1607,198 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 }
             }
             shadowTrace.finish();
+            if (directionalShadowCameras && directionalShadowCascadesNeedUpdate &&
+                renderer.directionalShadowMaps() != nullptr && !diligentDirectionalShadowRefresh_) {
+                openbus::rendering::TraceScope scenePreparationTrace(
+                    "render",
+                    "RenderLoop::drawDiligentScene.directionalShadowUpdates.prepareMapCasters");
+                auto refresh = std::make_shared<DiligentDirectionalShadowRefresh>();
+                refresh->cameras = *directionalShadowCameras;
+                refresh->usesMoon = useMoonForLighting;
+                refresh->placements.reserve(sceneryUpdate.placements.size());
+                for (const auto& placement : sceneryUpdate.placements) {
+                    DiligentDirectionalShadowRefresh::ScenerySource source;
+                    source.placement = placement;
+                    source.configPath = placement.configPathValue();
+                    source.assetRoot = placement.assetRootValue();
+                    refresh->placements.push_back(std::move(source));
+                }
+                for (auto& source : refresh->placements) {
+                    source.placement.configPath = &source.configPath;
+                    source.placement.assetRoot = &source.assetRoot;
+                }
+                refresh->view = view;
+                refresh->projection = projection;
+                Matrix4 worldFromView = {};
+                if (!openbus::rendering::invertAffineMatrix(view, worldFromView)) {
+                    throw std::runtime_error(
+                        "Directional shadow preparation requires an invertible camera view");
+                }
+                for (std::size_t cascade = 0;
+                     cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT; ++cascade) {
+                    refresh->clipFromView[cascade] = openbus::rendering::multiplyMatrix4(
+                        refresh->cameras[cascade].clipFromWorld, worldFromView);
+                }
+                if (mapRenderer_ != nullptr) {
+                    for (const auto* tile : renderer.mapTiles().activeTiles()) {
+                        if (tile == nullptr) {
+                            throw std::logic_error(
+                                "Diligent map shadow tile set contains a null active tile");
+                        }
+                        refresh->tileCoordinates.emplace_back(tile->tileX(), tile->tileY());
+                    }
+                }
+                diligentDirectionalShadowRefresh_ = std::move(refresh);
+                scenePreparationTrace.finish();
+            }
+            if (diligentDirectionalShadowRefresh_ &&
+                !diligentDirectionalShadowRefresh_->readyToPublish) {
+                openbus::rendering::TraceScope directionalShadowTrace(
+                    "render", "RenderLoop::drawDiligentScene.directionalShadowUpdates");
+                constexpr std::array<const char*,
+                                     openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
+                    cascadeTraceNames = {
+                        "RenderLoop::drawDiligentScene.directionalShadowUpdates.cascade0",
+                        "RenderLoop::drawDiligentScene.directionalShadowUpdates.cascade1",
+                        "RenderLoop::drawDiligentScene.directionalShadowUpdates.cascade2"};
+                constexpr std::size_t directionalShadowWorkItemBudgetPerFrame = 4;
+                constexpr std::size_t directionalShadowCasterBudgetPerFrame = 8;
+                std::size_t remainingBudget = directionalShadowCasterBudgetPerFrame;
+                std::size_t processedWorkItems = 0;
+                const std::size_t workItemCount =
+                    diligentDirectionalShadowRefresh_->tileCoordinates.size() +
+                    diligentDirectionalShadowRefresh_->placements.size();
+                while (diligentDirectionalShadowRefresh_->workItemIndex < workItemCount &&
+                       processedWorkItems < directionalShadowWorkItemBudgetPerFrame) {
+                    if (remainingBudget == 0) {
+                        break;
+                    }
+                    std::array<std::vector<openbus::rendering::DiligentShadowCaster>,
+                               openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
+                        workCasters;
+                    {
+                        openbus::rendering::TraceScope preparationTrace(
+                            "render",
+                            "RenderLoop::drawDiligentScene.directionalShadowUpdates.prepareSource");
+                        if (diligentDirectionalShadowRefresh_->workItemIndex <
+                            diligentDirectionalShadowRefresh_->tileCoordinates.size()) {
+                            const auto [tileX, tileY] =
+                                diligentDirectionalShadowRefresh_->tileCoordinates
+                                    [diligentDirectionalShadowRefresh_->workItemIndex];
+                            if (mapRenderer_ != nullptr) {
+                                const auto tileSize =
+                                    mapRenderer_->mapDefinition().coordinates.tileSize;
+                                const auto activeTiles = renderer.mapTiles().activeTiles();
+                                const auto tile =
+                                    std::find_if(activeTiles.begin(), activeTiles.end(),
+                                                 [tileX, tileY](const auto* candidate) {
+                                                     return candidate != nullptr &&
+                                                            candidate->tileX() == tileX &&
+                                                            candidate->tileY() == tileY;
+                                                 });
+                                if (tile != activeTiles.end()) {
+                                    for (std::size_t cascade = 0;
+                                         cascade <
+                                         openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
+                                         ++cascade) {
+                                        workCasters[cascade] =
+                                            openbus::app::buildDiligentMapTileShadowCasters(
+                                                **tile, tileSize,
+                                                diligentDirectionalShadowRefresh_->view,
+                                                diligentDirectionalShadowRefresh_
+                                                    ->clipFromView[cascade]);
+                                    }
+                                }
+                            }
+                        } else {
+                            const std::size_t placementIndex =
+                                diligentDirectionalShadowRefresh_->workItemIndex -
+                                diligentDirectionalShadowRefresh_->tileCoordinates.size();
+                            const auto& placement =
+                                diligentDirectionalShadowRefresh_->placements[placementIndex]
+                                    .placement;
+                            for (std::size_t cascade = 0;
+                                 cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
+                                 ++cascade) {
+                                workCasters[cascade] = buildSceneryPlacementShadowCasters(
+                                    placement, diligentDirectionalShadowRefresh_->view,
+                                    diligentDirectionalShadowRefresh_->projection,
+                                    diligentDirectionalShadowRefresh_->clipFromView[cascade]);
+                            }
+                        }
+                        preparationTrace.finish();
+                    }
+
+                    bool workItemComplete = true;
+                    for (std::size_t cascade = 0;
+                         cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
+                         ++cascade) {
+                        const std::size_t casterOffset =
+                            diligentDirectionalShadowRefresh_->casterOffsets[cascade];
+                        const auto& casters = workCasters[cascade];
+                        if (casterOffset > casters.size()) {
+                            diligentDirectionalShadowRefresh_.reset();
+                            workItemComplete = false;
+                            break;
+                        }
+                        if (casterOffset == casters.size()) {
+                            continue;
+                        }
+                        if (remainingBudget == 0) {
+                            workItemComplete = false;
+                            break;
+                        }
+                        const std::size_t casterCount =
+                            std::min(remainingBudget, casters.size() - casterOffset);
+                        openbus::rendering::TraceScope cascadeTrace("render",
+                                                                    cascadeTraceNames[cascade]);
+                        static_cast<void>(renderer.drawOpaqueDirectionalShadowLayer(
+                            static_cast<Diligent::Uint32>(cascade),
+                            std::span<const openbus::rendering::DiligentShadowCaster>(casters)
+                                .subspan(casterOffset, casterCount),
+                            !diligentDirectionalShadowRefresh_->layersCleared[cascade]));
+                        diligentDirectionalShadowRefresh_->layersCleared[cascade] = true;
+                        diligentDirectionalShadowRefresh_->casterOffsets[cascade] += casterCount;
+                        remainingBudget -= casterCount;
+                        cascadeTrace.finish();
+                        if (diligentDirectionalShadowRefresh_->casterOffsets[cascade] <
+                            casters.size()) {
+                            workItemComplete = false;
+                            break;
+                        }
+                    }
+
+                    if (!diligentDirectionalShadowRefresh_) {
+                        break;
+                    }
+                    if (!workItemComplete) {
+                        break;
+                    }
+                    ++diligentDirectionalShadowRefresh_->workItemIndex;
+                    diligentDirectionalShadowRefresh_->casterOffsets.fill(0);
+                    ++processedWorkItems;
+                }
+
+                if (diligentDirectionalShadowRefresh_ &&
+                    diligentDirectionalShadowRefresh_->workItemIndex == workItemCount) {
+                    for (std::size_t cascade = 0;
+                         cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
+                         ++cascade) {
+                        if (diligentDirectionalShadowRefresh_->layersCleared[cascade]) {
+                            continue;
+                        }
+                        openbus::rendering::TraceScope cascadeTrace("render",
+                                                                    cascadeTraceNames[cascade]);
+                        static_cast<void>(renderer.drawOpaqueDirectionalShadowLayer(
+                            static_cast<Diligent::Uint32>(cascade),
+                            std::span<const openbus::rendering::DiligentShadowCaster>{}, true));
+                        diligentDirectionalShadowRefresh_->layersCleared[cascade] = true;
+                        cascadeTrace.finish();
+                    }
+                    diligentDirectionalShadowRefresh_->readyToPublish = true;
+                }
+                directionalShadowTrace.finish();
+            }
             const auto mainCameraLocalEye = [&] {
                 const double x = cameraPosition[0] - chassis.position[0];
                 const double y = cameraPosition[1] - chassis.position[1];

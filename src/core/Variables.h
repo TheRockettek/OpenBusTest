@@ -93,6 +93,7 @@ class SystemVariables : public Variables {
     }
     std::optional<double> environmentBrightness() const;
     std::optional<std::array<double, 3>> sunDirection() const;
+    std::optional<openbus::LunarLighting> moonLighting() const;
     std::optional<openbus::WeatherCloudType> weatherCloudType() const {
         return weather_.cloudType;
     }
