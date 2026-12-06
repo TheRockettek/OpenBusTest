@@ -1,5 +1,6 @@
 #include "config/ModelConfigLoader.h"
 #include "config/SceneryObjectConfigLoader.h"
+#include "config/TextureSurfaceConfigLoader.h"
 #include "config/VehicleConfigLoader.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
@@ -99,6 +100,26 @@ bool hasPassengerCabinSignature(const std::filesystem::path& path) {
         if (passengerCabinKeywords.find(keyword) != passengerCabinKeywords.end() &&
             foundKeywords.insert(keyword).second &&
             foundKeywords.size() >= 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool hasTextureSurfaceSignature(const std::filesystem::path& path) {
+    static const std::unordered_set<std::string> textureSurfaceKeywords = {
+        "moisture", "nightmapmode", "puddles", "surface", "terrainmapping"};
+    std::ifstream input(path);
+    std::string line;
+    while (std::getline(input, line)) {
+        line = trim(line);
+        if (line.empty() || line.front() != '[') {
+            continue;
+        }
+        const std::size_t close = line.find(']');
+        if (close != std::string::npos &&
+            textureSurfaceKeywords.find(lower(trim(line.substr(1, close - 1)))) !=
+                textureSurfaceKeywords.end()) {
             return true;
         }
     }
@@ -217,6 +238,16 @@ Finding validatePassengerCabin(const std::filesystem::path& path) {
     return finding;
 }
 
+Finding validateTextureSurface(const std::filesystem::path& path) {
+    Finding finding;
+    finding.kind = "texture-surface-cfg";
+    const std::filesystem::path texturePath = path.parent_path() / path.stem();
+    const openbus::config::TextureSurfaceConfiguration configuration =
+        openbus::config::loadTextureSurfaceConfiguration(texturePath);
+    appendDiagnostics(finding, configuration.diagnostics);
+    return finding;
+}
+
 Finding validateSceneryObject(const std::filesystem::path& path) {
     Finding finding;
     finding.kind = "sco";
@@ -305,15 +336,18 @@ Finding validate(const std::filesystem::path& path, const std::filesystem::path&
         if (hasPassengerCabinSignature(path)) {
             return validatePassengerCabin(path);
         }
-        if (!hasModelSignature(path)) {
-            Finding finding;
-            finding.status = Status::Unsupported;
-            finding.kind = "cfg-unrecognized";
-            finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Warning, 0, "cfg",
-                                           "CFG family not recognized; file was not parsed"});
-            return finding;
+        if (hasModelSignature(path)) {
+            return validateModel(path);
         }
-        return validateModel(path);
+        if (hasTextureSurfaceSignature(path)) {
+            return validateTextureSurface(path);
+        }
+        Finding finding;
+        finding.status = Status::Unsupported;
+        finding.kind = "cfg-unrecognized";
+        finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Warning, 0, "cfg",
+                                       "CFG family not recognized; file was not parsed"});
+        return finding;
     }
     return {};
 }

@@ -2,6 +2,15 @@
 
 add_executable(OpenBusConfigAudit config_audit.cpp)
 target_link_libraries(OpenBusConfigAudit PRIVATE openbus_config openbus_osc)
+add_test(NAME OpenBusConfigAudit.texture-surface
+    COMMAND OpenBusConfigAudit
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/config_audit/texture_surface.bmp.cfg")
+set_tests_properties(OpenBusConfigAudit.texture-surface PROPERTIES
+    PASS_REGULAR_EXPRESSION "VALID.*texture-surface-cfg")
+add_test(NAME OpenBusConfigAudit.texture-surface.invalid
+    COMMAND OpenBusConfigAudit
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/config_audit/invalid_texture_surface.tga.cfg")
+set_tests_properties(OpenBusConfigAudit.texture-surface.invalid PROPERTIES WILL_FAIL TRUE)
 
 add_executable(OpenBusMapAssetCheck map_asset_check.cpp)
 target_link_libraries(OpenBusMapAssetCheck PRIVATE openbus_map)
