@@ -760,11 +760,10 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                     station.tileIndex = tileIndex;
                     std::copy_n(stationFields.begin() + 4, station.opaqueFields.size(),
                                 station.opaqueFields.begin());
-                    double positionOnPreviousTrackEntryMeters = 0.0;
-                    if (parseReal(station.opaqueFields[2], positionOnPreviousTrackEntryMeters) &&
-                        positionOnPreviousTrackEntryMeters >= 0.0) {
-                        station.positionOnPreviousTrackEntryMeters =
-                            positionOnPreviousTrackEntryMeters;
+                    double positionOnTrackEntryMeters = 0.0;
+                    if (parseReal(station.opaqueFields[2], positionOnTrackEntryMeters) &&
+                        positionOnTrackEntryMeters >= 0.0) {
+                        station.positionOnTrackEntryMeters = positionOnTrackEntryMeters;
                     }
                     route.stations.push_back(std::move(station));
                     route.stationIds.push_back(stationId);
@@ -1201,8 +1200,8 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                     const std::size_t previousEntryIndex =
                         linkStartIndices.back() + incomingLink.entries.size() - 1;
                     station.trackEntryIndex =
-                        checkedIndexToInt(previousEntryIndex + 1, "Track-entry index");
-                    station.positionOnPreviousTrackEntryMeters =
+                        checkedIndexToInt(previousEntryIndex, "Track-entry index");
+                    station.positionOnTrackEntryMeters =
                         drivingRoute->trackEntries[previousEntryIndex].lengthMeters;
                 }
                 stations.push_back(std::move(station));
@@ -1249,8 +1248,8 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                 }
             } else if (!route.trackEntries.empty()) {
                 station.trackEntryIndex =
-                    checkedIndexToInt(route.trackEntries.size(), "Track-entry index");
-                station.positionOnPreviousTrackEntryMeters = route.trackEntries.back().lengthMeters;
+                    checkedIndexToInt(route.trackEntries.size() - 1, "Track-entry index");
+                station.positionOnTrackEntryMeters = route.trackEntries.back().lengthMeters;
             } else {
                 completeRoute = false;
                 break;

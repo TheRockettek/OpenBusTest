@@ -1151,14 +1151,19 @@ struct DiligentTexturedMesh::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> indices;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> skinWeights;
     Diligent::Uint32 count = 0;
+    Diligent::Uint32 sourceVertexCount = 0;
     float maximumArrayLayer = 0.0F;
     bool hasValidArrayLayers = true;
     bool skinned = false;
+    bool dynamicIndexBuffer = false;
+    bool dynamicIndicesInitialized = false;
+    std::vector<std::uint32_t> initialDynamicIndices;
 
     Impl(Diligent::IRenderDevice& renderDevice, std::span<const ModelVertex> source,
          std::span<const std::uint32_t> sourceIndices, bool indexed,
-         std::span<const HumanVertexWeights> weights = {}, bool skinned = false)
-        : device(&renderDevice), skinned(skinned) {
+         std::span<const HumanVertexWeights> weights = {}, bool skinned = false,
+         bool dynamicIndexBuffer = false)
+        : device(&renderDevice), skinned(skinned), dynamicIndexBuffer(dynamicIndexBuffer) {
         using namespace Diligent;
         if (source.empty() || (!indexed && source.size() % 3 != 0)) {
             throw std::invalid_argument("Diligent mesh requires a nonempty triangle list");
@@ -1216,23 +1221,35 @@ struct DiligentTexturedMesh::Impl {
         renderDevice.CreateBuffer(info, &data, &vertices);
         require(static_cast<bool>(vertices), "Failed to create Diligent mesh buffer");
         if (indexed) {
-            info.Name = "OpenBus immutable model indices";
+            info.Name = dynamicIndexBuffer ? "OpenBus dynamic model indices"
+                                           : "OpenBus immutable model indices";
             info.Size = sourceIndices.size_bytes();
             info.BindFlags = BIND_INDEX_BUFFER;
             data.pData = sourceIndices.data();
             data.DataSize = sourceIndices.size_bytes();
-            renderDevice.CreateBuffer(info, &data, &indices);
+            if (dynamicIndexBuffer) {
+                info.Usage = USAGE_DYNAMIC;
+                info.CPUAccessFlags = CPU_ACCESS_WRITE;
+                initialDynamicIndices.assign(sourceIndices.begin(), sourceIndices.end());
+                renderDevice.CreateBuffer(info, nullptr, &indices);
+            } else {
+                renderDevice.CreateBuffer(info, &data, &indices);
+                dynamicIndicesInitialized = true;
+            }
             require(static_cast<bool>(indices), "Failed to create Diligent mesh index buffer");
         }
         if (skinned) {
             info.Name = "OpenBus human skin weights";
             info.Size = weights.size_bytes();
+            info.Usage = USAGE_IMMUTABLE;
             info.BindFlags = BIND_VERTEX_BUFFER;
+            info.CPUAccessFlags = CPU_ACCESS_NONE;
             data.pData = weights.data();
             data.DataSize = weights.size_bytes();
             renderDevice.CreateBuffer(info, &data, &skinWeights);
             require(static_cast<bool>(skinWeights), "Failed to create Diligent skin-weight buffer");
         }
+        sourceVertexCount = static_cast<Uint32>(source.size());
         count = static_cast<Uint32>(indexed ? sourceIndices.size() : source.size());
     }
 };
@@ -1824,6 +1841,18 @@ DiligentTexturedMesh::DiligentTexturedMesh(Diligent::IRenderDevice& device,
     : impl_(std::make_unique<Impl>(device, vertices, indices, true)) {}
 DiligentTexturedMesh::DiligentTexturedMesh(Diligent::IRenderDevice& device,
                                            std::span<const ModelVertex> vertices,
+                                           std::span<const std::uint32_t> indices,
+                                           DiligentIndexBufferUsage indexBufferUsage)
+    : impl_(std::make_unique<Impl>(device, vertices, indices, true,
+                                   std::span<const HumanVertexWeights>{}, false,
+                                   indexBufferUsage == DiligentIndexBufferUsage::Dynamic)) {
+    if (indexBufferUsage != DiligentIndexBufferUsage::Immutable &&
+        indexBufferUsage != DiligentIndexBufferUsage::Dynamic) {
+        throw std::invalid_argument("Diligent mesh index buffer usage is invalid");
+    }
+}
+DiligentTexturedMesh::DiligentTexturedMesh(Diligent::IRenderDevice& device,
+                                           std::span<const ModelVertex> vertices,
                                            std::span<const HumanVertexWeights> weights)
     : impl_(std::make_unique<Impl>(device, vertices, std::span<const std::uint32_t>{}, false,
                                    weights, true)) {}
@@ -1844,6 +1873,33 @@ Diligent::Uint32 DiligentTexturedMesh::indexCount() const noexcept {
 
 Diligent::Uint32 DiligentTexturedMesh::vertexCount() const noexcept {
     return impl_->indices ? 0 : impl_->count;
+}
+
+void DiligentTexturedMesh::ensureIndicesInitialized(Diligent::IDeviceContext& context) const {
+    if (!impl_->dynamicIndexBuffer || impl_->dynamicIndicesInitialized) {
+        return;
+    }
+    updateIndices(context, impl_->initialDynamicIndices);
+}
+
+void DiligentTexturedMesh::updateIndices(Diligent::IDeviceContext& context,
+                                         std::span<const std::uint32_t> indices) const {
+    if (!impl_->dynamicIndexBuffer) {
+        throw std::logic_error("Diligent mesh indices are not dynamic");
+    }
+    if (indices.size() != impl_->count ||
+        std::any_of(indices.begin(), indices.end(),
+                    [&](std::uint32_t index) { return index >= impl_->sourceVertexCount; })) {
+        throw std::invalid_argument("Diligent dynamic mesh indices are invalid");
+    }
+    void* mapped = nullptr;
+    context.MapBuffer(impl_->indices, Diligent::MAP_WRITE, Diligent::MAP_FLAG_DISCARD, mapped);
+    if (mapped == nullptr) {
+        throw std::runtime_error("Failed to map Diligent dynamic model indices");
+    }
+    std::memcpy(mapped, indices.data(), indices.size_bytes());
+    context.UnmapBuffer(impl_->indices, Diligent::MAP_WRITE);
+    impl_->dynamicIndicesInitialized = true;
 }
 
 DiligentTexturedMeshRenderer::DiligentTexturedMeshRenderer(Diligent::IRenderDevice& device,
@@ -2172,6 +2228,7 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
                                  Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                                  Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
         if (caster.mesh->impl_->indices) {
+            caster.mesh->ensureIndicesInitialized(context);
             context.SetIndexBuffer(caster.mesh->impl_->indices, 0,
                                    Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
             Diligent::DrawIndexedAttribs attributes;
@@ -2630,6 +2687,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
     context.SetPipelineState(pipeline.state);
     context.CommitShaderResources(binding, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     if (mesh.impl_->indices) {
+        mesh.ensureIndicesInitialized(context);
         context.SetIndexBuffer(mesh.impl_->indices, 0, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         if (indirectArgs != nullptr) {
             if (!instances.empty() || skin != nullptr) {

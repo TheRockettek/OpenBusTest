@@ -142,6 +142,15 @@ void MapRenderer::setActiveTileRadius(int radius) {
     impl_->requestedCenterTile.reset();
 }
 
+void MapRenderer::setShowHelpArrows(bool show) {
+    if (impl_->showHelpArrows == show) {
+        return;
+    }
+    impl_->showHelpArrows = show;
+    impl_->activeSceneryPlacementsCached = false;
+    ++impl_->activeSceneryPlacementsRevision;
+}
+
 const MapSceneryAssetSources& MapRenderer::activeSceneryAssetSources() const {
     if (impl_->activeSceneryAssetSourcesCached && !initialWindowReady()) {
         return impl_->activeSceneryAssetSourcesCache;
@@ -273,10 +282,13 @@ const std::vector<MapSceneryPlacementSnapshot>& MapRenderer::activeSceneryPlacem
             if (instance.batchIndex >= impl_->sceneryBatches.size()) {
                 continue;
             }
+            const Impl::ModelBatch& batch = impl_->sceneryBatches[instance.batchIndex];
+            if (!openbus::map::mapSceneryHelpArrowVisible(batch.helpArrow, impl_->showHelpArrows)) {
+                continue;
+            }
             if (instance.motionObjectId == 0) {
                 throw std::logic_error("Active scenery placement has no motion identifier");
             }
-            const Impl::ModelBatch& batch = impl_->sceneryBatches[instance.batchIndex];
             if (batch.sourceConfigPath.empty()) {
                 throw std::logic_error("Active scenery batch has no source configuration path");
             }

@@ -57,6 +57,8 @@ struct SceneryObjectMapLight {
 struct SceneryObjectConfig {
     std::filesystem::path sourcePath;
     std::filesystem::path modelPath;
+    std::string description;
+    std::string friendlyName;
     std::filesystem::path passengerCabinConfigPath;
     ConfigurationDiagnostics passengerCabinDiagnostics;
     std::filesystem::path collisionMesh;

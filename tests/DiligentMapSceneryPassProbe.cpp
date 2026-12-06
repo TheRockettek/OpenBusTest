@@ -15,6 +15,15 @@ int main() {
     using namespace openbus::app;
     using openbus::rendering::DiligentSceneryPass;
 
+    openbus::rendering::DiligentSceneryBatch depthTestedBatch;
+    openbus::rendering::DiligentSceneryBatch noDepthTestBatch;
+    noDepthTestBatch.source.batch.noZcheck = true;
+    if (!diligentMapSceneryBatchCanUseHiZOcclusion(depthTestedBatch) ||
+        diligentMapSceneryBatchCanUseHiZOcclusion(noDepthTestBatch)) {
+        std::cerr << "Hi-Z occlusion eligibility ignored scenery noZcheck depth semantics\n";
+        return 1;
+    }
+
     std::array<openbus::rendering::DiligentSceneryBatch, 2> transparentBatches{};
     transparentBatches[0].localCenter = {0.0, 0.0, 3.0};
     transparentBatches[1].localCenter = {0.0, 0.0, 1.0};

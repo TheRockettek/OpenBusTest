@@ -204,6 +204,8 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
                 }
                 Impl::ModelBatch batch = makeSceneryBatch(preparedTree.batch);
                 batch.sourceConfigPath = configPath;
+                batch.helpArrow =
+                    objectConfiguration.helpArrow || prepared.modelConfiguration.helpArrow;
                 if (preparedTree.seasonTexturePaths) {
                     batch.seasonalSceneryTextures =
                         std::make_shared<Impl::SeasonalSceneryTextures>();
@@ -339,6 +341,8 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
             }
             Impl::ModelBatch batch = makeSceneryBatch(preparedBatch.batch);
             batch.sourceConfigPath = configPath;
+            batch.helpArrow =
+                objectConfiguration.helpArrow || prepared.modelConfiguration.helpArrow;
             if (preparedBatch.seasonTexturePaths) {
                 batch.seasonalSceneryTextures = std::make_shared<Impl::SeasonalSceneryTextures>();
                 batch.seasonalSceneryTextures->paths = *preparedBatch.seasonTexturePaths;

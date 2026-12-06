@@ -25,7 +25,8 @@ struct MapWaterMesh {
 
 // Terrain and water vertices are tile-local; height remains in world Z. Terrain UVs use
 // grid intervals while each water quad spans [0,1]. Index winding matches production.
-[[nodiscard]] MapTerrainMesh prepareMapTerrainMesh(const TerrainGrid& grid, double tileSize);
+[[nodiscard]] MapTerrainMesh prepareMapTerrainMesh(const TerrainGrid& grid, double tileSize,
+                                                   std::size_t sampleStride = 1);
 [[nodiscard]] MapWaterMesh prepareMapWaterMesh(const WaterData& water, int tileX, int tileY,
                                                double tileSize);
 

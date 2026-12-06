@@ -275,7 +275,7 @@ int main(int argc, char** argv) {
         std::ofstream missing(missingDetailPath);
         missing << "[complexity]\n[NightMapMode]\n[mesh]\nmesh.x\n";
         std::ofstream external(externalModelPath);
-        external << "[complexity]\n2\n[NightMapMode]\n1\n[mesh]\nmesh.x\n";
+        external << "[complexity]\n2\n[NightMapMode]\n1\n[helparrow]\n[mesh]\nmesh.x\n";
         std::ofstream mesh(directory / "mesh.x");
         mesh << "xof 0303txt 0032\n";
     }
@@ -369,6 +369,10 @@ int main(int argc, char** argv) {
     valid &= require(statusConfiguration.busStop && !statusConfiguration.diagnostics.hasErrors() &&
                          statusConfiguration.mapLights.size() == 1 && statusLogOpened,
                      "SCO configuration statuses distinguish active, ignored, and unknown tags");
+    valid &= require(statusConfiguration.description == "editor description" &&
+                         statusConfiguration.friendlyName == "editor name" &&
+                         statusConfiguration.helpArrow && statusConfiguration.complexity == 2,
+                     "SCO description, friendly name, help-arrow, and complexity metadata are retained");
     valid &= require(statusConfiguration.mapLights[0].position ==
                              std::array<double, 3>{0.0, 0.0, 0.0} &&
                          statusConfiguration.mapLights[0].color ==
@@ -379,15 +383,15 @@ int main(int argc, char** argv) {
     valid &= require(statusLog.find("Configuration tag [busstop] recognized and active") !=
                          std::string::npos,
                      "SCO active status is logged");
-    valid &= require(statusLog.find("Configuration tag [description] recognized but ignored") !=
+    valid &= require(statusLog.find("Configuration tag [description] recognized and active") !=
                          std::string::npos &&
-                         statusLog.find("Configuration tag [helparrow] recognized but ignored") !=
+                         statusLog.find("Configuration tag [helparrow] recognized and active") !=
                              std::string::npos &&
                          statusLog.find("Configuration tag [groups] recognized but ignored") !=
                              std::string::npos &&
-                         statusLog.find("Configuration tag [friendlyname] recognized but ignored") !=
+                         statusLog.find("Configuration tag [friendlyname] recognized and active") !=
                              std::string::npos &&
-                         statusLog.find("Configuration tag [complexity] recognized but ignored") !=
+                         statusLog.find("Configuration tag [complexity] recognized and active") !=
                              std::string::npos &&
                          statusLog.find("Configuration tag [nightmapmode] recognized and active") !=
                              std::string::npos &&
@@ -399,14 +403,19 @@ int main(int argc, char** argv) {
                              std::string::npos &&
                          statusLog.find("Configuration tag [nightmapmode] recognized and active") !=
                              std::string::npos,
-                     "SCO ignored and texture weather-surface statuses are logged");
+                     "SCO metadata, complexity, and texture weather-surface statuses are logged");
     valid &= require(statusLog.find("texture surface CFG") != std::string::npos &&
                          statusLog.find("Configuration tag [surface] recognized and active") !=
                              std::string::npos,
                      "texture surface classification is reported as active");
-    valid &= require(statusLog.find("Configuration tag [unknown_probe_keyword] unknown") !=
-                         std::string::npos,
-                     "SCO unknown status is logged");
+    valid &= require(statusLog.find("Unhandled configuration tag [unknown_probe_keyword]:") !=
+                         std::string::npos &&
+                         statusLog.find("Unhandled configuration tag [unknown_probe_keyword]:") ==
+                             statusLog.rfind("Unhandled configuration tag "
+                                             "[unknown_probe_keyword]:") &&
+                         statusLog.find("Configuration tag [unknown_probe_keyword] unknown") ==
+                             std::string::npos,
+                     "SCO unknowns get one source-located warning");
     valid &= require(detail.complexity == 2 && detail.nightMapMode == 1 &&
                          !detail.diagnostics.hasErrors() && detailModel.parts.size() == 1 &&
                          detailModel.diagnostics.entries.empty(),
@@ -463,7 +472,8 @@ int main(int argc, char** argv) {
     valid &= require(!missingDetail.complexity && !missingDetail.nightMapMode &&
                          detailErrors(missingDetail) == 2,
                      "missing detail values do not consume following keywords");
-    valid &= require(externalModel.diagnostics.entries.size() == 2,
+    valid &= require(externalModel.diagnostics.entries.size() == 2 &&
+                         externalModel.helpArrow,
                      "external model configs still diagnose SCO-only keywords");
     const auto& addressParts = textureAddressModel.parts;
     valid &= require(

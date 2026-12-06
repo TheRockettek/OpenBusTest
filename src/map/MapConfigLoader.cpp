@@ -1350,8 +1350,6 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
                     ignoredReason = "map version is retained but has no runtime behavior";
                 } else if (section == "[NextIDCode]") {
                     ignoredReason = "next object ID is retained for editor use but not applied";
-                } else if (section == "[description]") {
-                    ignoredReason = "description is retained but not displayed at runtime";
                 } else if (section == "[dynhelperactive]") {
                     ignoredReason = "dynamic-helper activation is not implemented";
                 } else if (section == "[realrail]") {

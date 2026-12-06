@@ -170,33 +170,20 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         }
         const std::string keyword = lower(line.keyword());
         const char* unsupportedReason = unsupportedSceneryObjectKeywordReason(keyword);
-        if (keyword != "end" && !inlineModelKeywords.contains(keyword)) {
-            if (!knownSceneryObjectKeywords.contains(keyword) && unsupportedReason == nullptr) {
-                openbus::config::logConfigurationTagStatus(
-                    "scenery object (.sco)", configPath, line.number, line.keyword(),
-                    openbus::config::ConfigurationTagStatus::Unknown,
-                    "unknown scenery-object keyword");
-            } else {
-                const char* ignoredReason = nullptr;
-                if (unsupportedReason != nullptr) {
-                    ignoredReason = unsupportedReason;
-                } else if (keyword == "description") {
-                    ignoredReason = "description text is consumed but not retained";
-                } else if (keyword == "helparrow") {
-                    ignoredReason = "flag is retained but has no runtime behavior";
-                } else if (keyword == "groups" || keyword == "friendlyname") {
-                    ignoredReason = "editor metadata is not used at runtime";
-                } else if (keyword == "complexity") {
-                    ignoredReason =
-                        "value retained but scenery detail filtering is not implemented";
-                }
-                openbus::config::logConfigurationTagStatus(
-                    "scenery object (.sco)", configPath, line.number, line.keyword(),
-                    ignoredReason == nullptr ? openbus::config::ConfigurationTagStatus::Active
-                                             : openbus::config::ConfigurationTagStatus::Ignored,
-                    ignoredReason == nullptr ? "scenery-object record has runtime handling"
-                                             : ignoredReason);
+        if (keyword != "end" && !inlineModelKeywords.contains(keyword) &&
+            (knownSceneryObjectKeywords.contains(keyword) || unsupportedReason != nullptr)) {
+            const char* ignoredReason = nullptr;
+            if (unsupportedReason != nullptr) {
+                ignoredReason = unsupportedReason;
+            } else if (keyword == "groups") {
+                ignoredReason = "editor metadata is not used at runtime";
             }
+            openbus::config::logConfigurationTagStatus(
+                "scenery object (.sco)", configPath, line.number, line.keyword(),
+                ignoredReason == nullptr ? openbus::config::ConfigurationTagStatus::Active
+                                         : openbus::config::ConfigurationTagStatus::Ignored,
+                ignoredReason == nullptr ? "scenery-object record has runtime handling"
+                                         : ignoredReason);
         }
         if (unsupportedReason != nullptr) {
             continue;
@@ -205,15 +192,30 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
             continue;
         }
         if (keyword == "description") {
+            const std::size_t descriptionLine = line.number;
             bool terminated = false;
-            while (reader.next(line)) {
+            bool firstLine = true;
+            result.description.clear();
+            while (reader.nextIncludingBlank(line)) {
                 if (line.isKeyword() && lower(line.keyword()) == "end") {
                     terminated = true;
                     break;
                 }
+                if (!firstLine) {
+                    result.description.push_back('\n');
+                }
+                result.description += line.raw;
+                firstLine = false;
             }
             if (!terminated) {
-                result.diagnostics.error(line.number, "description", "missing [end]");
+                result.diagnostics.error(descriptionLine, "description", "missing [end]");
+            }
+            continue;
+        }
+        if (keyword == "friendlyname") {
+            Line value;
+            if (reader.readPayload(value, result.diagnostics, keyword)) {
+                result.friendlyName = value.text;
             }
             continue;
         }
@@ -246,8 +248,8 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
             }
             continue;
         }
-        if (keyword == "groups" || keyword == "friendlyname") {
-            // These editor metadata fields do not affect static model rendering.
+        if (keyword == "groups") {
+            // This editor metadata field does not affect static model rendering.
             continue;
         }
         if (keyword == "model") {

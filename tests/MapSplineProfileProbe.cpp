@@ -293,9 +293,14 @@ int main(int argc, char** argv) {
                                 std::string::npos &&
                             log.find("Configuration tag [profilepnt] recognized and active") !=
                                 std::string::npos &&
-                            log.find("Configuration tag [unknown_spline_profile] unknown") !=
+                            log.find("Unhandled configuration tag [unknown_spline_profile]:") !=
+                                std::string::npos &&
+                            log.find("Unhandled configuration tag [unknown_spline_profile]:") ==
+                                log.rfind("Unhandled configuration tag "
+                                          "[unknown_spline_profile]:") &&
+                            log.find("Configuration tag [unknown_spline_profile] unknown") ==
                                 std::string::npos,
-                        "spline-profile records report active, ignored, and unknown statuses");
+                        "spline-profile unknowns get one source-located warning");
             } catch (...) {
                 openbus::probe::removeProbeDirectory(diagnosticsDirectory);
                 throw;

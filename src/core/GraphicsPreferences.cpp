@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 23> keys = {"display.mode",
+constexpr std::array<std::string_view, 24> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -50,7 +50,8 @@ constexpr std::array<std::string_view, 23> keys = {"display.mode",
                                                    "lighting.scenery_light_limit",
                                                    "debug.temporal_view",
                                                    "streaming.map_chunk_radius",
-                                                   "visibility.scenery_complexity_limit"};
+                                                   "visibility.scenery_complexity_limit",
+                                                   "visibility.show_help_arrows"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -78,10 +79,11 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         preferences.windowMode = std::string(value);
         return;
     }
-    if (key == keys[5] || key == keys[16] || key == keys[17]) {
+    if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23]) {
         bool* setting = key == keys[5]    ? &preferences.vsync
                         : key == keys[16] ? &preferences.vehicleFrustumCulling
-                                          : &preferences.generateTextureMipmaps;
+                        : key == keys[17] ? &preferences.generateTextureMipmaps
+                                          : &preferences.showHelpArrows;
         if (value == "true" || value == "1") {
             *setting = true;
         } else if (value == "false" || value == "0") {
@@ -254,6 +256,8 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         else
             stream << "all";
     }
+    if (key == keys[23])
+        stream << (preferences.showHelpArrows ? "true" : "false");
     return stream.str();
 }
 
@@ -420,6 +424,8 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.mapChunkRadius = edited.mapChunkRadius;
     if (edited.sceneryComplexityLimit != baseline.sceneryComplexityLimit)
         disk.sceneryComplexityLimit = edited.sceneryComplexityLimit;
+    if (edited.showHelpArrows != baseline.showHelpArrows)
+        disk.showHelpArrows = edited.showHelpArrows;
     return disk;
 }
 

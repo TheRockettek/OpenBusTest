@@ -1410,6 +1410,15 @@ int main() {
                     booleanEnvironmentValue("OPENBUS_MAP_AI_SPAWN_VISIBLE", false);
                 const std::vector<openbus::map::MapAiRoadVehicle> availableAiRoadVehicles =
                     openbus::map::mapAiRoadVehicles(mapDefinition.aiTraffic);
+                std::unordered_set<std::string> uniqueAiRoadVehiclePaths;
+                for (const openbus::map::MapAiRoadVehicle& vehicle : availableAiRoadVehicles) {
+                    uniqueAiRoadVehiclePaths.insert(vehicle.assetPath);
+                }
+                applicationLog.Log("Map road AI model candidates: " +
+                                   std::to_string(uniqueAiRoadVehiclePaths.size()) +
+                                   " unique configuration(s) across " +
+                                   std::to_string(availableAiRoadVehicles.size()) +
+                                   " group entries.");
                 std::function<void()> queueAdditionalMapRoadTraffic;
                 renderer.SetMapCalendar(mapCalendarYear, mapCalendarMonth, mapCalendarDay,
                                         mapAiStartHour * 3600.0);
@@ -1507,6 +1516,11 @@ int main() {
                                                              openbus::map::MapTrafficLaneStart>{},
                                                          hasObservedSpawnLanes = false,
                                                          hasLoggedPoolState = false,
+                                                         ungroupedVehicleSelectionOrdinal =
+                                                             std::size_t{0},
+                                                         vehicleSelectionOrdinals =
+                                                             std::unordered_map<std::size_t,
+                                                                                std::size_t>{},
                                                          vehicleTypes = std::unordered_map<
                                                              std::string,
                                                              std::unordered_map<int, int>>{},
@@ -1572,9 +1586,13 @@ int main() {
                                     }
                                     selectionPool = &groupVehicles->second;
                                 }
+                                const std::size_t selectionOrdinal =
+                                    requiredGroupIndex.has_value()
+                                        ? vehicleSelectionOrdinals[*requiredGroupIndex]++
+                                        : ungroupedVehicleSelectionOrdinal++;
                                 const std::optional<std::size_t> selectedVehicle =
-                                    openbus::map::selectMapAiRoadVehicle(*selectionPool,
-                                                                         candidateSeed);
+                                    openbus::map::selectMapAiRoadVehicleForPopulation(
+                                        *selectionPool, selectionOrdinal);
                                 if (!selectedVehicle.has_value()) {
                                     if (!hasGroupDensitySchedule) {
                                         break;
@@ -1875,7 +1893,7 @@ int main() {
                                      openbus::map::mapScheduledPassengerQueueSize(
                                          4, scheduledHumanScale),
                                      0, 8.0, 0.0,
-                                     station.positionOnPreviousTrackEntryMeters
+                                     station.positionOnTrackEntryMeters
                                          ? std::optional<double>(stationPosition->offsetMeters)
                                          : std::nullopt,
                                      station.name, stationIndex});

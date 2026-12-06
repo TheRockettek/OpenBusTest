@@ -212,7 +212,7 @@ struct MapAiTimetableRoute {
         // The four trailing [station] positions are retained verbatim; the
         // third is the station offset within its associated TTR track entry.
         std::array<std::string, 4> opaqueFields;
-        std::optional<double> positionOnPreviousTrackEntryMeters;
+        std::optional<double> positionOnTrackEntryMeters;
         bool operator==(const Station&) const = default;
     };
     std::vector<Station> stations;
@@ -349,6 +349,9 @@ std::vector<MapAiRoadVehicle> mapAiRoadVehicles(const MapAiTrafficData& traffic,
 std::vector<MapAiRoadVehicle> mapAiRoadVehiclesForPool(const MapAiTrafficData& traffic);
 std::optional<std::size_t> selectMapAiRoadVehicle(const std::vector<MapAiRoadVehicle>& vehicles,
                                                   std::size_t selectionSeed);
+std::optional<std::size_t>
+selectMapAiRoadVehicleForPopulation(const std::vector<MapAiRoadVehicle>& vehicles,
+                                    std::size_t populationOrdinal);
 std::vector<MapAiRoadTrafficGroupPopulation>
 mapAiRoadTrafficPopulationByGroup(const MapAiTrafficData& traffic, std::size_t populationCount,
                                   double hour, int dayOfWeekMask);

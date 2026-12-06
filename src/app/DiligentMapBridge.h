@@ -1007,6 +1007,11 @@ struct DiligentMapSceneryPreparedView {
     std::array<std::vector<std::size_t>, 3> eligiblePlacementIndices;
 };
 
+inline bool diligentMapSceneryBatchCanUseHiZOcclusion(
+    const openbus::rendering::DiligentSceneryBatch& batch) noexcept {
+    return !batch.source.batch.noZcheck;
+}
+
 inline bool
 isDiligentMapSceneryPlacementVisibleInView(const DiligentMapSceneryPlacement& placement,
                                            const openbus::rendering::Matrix4& view,
@@ -1064,8 +1069,8 @@ prepareDiligentMapSceneryIndirectArguments(openbus::rendering::DiligentFrameRend
             const auto& source = batch.source.batch;
             const DiligentSceneryOpaqueDraw& draw = prepared.drawStates.batches[batchIndex];
             const bool mayDrawTransparent =
-                draw.visibilityFade > 0.0F && (!draw.viewBoundsTested || draw.viewBoundsVisible) &&
-                batch.mesh != nullptr &&
+                diligentMapSceneryBatchCanUseHiZOcclusion(batch) && draw.visibilityFade > 0.0F &&
+                (!draw.viewBoundsTested || draw.viewBoundsVisible) && batch.mesh != nullptr &&
                 (source.textTextureIndex >= 0 || source.noZwrite || source.alphaMode == 2 ||
                  source.alphaMode == 3 ||
                  (draw.visibilityFade < 1.0F &&

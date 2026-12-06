@@ -1138,7 +1138,7 @@ struct BusSimulation::Impl {
             chassisCollisionActive = chassisCollisionDetectedThisStep;
             refreshWheelTelemetry();
         }
-        logCollisionProfileIfDue();
+        // logCollisionProfileIfDue();
         simulationTime += fixedStep;
     }
 

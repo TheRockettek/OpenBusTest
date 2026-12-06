@@ -1,5 +1,6 @@
 #include "app/vehicle/VehicleDrawSorting.h"
 
+#include <array>
 #include <iostream>
 #include <vector>
 
@@ -44,6 +45,13 @@ int main() {
     const std::vector<std::size_t> expectedTriangleOrder = {3, 9, 6, 0};
     if (triangleOrder != expectedTriangleOrder) {
         std::cerr << "transparent triangles were not sorted far-to-near with stable ties\n";
+        return 1;
+    }
+    const std::vector<std::array<double, 3>> triangleCenters = {
+        {0.0, 0.0, -1.0}, {0.0, 0.0, -3.0}, {0.0, 0.0, -2.0}, {0.0, 0.0, -3.0}};
+    if (openbus::rendering::transparentTriangleOrderFromCenters(
+            triangleCenters, openbus::rendering::identityMatrix()) != expectedTriangleOrder) {
+        std::cerr << "transparent triangle centers were not sorted far-to-near\n";
         return 1;
     }
     auto translatedModelView = openbus::rendering::identityMatrix();

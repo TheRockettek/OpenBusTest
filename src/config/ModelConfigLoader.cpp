@@ -177,9 +177,6 @@ const char* ignoredKeywordReason(const std::string& keyword) {
     if (isCompatibilityOnlyKeyword(keyword)) {
         return "recognized configuration record is not applied by the model loader";
     }
-    if (keyword == "helparrow") {
-        return "scenery help-arrow metadata has no runtime behavior";
-    }
     if (keyword == "friendlyname" || keyword == "groups") {
         return "scenery metadata is not consumed by the model loader";
     }
@@ -579,7 +576,7 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                                      "keyword is not valid in a " + kindName(kind) + " model");
         }
         if (keyword == "helparrow") {
-            // Recognized scenery metadata; face sidedness is a renderer-wide policy.
+            result.helpArrow = true;
             continue;
         }
         if (keyword == "friendlyname" || keyword == "groups") {

@@ -139,6 +139,7 @@ struct MapRenderer::Impl {
         bool noZcheck = false;
         double boundingRadius = 0.0;
         bool cullBackFaces = false;
+        bool helpArrow = false;
         int tileX = 0;
         int tileY = 0;
     };
@@ -277,6 +278,7 @@ struct MapRenderer::Impl {
     std::optional<openbus::map::MapTileCoordinate> activeCenterTile;
     std::optional<openbus::map::MapTileCoordinate> requestedCenterTile;
     bool leftHandTraffic = false;
+    bool showHelpArrows = false;
     SimulationState* simulationState = nullptr;
     std::vector<TreeSeasonPeriod> treeSeasons;
 

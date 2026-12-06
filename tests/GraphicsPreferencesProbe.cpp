@@ -49,6 +49,8 @@ int main() {
                 "scenery lights must remain unlimited by default");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
+        require(!empty.values.showHelpArrows,
+                "help arrows must be hidden by default");
         require(!empty.values.sceneryComplexityLimit.has_value(),
                 "scenery complexity must show all objects by default");
         require(empty.values.minimumObjectSizeMainPercent == 2.0,
@@ -65,7 +67,7 @@ int main() {
                     "[antialiasing]\nmode = smaa\n"
                     "[rendering]\nscale = 2.0\n"
                     "[streaming]\nmap_chunk_radius = 3\n"
-                    "[visibility]\nscenery_complexity_limit = 2\n"
+                    "[visibility]\nscenery_complexity_limit = 2\nshow_help_arrows = true\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
                     "[debug]\ntemporal_view = motion_magnitude\n");
         auto file = loadGraphicsPreferences(path);
@@ -79,6 +81,7 @@ int main() {
                     file.values.antiAliasingMode == "smaa" &&
                     file.values.renderScale == 2.0 &&
                     file.values.mapChunkRadius == 3 &&
+                    file.values.showHelpArrows &&
                     !file.values.vehicleFrustumCulling &&
                     file.values.sceneryComplexityLimit == std::optional<int>(2) &&
                     !file.values.vsync && file.values.fpsCap == 60.0 &&
@@ -125,6 +128,7 @@ int main() {
         externalValues.temporalDebugView = "linear_depth";
         externalValues.mapChunkRadius = 4;
         externalValues.sceneryComplexityLimit = 3;
+        externalValues.showHelpArrows = true;
         editedValues.width = 1280;
         editedValues.fpsCap = 75.0;
         editedValues.vehicleTextureScale = 0.75;
@@ -133,6 +137,7 @@ int main() {
         editedValues.temporalDebugView = "motion_vectors";
         editedValues.mapChunkRadius = 1;
         editedValues.sceneryComplexityLimit = 4;
+        editedValues.showHelpArrows = false;
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -144,6 +149,7 @@ int main() {
                     merged.renderScale == 0.85 && merged.vehicleFrustumCulling &&
                     merged.mapChunkRadius == 1 &&
                     merged.sceneryComplexityLimit == std::optional<int>(4) &&
+                    !merged.showHelpArrows &&
                     merged.temporalDebugView == "motion_vectors",
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;

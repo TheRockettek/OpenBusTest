@@ -23,14 +23,22 @@ struct ITextureView;
 
 namespace openbus::rendering {
 
-// Immutable triangle lists in OpenBus model-vertex layout. Indices, when supplied,
-// are zero-based uint32 vertex offsets and must form complete triangles. Optional
-// human skin weights are indexed by vertex, including for indexed meshes.
+enum class DiligentIndexBufferUsage : std::uint8_t {
+    Immutable,
+    Dynamic,
+};
+
+// Triangle lists in OpenBus model-vertex layout with immutable vertices. Indices, when supplied,
+// are zero-based uint32 vertex offsets and must form complete triangles. Optional human skin
+// weights are indexed by vertex, including for indexed meshes.
 class DiligentTexturedMesh {
   public:
     DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices);
     DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices,
                          std::span<const std::uint32_t> indices);
+    DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices,
+                         std::span<const std::uint32_t> indices,
+                         DiligentIndexBufferUsage indexBufferUsage);
     DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices,
                          std::span<const HumanVertexWeights> weights);
     DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices,
@@ -42,6 +50,11 @@ class DiligentTexturedMesh {
     [[nodiscard]] bool isIndexed() const noexcept;
     [[nodiscard]] Diligent::Uint32 indexCount() const noexcept;
     [[nodiscard]] Diligent::Uint32 vertexCount() const noexcept;
+    // Restores a dynamic index buffer's initial order before it is first used for drawing.
+    void ensureIndicesInitialized(Diligent::IDeviceContext& context) const;
+    // Replaces every index in a dynamic index buffer; indices must remain within the vertex range.
+    void updateIndices(Diligent::IDeviceContext& context,
+                       std::span<const std::uint32_t> indices) const;
 
   private:
     struct Impl;

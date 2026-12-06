@@ -74,6 +74,11 @@ std::size_t selectMapSceneryLod(const std::vector<double>& thresholds, double di
 bool mapSceneryComplexityVisible(std::optional<int> authoredComplexity,
                                  std::optional<int> complexityLimit) noexcept;
 
+[[nodiscard]] constexpr bool mapSceneryHelpArrowVisible(bool isHelpArrow,
+                                                        bool showHelpArrows) noexcept {
+    return !isHelpArrow || showHelpArrows;
+}
+
 // Deterministically selects a weighted park-list entry for a map object ID.
 // Duplicate candidates in the list retain their authored selection weight.
 std::optional<std::size_t> selectMapCarparkVehicle(double occupancyPercent,

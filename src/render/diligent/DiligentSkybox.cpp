@@ -1,6 +1,8 @@
 #include "render/diligent/DiligentSkybox.h"
 
+#include "assets/XLoader.h"
 #include "render/diligent/DiligentRenderUtils.h"
+#include "render/MatrixMath.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/Buffer.h>
@@ -15,8 +17,11 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
+#include <vector>
 
 namespace openbus::rendering {
 namespace {
@@ -33,6 +38,47 @@ VertexOutput main(uint vertexId : SV_VertexID)
     VertexOutput output;
     output.PositionNdc = float2(position.x * 2.0 - 1.0, 1.0 - position.y * 2.0);
     output.Position = float4(output.PositionNdc, 0.0, 1.0);
+    return output;
+}
+)";
+
+constexpr char nativeVertexShaderSource[] = R"(
+cbuffer SkyParameters
+{
+    float4 ViewRow0;
+    float4 ViewRow1;
+    float4 ViewRow2;
+    float4 ProjectionAndTextureMode;
+    float4 SunDirectionAndEnabled;
+    float4 SkyStageWeights;
+    float4 SkyMvpRow0;
+    float4 SkyMvpRow1;
+    float4 SkyMvpRow2;
+    float4 SkyMvpRow3;
+};
+
+struct VertexInput
+{
+    float3 Position : ATTRIB0;
+    float2 TexCoord : ATTRIB1;
+};
+struct VertexOutput
+{
+    float4 Position : SV_POSITION;
+    float2 TexCoord : TEXCOORD0;
+    float3 WorldRay : TEXCOORD1;
+};
+VertexOutput main(VertexInput input)
+{
+    float4 position = float4(input.Position, 1.0);
+    VertexOutput output;
+    output.Position = float4(
+        dot(SkyMvpRow0, position),
+        dot(SkyMvpRow1, position),
+        dot(SkyMvpRow2, position),
+        dot(SkyMvpRow3, position));
+    output.TexCoord = input.TexCoord;
+    output.WorldRay = normalize(input.Position);
     return output;
 }
 )";
@@ -63,6 +109,13 @@ float3 proceduralSky(float3 ray)
     return lerp(color, float3(0.92, 0.76, 0.56), horizonBand * 0.16);
 }
 
+float2 skyTextureCoordinates(float3 ray)
+{
+    float elevation = asin(clamp(ray.z, 0.0, 1.0));
+    return float2(atan2(ray.y, ray.x) * 0.1591549431 + 0.5,
+                  1.0 - elevation * 0.6366197724);
+}
+
 float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
 {
     float3 viewRay = normalize(float3(positionNdc / ProjectionAndTextureMode.xy, -1.0));
@@ -75,8 +128,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
     float textureMode = ProjectionAndTextureMode.z;
     if (textureMode > 2.5)
     {
-        float2 uv = float2(atan2(worldRay.y, worldRay.x) * 0.1591549431 + 0.5,
-                           0.5 - asin(clamp(worldRay.z, -1.0, 1.0)) * 0.3183098862);
+        float2 uv = skyTextureCoordinates(worldRay);
         skyColor = float3(0.0, 0.0, 0.0);
         if (SkyStageWeights.x > 0.0)
             skyColor += SkyTexture0.Sample(SkySampler, uv).rgb * SkyStageWeights.x;
@@ -87,8 +139,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
     }
     else if (textureMode > 0.5)
     {
-        float2 uv = float2(atan2(worldRay.y, worldRay.x) * 0.1591549431 + 0.5,
-                           0.5 - asin(clamp(worldRay.z, -1.0, 1.0)) * 0.3183098862);
+        float2 uv = skyTextureCoordinates(worldRay);
         skyColor = SkyTexture0.Sample(SkySampler, uv).rgb;
     }
     else
@@ -113,6 +164,75 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
 }
 )";
 
+constexpr char nativePixelShaderSource[] = R"(
+cbuffer SkyParameters
+{
+    float4 ViewRow0;
+    float4 ViewRow1;
+    float4 ViewRow2;
+    float4 ProjectionAndTextureMode;
+    float4 SunDirectionAndEnabled;
+    float4 SkyStageWeights;
+    float4 SkyMvpRow0;
+    float4 SkyMvpRow1;
+    float4 SkyMvpRow2;
+    float4 SkyMvpRow3;
+};
+
+Texture2D SkyTexture0;
+Texture2D SkyTexture1;
+Texture2D SkyTexture2;
+SamplerState SkySampler;
+
+struct PixelInput
+{
+    float4 Position : SV_POSITION;
+    float2 TexCoord : TEXCOORD0;
+    float3 WorldRay : TEXCOORD1;
+};
+float4 main(PixelInput input) : SV_TARGET0
+{
+    float3 skyColor;
+    if (ProjectionAndTextureMode.z > 2.5)
+    {
+        skyColor = float3(0.0, 0.0, 0.0);
+        if (SkyStageWeights.x > 0.0)
+            skyColor += SkyTexture0.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.x;
+        if (SkyStageWeights.y > 0.0)
+            skyColor += SkyTexture1.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.y;
+        if (SkyStageWeights.z > 0.0)
+            skyColor += SkyTexture2.Sample(SkySampler, input.TexCoord).rgb * SkyStageWeights.z;
+    }
+    else
+    {
+        skyColor = SkyTexture0.Sample(SkySampler, input.TexCoord).rgb;
+    }
+
+    if (SunDirectionAndEnabled.w > 0.5)
+    {
+        float3 worldRay = normalize(input.WorldRay);
+        float sunCosine = dot(worldRay, SunDirectionAndEnabled.xyz);
+        if (sunCosine > 0.985)
+        {
+            float disk = smoothstep(0.99988, 0.99994, sunCosine);
+            float halo = smoothstep(0.985, 0.9997, sunCosine) * 0.24;
+            skyColor = skyColor * (1.0 - halo * 0.45)
+                     + float3(1.0, 0.84, 0.53) * halo
+                     + float3(1.0, 0.91, 0.72) * disk;
+        }
+    }
+    return float4(skyColor, 1.0);
+}
+)";
+
+struct SkyMeshVertex {
+    float x;
+    float y;
+    float z;
+    float u;
+    float v;
+};
+
 struct alignas(16) SkyParameters {
     std::array<float, 4> viewRow0;
     std::array<float, 4> viewRow1;
@@ -120,9 +240,14 @@ struct alignas(16) SkyParameters {
     std::array<float, 4> projectionAndTextureMode;
     std::array<float, 4> sunDirectionAndEnabled;
     std::array<float, 4> stageWeights;
+    std::array<float, 4> skyMvpRow0;
+    std::array<float, 4> skyMvpRow1;
+    std::array<float, 4> skyMvpRow2;
+    std::array<float, 4> skyMvpRow3;
 };
 
-static_assert(sizeof(SkyParameters) == sizeof(float) * 24);
+static_assert(sizeof(SkyMeshVertex) == sizeof(float) * 5);
+static_assert(sizeof(SkyParameters) == sizeof(float) * 40);
 
 void require(bool condition, const char* message) {
     if (!condition) {
@@ -130,13 +255,56 @@ void require(bool condition, const char* message) {
     }
 }
 
+float toSkyFloat(double value, const char* fieldName) {
+    const float converted = static_cast<float>(value);
+    if (!std::isfinite(value) || !std::isfinite(converted)) {
+        throw std::invalid_argument(std::string("OMSI skybox has invalid ") + fieldName);
+    }
+    return converted;
+}
+
+std::vector<SkyMeshVertex> makeSkyboxVertices(const ParsedObj& model) {
+    if (model.triangles.empty() || model.texCoords.empty()) {
+        throw std::invalid_argument("OMSI skybox mesh requires triangles with texture coordinates");
+    }
+    if (model.triangles.size() > std::numeric_limits<Diligent::Uint32>::max() / 3) {
+        throw std::length_error("OMSI skybox mesh exceeds Diligent's vertex limit");
+    }
+
+    std::vector<SkyMeshVertex> vertices;
+    vertices.reserve(model.triangles.size() * 3);
+    for (const ObjTriangle& triangle : model.triangles) {
+        for (const ObjIndex& index : triangle.indices) {
+            if (index.position <= 0 ||
+                static_cast<std::size_t>(index.position) > model.positions.size() ||
+                index.texCoord <= 0 ||
+                static_cast<std::size_t>(index.texCoord) > model.texCoords.size()) {
+                throw std::invalid_argument("OMSI skybox mesh has an invalid vertex index");
+            }
+            const ObjPosition& position =
+                model.positions[static_cast<std::size_t>(index.position - 1)];
+            const ObjTexCoord& texCoord =
+                model.texCoords[static_cast<std::size_t>(index.texCoord - 1)];
+            vertices.push_back(
+                {toSkyFloat(position.y, "X position"), toSkyFloat(-position.x, "Y position"),
+                 toSkyFloat(position.z, "Z position"), toSkyFloat(texCoord.u, "texture U"),
+                 toSkyFloat(texCoord.v, "texture V")});
+        }
+    }
+    return vertices;
+}
+
 } // namespace
 
 struct DiligentSkybox::Impl {
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
     Diligent::RefCntAutoPtr<Diligent::IPipelineState> pipeline;
+    Diligent::RefCntAutoPtr<Diligent::IPipelineState> nativePipeline;
     Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> bindings;
+    Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> nativeBindings;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> parameters;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> nativeVertices;
+    Diligent::Uint32 nativeVertexCount = 0;
 
     explicit Impl(Diligent::IRenderDevice& renderDevice) : device(&renderDevice) {
         using namespace Diligent;
@@ -176,6 +344,41 @@ struct DiligentSkybox::Impl {
         renderDevice.CreateGraphicsPipelineState(info, &pipeline);
         require(static_cast<bool>(pipeline), "Failed to create Diligent skybox pipeline");
 
+        auto nativeVertexShader = diligent_detail::createShader(
+            renderDevice, SHADER_TYPE_VERTEX, "OpenBus native skybox VS", nativeVertexShaderSource);
+        auto nativePixelShader = diligent_detail::createShader(
+            renderDevice, SHADER_TYPE_PIXEL, "OpenBus native skybox PS", nativePixelShaderSource);
+        GraphicsPipelineStateCreateInfo nativeInfo;
+        nativeInfo.PSODesc.Name = "OpenBus OMSI helper skybox";
+        nativeInfo.PSODesc.PipelineType = PIPELINE_TYPE_GRAPHICS;
+        nativeInfo.PSODesc.ResourceLayout.Variables = variables;
+        nativeInfo.PSODesc.ResourceLayout.NumVariables = static_cast<Uint32>(std::size(variables));
+        SamplerDesc nativeSampler = skySampler;
+        nativeSampler.AddressV = TEXTURE_ADDRESS_WRAP;
+        const ImmutableSamplerDesc nativeImmutableSampler{SHADER_TYPE_PIXEL, "SkySampler",
+                                                          nativeSampler};
+        nativeInfo.PSODesc.ResourceLayout.ImmutableSamplers = &nativeImmutableSampler;
+        nativeInfo.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
+        nativeInfo.GraphicsPipeline.NumRenderTargets = 1;
+        nativeInfo.GraphicsPipeline.RTVFormats[0] = TEX_FORMAT_RGBA8_UNORM;
+        nativeInfo.GraphicsPipeline.DSVFormat = TEX_FORMAT_D32_FLOAT;
+        nativeInfo.GraphicsPipeline.PrimitiveTopology = PRIMITIVE_TOPOLOGY_TRIANGLE_LIST;
+        nativeInfo.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
+        nativeInfo.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
+        nativeInfo.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = False;
+        const LayoutElement nativeLayout[] = {
+            {0, 0, 3, VT_FLOAT32, False, offsetof(SkyMeshVertex, x), sizeof(SkyMeshVertex)},
+            {1, 0, 2, VT_FLOAT32, False, offsetof(SkyMeshVertex, u), sizeof(SkyMeshVertex)},
+        };
+        nativeInfo.GraphicsPipeline.InputLayout.LayoutElements = nativeLayout;
+        nativeInfo.GraphicsPipeline.InputLayout.NumElements =
+            static_cast<Uint32>(std::size(nativeLayout));
+        nativeInfo.pVS = nativeVertexShader;
+        nativeInfo.pPS = nativePixelShader;
+        renderDevice.CreateGraphicsPipelineState(nativeInfo, &nativePipeline);
+        require(static_cast<bool>(nativePipeline),
+                "Failed to create Diligent native skybox pipeline");
+
         BufferDesc bufferInfo;
         bufferInfo.Name = "OpenBus skybox parameters";
         bufferInfo.Size = sizeof(SkyParameters);
@@ -188,8 +391,21 @@ struct DiligentSkybox::Impl {
             pipeline->GetStaticVariableByName(SHADER_TYPE_PIXEL, "SkyParameters");
         require(parameterVariable != nullptr, "Diligent skybox parameter binding is missing");
         parameterVariable->Set(parameters);
+        auto* nativeVertexParameter =
+            nativePipeline->GetStaticVariableByName(SHADER_TYPE_VERTEX, "SkyParameters");
+        require(nativeVertexParameter != nullptr,
+                "Diligent native skybox vertex parameters are missing");
+        nativeVertexParameter->Set(parameters);
+        auto* nativePixelParameter =
+            nativePipeline->GetStaticVariableByName(SHADER_TYPE_PIXEL, "SkyParameters");
+        require(nativePixelParameter != nullptr,
+                "Diligent native skybox pixel parameters are missing");
+        nativePixelParameter->Set(parameters);
         pipeline->CreateShaderResourceBinding(&bindings, true);
         require(static_cast<bool>(bindings), "Failed to create Diligent skybox bindings");
+        nativePipeline->CreateShaderResourceBinding(&nativeBindings, true);
+        require(static_cast<bool>(nativeBindings),
+                "Failed to create Diligent native skybox bindings");
     }
 };
 
@@ -197,6 +413,33 @@ DiligentSkybox::DiligentSkybox(Diligent::IRenderDevice& device)
     : impl_(std::make_unique<Impl>(device)) {}
 
 DiligentSkybox::~DiligentSkybox() = default;
+
+void DiligentSkybox::loadNativeGeometry(const std::filesystem::path& path) {
+    const std::shared_ptr<ParsedObj> model = XLoader::parse(path);
+    const std::vector<SkyMeshVertex> vertices = makeSkyboxVertices(*model);
+    if (vertices.size() > std::numeric_limits<Diligent::Uint32>::max()) {
+        throw std::length_error("OMSI skybox mesh exceeds Diligent's vertex limit");
+    }
+
+    Diligent::BufferDesc description;
+    description.Name = "OpenBus OMSI skybox vertices";
+    description.Size = static_cast<Diligent::Uint64>(vertices.size() * sizeof(SkyMeshVertex));
+    description.Usage = Diligent::USAGE_IMMUTABLE;
+    description.BindFlags = Diligent::BIND_VERTEX_BUFFER;
+    Diligent::BufferData data;
+    data.pData = vertices.data();
+    data.DataSize = description.Size;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> newVertices;
+    impl_->device->CreateBuffer(description, &data, &newVertices);
+    require(static_cast<bool>(newVertices), "Failed to upload OMSI skybox mesh");
+    impl_->nativeVertices = std::move(newVertices);
+    impl_->nativeVertexCount = static_cast<Diligent::Uint32>(vertices.size());
+}
+
+void DiligentSkybox::clearNativeGeometry() noexcept {
+    impl_->nativeVertices.Release();
+    impl_->nativeVertexCount = 0;
+}
 
 void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view,
                           const Matrix4& projection,
@@ -224,6 +467,12 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
         throw std::invalid_argument("Diligent skybox sun direction must be non-zero");
     }
     const auto rows = diligent_detail::matrixRows(view);
+    Matrix4 cameraCenteredView = view;
+    cameraCenteredView[12] = 0.0;
+    cameraCenteredView[13] = 0.0;
+    cameraCenteredView[14] = 0.0;
+    const auto skyMvpRows =
+        diligent_detail::matrixRows(multiplyMatrix4(projection, cameraCenteredView));
     const auto normalizedSun = std::array<double, 3>{
         sunDirection[0] / sunLength, sunDirection[1] / sunLength, sunDirection[2] / sunLength};
     const float textureMode = useStages ? 3.0F : hasSkyTexture ? 1.0F : 0.0F;
@@ -235,12 +484,19 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
         {static_cast<float>(normalizedSun[0]), static_cast<float>(normalizedSun[1]),
          static_cast<float>(normalizedSun[2]), normalizedSun[2] > 0.0 ? 1.0F : 0.0F},
         {static_cast<float>(stageWeights[0]), static_cast<float>(stageWeights[1]),
-         static_cast<float>(stageWeights[2]), 0.0F}};
+         static_cast<float>(stageWeights[2]), 0.0F},
+        {skyMvpRows[0], skyMvpRows[1], skyMvpRows[2], skyMvpRows[3]},
+        {skyMvpRows[4], skyMvpRows[5], skyMvpRows[6], skyMvpRows[7]},
+        {skyMvpRows[8], skyMvpRows[9], skyMvpRows[10], skyMvpRows[11]},
+        {skyMvpRows[12], skyMvpRows[13], skyMvpRows[14], skyMvpRows[15]}};
 
+    const bool drawNativeMesh = impl_->nativeVertices && hasSkyTexture;
+    Diligent::IShaderResourceBinding& activeBindings =
+        drawNativeMesh ? *impl_->nativeBindings : *impl_->bindings;
     for (std::size_t index = 0; index < textures.size(); ++index) {
         const char* names[] = {"SkyTexture0", "SkyTexture1", "SkyTexture2"};
         auto* variable =
-            impl_->bindings->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, names[index]);
+            activeBindings.GetVariableByName(Diligent::SHADER_TYPE_PIXEL, names[index]);
         require(variable != nullptr, "Diligent skybox texture binding is missing");
         variable->Set(textures[index]);
     }
@@ -250,12 +506,26 @@ void DiligentSkybox::draw(Diligent::IDeviceContext& context, const Matrix4& view
     std::memcpy(mapped, &values, sizeof(values));
     context.UnmapBuffer(impl_->parameters, Diligent::MAP_WRITE);
 
-    context.SetPipelineState(impl_->pipeline);
-    context.CommitShaderResources(impl_->bindings,
-                                  Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    Diligent::DrawAttribs attributes;
-    attributes.NumVertices = 3;
-    context.Draw(attributes);
+    if (drawNativeMesh) {
+        context.SetPipelineState(impl_->nativePipeline);
+        context.CommitShaderResources(impl_->nativeBindings,
+                                      Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Diligent::IBuffer* vertexBuffer = impl_->nativeVertices;
+        const Diligent::Uint64 offset = 0;
+        context.SetVertexBuffers(0, 1, &vertexBuffer, &offset,
+                                 Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                                 Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
+        Diligent::DrawAttribs attributes;
+        attributes.NumVertices = impl_->nativeVertexCount;
+        context.Draw(attributes);
+    } else {
+        context.SetPipelineState(impl_->pipeline);
+        context.CommitShaderResources(impl_->bindings,
+                                      Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        Diligent::DrawAttribs attributes;
+        attributes.NumVertices = 3;
+        context.Draw(attributes);
+    }
 }
 
 } // namespace openbus::rendering

@@ -50,7 +50,7 @@ PassengerStopRouteState makePlayerTimetableRoute(const openbus::map::MapAiTimeta
             stop.splineId = entry.splineId;
             stop.pathIndex = static_cast<std::size_t>(entry.pathIndex);
             stop.trackEntryIndex = position->trackEntryIndex;
-            if (station.positionOnPreviousTrackEntryMeters) {
+            if (station.positionOnTrackEntryMeters) {
                 stop.splinePositionMeters = position->offsetMeters;
             }
             pose = resolvePose(stop);

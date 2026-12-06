@@ -171,6 +171,7 @@ class MapRenderer {
     double tileSize() const noexcept;
     [[nodiscard]] int activeTileRadius() const noexcept;
     void setActiveTileRadius(int radius);
+    void setShowHelpArrows(bool show);
     [[nodiscard]] const MapSceneryAssetSources& activeSceneryAssetSources() const;
     [[nodiscard]] const std::vector<MapSceneryPlacementSnapshot>& activeSceneryPlacements() const;
     [[nodiscard]] std::uint64_t activeSceneryPlacementsRevision() const noexcept;

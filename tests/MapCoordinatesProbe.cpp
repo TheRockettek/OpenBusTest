@@ -58,6 +58,12 @@ void verifyCoordinates() {
                                        position[1], 1, grid.tileSize)
                     .size() == 2,
             "active tile window uses the projected grid");
+    const auto tileRings =
+        selectMapTileWindowRings({{-494, 10940}, {-495, 10940}, {-490, 10940}}, position[0],
+                                 position[1], 0, 1, grid.tileSize);
+    require(tileRings.nearTiles == std::vector<MapTileCoordinate>{{-494, 10940}} &&
+                tileRings.distantTiles == std::vector<MapTileCoordinate>{{-495, 10940}},
+            "distant tile selection excludes the detailed gameplay window and map exterior");
     require(position[1] > 4000000.0, "world coordinates are not rebased");
 
     for (const double invalid :

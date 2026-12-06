@@ -57,21 +57,17 @@ mapAiTimetableStationPosition(const MapAiTimetableRoute& route,
         return std::nullopt;
     }
     const std::size_t trackEntryIndex = static_cast<std::size_t>(station.trackEntryIndex);
-    if (station.positionOnPreviousTrackEntryMeters) {
-        if (trackEntryIndex > route.trackEntries.size()) {
-            return std::nullopt;
-        }
-        const std::size_t previousEntryIndex = trackEntryIndex == 0 ? 0 : trackEntryIndex - 1;
-        const double offsetMeters = *station.positionOnPreviousTrackEntryMeters;
-        const double previousEntryLength = route.trackEntries[previousEntryIndex].lengthMeters;
-        if (!std::isfinite(offsetMeters) || offsetMeters < 0.0 ||
-            !std::isfinite(previousEntryLength) || offsetMeters > previousEntryLength) {
-            return std::nullopt;
-        }
-        return MapAiTimetableStationPosition{previousEntryIndex, offsetMeters};
-    }
     if (trackEntryIndex >= route.trackEntries.size()) {
         return std::nullopt;
+    }
+    if (station.positionOnTrackEntryMeters) {
+        const double offsetMeters = *station.positionOnTrackEntryMeters;
+        const double trackEntryLength = route.trackEntries[trackEntryIndex].lengthMeters;
+        if (!std::isfinite(offsetMeters) || offsetMeters < 0.0 ||
+            !std::isfinite(trackEntryLength) || offsetMeters > trackEntryLength) {
+            return std::nullopt;
+        }
+        return MapAiTimetableStationPosition{trackEntryIndex, offsetMeters};
     }
     return MapAiTimetableStationPosition{trackEntryIndex, 0.0};
 }
@@ -343,6 +339,37 @@ std::optional<std::size_t> selectMapAiRoadVehicle(const std::vector<MapAiRoadVeh
         }
     }
     return std::nullopt;
+}
+
+std::optional<std::size_t>
+selectMapAiRoadVehicleForPopulation(const std::vector<MapAiRoadVehicle>& vehicles,
+                                    std::size_t populationOrdinal) {
+    std::vector<std::size_t> eligibleVehicles;
+    eligibleVehicles.reserve(vehicles.size());
+    std::optional<double> commonWeight;
+    bool hasEqualWeights = true;
+    for (std::size_t index = 0; index < vehicles.size(); ++index) {
+        const double weight = vehicles[index].selectionWeight;
+        if (!std::isfinite(weight) || weight < 0.0) {
+            throw std::invalid_argument("AI road vehicle selection weight is invalid");
+        }
+        if (weight <= 0.0) {
+            continue;
+        }
+        eligibleVehicles.push_back(index);
+        if (!commonWeight.has_value()) {
+            commonWeight = weight;
+        } else if (weight != *commonWeight) {
+            hasEqualWeights = false;
+        }
+    }
+    if (eligibleVehicles.empty()) {
+        return std::nullopt;
+    }
+    if (!hasEqualWeights) {
+        return selectMapAiRoadVehicle(vehicles, populationOrdinal);
+    }
+    return eligibleVehicles[populationOrdinal % eligibleVehicles.size()];
 }
 
 std::vector<MapAiRoadTrafficGroupPopulation>

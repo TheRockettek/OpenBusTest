@@ -78,6 +78,10 @@ void runProbe() {
                 mapSceneryComplexityVisible(1, 2) &&
                 !mapSceneryComplexityVisible(3, 2),
             "complexity filtering keeps untagged and in-range scenery and hides higher levels");
+    require(!mapSceneryHelpArrowVisible(true, false) &&
+                mapSceneryHelpArrowVisible(true, true) &&
+                mapSceneryHelpArrowVisible(false, false),
+            "help-arrow visibility follows the user preference without hiding other scenery");
     require(!selectMapCarparkVehicle(0.0, 5, 0, 0, 1).has_value() &&
                 !selectMapCarparkVehicle(50.0, 0, 0, 0, 1).has_value() &&
                 !selectMapCarparkVehicle(-1.0, 5, 0, 0, 1).has_value() &&

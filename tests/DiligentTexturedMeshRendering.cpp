@@ -4302,6 +4302,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         std::ofstream output(roadMapTextPath);
         output << "Diligent road tile\n[version]\n14\n[terrain]\n"
                   "[spline]\n0\nSplines\\road.sli\n1\n0\n0\n0\n0\n0\n0\n"
+                  "10\n0\n0\n0\n0\n0\n0\n0\n0\n"
+                  "[spline]\n0\nSplines\\road.sli\n2\n0\n0\n20\n0\n0\n0\n"
                   "10\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
         require(static_cast<bool>(output), "Failed to write Diligent map spline fixture");
     }
@@ -4322,16 +4324,36 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     roadFileBackedMap.tiles[0].textPath = roadMapTextPath;
     const openbus::map::MapTileData roadMapData =
         openbus::map::loadMapTile(roadFileBackedMap.tiles[0]);
-    require(roadMapData.splines.size() == 1 && roadMapData.splines[0].geometryValid,
-            "Diligent map road fixture did not parse a valid spline");
+    require(roadMapData.splines.size() == 2 && roadMapData.splines[0].geometryValid &&
+                roadMapData.splines[1].geometryValid &&
+                roadMapData.splines[0].assetPath == roadMapData.splines[1].assetPath,
+            "Diligent map road fixture did not parse duplicate-profile splines");
     const openbus::map::MapSplineProfile roadProfile =
         openbus::map::loadMapSplineProfile(splineProfilePath);
     auto roadConnectionIndex =
         std::make_shared<openbus::map::MapRoadConnectionIndex>(roadFileBackedMap.coordinates);
-    roadConnectionIndex->addSpline(
-        roadMapData.splines[0], roadFileBackedMap.tiles[0].x, roadFileBackedMap.tiles[0].y,
-        openbus::map::mapSplineProfileCantHalfWidth(roadProfile));
+    for (const auto& spline : roadMapData.splines) {
+        roadConnectionIndex->addSpline(spline, roadFileBackedMap.tiles[0].x,
+                                       roadFileBackedMap.tiles[0].y,
+                                       openbus::map::mapSplineProfileCantHalfWidth(roadProfile));
+    }
     roadConnectionIndex->finalize();
+    std::vector<openbus::map::MapRoadSplineRenderInput> expectedRoadInputs;
+    for (const auto& spline : roadMapData.splines) {
+        expectedRoadInputs.push_back(
+            {spline,
+             roadConnectionIndex->joinsFor(spline, roadFileBackedMap.tiles[0].x,
+                                           roadFileBackedMap.tiles[0].y),
+             splineProfilePath, &roadProfile});
+    }
+    const auto expectedRoadBatches = openbus::map::prepareMapRoadRenderBatches(
+        roadFileBackedMap.tiles[0].x, roadFileBackedMap.tiles[0].y, roadFileBackedMap.coordinates,
+        textureDirectory, expectedRoadInputs);
+    std::size_t expectedRoadVertexCount = 0;
+    for (const auto& [key, road] : expectedRoadBatches) {
+        (void)key;
+        expectedRoadVertexCount += road.vertices.size();
+    }
     DiligentMapTileSet fileBackedTileSet(device, fileBackedMap.coordinates.tileSize);
     require(fileBackedTileSet.updateTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
                                                   textureDirectory, 0) == 1,
@@ -4355,14 +4377,18 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                                   textureDirectory, 0) == 0,
             "Diligent map tile set redundantly reloaded a cached map tile");
     DiligentMapTileSet roadFileBackedTileSet(device, roadFileBackedMap.coordinates.tileSize);
-    require(roadFileBackedTileSet.updateTerrainWindow(
-                roadFileBackedMap, 2101.0, -599.0, 0, textureDirectory, 0, roadConnectionIndex) ==
-                1 &&
+    require(roadFileBackedTileSet.updateTerrainWindow(roadFileBackedMap, 2101.0, -599.0, 0,
+                                                      textureDirectory, 0,
+                                                      roadConnectionIndex) == 1 &&
                 roadFileBackedTileSet.activeTiles()[0]->roads().size() == 1 &&
                 roadFileBackedTileSet.activeTiles()[0]->roads()[0].texture != nullptr &&
+                roadFileBackedTileSet.activeTiles()[0]->roads()[0].mesh != nullptr &&
+                expectedRoadVertexCount > 0 &&
+                roadFileBackedTileSet.activeTiles()[0]->roads()[0].mesh->vertexCount() ==
+                    expectedRoadVertexCount &&
                 roadFileBackedTileSet.activeTiles()[0]->roads()[0].alphaMode ==
                     static_cast<int>(DiligentAlphaMode::Cutout),
-            "Diligent file-backed map tile did not prepare and upload its spline-profile road");
+            "Diligent tile did not preserve roads that share one spline profile");
     auto changedRoadConnectionIndex =
         std::make_shared<openbus::map::MapRoadConnectionIndex>(roadFileBackedMap.coordinates);
     auto changedRoadSpline = roadMapData.splines[0];

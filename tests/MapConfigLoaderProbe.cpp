@@ -934,6 +934,33 @@ void runFixtureProbe() {
         }
         require(selectedNormalCars > selectedTrucks && selectedTrucks > 0,
                 "weighted startup selection respects each group's scheduled density");
+        std::vector<openbus::map::MapAiRoadVehicle> normalCarCandidates;
+        for (const openbus::map::MapAiRoadVehicle& vehicle : poolRoadVehicles) {
+            if (vehicle.groupName == "normalcars" && vehicle.selectionWeight > 0.0) {
+                normalCarCandidates.push_back(vehicle);
+            }
+        }
+        std::vector<std::string> positiveWeightAssets;
+        for (const openbus::map::MapAiRoadVehicle& vehicle : normalCarCandidates) {
+            positiveWeightAssets.push_back(vehicle.assetPath);
+        }
+        std::sort(positiveWeightAssets.begin(), positiveWeightAssets.end());
+        positiveWeightAssets.erase(
+            std::unique(positiveWeightAssets.begin(), positiveWeightAssets.end()),
+            positiveWeightAssets.end());
+        std::vector<std::string> cycledAssets;
+        for (std::size_t ordinal = 0; ordinal < positiveWeightAssets.size(); ++ordinal) {
+            const auto selected =
+                openbus::map::selectMapAiRoadVehicleForPopulation(normalCarCandidates, ordinal);
+            require(selected.has_value(),
+                    "population selection picks a positive-weight vehicle candidate");
+            cycledAssets.push_back(normalCarCandidates[*selected].assetPath);
+        }
+        std::sort(cycledAssets.begin(), cycledAssets.end());
+        cycledAssets.erase(std::unique(cycledAssets.begin(), cycledAssets.end()),
+                           cycledAssets.end());
+        require(cycledAssets == positiveWeightAssets,
+                "equal-weight AI vehicle candidates are all selected before repetition");
         writeUtf16Le(root / "unsched_trafficdens.txt", "");
         const openbus::map::MapDefinition emptyDensityDefinition =
             openbus::map::loadMapDefinition(root);
@@ -1070,7 +1097,7 @@ void runFixtureProbe() {
                     trackFixtureRoute->stations ==
                         std::vector<openbus::map::MapAiTimetableRoute::Station>{
                             {15479, 0, "Main Stop", 0, {}, std::nullopt},
-                            {15480, 2, "Town End", 0, {}, 5.5}} &&
+                            {15480, 1, "Town End", 0, {}, 5.5}} &&
                     trackFixtureRoute->scheduledDepartureMinutes == std::vector<double>{495.0} &&
                     trackFixtureLastStop && trackFixtureLastStop->trackEntryIndex == 1 &&
                     trackFixtureLastStop->offsetMeters == 5.5,
@@ -1215,22 +1242,32 @@ void runFixtureProbe() {
                 "player course progression skips unavailable routes and preserves trip order");
         const auto preciseStationPosition = openbus::map::mapAiTimetableStationPosition(
             *fixtureTripRoute, fixtureTripRoute->stations[0]);
-        require(preciseStationPosition && preciseStationPosition->trackEntryIndex == 0 &&
+        require(preciseStationPosition && preciseStationPosition->trackEntryIndex == 1 &&
                     preciseStationPosition->offsetMeters == 3.5,
-                "timetable stop positions map to the offset on their preceding track entry");
+                "timetable stop positions map to the offset on their associated track entry");
         auto firstStationPosition = fixtureTripRoute->stations[0];
         firstStationPosition.trackEntryIndex = 0;
-        firstStationPosition.positionOnPreviousTrackEntryMeters = 2.0;
+        firstStationPosition.positionOnTrackEntryMeters = 2.0;
         const auto firstTrackPosition = openbus::map::mapAiTimetableStationPosition(
             *fixtureTripRoute, firstStationPosition);
         require(firstTrackPosition && firstTrackPosition->trackEntryIndex == 0 &&
                     firstTrackPosition->offsetMeters == 2.0,
                 "the first timetable station can be positioned within the first track entry");
         auto invalidStationPosition = fixtureTripRoute->stations[0];
-        invalidStationPosition.positionOnPreviousTrackEntryMeters = 10.5;
+        invalidStationPosition.positionOnTrackEntryMeters = 10.5;
         require(!openbus::map::mapAiTimetableStationPosition(
                     *fixtureTripRoute, invalidStationPosition),
                 "timetable stop offsets outside their track entry are rejected");
+        auto indexedStationRoute = *fixtureTripRoute;
+        indexedStationRoute.trackEntries = {{1, 0, 0, 5.0}, {2, 0, 0, 35.0}};
+        auto indexedStation = fixtureTripRoute->stations[0];
+        indexedStation.trackEntryIndex = 1;
+        indexedStation.positionOnTrackEntryMeters = 30.442;
+        const auto indexedStationPosition =
+            openbus::map::mapAiTimetableStationPosition(indexedStationRoute, indexedStation);
+        require(indexedStationPosition && indexedStationPosition->trackEntryIndex == 1 &&
+                    indexedStationPosition->offsetMeters == 30.442,
+                "authored station offsets are measured on the indexed track entry");
         const auto busOnlyTimetable =
             std::find_if(definition.aiTraffic.passengerTimetables.begin(),
                          definition.aiTraffic.passengerTimetables.end(),
@@ -1289,7 +1326,7 @@ void runFixtureProbe() {
                     busOnlyRoute->lineName == "12" && busOnlyRoute->destinationName == "Town End" &&
                     busOnlyRoute->stations.size() == 2 &&
                     busOnlyRoute->stations[0].trackEntryIndex == 0 &&
-                    busOnlyRoute->stations[1].trackEntryIndex == 2 &&
+                    busOnlyRoute->stations[1].trackEntryIndex == 1 &&
                     busOnlyRoute->scheduledDepartureProfileIndices == std::vector<int>{0} &&
                     busOnlyRoute->profiles.size() == 1 &&
                     busOnlyRoute->profiles[0].arrivalOffsetSeconds ==
@@ -1852,6 +1889,8 @@ void runFixtureProbe() {
                     std::string::npos &&
                 statusLog.find("Configuration tag [unknown_global] unknown") != std::string::npos &&
                 statusLog.find("Configuration tag [version] recognized and active") !=
+                    std::string::npos &&
+                statusLog.find("Configuration tag [description] recognized and active") !=
                     std::string::npos &&
                 statusLog.find("Configuration tag [variable_terrain] recognized but ignored") !=
                     std::string::npos &&

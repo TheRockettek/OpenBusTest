@@ -50,6 +50,11 @@ class DiligentMapTileSet final {
         const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
         const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections = {});
+    // Adds low-detail, terrain-only tiles outside the detailed gameplay radius.
+    std::size_t requestTerrainWindow(
+        const openbus::map::MapDefinition& map, double worldX, double worldY, int detailRadius,
+        int outerRadius, const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
+        std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections = {});
     // Publishes at most maxPublications completed preparations on the calling thread, then fills
     // free slots in the four-job worker limit. Call regularly to keep the requested window moving.
     // Uploads therefore stay on the renderer thread, and preparation failures are rethrown.
@@ -133,6 +138,7 @@ class DiligentMapTileSet final {
         std::shared_ptr<const std::vector<openbus::map::GroundTextureDefinition>> groundTextures;
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections;
         std::size_t baseGroundTextureIndex = 0;
+        bool distant = false;
     };
 
     struct TileKeyHash {
@@ -144,7 +150,7 @@ class DiligentMapTileSet final {
         const openbus::map::MapTileReference& tile, const std::filesystem::path& omsiRoot,
         std::span<const openbus::map::GroundTextureDefinition> groundTextures,
         std::size_t baseGroundTextureIndex,
-        const openbus::map::MapRoadConnectionIndex* roadConnections);
+        const openbus::map::MapRoadConnectionIndex* roadConnections, bool distant = false);
     void addPreparedTerrainTile(PreparedTerrainTile&& prepared);
     std::size_t schedulePendingTerrainTiles();
 

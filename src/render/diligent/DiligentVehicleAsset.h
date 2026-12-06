@@ -147,7 +147,7 @@ std::vector<DiligentVehicleGroupTransform> buildDiligentVehicleGroupTransforms(
     MotionHistory& history, std::uint64_t vehicleObjectId, const Matrix4& parentModelView,
     double maximumTranslationDeltaMeters = std::numeric_limits<double>::infinity());
 
-// Uploads production-prepared vehicle triangle batches while preserving their source order.
+// Uploads vehicle geometry and sorts blended triangles per view at draw time.
 // The caller retains animation state and supplies transforms/history per animation group.
 class DiligentVehicleAsset final {
   public:

@@ -40,6 +40,7 @@
 #include <exception>
 #include <functional>
 #include <map>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -50,6 +51,8 @@
 
 namespace openbus::rendering {
 namespace {
+
+constexpr int DILIGENT_DISTANT_TERRAIN_TILE_MARGIN = 3;
 
 const Diligent::NativeWindow& requireNoApiWindow(GLFWwindow& window,
                                                  const Diligent::NativeWindow& nativeWindow) {
@@ -297,6 +300,27 @@ struct DiligentFrameRenderer::Impl {
             skyTexture.reset();
         }
         omsiSkyConfiguration.reset();
+
+        skybox->clearNativeGeometry();
+        const std::filesystem::path nativeSkyboxPath = normalizedOmsiRoot / "helper" / "skybox.x";
+        std::error_code nativeSkyboxError;
+        if (std::filesystem::exists(nativeSkyboxPath, nativeSkyboxError)) {
+            try {
+                skybox->loadNativeGeometry(nativeSkyboxPath);
+                gameLog.Info("Using OMSI helper/skybox.x geometry for the sky texture backdrop");
+            } catch (const std::exception& error) {
+                gameLog.Warning("OMSI skybox mesh '" + nativeSkyboxPath.string() +
+                                "' failed to load: " + error.what() +
+                                "; using the screen-space sky backdrop");
+            }
+        } else if (nativeSkyboxError) {
+            gameLog.Warning("Could not inspect OMSI skybox mesh '" + nativeSkyboxPath.string() +
+                            "': " + nativeSkyboxError.message() +
+                            "; using the screen-space sky backdrop");
+        } else {
+            gameLog.Info(
+                "OMSI helper/skybox.x is unavailable; using the screen-space sky backdrop");
+        }
 
         const std::filesystem::path environmentConfig = normalizedOmsiRoot / "envir.cfg";
         std::error_code environmentConfigError;
@@ -1212,6 +1236,10 @@ std::size_t DiligentFrameRenderer::requestMapTileWindow(
     configureMapSkyTexture(map, omsiRoot);
     const std::filesystem::path mapRoot = map.rootPath.lexically_normal();
     const std::filesystem::path normalizedOmsiRoot = omsiRoot.lexically_normal();
+    const int outerRadius =
+        radius > (std::numeric_limits<int>::max)() - DILIGENT_DISTANT_TERRAIN_TILE_MARGIN
+            ? (std::numeric_limits<int>::max)()
+            : radius + DILIGENT_DISTANT_TERRAIN_TILE_MARGIN;
     const bool sourceChanged =
         !impl_->mapTiles || !impl_->mapCoordinates.has_value() ||
         impl_->mapCoordinates->tileSize != map.coordinates.tileSize ||
@@ -1221,7 +1249,7 @@ std::size_t DiligentFrameRenderer::requestMapTileWindow(
         auto replacement = std::make_unique<DiligentMapTileSet>(
             impl_->frame.device(), map.coordinates, impl_->generateMipmaps, impl_->mapTextureScale);
         const std::size_t scheduled =
-            replacement->requestTerrainWindow(map, worldX, worldY, radius, omsiRoot,
+            replacement->requestTerrainWindow(map, worldX, worldY, radius, outerRadius, omsiRoot,
                                               baseGroundTextureIndex, std::move(roadConnections));
         impl_->mapTiles = std::move(replacement);
         impl_->pendingMapTiles.reset();
@@ -1239,10 +1267,12 @@ std::size_t DiligentFrameRenderer::requestMapTileWindow(
                 impl_->mapTextureScale);
         }
         scheduled += impl_->pendingMapTiles->requestTerrainWindow(
-            map, worldX, worldY, radius, omsiRoot, baseGroundTextureIndex, roadConnections);
+            map, worldX, worldY, radius, outerRadius, omsiRoot, baseGroundTextureIndex,
+            roadConnections);
     }
-    scheduled += impl_->mapTiles->requestTerrainWindow(
-        map, worldX, worldY, radius, omsiRoot, baseGroundTextureIndex, std::move(roadConnections));
+    scheduled +=
+        impl_->mapTiles->requestTerrainWindow(map, worldX, worldY, radius, outerRadius, omsiRoot,
+                                              baseGroundTextureIndex, std::move(roadConnections));
     return scheduled;
 }
 

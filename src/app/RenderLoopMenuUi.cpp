@@ -825,6 +825,34 @@ void RenderLoop::drawPauseMenuUi() {
         return;
     }
 
+    ImGui::BeginDisabled(!graphicsPreferencesLoaded_);
+    if (ImGui::Checkbox("Show help arrows", &graphicsPreferences_.values.showHelpArrows)) {
+        try {
+            auto diskPreferences = openbus::core::loadGraphicsPreferences(graphicsPreferencesPath_);
+            auto edited = graphicsPreferencesBaseline_;
+            edited.showHelpArrows = graphicsPreferences_.values.showHelpArrows;
+            diskPreferences.values = openbus::core::mergeGraphicsPreferences(
+                graphicsPreferencesBaseline_, edited, diskPreferences.values);
+            openbus::core::saveGraphicsPreferences(graphicsPreferencesPath_, diskPreferences);
+            graphicsPreferences_.values.showHelpArrows = diskPreferences.values.showHelpArrows;
+            graphicsPreferencesBaseline_.showHelpArrows = diskPreferences.values.showHelpArrows;
+            graphicsPreferences_.lines = std::move(diskPreferences.lines);
+            pendingGraphicsPreferencesApply_ = true;
+            graphicsPreferencesError_.clear();
+        } catch (const std::exception& error) {
+            graphicsPreferences_.values.showHelpArrows = activeGraphicsPreferences_.showHelpArrows;
+            graphicsPreferencesError_ = error.what();
+            gameLog.Error("Could not save help-arrow preference: " + graphicsPreferencesError_);
+        }
+    }
+    ImGui::EndDisabled();
+    if (!graphicsPreferencesLoaded_) {
+        ImGui::TextDisabled("Help-arrow visibility cannot be saved until graphics settings load.");
+    }
+    if (!graphicsPreferencesError_.empty()) {
+        ImGui::TextWrapped("Graphics settings error: %s", graphicsPreferencesError_.c_str());
+    }
+
     ImGui::Separator();
     if (ImGui::CollapsingHeader("Weather")) {
         if (!weatherPresetsLoaded_) {

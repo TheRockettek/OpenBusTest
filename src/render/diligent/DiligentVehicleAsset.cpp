@@ -323,6 +323,10 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         submesh.castsShadow = batch.castsShadow;
         submesh.vertexCount = batch.vertices.size();
         submesh.animationGroupIndex = batch.animationGroupIndex;
+        if (batch.vertices.size() >
+            std::numeric_limits<Diligent::Uint32>::max() / sizeof(ModelVertex)) {
+            throw std::length_error("Diligent vehicle vertex buffer exceeds supported size");
+        }
         std::array<double, 3> center = {};
         for (const ModelVertex& vertex : batch.vertices) {
             center[0] += vertex.x;

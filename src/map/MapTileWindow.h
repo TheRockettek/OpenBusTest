@@ -13,6 +13,11 @@ namespace openbus::map {
 
 using MapTileCoordinate = std::pair<int, int>;
 
+struct MapTileWindowRings {
+    std::vector<MapTileCoordinate> nearTiles;
+    std::vector<MapTileCoordinate> distantTiles;
+};
+
 inline int mapWorldTile(double coordinate, double tileSize = OMSI_TILE_SIZE_METERS) {
     if (!std::isfinite(coordinate)) {
         throw std::invalid_argument("Map tile position must be finite");
@@ -51,6 +56,25 @@ selectMapTilesWithinRadius(const std::vector<MapTileCoordinate>& mapTiles, doubl
     std::sort(selected.begin(), selected.end());
     selected.erase(std::unique(selected.begin(), selected.end()), selected.end());
     return selected;
+}
+
+inline MapTileWindowRings selectMapTileWindowRings(const std::vector<MapTileCoordinate>& mapTiles,
+                                                   double worldX, double worldY, int nearRadius,
+                                                   int outerRadius,
+                                                   double tileSize = OMSI_TILE_SIZE_METERS) {
+    if (nearRadius < 0 || outerRadius < nearRadius) {
+        throw std::invalid_argument("Map tile window radii must be non-negative and ordered");
+    }
+    MapTileWindowRings rings;
+    rings.nearTiles = selectMapTilesWithinRadius(mapTiles, worldX, worldY, nearRadius, tileSize);
+    const std::vector<MapTileCoordinate> outerTiles =
+        selectMapTilesWithinRadius(mapTiles, worldX, worldY, outerRadius, tileSize);
+    for (const MapTileCoordinate& tile : outerTiles) {
+        if (!std::binary_search(rings.nearTiles.begin(), rings.nearTiles.end(), tile)) {
+            rings.distantTiles.push_back(tile);
+        }
+    }
+    return rings;
 }
 
 } // namespace openbus::map

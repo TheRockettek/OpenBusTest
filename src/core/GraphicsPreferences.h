@@ -31,6 +31,7 @@ struct GraphicsPreferences {
     double minimumObjectSizeMirrorsPercent = 0.0;
     int mapChunkRadius = 2;
     std::optional<int> sceneryComplexityLimit;
+    bool showHelpArrows = false;
     std::string temporalDebugView = "off";
 
     bool operator==(const GraphicsPreferences&) const = default;

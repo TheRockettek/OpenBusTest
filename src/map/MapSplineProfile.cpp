@@ -360,15 +360,15 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
             const bool knownUnsupported =
                 recognizedUnsupported.contains(section.substr(1, section.size() - 2));
             profile.unsupportedDirectives.push_back({keyword, sectionLine});
-            logStatus(sectionLine, section.substr(1, section.size() - 2),
-                      knownUnsupported ? openbus::config::ConfigurationTagStatus::Ignored
-                                       : openbus::config::ConfigurationTagStatus::Unknown,
-                      knownUnsupported ? "recognized spline directive is not implemented"
-                                       : "unknown spline-profile directive");
-            if (!knownUnsupported) {
+            if (knownUnsupported) {
+                logStatus(sectionLine, section.substr(1, section.size() - 2),
+                          openbus::config::ConfigurationTagStatus::Ignored,
+                          "recognized spline directive is not implemented");
+            } else {
                 openbus::config::logUnhandledConfigurationTag("spline profile (.sli)", path,
                                                               sectionLine, keyword,
-                                                              "directive is not implemented");
+                                                              "unknown spline-profile directive; "
+                                                              "behavior is not implemented");
             }
         }
     }

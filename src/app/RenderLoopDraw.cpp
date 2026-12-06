@@ -1703,6 +1703,7 @@ void RenderLoop::endFrame() {
         diligentRenderer->applyGraphicsOptions(graphicsOptions);
         if (mapRenderer_ != nullptr) {
             mapRenderer_->setActiveTileRadius(preferences.mapChunkRadius);
+            mapRenderer_->setShowHelpArrows(preferences.showHelpArrows);
         }
 
         const bool mipmapsChanged =

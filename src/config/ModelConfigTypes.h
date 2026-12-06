@@ -248,5 +248,6 @@ struct ModelConfig {
     std::vector<ModelDisplayBounds> vfdDisplayBounds;
     std::vector<double> lodThresholds;
     bool absoluteHeight = false;
+    bool helpArrow = false;
     ConfigurationDiagnostics diagnostics;
 };

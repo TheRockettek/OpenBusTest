@@ -169,6 +169,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
         currentFieldOfView(), cameraNearPlane);
+    trafficCameraViewProjection_ = openbus::rendering::multiplyMatrix4(projection, view);
     const auto mainCameraPose = openbus::rendering::cameraPoseFromViewMatrix(view);
     const std::array<double, 3> cameraPosition = mainCameraPose.position;
     lastMainCameraPose_ = {mainCameraPose.position,

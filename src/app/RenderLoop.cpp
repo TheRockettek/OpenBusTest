@@ -544,6 +544,7 @@ void RenderLoop::SetMap(const openbus::map::MapDefinition& map, std::size_t spaw
         mapRenderer_->enableScripts();
     }
     mapRenderer_->setActiveTileRadius(activeGraphicsPreferences_.mapChunkRadius);
+    mapRenderer_->setShowHelpArrows(activeGraphicsPreferences_.showHelpArrows);
     const auto resolveMapAsset =
         [&](const std::string& configuredPath,
             std::string_view assetName) -> std::optional<std::filesystem::path> {
