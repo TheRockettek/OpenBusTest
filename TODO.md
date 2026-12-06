@@ -2157,8 +2157,8 @@ platforms have a reproducible build-and-smoke procedure.
   asset revision and expected-result baseline are not recorded. Additional
   native HTTP captures now cover Baumgarten with MAN DL05 and Gemini G1,
   Berlin-Spandau with a Gemini Roadcar, Bowdenham V5, Borzsony-Fictional,
-  Bristol Airport, Cranleigh, DBC_Map, Express 91.06, Project_Numazu, and
-  Yorkshire with their selected Gemini variants.
+  Bristol Airport, Cranleigh, DBC_Map, Express 91.06, Project_Numazu, London,
+  and Yorkshire with their selected Gemini variants.
   DBC_Map reached ready and produced the standard views, but its log contained
   488 warnings, including 46 itinerary-inaccurate route-prefix fallbacks, and
   no HOF was selected. These are startup/render captures, not warning-free
@@ -2173,7 +2173,9 @@ platforms have a reproducible build-and-smoke procedure.
   Project_Numazu reached ready and captured the standard views, but logged 80
   warnings and no complete AI route (10 partial prefix fallbacks); no HOF was
   selected. All of these remain startup/rendering checks, not timetable
-  validation.
+  validation. London reached ready and captured the standard views, but logged
+  273 warnings, including 26 partial AI route-prefix fallbacks (one complete
+  route), and no HOF was selected.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording

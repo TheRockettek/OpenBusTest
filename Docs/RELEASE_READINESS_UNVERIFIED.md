@@ -247,6 +247,17 @@ repeatable evidence.
   including 10 itinerary-inaccurate AI route-prefix fallbacks and unimplemented
   vehicle/passenger-cabin keywords. No complete AI route was found. This is
   startup/rendering evidence only, not timetable-service validation.
+- A native HTTP run loaded London with the Gemini First HX08
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_HX08_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed all six standard views plus
+  a manifest. The state reported 131 passenger routes, 5 traffic vehicles,
+  2,260 waiting passengers, and an empty `last_error`; no HOF was selected.
+  Logs enabled native OSC for scripts, contained no `[ERROR]` entries, and
+  showed no Lua selection or fallback. They emitted 273 `[WARNING]` entries,
+  including 26 itinerary-inaccurate AI route-prefix fallbacks (one complete
+  route), unimplemented `anim_rot_x` animation operations, and unresolved
+  scenery keywords. This is startup/rendering evidence only, not timetable
+  service validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`

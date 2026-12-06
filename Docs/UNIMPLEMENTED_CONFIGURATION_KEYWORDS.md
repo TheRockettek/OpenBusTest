@@ -116,8 +116,9 @@ validation notes.
 | `[spline_terrain_align]` | Provisional | Placement tilt follows sampled terrain normal; exact behavior is unverified. |
 | `[collision_mesh]`, `[boundingbox]`, `[nocollision]` | Partial | O3D collision subsets work; attached/repeater collision and complete collision semantics remain incomplete. |
 | `[collision]` | Unresolved installed keyword | Bad Karlstein references 401 scenery objects containing this tag; the audit reports it as unknown in both SCO and inline model contexts. The available [SCO format reference](https://openomsi.org/docs/formats/scenery-objects-sco/) lists `[collision_mesh]` and `[nocollision]`, but not `[collision]`. Do not infer that it aliases `[fixed]` or either collision mechanism without native evidence. |
-| `[depot]` | Unresolved installed keyword | An empty marker appears in `Sceneryobjects\Haren_Obj\Dummy.sco` after `[petrolstation]`. Its editor/runtime meaning is unknown; do not treat it as a generic depot feature without evidence. |
+| `[depot]` | Unresolved installed keyword | An empty marker appears in `Sceneryobjects\Haren_Obj\Dummy.sco` after `[petrolstation]`; it also appears in the London Add-On `CamberwellGarage.sco`. Its editor/runtime meaning is unknown; do not treat it as a generic depot feature without evidence. |
 | `[nocolission]` | Unresolved installed spelling | Seen in installed SCOs including `Oberpfalz 3D\Weyershausen2\G8.sco`. It resembles `[nocollision]`, but the misspelled form is not assumed to be an alias. |
+| `[nocollison]` | Unresolved installed spelling | Seen in London Add-On scenery objects. It resembles `[nocollision]`, but the misspelled form is not assumed to be an alias. |
 | `[collisionsmesh]` | Unresolved installed keyword | `Steven Objecten\SK_schuurtje_1.sco` supplies a mesh filename under this tag. Do not assume it aliases `[collision_mesh]` or the separate recognized-but-ignored `[collisionmesh]` spelling. |
 | `[surface]` | Partial | Surface scenery can contribute collision geometry even when `[nocollision]` is also present; surface-type/friction behavior is not derived from this flag. |
 | Scenery-model `[isshadow]` | Partial | The marker is retained and selects the shadow-specific ambient path for scenery batches. Vehicle ground-shadow projection is separate; exact scenery appearance and native parity remain unverified. |
@@ -144,6 +145,7 @@ reported configuration context; no semantics or aliases are inferred:
 | `[setbone]` in model CFG | Not implemented | Generic model bone bindings are not applied. |
 | `[Warnblinker]` in model animation | Not implemented | The animation operation is not applied. |
 | `[Panellights]` in model animation | Not implemented | The animation operation is not applied. |
+| `[anim_rot_x]` in model animation | Not implemented | The animation operation is not applied. |
 | `[LIGHT]` in model/SCO attachments | Not implemented | The attachment operation is not applied; its placement and light behavior remain unverified. |
 | `[noshadow]` in model CFG and SCO | Unresolved installed keyword | Observed in DBC_Map assets; no shadow-control semantics or alias are assumed. |
 | `[texture]` in model CFG and SCO | Unresolved installed keyword | Observed in Express 91.06 assets; no relationship to existing material texture records is assumed. |
