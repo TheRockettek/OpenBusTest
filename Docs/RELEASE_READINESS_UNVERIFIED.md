@@ -366,7 +366,9 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   valid OSC files, 332 passenger-cabin configs, and 18,199 valid
   texture-surface CFGs. The unsupported entries include 2,862 unrecognized
   CFGs, 54 map roots, and 200 unsupported OSC files; this is not complete map
-  or runtime validation.
+  or runtime validation. A full-root rerun after UTF-8/Windows-1252 config-text
+  normalization produced the same totals; its exit code remains nonzero because
+  the invalid and unsupported findings are unresolved.
   Recent fixes removed 44 maplight and 160 scenery-model `[isshadow]`
   diagnostic errors. Remaining SCO findings include 85 missing `[model]`
   entries, 40 `[tree]` range errors, and 40 zero-valued `[crashmode_pole]`
