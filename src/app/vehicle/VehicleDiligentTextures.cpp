@@ -56,8 +56,8 @@ bool Vehicle::prepareDiligentTextureRequests() {
                 }
             }
 
-            for (AuxiliaryTexture* auxiliary :
-                 {&batch.lightmap, &batch.nightmap, &batch.transmap, &batch.bumpmap}) {
+            for (AuxiliaryTexture* auxiliary : {&batch.lightmap, &batch.nightmap, &batch.transmap,
+                                                &batch.bumpmap, &batch.environmentMask}) {
                 startAuxiliaryRequest(batch, *auxiliary);
             }
 
@@ -132,7 +132,8 @@ bool Vehicle::areTexturesLoaded() const {
                     }
                 }
                 for (const AuxiliaryTexture* auxiliary :
-                     {&batch.lightmap, &batch.nightmap, &batch.transmap, &batch.bumpmap}) {
+                     {&batch.lightmap, &batch.nightmap, &batch.transmap, &batch.bumpmap,
+                      &batch.environmentMask}) {
                     if (auxiliary->name.empty() ||
                         openbus::scripting::scriptTextureReferenceIndex(auxiliary->name) >= 0) {
                         continue;

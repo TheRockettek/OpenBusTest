@@ -83,27 +83,23 @@ and runtime behavior are established.
 Do not normalize this spelling or infer camera behavior without checking the
 source asset documentation or comparing the native runtime.
 
-## `[matl_envmap_mask]` texture and reflection semantics
+## `[matl_envmap_mask]` native visual parity
 
-- The installed root contains 106 SCO and 307 CFG records across 165 files.
-  Examples place one texture path after `[matl_envmap_mask]` in material
-  configuration, often near `[matl_envmap]`.
-- The checked-in native keyword catalog confirms dispatch to a shared material
-  modifier helper, but does not recover the payload consumer or rendering
-  behavior.
-- The [openOMSI model-format reference](https://openomsi.org/docs/formats/models-cfg-and-o3d/)
-  documents `[matl_envmap]` reflectivity but does not specify this mask. A
-  [community discussion](https://reboot.omsi-webdisk.de/community/thread/1700-verwendung-matl-envmap-mask/)
-  describes the texture as limiting where reflections appear and discusses
-  alpha transparency, but does not establish whether the mask replaces or
-  multiplies the authored envmap strength or which channel is sampled.
-- OpenBus currently reports the tag as unknown and does not load or apply its
-  texture. Do not ignore it or invent a channel/blend rule based on the name
-  alone.
+- Installed model CFG and SCO records provide a texture path after the tag.
+  The parser and asset validator now retain and check that reference for both
+  vehicle and scenery materials.
+- OpenBus uses the mask texture's alpha to scale environment reflection; when
+  no mask is authored, diffuse alpha is used. This is consistent with the
+  available [openOMSI model-format reference](https://openomsi.org/docs/formats/models-cfg-and-o3d/)
+  and [community discussion](https://reboot.omsi-webdisk.de/community/thread/1700-verwendung-matl-envmap-mask/),
+  but is not a native OMSI visual comparison.
+- Parser and missing-reference regression tests pass, and the installed-root
+  audit reports the keyword as recognized and active. GPU assertions for mask
+  alpha and diffuse-alpha fallback are present, but the Vulkan probe currently
+  fails an earlier primitive-readback check before reaching them.
 
-Verify the sampled channel, combination with `[matl_envmap]` strength and
-diffuse alpha, missing-texture behavior, and whether the same behavior applies
-to both vehicle model CFGs and scenery objects before implementing it.
+Keep native visual parity and representative-asset validation open. Do not
+interpret compile or parser/audit success as proof of the rendered result.
 
 ## Scenery-object `[collision]` marker
 

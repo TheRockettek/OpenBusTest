@@ -106,6 +106,7 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                                                                         "matl_bumpmap",
                                                                         "matl_change",
                                                                         "matl_envmap",
+                                                                        "matl_envmap_mask",
                                                                         "matl_item",
                                                                         "matl_freetex",
                                                                         "matl_lightmap",
@@ -519,9 +520,8 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                     std::all_of(values.begin(), values.begin() + 3,
                                 [](double value) { return std::isfinite(value); });
                 const bool validColor =
-                    std::all_of(values.begin() + 3, values.begin() + 6, [](double value) {
-                        return std::isfinite(value) && value >= 0.0;
-                    });
+                    std::all_of(values.begin() + 3, values.begin() + 6,
+                                [](double value) { return std::isfinite(value) && value >= 0.0; });
                 if (!validPosition || !validColor || !std::isfinite(values[6]) ||
                     values[6] <= 0.0) {
                     result.diagnostics.error(
@@ -753,9 +753,9 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         path.trafficSignal = *result.trafficLightSchedules[lightIndex];
     }
 
-    const bool hasStandaloneSceneryData =
-        result.onlyEditor || !result.trafficPaths.empty() || !result.trafficLights.empty() ||
-        !result.mapLights.empty();
+    const bool hasStandaloneSceneryData = result.onlyEditor || !result.trafficPaths.empty() ||
+                                          !result.trafficLights.empty() ||
+                                          !result.mapLights.empty();
     if (result.modelPath.empty() && !hasInlineModel && result.trees.empty() &&
         !hasStandaloneSceneryData) {
         result.diagnostics.error(0, "model", "SceneryObject configuration has no [model] entry");

@@ -267,6 +267,7 @@ int main(int argc, char** argv) {
                   "[alphascale]\nlamp_alpha\n[matl_lightmap]\nlamp_light.bmp\nlamp_light\n"
                   "[matl_bumpmap]\nbump.bmp\n0.25\n"
                   "[matl_envmap]\nenv.bmp\n0.5\n"
+                  "[matl_envmap_mask]\nreflection mask.bmp\n"
                   "[matl_nightmap]\nnight.bmp\n"
                   "[matl_change]\nborder.bmp\n0\nnight_selector\n"
                   "[matl_item]\n[matl_nightmap]\nitem_night.bmp\n"
@@ -507,6 +508,7 @@ int main(int argc, char** argv) {
                                     diagnostic.keyword == "matl_lightmap" ||
                                     diagnostic.keyword == "matl_bumpmap" ||
                                     diagnostic.keyword == "matl_envmap" ||
+                                    diagnostic.keyword == "matl_envmap_mask" ||
                                     diagnostic.keyword == "matl_nightmap" ||
                                     diagnostic.keyword == "texcoordtransx" ||
                                     diagnostic.keyword == "texcoordtransy";
@@ -522,6 +524,8 @@ int main(int argc, char** argv) {
             addressParts[0].materialStatesInOrder[0].bumpmapStrength == 0.25 &&
             addressParts[0].materialStatesInOrder[0].environmentTextureName == "env.bmp" &&
             addressParts[0].materialStatesInOrder[0].environmentStrength == 0.5 &&
+            addressParts[0].materialStatesInOrder[0].environmentMaskTextureName ==
+                "reflection mask.bmp" &&
             addressParts[0].materialStatesInOrder[0].nightmapTextureName == "night.bmp" &&
             addressParts[0].materialStatesInOrder[0].textureChanges.size() == 1 &&
             addressParts[0].materialStatesInOrder[0].textureChanges[0].items.size() == 1 &&

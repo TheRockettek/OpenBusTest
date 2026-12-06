@@ -18,10 +18,12 @@ void Vehicle::updateMaterialChange(Batch& batch) {
     TraceScope phase("texture", "updateMaterialChange");
     const MaterialState& selected = selectModelMaterial(
         batch.baseMaterial, [this](const std::string& name) { return variables.get(name); });
-    const bool auxiliaryTextureChanged = batch.lightmap.name != selected.lightmapTextureName ||
-                                         batch.nightmap.name != selected.nightmapTextureName ||
-                                         batch.transmap.name != selected.transmapTextureName ||
-                                         batch.bumpmap.name != selected.bumpmapTextureName;
+    const bool auxiliaryTextureChanged =
+        batch.lightmap.name != selected.lightmapTextureName ||
+        batch.nightmap.name != selected.nightmapTextureName ||
+        batch.transmap.name != selected.transmapTextureName ||
+        batch.bumpmap.name != selected.bumpmapTextureName ||
+        batch.environmentMask.name != selected.environmentMaskTextureName;
     const bool environmentTextureChanged =
         batch.environmentTextureName != selected.environmentTextureName ||
         batch.environmentStrength != selected.environmentStrength;
@@ -43,6 +45,7 @@ void Vehicle::updateMaterialChange(Batch& batch) {
     auxiliary(batch.nightmap, selected.nightmapTextureName);
     auxiliary(batch.transmap, selected.transmapTextureName);
     auxiliary(batch.bumpmap, selected.bumpmapTextureName);
+    auxiliary(batch.environmentMask, selected.environmentMaskTextureName);
     batch.bumpmapStrength = selected.bumpmapStrength;
     if (batch.environmentTextureName != selected.environmentTextureName) {
         batch.environmentTextureCacheEntry.reset();

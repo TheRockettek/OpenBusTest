@@ -245,6 +245,7 @@ bool DiligentSceneryBatch::drawPass(
     material.nightMapStrength = runtime.nightmapStrength;
     material.transMap = textureView(textures.transmap);
     material.environmentMap = textureView(textures.environment);
+    material.environmentMaskMap = textureView(textures.environmentMask);
     material.environmentStrength = batch.material.environmentStrength;
     material.environmentBrightness = static_cast<float>(draw.weatherBrightness.value_or(1.0));
     material.freeMap = usesDynamicTexture ? draw.dynamicTexture : textureView(textures.freeTexture);
@@ -469,6 +470,8 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         batch.textures.nightmap = uploadAuxTexture("nightmap", source.nightmap);
         batch.textures.bumpmap = uploadAuxTexture("bumpmap", source.bumpmap);
         batch.textures.environment = uploadAuxTexture("environment", source.environment);
+        batch.textures.environmentMask =
+            uploadAuxTexture("environment mask", source.environmentMask);
         missingTexture("free", source.freeTextureName, source.freeTexturePath, {});
         batch.textures.freeTexture = uploadTexture(source.freeTexturePath);
         batch.textures.itemLightmaps.reserve(source.itemLightmaps.size());

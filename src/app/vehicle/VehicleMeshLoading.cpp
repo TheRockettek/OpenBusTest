@@ -41,8 +41,8 @@ bool Vehicle::loadSharedDisplayLists() {
             batch.freeTextureHeight = 0;
             batch.freeTextureRevision = 0;
             batch.freeTextureAsset = {};
-            for (AuxiliaryTexture* auxiliary :
-                 {&batch.lightmap, &batch.nightmap, &batch.transmap, &batch.bumpmap}) {
+            for (AuxiliaryTexture* auxiliary : {&batch.lightmap, &batch.nightmap, &batch.transmap,
+                                                &batch.bumpmap, &batch.environmentMask}) {
                 if (openbus::scripting::scriptTextureReferenceIndex(auxiliary->name) >= 0) {
                     auxiliary->width = 0;
                     auxiliary->height = 0;
@@ -165,6 +165,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
             batch.nightmap.name = materialState.nightmapTextureName;
             batch.transmap.name = materialState.transmapTextureName;
             batch.bumpmap.name = materialState.bumpmapTextureName;
+            batch.environmentMask.name = materialState.environmentMaskTextureName;
             batch.bumpmapStrength = materialState.bumpmapStrength;
             batch.interiorLightIndexes = part.interiorLightIndexes;
             batch.lightmapStrengthVariable = lower(materialState.lightmapStrengthVariable);
@@ -200,6 +201,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
                        first.textureName == second.textureName &&
                        first.environmentTextureName == second.environmentTextureName &&
                        first.environmentStrength == second.environmentStrength &&
+                       first.environmentMask.name == second.environmentMask.name &&
                        first.color == second.color && first.specularColor == second.specularColor &&
                        first.emissionColor == second.emissionColor &&
                        first.specularPower == second.specularPower &&
@@ -246,6 +248,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
                batch.textureAddressT == TextureAddressMode::Repeat && batch.lightmap.name.empty() &&
                batch.nightmap.name.empty() && batch.transmap.name.empty() &&
                batch.freeTextureVariable.empty() && batch.bumpmap.name.empty() &&
+               batch.environmentMask.name.empty() &&
                std::all_of(batch.interiorLightIndexes.begin(), batch.interiorLightIndexes.end(),
                            [](int index) { return index < 0; }) &&
                batch.freeTextureName.empty() && batch.scriptTextureIndex < 0 &&
@@ -265,6 +268,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
         return canUseMaterialBatch(first) && canUseMaterialBatch(second) &&
                first.environmentTextureName == second.environmentTextureName &&
                first.environmentStrength == second.environmentStrength &&
+               first.environmentMask.name == second.environmentMask.name &&
                first.textured == second.textured && first.hasNormals == second.hasNormals &&
                first.baseTextureLayer == second.baseTextureLayer &&
                first.textureLayer == second.textureLayer && second.materialColors.empty() &&

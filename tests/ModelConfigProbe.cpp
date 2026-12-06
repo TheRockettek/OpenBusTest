@@ -1094,6 +1094,7 @@ int main(int argc, char** argv) {
     std::ofstream laxConfig(configPath);
     laxConfig << "[mesh]\ndisplay.obj\n"
                  "[matl_envmap]\nenvmap.bmp\n0.03\n"
+                 "[matl_envmap_mask]\nreflection mask.bmp\n"
                  "[newanim]\norigin_from_mesh\nanim_rot\norigin_rot_x\n0\n"
                  "origin_rot_y\n90\nanim_rot\nflap1_pos\n-170\n"
                  "[newanim]\nanim_rot\nsecond_rotation\n45\n"
@@ -1104,6 +1105,8 @@ int main(int argc, char** argv) {
         lax.parts[0].materialStatesInOrder.size() != 1 ||
         lax.parts[0].materialStatesInOrder[0].materialIndex != 0 ||
         lax.parts[0].materialStatesInOrder[0].environmentTextureName != "envmap.bmp" ||
+        lax.parts[0].materialStatesInOrder[0].environmentMaskTextureName !=
+            "reflection mask.bmp" ||
         lax.parts[0].animations.size() != 3 || lax.parts[0].animations[0].variable != "flap1_pos" ||
         lax.parts[0].animations[0].originRotation[1] != 90.0 ||
         lax.parts[0].animations[1].variable != "second_rotation" ||

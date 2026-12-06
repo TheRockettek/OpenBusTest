@@ -255,6 +255,12 @@ motion checks in both supported rendering modes.
   shader; a GPU probe verifies opposite reflection directions and zero,
   partial, and full opacity with a generated map. Representative assets and
   in-game visual parity remain.
+- [~] `[matl_envmap_mask]` textures are parsed, asset-validated, and carried
+  through vehicle and scenery uploads; their alpha scales environment
+  reflections, with diffuse alpha used when no mask is authored. Parser,
+  asset-validation, and installed-root audit checks pass. GPU assertions for
+  mask and fallback alpha are not yet reached because the Vulkan probe fails
+  an earlier primitive-readback check; native visual parity remains unverified.
 - [~] Transparent batches sort back-to-front with render type as a tie-breaker,
   and transmap triangles sort back-to-front within each batch. Probes cover
   overlapping alpha/no-Z-write behavior, both ordering rules, and separate
@@ -926,7 +932,7 @@ for alignment is not mistaken for supporting it.
   native input behavior remain unsupported or unverified.
 - [ ] Implement observed configuration records that remain unhandled in their
   current contexts: SCO `[crossingproblem]`, `[joinable]`, `[mass]`,
-  `[matl_envmap_mask]`, `[momentofintertia]`, `[newanim]`,
+  `[momentofintertia]`, `[newanim]`,
   `[nomaplighting]`, `[splinehelper]`, and `[terrainhole]`; model-config
   `[crashmode_pole]`, `[LightMapMapping]`,
   `[traffic_light]`, and `[traffic_lights_group]`; and spline-profile

@@ -2956,8 +2956,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     }
     DiligentTexturedMesh tinted(device, tintedVertices);
     const std::array<std::uint8_t, 4> white = {255, 255, 255, 255};
+    const std::array<std::uint8_t, 4> halfAlphaWhite = {255, 255, 255, 128};
     const std::array<std::uint8_t, 4> black = {0, 0, 0, 255};
     const std::array<std::uint8_t, 4> red = {255, 0, 0, 255};
+    const std::array<std::uint8_t, 4> halfAlphaMask = {0, 0, 0, 128};
+    const std::array<std::uint8_t, 4> transparentMask = {0, 0, 0, 0};
     const std::array<std::uint8_t, 4> tangentXNormal = {255, 128, 128, 255};
     const std::array<std::uint8_t, 8> verticalTransmapPixels = {
         255, 255, 255, 0, 255, 255, 255, 255,
@@ -2965,16 +2968,27 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     auto whiteTexture = makeTexture("White", 1, 1, white.data());
     auto blackTexture = makeTexture("Black", 1, 1, black.data());
     auto redTexture = makeTexture("Red", 1, 1, red.data());
+    auto halfAlphaBaseTexture = makeTexture("Half-alpha base", 1, 1, halfAlphaWhite.data());
+    auto halfAlphaMaskTexture =
+        makeTexture("Half-alpha environment mask", 1, 1, halfAlphaMask.data());
+    auto transparentMaskTexture =
+        makeTexture("Transparent environment mask", 1, 1, transparentMask.data());
     auto verticalTransmapTexture =
         makeTexture("Vertical alpha transmap", 1, 2, verticalTransmapPixels.data());
     auto tangentXNormalTexture = makeTexture("Tangent X normal", 1, 1, tangentXNormal.data());
     auto* whiteView = whiteTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* blackView = blackTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* redView = redTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    auto* halfAlphaBaseView = halfAlphaBaseTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    auto* halfAlphaMaskView = halfAlphaMaskTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    auto* transparentMaskView =
+        transparentMaskTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* verticalTransmapView =
         verticalTransmapTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     auto* tangentXNormalView = tangentXNormalTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
     require(whiteView != nullptr && blackView != nullptr && redView != nullptr &&
+                halfAlphaBaseView != nullptr && halfAlphaMaskView != nullptr &&
+                transparentMaskView != nullptr &&
                 verticalTransmapView != nullptr && tangentXNormalView != nullptr,
             "Textured mesh test texture view is missing");
     DiligentMaterialState transmapBlend;
@@ -3206,11 +3220,13 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     DiligentTexturedMesh lightingMesh(device, lightingVertices);
     const auto readLitCenter = [&](DiligentLightingParameters lighting,
                                    DiligentMaterialState material,
-                                   ITextureView* normalMap = nullptr) {
+                                   ITextureView* normalMap = nullptr,
+                                   ITextureView* baseTexture = nullptr) {
         context.SetRenderTargets(1, &targetView, nullptr,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        noDepth.draw(context, lightingMesh, *whiteView, identity, material, lighting, normalMap);
+        noDepth.draw(context, lightingMesh, *(baseTexture != nullptr ? baseTexture : whiteView),
+                     identity, material, lighting, normalMap);
         const auto litImage = readback();
         const auto* litPixel =
             static_cast<const std::uint8_t*>(litImage.pData) + 32 * litImage.Stride + 32 * 4;
@@ -3301,6 +3317,22 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 environmentDisabled[1] >= 50 && environmentDisabled[1] <= 52 &&
                 environmentDisabled[2] >= 50 && environmentDisabled[2] <= 52,
             "Diligent zero-strength environment map changed the surface");
+    environment.environmentStrength = 0.5F;
+    environment.environmentMaskMap = transparentMaskView;
+    require(readLitCenter({}, environment) == environmentDisabled,
+            "Diligent zero-alpha environment mask did not suppress reflection");
+    environment.environmentMaskMap = halfAlphaMaskView;
+    const auto maskedEnvironment = readLitCenter({}, environment);
+    require(maskedEnvironment[0] > environmentDisabled[0] &&
+                maskedEnvironment[0] < environmentColor[0] &&
+                maskedEnvironment[1] < environmentDisabled[1] &&
+                maskedEnvironment[1] > environmentColor[1],
+            "Diligent environment-mask alpha did not scale reflection");
+    environment.environmentMaskMap = nullptr;
+    const auto diffuseAlphaReflection = readLitCenter({}, environment, nullptr, halfAlphaBaseView);
+    require(std::equal(diffuseAlphaReflection.begin(), diffuseAlphaReflection.begin() + 3,
+                       maskedEnvironment.begin()),
+            "Diligent diffuse alpha did not mask reflections when no environment mask was set");
     environment.environmentStrength = 2.0F;
     const auto clampedEnvironment = readLitCenter({}, environment);
     require(clampedEnvironment[0] >= 60 && clampedEnvironment[0] <= 63 &&
@@ -3332,6 +3364,16 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         invalidEnvironmentRejected = true;
     }
     require(invalidEnvironmentRejected, "Diligent accepted a non-2D environment view");
+    bool invalidEnvironmentMaskRejected = false;
+    try {
+        environment.environmentMap = redView;
+        environment.environmentMaskMap = textureArrayView;
+        static_cast<void>(readLitCenter({}, environment));
+    } catch (const std::invalid_argument&) {
+        invalidEnvironmentMaskRejected = true;
+    }
+    require(invalidEnvironmentMaskRejected, "Diligent accepted a non-2D environment mask view");
+    environment.environmentMaskMap = nullptr;
     bool invalidSnowRejected = false;
     try {
         snowy.snowCoverage = std::numeric_limits<float>::quiet_NaN();

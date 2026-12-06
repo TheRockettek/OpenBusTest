@@ -40,6 +40,7 @@ struct DiligentVehicleAuxiliaryTextureSources {
     DiligentVehicleTextureSource freeMap;
     DiligentVehicleTextureSource textMap;
     DiligentVehicleTextureSource environmentMap;
+    DiligentVehicleTextureSource environmentMaskMap;
     DiligentVehicleTextureSource normalMap;
 };
 
@@ -51,6 +52,7 @@ struct DiligentVehicleAuxiliaryTextures {
     std::shared_ptr<DiligentTexture2D> freeMap;
     std::shared_ptr<DiligentTexture2D> textMap;
     std::shared_ptr<DiligentTexture2D> environmentMap;
+    std::shared_ptr<DiligentTexture2D> environmentMaskMap;
     std::shared_ptr<DiligentTexture2D> normalMap;
 };
 

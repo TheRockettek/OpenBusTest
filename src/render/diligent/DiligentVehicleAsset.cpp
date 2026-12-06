@@ -56,6 +56,9 @@ void bindAuxiliaryTextures(DiligentMaterialState& material,
     if (material.environmentMap == nullptr && textures.environmentMap) {
         material.environmentMap = &textures.environmentMap->shaderResourceView();
     }
+    if (material.environmentMaskMap == nullptr && textures.environmentMaskMap) {
+        material.environmentMaskMap = &textures.environmentMaskMap->shaderResourceView();
+    }
 }
 
 void unbindAuxiliaryTextures(DiligentMaterialState& material,
@@ -73,6 +76,7 @@ void unbindAuxiliaryTextures(DiligentMaterialState& material,
     clearIfBound(material.freeMap, textures.freeMap);
     clearIfBound(material.textMap, textures.textMap);
     clearIfBound(material.environmentMap, textures.environmentMap);
+    clearIfBound(material.environmentMaskMap, textures.environmentMaskMap);
 }
 
 } // namespace
@@ -349,6 +353,8 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         submesh.auxiliaryTextures.textMap = uploadTexture(batch.auxiliaryTextures.textMap);
         submesh.auxiliaryTextures.environmentMap =
             uploadTexture(batch.auxiliaryTextures.environmentMap);
+        submesh.auxiliaryTextures.environmentMaskMap =
+            uploadTexture(batch.auxiliaryTextures.environmentMaskMap);
         submesh.auxiliaryTextures.normalMap = uploadTexture(batch.auxiliaryTextures.normalMap);
         submesh.auxiliaryTextureSources = batch.auxiliaryTextures;
         bindAuxiliaryTextures(submesh.material, submesh.auxiliaryTextures);
@@ -463,6 +469,8 @@ void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
         synchronize(previous.freeMap, next.freeMap, textures.freeMap);
         synchronize(previous.textMap, next.textMap, textures.textMap);
         synchronize(previous.environmentMap, next.environmentMap, textures.environmentMap);
+        synchronize(previous.environmentMaskMap, next.environmentMaskMap,
+                    textures.environmentMaskMap);
         synchronize(previous.normalMap, next.normalMap, textures.normalMap);
     }
 

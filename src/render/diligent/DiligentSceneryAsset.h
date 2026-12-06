@@ -28,6 +28,7 @@ struct DiligentSceneryTextures {
     std::shared_ptr<DiligentTexture2D> nightmap;
     std::shared_ptr<DiligentTexture2D> bumpmap;
     std::shared_ptr<DiligentTexture2D> environment;
+    std::shared_ptr<DiligentTexture2D> environmentMask;
     std::shared_ptr<DiligentTexture2D> freeTexture;
     // Entries correspond by index to the prepared item-lightmap and item-nightmap lists.
     std::vector<std::shared_ptr<DiligentTexture2D>> itemLightmaps;

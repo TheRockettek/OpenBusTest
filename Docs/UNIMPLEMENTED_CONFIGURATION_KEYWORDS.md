@@ -17,7 +17,7 @@ These are the known bus-model keyword gaps:
 | Keyword(s) | Status | Details |
 | --- | --- | --- |
 | `[matl_bumpmap]`, `[matl_envmap]`, `[matl_freetex]`, `[matl_lightmap]`, `[matl_nightmap]` | Partial | Material loading and shader paths exist, but some controller, blending, binding, or visual-parity behavior remains incomplete. |
-| `[matl_envmap_mask]` | Unresolved installed keyword | Observed in installed model CFGs and SCOs. The mask texture is not loaded or applied; available references do not establish its channel or how its value combines with `[matl_envmap]` strength. |
+| `[matl_envmap_mask]` | Partial | Vehicle and scenery materials load the mask and use its alpha to scale environment reflections; when absent, diffuse alpha is used. Native visual parity and representative-asset validation remain unverified. |
 | `[matl_transmap]`, `[matl_alpha]` | Partial | Transmap sampling and alpha mode 2 depth prepass work; transparent blending does not write depth, avoiding one glass pane occluding later panes. Remaining native visual parity is unverified. |
 | `[matl_item]` | Partial | Controller-based item selection works; independent texture replacement and full native item scope do not. |
 | `[CTC]`, `[CTCTexture]` | Partial | `[CTC]` accepts the common two-value template-name/texture-directory form and an optional non-negative integer mode flag; startup paint selection maps CTI slots through `[CTCTexture]` defaults to mesh textures, including a matching default paint when available. CTI `[setvar]` values apply before script initialization. Mode-flag semantics and representative asset parity remain unverified; metadata is serialized. |
@@ -110,7 +110,7 @@ validation notes.
 | `[matl_lightmap]`, `[alphascale]` | Partial | Base and selected item lightmaps and per-placement controllers work; alpha-scale item selection and native visual parity remain unverified. |
 | `[matl_bumpmap]` | Partial | Base materials use the shared normal-map shader and configured strength; native bump/parallax and dynamic material-item behavior remain unverified. |
 | `[matl_envmap]` | Partial | Base materials render spherical reflections with the vehicle opacity factor; dynamic material-item behavior and native visual parity remain unverified. |
-| `[matl_envmap_mask]` | Unresolved installed keyword | Observed in installed SCOs and model CFGs; no mask texture is loaded or applied. Its channel and interaction with the authored envmap strength require authoritative or native verification. |
+| `[matl_envmap_mask]` | Partial | Vehicle and scenery materials load the mask and use its alpha to scale environment reflections; when absent, diffuse alpha is used. Native visual parity and representative-asset validation remain unverified. |
 | `[matl_nightmap]`, `[matl_change]`, `[matl_item]` | Partial | Base and script-selected item nightmaps and lightmaps render; automatic night scheduling and selection of other item modifiers are not implemented. |
 | Per-mesh `[shadow]` | Implemented with fallback | Explicit markers select which mesh batches cast shadows; assets without markers retain the existing all-eligible-mesh behavior. |
 | `[spline_terrain_align]` | Provisional | Placement tilt follows sampled terrain normal; exact behavior is unverified. |

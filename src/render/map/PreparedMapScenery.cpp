@@ -184,6 +184,7 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             if (state.environmentStrength > 0.0) {
                 decodeOptionalTexture(state.environmentTextureName);
             }
+            decodeOptionalTexture(state.environmentMaskTextureName);
             decodeTexture(state.freeTextureName);
         }
     }
@@ -340,6 +341,8 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
                 if (state->environmentStrength > 0.0) {
                     preparedBatch.environment = preparedAuxTexture(state->environmentTextureName);
                 }
+                preparedBatch.environmentMask =
+                    preparedAuxTexture(state->environmentMaskTextureName);
                 preparedBatch.freeTextureName = state->freeTextureName;
                 preparedBatch.freeTexturePath = resolvedTexture(state->freeTextureName);
                 preparedBatch.hasMaterialState = true;

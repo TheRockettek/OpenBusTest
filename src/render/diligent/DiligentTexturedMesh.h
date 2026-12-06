@@ -142,6 +142,8 @@ struct DiligentMaterialState {
     float snowCoverage = 0.0F;
     // Optional view-space sphere map; the caller supplies the current weather brightness.
     Diligent::ITextureView* environmentMap = nullptr;
+    // Optional reflection mask; its alpha controls the environment contribution.
+    Diligent::ITextureView* environmentMaskMap = nullptr;
     float environmentStrength = 0.0F;
     float environmentBrightness = 1.0F;
     // Preserve uncolored ambient reflectance for authored scenery materials.

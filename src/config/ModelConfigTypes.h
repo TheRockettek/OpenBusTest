@@ -21,6 +21,7 @@ struct ModelMaterialState {
     int materialIndex = -1;
     std::string environmentTextureName;
     double environmentStrength = 0.0;
+    std::string environmentMaskTextureName;
     int alphaMode = 0;
     bool noZwrite = false;
     bool noZcheck = false;

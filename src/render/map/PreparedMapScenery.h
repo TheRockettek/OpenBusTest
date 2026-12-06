@@ -47,6 +47,7 @@ struct PreparedSceneryBatch {
     std::vector<PreparedSceneryAuxTexture> itemNightmaps;
     PreparedSceneryAuxTexture bumpmap;
     PreparedSceneryAuxTexture environment;
+    PreparedSceneryAuxTexture environmentMask;
     std::filesystem::path freeTexturePath;
     bool hasMaterialState = false;
     int stateAlphaMode = 0;

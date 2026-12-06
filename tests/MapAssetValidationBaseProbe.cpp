@@ -252,6 +252,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[matl_lightmap]\n\\S:1\n--\n"
           "[matl_freetex]\n\\S:2\nfreevar\n"
           "[matl_envmap]\nmissing-environment.bmp\n1\n"
+          "[matl_envmap_mask]\nmissing-environment-mask.bmp\n"
           "[matl_change]\nbase.bmp\n0\nswitch\n"
           "[matl_item]\n[matl_nightmap]\nmissing-item-night.bmp\n"
           "[matl_item]\n[matl_freetex]\ngenerated-placeholder.bmp\nfreevar\n"
@@ -888,6 +889,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(hasFinding(report, "mesh", "missing-car.o3d"), "missing AI mesh not reported");
     require(hasFinding(report, "vehicle texture", "missing-alpha-vehicle.bmp") &&
                 hasFinding(report, "vehicle texture", "missing-environment.bmp") &&
+                hasFinding(report, "vehicle texture", "missing-environment-mask.bmp") &&
                 hasFinding(report, "vehicle texture", "missing-item-night.bmp") &&
                 hasFinding(report, "vehicle texture", "base.bmp") &&
                 hasFinding(report, "vehicle texture", "other.bmp") &&

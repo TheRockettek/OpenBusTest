@@ -476,7 +476,9 @@ void writeModelConfigurationJson(std::ostream& output, const std::filesystem::pa
             output << ",\"environment_texture\":";
             writeJsonString(output, material.environmentTextureName);
             output << ",\"environment_strength\":" << material.environmentStrength
-                   << ",\"alpha_mode\":" << material.alphaMode
+                   << ",\"environment_mask_texture\":";
+            writeJsonString(output, material.environmentMaskTextureName);
+            output << ",\"alpha_mode\":" << material.alphaMode
                    << ",\"no_zwrite\":" << (material.noZwrite ? "true" : "false")
                    << ",\"no_zcheck\":" << (material.noZcheck ? "true" : "false")
                    << ",\"alpha_scale_variable\":";

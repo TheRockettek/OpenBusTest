@@ -378,6 +378,7 @@ Texture2D NightmapTexture;
 Texture2D TransmapTexture;
 Texture2D DetailTexture;
 Texture2D EnvironmentTexture;
+Texture2D EnvironmentMaskTexture;
 Texture2D FreeTexture;
 Texture2D TextTexture;
 SamplerState BaseTexture_sampler;
@@ -397,6 +398,7 @@ SamplerState NightmapTexture_sampler;
 SamplerState TransmapTexture_sampler;
 SamplerState DetailTexture_sampler;
 SamplerState EnvironmentTexture_sampler;
+SamplerState EnvironmentMaskTexture_sampler;
 SamplerState FreeTexture_sampler;
 SamplerState TextTexture_sampler;
 struct PointLightData
@@ -826,7 +828,13 @@ float4 shade(PixelInput input)
         float2 coordinates = reflection.xy / denominator + float2(0.5, 0.5);
         float3 environment = EnvironmentTexture.Sample(EnvironmentTexture_sampler, coordinates).rgb *
                              EnvironmentParameters.z;
-        surface.rgb = lerp(surface.rgb, environment, saturate(EnvironmentParameters.y));
+        float reflectionMask = EnvironmentParameters.w > 0.5
+                                   ? EnvironmentMaskTexture
+                                         .Sample(EnvironmentMaskTexture_sampler, materialUv)
+                                         .a
+                                   : sampled.a;
+        surface.rgb = lerp(surface.rgb, environment,
+                           saturate(EnvironmentParameters.y * reflectionMask));
     }
     if (FogColorDensity.w > 0.0)
     {
@@ -1271,6 +1279,7 @@ struct DiligentTexturedMeshRenderer::Impl {
         Diligent::IShaderResourceVariable* transMapVariable = nullptr;
         Diligent::IShaderResourceVariable* detailMapVariable = nullptr;
         Diligent::IShaderResourceVariable* environmentVariable = nullptr;
+        Diligent::IShaderResourceVariable* environmentMaskVariable = nullptr;
         Diligent::IShaderResourceVariable* freeTextureVariable = nullptr;
         Diligent::IShaderResourceVariable* textTextureVariable = nullptr;
         Diligent::IShaderResourceVariable* pointLightVariable = nullptr;
@@ -1636,6 +1645,7 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "TransmapTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "DetailTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "EnvironmentTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_PIXEL, "EnvironmentMaskTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "FreeTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "TextTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
             {SHADER_TYPE_PIXEL, "PointLights", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -1694,6 +1704,7 @@ struct DiligentTexturedMeshRenderer::Impl {
             {SHADER_TYPE_PIXEL, "TransmapTexture", auxiliarySampler},
             {SHADER_TYPE_PIXEL, "DetailTexture", auxiliarySampler},
             {SHADER_TYPE_PIXEL, "EnvironmentTexture", auxiliarySampler},
+            {SHADER_TYPE_PIXEL, "EnvironmentMaskTexture", auxiliarySampler},
             {SHADER_TYPE_PIXEL, "FreeTexture", freeSampler},
             {SHADER_TYPE_PIXEL, "TextTexture", textSampler},
         };
@@ -1801,6 +1812,8 @@ struct DiligentTexturedMeshRenderer::Impl {
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "DetailTexture");
         created.environmentVariable =
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "EnvironmentTexture");
+        created.environmentMaskVariable =
+            created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "EnvironmentMaskTexture");
         created.freeTextureVariable =
             created.binding->GetVariableByName(SHADER_TYPE_PIXEL, "FreeTexture");
         created.textTextureVariable =
@@ -1822,9 +1835,10 @@ struct DiligentTexturedMeshRenderer::Impl {
                 created.shadowMapVariable != nullptr && created.normalMapVariable != nullptr &&
                 created.lightMapVariable != nullptr && created.nightMapVariable != nullptr &&
                 created.transMapVariable != nullptr && created.detailMapVariable != nullptr &&
-                created.environmentVariable != nullptr && created.freeTextureVariable != nullptr &&
-                created.textTextureVariable != nullptr && created.pointLightVariable != nullptr &&
-                created.spotLightVariable != nullptr &&
+                created.environmentVariable != nullptr &&
+                created.environmentMaskVariable != nullptr &&
+                created.freeTextureVariable != nullptr && created.textTextureVariable != nullptr &&
+                created.pointLightVariable != nullptr && created.spotLightVariable != nullptr &&
                 (!instanced || created.sceneryInstancesVariable != nullptr),
             "Diligent model shader resource binding is missing");
         cached = std::move(created);
@@ -2372,6 +2386,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
     validateAuxiliaryMap(
         material.environmentMap,
         "Diligent environment map requires a single-sample 2D shader-resource view");
+    validateAuxiliaryMap(
+        material.environmentMaskMap,
+        "Diligent environment mask requires a single-sample 2D shader-resource view");
     validateAuxiliaryMap(material.freeMap,
                          "Diligent free texture requires a single-sample 2D shader-resource view");
     validateAuxiliaryMap(material.textMap,
@@ -2599,7 +2616,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         material.environmentMap != nullptr ? 1.0F : 0.0F,
         material.environmentStrength * static_cast<float>(ENVIRONMENT_MAP_OPACITY),
         material.environmentBrightness,
-        0.0F,
+        material.environmentMaskMap != nullptr ? 1.0F : 0.0F,
         material.freeMap != nullptr ? 1.0F : 0.0F,
         material.textMap != nullptr ? 1.0F : 0.0F,
         material.weatherLitDynamicTexture ? 1.0F : 0.0F,
@@ -2666,6 +2683,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
     auto* transMapVariable = pipeline.transMapVariable;
     auto* detailMapVariable = pipeline.detailMapVariable;
     auto* environmentVariable = pipeline.environmentVariable;
+    auto* environmentMaskVariable = pipeline.environmentMaskVariable;
     auto* freeTextureVariable = pipeline.freeTextureVariable;
     auto* textTextureVariable = pipeline.textTextureVariable;
     auto* pointLightVariable = pipeline.pointLightVariable;
@@ -2691,6 +2709,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
                                                          : impl_->fallback2DView.RawPtr());
     environmentVariable->Set(material.environmentMap != nullptr ? material.environmentMap
                                                                 : impl_->fallback2DView.RawPtr());
+    environmentMaskVariable->Set(material.environmentMaskMap != nullptr
+                                     ? material.environmentMaskMap
+                                     : impl_->fallback2DView.RawPtr());
     freeTextureVariable->Set(material.freeMap != nullptr ? material.freeMap
                                                          : impl_->fallback2DView.RawPtr());
     textTextureVariable->Set(material.textMap != nullptr ? material.textMap

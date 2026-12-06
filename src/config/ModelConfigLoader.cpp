@@ -65,6 +65,7 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "matl_bumpmap",
                                                              "matl_change",
                                                              "matl_envmap",
+                                                             "matl_envmap_mask",
                                                              "matl_freetex",
                                                              "matl_item",
                                                              "matl_lightmap",
@@ -1129,6 +1130,14 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 if (!parseDouble(values[1], current->environmentStrength)) {
                     result.diagnostics.error(line.number, keyword, "expected numeric strength");
                 }
+            }
+            continue;
+        }
+        if (keyword == "matl_envmap_mask") {
+            ModelMaterialState* current = requireMaterial();
+            Line texture;
+            if (current != nullptr && reader.readPayload(texture, result.diagnostics, keyword)) {
+                current->environmentMaskTextureName = trim(texture.text);
             }
             continue;
         }

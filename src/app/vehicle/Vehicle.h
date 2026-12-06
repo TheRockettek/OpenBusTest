@@ -279,6 +279,7 @@ struct Vehicle {
         double environmentStrength = 0.0;
         bool environmentLoadAttempted = false;
         std::shared_ptr<TextureCacheEntry> environmentTextureCacheEntry;
+        AuxiliaryTexture environmentMask;
         std::array<double, 3> color = {0.65, 0.65, 0.65};
         bool textured = false;
         bool textureAlphaOnly = false;

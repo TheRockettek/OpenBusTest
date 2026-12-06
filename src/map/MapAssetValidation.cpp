@@ -636,8 +636,7 @@ void checkSeasonalSceneryTextures(MapAssetValidationReport& report,
                                   const std::filesystem::path& source,
                                   const std::filesystem::path& texturePath) {
     static constexpr const char* seasonalDirectories[] = {
-        "Summer",      "SummerDry", "Spring", "Fall",
-        "Winter",      "WinterSnow", "WinterSnowfall"};
+        "Summer", "SummerDry", "Spring", "Fall", "Winter", "WinterSnow", "WinterSnowfall"};
     try {
         for (const char* season : seasonalDirectories) {
             const auto directory =
@@ -786,6 +785,10 @@ void checkMaterial(MapAssetValidationReport& report, const ModelMaterialState& m
         checkSceneryTexture(report, source, objectRoot, modelRoot, omsiRoot,
                             material.environmentTextureName);
     }
+    if (!material.environmentMaskTextureName.empty()) {
+        checkSceneryTexture(report, source, objectRoot, modelRoot, omsiRoot,
+                            material.environmentMaskTextureName);
+    }
     for (const auto& change : material.textureChanges) {
         for (const auto& item : change.items) {
             if (item) {
@@ -849,6 +852,10 @@ void checkVehicleMaterial(MapAssetValidationReport& report, const ModelMaterialS
     }
     if (material.environmentStrength > 0.0) {
         checkVehicleTexture(report, material.environmentTextureName, source, root, resolver, false);
+    }
+    if (!material.environmentMaskTextureName.empty()) {
+        checkVehicleTexture(report, material.environmentMaskTextureName, source, root, resolver,
+                            false);
     }
     if (material.textTextureIndex < 0 && material.scriptTextureIndex < 0 &&
         !material.freeTextureVariable.empty()) {

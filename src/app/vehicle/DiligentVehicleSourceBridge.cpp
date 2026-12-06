@@ -573,6 +573,14 @@ bool makeDiligentVehicleBatchSources(const Vehicle::DisplayPart& part, std::size
             }
             textures.auxiliary.normalMap = std::move(snapshot.source);
         }
+        if (batch.environmentMask.cacheEntry || !batch.environmentMask.name.empty()) {
+            TextureSnapshot snapshot = snapshotAuxiliary(batch.environmentMask);
+            if (!snapshot.ready) {
+                result = {};
+                return false;
+            }
+            textures.auxiliary.environmentMaskMap = std::move(snapshot.source);
+        }
         if (batch.environmentStrength > 0.0 && !batch.environmentTextureName.empty()) {
             TextureSnapshot snapshot = snapshotTexture(batch.environmentTextureCacheEntry);
             if (!snapshot.ready) {
