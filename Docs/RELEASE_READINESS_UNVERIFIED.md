@@ -189,6 +189,14 @@ repeatable evidence.
   enabled for 31 scripts; no Lua selection or fallback was observed, and the
   log contained no error-level entries. No HOF was selected, so timetable
   compatibility remains unverified.
+- A native HTTP run loaded Cranleigh with the Gemini First Highbacks
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_Highbacks_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed six standard views plus a
+  manifest. The captured state reported 88 passenger routes, 4 traffic
+  vehicles, 1,252 waiting passengers, and an empty `last_error`. Native OSC
+  was enabled for 31 scripts; no Lua selection or fallback was observed, and
+  the log contained no error-level entries. No HOF was selected, so timetable
+  compatibility remains unverified.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
