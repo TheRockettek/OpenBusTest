@@ -72,6 +72,32 @@ bool hasModelSignature(const std::filesystem::path& path) {
     return false;
 }
 
+bool hasPassengerCabinSignature(const std::filesystem::path& path) {
+    static const std::unordered_set<std::string> passengerCabinKeywords = {
+        "drivpos", "entry", "exit", "passpos", "stamper", "ticket_sale",
+        "ticket_sale_change_point", "ticket_sale_money_point"};
+    std::unordered_set<std::string> foundKeywords;
+    std::ifstream input(path);
+    std::string line;
+    while (std::getline(input, line)) {
+        line = trim(line);
+        if (line.empty() || line.front() != '[') {
+            continue;
+        }
+        const std::size_t close = line.find(']');
+        if (close == std::string::npos) {
+            continue;
+        }
+        const std::string keyword = lower(trim(line.substr(1, close - 1)));
+        if (passengerCabinKeywords.find(keyword) != passengerCabinKeywords.end() &&
+            foundKeywords.insert(keyword).second &&
+            foundKeywords.size() >= 2) {
+            return true;
+        }
+    }
+    return false;
+}
+
 ModelConfigKind modelKindForPath(const std::filesystem::path& path) {
     for (const auto& component : path) {
         const std::string name = lower(component.string());
@@ -169,6 +195,16 @@ Finding validateModel(const std::filesystem::path& path) {
     return finding;
 }
 
+Finding validatePassengerCabin(const std::filesystem::path& path) {
+    Finding finding;
+    finding.kind = "passenger-cabin";
+    VehicleConfig configuration;
+    configuration.passengerCabinConfigPath = path;
+    loadPassengerCabinConfiguration(configuration);
+    appendDiagnostics(finding, configuration.passengerCabinDiagnostics);
+    return finding;
+}
+
 Finding validateSceneryObject(const std::filesystem::path& path) {
     Finding finding;
     finding.kind = "sco";
@@ -250,6 +286,9 @@ Finding validate(const std::filesystem::path& path, const std::filesystem::path&
             finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Error, 0, "file",
                                            "unable to open CFG file"});
             return finding;
+        }
+        if (hasPassengerCabinSignature(path)) {
+            return validatePassengerCabin(path);
         }
         if (!hasModelSignature(path)) {
             Finding finding;

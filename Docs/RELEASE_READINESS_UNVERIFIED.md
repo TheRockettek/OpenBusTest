@@ -45,6 +45,13 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   recursive `OpenBusConfigAudit` run over the whole `Vehicles` tree terminated
   with Windows heap-corruption exit code `0xC0000374`. Removing `[viewpoint]`
   from the model-CFG signature avoids misclassifying an engine sound CFG.
+  Content-based passenger-cabin detection now routes those CFGs through the
+  existing cabin parser instead of treating them as mesh models. Current
+  package audits report 0 invalid files for MAN DL05 (73 files; 8 unsupported/
+  unrecognized) and Gemini (102 files; 11 unsupported/unrecognized). Those
+  remaining reports include passenger-path and sound CFG families, plus an
+  unsupported MAN OSC script; they still require classification and parity
+  work.
   However, auditing the `[Numazu_AI]Rainbow_Series` package as a whole still
   crashes; its `Model`, `sound`, and `Script System` subdirectories complete
   separately, including 34 valid OSC files in `Script System`. Per-package and
