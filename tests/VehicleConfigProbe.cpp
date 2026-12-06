@@ -355,6 +355,28 @@ int main(int argc, char** argv) {
         std::cerr << "Invalid vehicle coupling reference was accepted\n";
         return 1;
     }
+    const std::filesystem::path disabledCouplingReferencePath =
+        root / "disabled_coupling_reference.bus";
+    {
+        std::ofstream output(disabledCouplingReferencePath);
+        output << "[model]\nmodel.cfg\n[couple_back]\n\nfalse\n";
+    }
+    const VehicleConfig disabledCouplingReference =
+        loadVehicleConfig(disabledCouplingReferencePath, VehicleFileKind::Bus, false);
+    const auto disabledCouplingWarning = std::find_if(
+        disabledCouplingReference.diagnostics.entries.begin(),
+        disabledCouplingReference.diagnostics.entries.end(),
+        [](const ConfigurationDiagnostic& diagnostic) {
+            return diagnostic.keyword == "couple_back" &&
+                   diagnostic.severity == ConfigurationDiagnostic::Severity::Warning &&
+                   diagnostic.message.find("disables rear coupling") != std::string::npos;
+        });
+    if (disabledCouplingReference.diagnostics.hasErrors() ||
+        disabledCouplingReference.rearCouplingReference ||
+        disabledCouplingWarning == disabledCouplingReference.diagnostics.entries.end()) {
+        std::cerr << "Empty disabled rear-coupling reference was not retained as a no-op\n";
+        return 1;
+    }
     const std::filesystem::path invalidCouplingCharacterPath =
         root / "invalid_coupling_character.bus";
     {

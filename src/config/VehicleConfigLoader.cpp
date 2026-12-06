@@ -1255,17 +1255,28 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             continue;
         }
         if (keyword == "couple_back") {
-            std::vector<std::string> values;
-            if (!readValues(reader, keyword, 2, values, result.diagnostics)) {
+            Line vehiclePathLine;
+            if (!reader.readPayload(vehiclePathLine, result.diagnostics, keyword)) {
                 continue;
             }
-            const std::string flagValue = lower(trim(values[1]));
-            if (trim(values[0]).empty() || (flagValue != "true" && flagValue != "false")) {
+            const std::string vehiclePath = trim(vehiclePathLine.text);
+            if (lower(vehiclePath) == "false") {
+                result.diagnostics.warning(
+                    line.number, keyword,
+                    "empty vehicle path with false flag disables rear coupling");
+                continue;
+            }
+            Line flagLine;
+            if (!reader.readPayload(flagLine, result.diagnostics, keyword)) {
+                continue;
+            }
+            const std::string flagValue = lower(trim(flagLine.text));
+            if (vehiclePath.empty() || (flagValue != "true" && flagValue != "false")) {
                 result.diagnostics.error(line.number, keyword,
                                          "expected a vehicle config path and a true/false flag");
             } else {
                 result.rearCouplingReference = VehicleCouplingReference{
-                    resolveReferencedPath(configPath, trim(values[0])), flagValue == "true"};
+                    resolveReferencedPath(configPath, vehiclePath), flagValue == "true"};
                 result.diagnostics.warning(line.number, keyword,
                                            "rear path drives supported type-1 player bus "
                                            "spawning; flag semantics remain unsupported");

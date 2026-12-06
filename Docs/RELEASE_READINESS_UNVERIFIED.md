@@ -42,6 +42,10 @@ repeatable evidence.
   probe covers both signs; four installed London Citybus variants using a
   `4e38` sentinel now audit as valid with that warning. Exact sentinel behavior
   relative to OMSI remains unverified.
+- A `[couple_back]` record with no vehicle path and a `false` flag is now
+  treated as an explicitly disabled rear coupling and reported as a warning.
+  Two AEG companion configs no longer have a coupling parse error, but remain
+  invalid because mass, bounding-box, and center-of-gravity data are missing.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -69,7 +73,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   invalid default driver-camera indices (39 files),
   missing/invalid bounding boxes (26), missing variable/constant references
   (21), missing center-of-gravity values (19), mass findings (10), coupling
-  records (6), and model-parent references (4). The prior six CTC and three
+  records (4), and model-parent references (4). The prior six CTC and three
   ticket-point parsing findings no longer occur.
   The 39 camera-index findings are confined to configurations with a
   `[coupling_front]` point; 33 also define `[coupling_front_character]`, and
