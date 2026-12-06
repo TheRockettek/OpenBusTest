@@ -237,6 +237,16 @@ repeatable evidence.
   fallbacks.
   The placement/ordering semantics of that `[shadow]` marker remain
   unresolved, so this is not a clean asset or timetable validation.
+- A native HTTP run loaded Project_Numazu with the Gemini First HX08
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_HX08_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed all six standard views plus
+  a manifest. The state reported 27 passenger routes, 4 traffic vehicles,
+  280 waiting passengers, and an empty `last_error`; no HOF was selected.
+  Logs enabled native OSC for scripts, contained no `[ERROR]` entries, and
+  showed no Lua selection or fallback. They emitted 80 `[WARNING]` entries,
+  including 10 itinerary-inaccurate AI route-prefix fallbacks and unimplemented
+  vehicle/passenger-cabin keywords. No complete AI route was found. This is
+  startup/rendering evidence only, not timetable-service validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
