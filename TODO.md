@@ -2161,9 +2161,11 @@ platforms have a reproducible build-and-smoke procedure.
   DBC_Map reached ready and produced the standard views, but its log contained
   488 warnings, including 46 itinerary-inaccurate route-prefix fallbacks, and
   no HOF was selected. These are startup/render captures, not warning-free
-  validation or the required same-map/weather matrix. The
-  latter map captures have no selected HOF and do not replace the required
-  same-map/weather matrix or establish timetable eligibility.
+  validation or the required same-map/weather matrix. Express 91.06 now also
+  reached ready and produced the standard views with a Gemini HX08, but its
+  log contained 393 warnings and no HOF was selected. These additional map
+  captures do not replace the required same-map/weather matrix or establish
+  timetable eligibility.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording

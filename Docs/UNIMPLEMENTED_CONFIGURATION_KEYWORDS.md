@@ -146,6 +146,8 @@ reported configuration context; no semantics or aliases are inferred:
 | `[Panellights]` in model animation | Not implemented | The animation operation is not applied. |
 | `[LIGHT]` in model/SCO attachments | Not implemented | The attachment operation is not applied; its placement and light behavior remain unverified. |
 | `[noshadow]` in model CFG and SCO | Unresolved installed keyword | Observed in DBC_Map assets; no shadow-control semantics or alias are assumed. |
+| `[texture]` in model CFG and SCO | Unresolved installed keyword | Observed in Express 91.06 assets; no relationship to existing material texture records is assumed. |
+| `[pos_x]` in model animation | Not implemented | The animation operation is not applied; its animation semantics are distinct from the scenery attachment coordinate record. |
 | `[pos_x]`, `[pos_y]`, `[dir_x]`, `[dir_y]`, `[up_x]`, `[up_y]` in scenery-object attachments | Not implemented | Attachment operations are not applied; coordinate and direction semantics remain unverified. |
 | `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
 | `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |

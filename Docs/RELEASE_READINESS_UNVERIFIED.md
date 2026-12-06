@@ -211,6 +211,17 @@ repeatable evidence.
   partial fallbacks). The coin record's intended semantics are unresolved;
   this run validates startup/rendering only and is not warning-free or
   timetable-service validation.
+- A native HTTP run loaded Express 91.06 with the Gemini First HX08
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_HX08_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed all six standard views plus
+  a manifest. The state reported 113 passenger routes, 52 traffic vehicles,
+  2,160 waiting passengers, and an empty `last_error`; no HOF was selected.
+  Logs enabled native OSC for 32 scripts, contained no `[ERROR]` entries, and
+  showed no Lua selection or fallback. They emitted 393 `[WARNING]` entries,
+  including unsupported axle/ride behavior, unknown model/scenery keywords
+  (`[collisionsmesh]`, `[noshadow]`, and `[texture]`), and unsupported model
+  operations. This is startup/rendering evidence only, not warning-free or
+  timetable-service validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
