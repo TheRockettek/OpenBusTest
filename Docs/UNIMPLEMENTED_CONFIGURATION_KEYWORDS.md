@@ -113,6 +113,7 @@ validation notes.
 | Per-mesh `[shadow]` | Implemented with fallback | Explicit markers select which mesh batches cast shadows; assets without markers retain the existing all-eligible-mesh behavior. |
 | `[spline_terrain_align]` | Provisional | Placement tilt follows sampled terrain normal; exact behavior is unverified. |
 | `[collision_mesh]`, `[boundingbox]`, `[nocollision]` | Partial | O3D collision subsets work; attached/repeater collision and complete collision semantics remain incomplete. |
+| `[collision]` | Unresolved installed keyword | Bad Karlstein references 401 scenery objects containing this tag; the audit reports it as unknown in both SCO and inline model contexts. The available [SCO format reference](https://openomsi.org/docs/formats/scenery-objects-sco/) lists `[collision_mesh]` and `[nocollision]`, but not `[collision]`. Do not infer that it aliases `[fixed]` or either collision mechanism without native evidence. |
 | `[surface]` | Partial | Surface scenery can contribute collision geometry even when `[nocollision]` is also present; surface-type/friction behavior is not derived from this flag. |
 | Scenery-model `[isshadow]` | Partial | The marker is retained and selects the shadow-specific ambient path for scenery batches. Vehicle ground-shadow projection is separate; exact scenery appearance and native parity remain unverified. |
 | `[crashmode_pole]` | Partial | Kinematic bending/breaking exists; hinge/fall dynamics and broad asset parity are incomplete. |

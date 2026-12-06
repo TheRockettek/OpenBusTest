@@ -1731,6 +1731,10 @@ the outstanding implementation and validation tasks:
   A focused Berlin-Gatow scan checked 206 tiles and reported 4,756 findings,
   including 3,663 missing placed-object references and 474 unsupported
   sections; it is also incomplete and does not establish runtime readiness.
+  A Bad Karlstein scan checked 69 tiles and reported 1,376 findings; 802
+  `[collision]` diagnostics came from 401 SCOs and are surfaced by both the
+  SCO and inline model parsers. The tag is not in the checked SCO format
+  reference and remains documented as unresolved rather than guessed.
   Base AI lists and discovered `ailists_#upd.cfg` files have supported `.bus`
   and `.ovh` references checked in `[ailist]`, `[aigroup_2]`, and
   `[aigroup_depot_typgroup_*]` records. Base `.zug` consists in `[ailist]` and

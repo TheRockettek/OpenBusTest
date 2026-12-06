@@ -152,7 +152,13 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   references, 474 unsupported sections, and 331 unsupported tile sidecars.
   Its output is also explicitly incomplete; examples of missing trees under
   `Sceneryobjects\Trees_MC` were absent from the installed asset tree. A recent
-  Berlin-300 HTTP scenario job reached
+  Bad Karlstein scan checked 69 tiles and reported 1,376 findings, including
+  1,163 unsupported sections. Of these, 802 `[collision]` warnings came from
+  401 distinct SCOs, with each inline tag reported by both the SCO and model
+  parsers. The native meaning is unresolved; see
+  [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
+  The report is incomplete despite the separate successful Bad Karlstein HTTP
+  capture. A recent Berlin-300 HTTP scenario job reached
   runtime-ready, but the application exited before state inspection or capture
   while drawing the static `Taxi3.o3d` scenery model with a negative specular
   channel. This

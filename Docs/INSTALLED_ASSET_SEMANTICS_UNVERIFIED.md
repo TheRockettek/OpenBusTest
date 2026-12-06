@@ -83,6 +83,15 @@ and runtime behavior are established.
 Do not normalize this spelling or infer camera behavior without checking the
 source asset documentation or comparing the native runtime.
 
+## Scenery-object `[collision]` marker
+
+- Installed example: `Sceneryobjects\# LPO\Verkehr\1 - Verkehrszeichen\Gefahrschilder\Z 301 - VORFAHRT\Va 1\Vorfahrt.sco`, with `[collision]` at line 20 after `[collision_mesh]` and `[fixed]`.
+- `OpenBusConfigAudit` reports the SCO as valid with an unknown-keyword warning for `[collision]`. The focused Bad Karlstein `OpenBusMapAssetCheck` reports the marker in 802 parser-context findings across 401 distinct SCO sources.
+- The available [SCO format reference](https://openomsi.org/docs/formats/scenery-objects-sco/) lists `[collision_mesh]` and `[nocollision]`, not `[collision]`. The [collision overview](https://reboot.omsi-webdisk.de/wiki/entry/66-collisions/) describes `[fixed]` as keeping scenery in its authored position after a player collision, but does not establish a meaning for `[collision]`.
+
+Do not treat this marker as an alias for `[fixed]`, `[collision_mesh]`, or
+`[nocollision]` without authoritative format evidence or a native comparison.
+
 ## Required follow-up
 
 1. Establish each record's native meaning and valid boundaries.
