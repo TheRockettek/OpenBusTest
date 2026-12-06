@@ -6,4 +6,5 @@ struct IRenderDevice;
 }
 
 void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
-                                         Diligent::IDeviceContext& context);
+                                         Diligent::IDeviceContext& context,
+                                         bool vehicleRenderingOnly = false);

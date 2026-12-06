@@ -627,10 +627,12 @@ std::size_t DiligentVehicleAsset::drawPass(
     Diligent::ITextureView* normalMap,
     std::span<const DiligentVehicleGroupTransform> groupTransforms) const {
     if (pass != DiligentVehicleRenderPass::All && pass != DiligentVehicleRenderPass::Opaque &&
+        pass != DiligentVehicleRenderPass::NearOpaqueDepth &&
         pass != DiligentVehicleRenderPass::Transparent) {
         throw std::invalid_argument("Diligent vehicle draw pass is invalid");
     }
     std::vector<std::size_t> opaqueOrder;
+    std::vector<std::size_t> nearOpaqueDepthOrder;
     std::vector<std::size_t> transparentOrder;
     std::vector<const DiligentVehicleMaterialOverride*> selectedOverrides(submeshes_.size(),
                                                                           nullptr);
@@ -650,6 +652,7 @@ std::size_t DiligentVehicleAsset::drawPass(
         }
     }
     opaqueOrder.reserve(submeshes_.size());
+    nearOpaqueDepthOrder.reserve(submeshes_.size());
     transparentOrder.reserve(submeshes_.size());
     for (std::size_t index = 0; index < submeshes_.size(); ++index) {
         const DiligentVehicleSubmesh& submesh = submeshes_[index];
@@ -689,6 +692,16 @@ std::size_t DiligentVehicleAsset::drawPass(
             selectedOverride != nullptr && selectedOverride->material != nullptr
                 ? *selectedOverride->material
                 : submesh.material;
+        if (pass == DiligentVehicleRenderPass::NearOpaqueDepth) {
+            const DiligentVehicleGroupTransform* transform = selectedTransforms[index];
+            if (selectedMaterial.alphaMode == DiligentAlphaMode::Blend &&
+                !selectedMaterial.blendEnabled && selectedMaterial.visibilityFade >= 1.0F &&
+                selectedMaterial.depthMode != DiligentDepthMode::Disabled &&
+                !(transform != nullptr && transform->isGroundShadow)) {
+                nearOpaqueDepthOrder.push_back(index);
+            }
+            continue;
+        }
         if (diligentMaterialBlends(selectedMaterial)) {
             transparentOrder.push_back(index);
         } else {
@@ -713,7 +726,7 @@ std::size_t DiligentVehicleAsset::drawPass(
         transparentOrder.begin(), transparentOrder.end(),
         [&](std::size_t left, std::size_t right) { return viewDepths[left] < viewDepths[right]; });
 
-    const auto drawSubmesh = [&](std::size_t index) {
+    const auto drawSubmesh = [&](std::size_t index, bool nearOpaqueDepthPass) {
         const DiligentVehicleSubmesh& submesh = submeshes_[index];
         const DiligentVehicleMaterialOverride* override = selectedOverrides[index];
         const DiligentVehicleGroupTransform* transform = selectedTransforms[index];
@@ -728,7 +741,7 @@ std::size_t DiligentVehicleAsset::drawPass(
         const bool hasRuntimeTransMap = override != nullptr && override->transMapTexture != nullptr;
         const bool isGroundShadow = transform != nullptr && transform->isGroundShadow;
         if (hasRuntimeBase || hasRuntimeFreeMap || hasRuntimeTextMap || hasRuntimeTransMap ||
-            isGroundShadow) {
+            isGroundShadow || nearOpaqueDepthPass) {
             if (textureOverride != nullptr) {
                 if (hasRuntimeBase) {
                     throw std::invalid_argument(
@@ -775,6 +788,13 @@ std::size_t DiligentVehicleAsset::drawPass(
                 }
                 runtimeMaterial.transMap = override->transMapTexture->shaderResourceView();
             }
+            if (nearOpaqueDepthPass) {
+                runtimeMaterial.alphaMode = DiligentAlphaMode::NearOpaque;
+                runtimeMaterial.blendEnabled = false;
+                runtimeMaterial.depthMode = DiligentDepthMode::LessEqual;
+                runtimeMaterial.depthWrite = true;
+                runtimeMaterial.colorWriteEnabled = false;
+            }
             materialOverride = &runtimeMaterial;
         }
         const Matrix4& selectedModelViewProjection =
@@ -792,16 +812,23 @@ std::size_t DiligentVehicleAsset::drawPass(
                      normalMap);
     };
     std::size_t submitted = 0;
-    if (pass != DiligentVehicleRenderPass::Transparent) {
-        for (const std::size_t index : opaqueOrder) {
-            drawSubmesh(index);
+    if (pass == DiligentVehicleRenderPass::NearOpaqueDepth) {
+        for (const std::size_t index : nearOpaqueDepthOrder) {
+            drawSubmesh(index, true);
             ++submitted;
         }
-    }
-    if (pass != DiligentVehicleRenderPass::Opaque) {
-        for (const std::size_t index : transparentOrder) {
-            drawSubmesh(index);
-            ++submitted;
+    } else {
+        if (pass != DiligentVehicleRenderPass::Transparent) {
+            for (const std::size_t index : opaqueOrder) {
+                drawSubmesh(index, false);
+                ++submitted;
+            }
+        }
+        if (pass != DiligentVehicleRenderPass::Opaque) {
+            for (const std::size_t index : transparentOrder) {
+                drawSubmesh(index, false);
+                ++submitted;
+            }
         }
     }
     return submitted;

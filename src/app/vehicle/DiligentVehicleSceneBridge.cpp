@@ -22,6 +22,7 @@ drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> draw
                              openbus::rendering::DiligentVehicleRenderPass pass) {
     if (pass != openbus::rendering::DiligentVehicleRenderPass::All &&
         pass != openbus::rendering::DiligentVehicleRenderPass::Opaque &&
+        pass != openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth &&
         pass != openbus::rendering::DiligentVehicleRenderPass::Transparent) {
         throw std::invalid_argument("Diligent vehicle scene pass is invalid");
     }

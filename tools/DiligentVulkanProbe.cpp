@@ -282,7 +282,8 @@ void verifyDiligentMapTileWindowCache(Diligent::IRenderDevice& device) {
             "Diligent map tile cache probe did not publish only the superseding window");
 }
 
-void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool mapTileCacheOnly) {
+void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool mapTileCacheOnly,
+              bool vehicleRenderingOnly) {
     using namespace Diligent;
 
     IEngineFactoryVk* factory = GetEngineFactoryVk();
@@ -332,6 +333,11 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool ma
 
     if (mapTileCacheOnly) {
         verifyDiligentMapTileWindowCache(device);
+        frame.waitForIdle();
+        return;
+    }
+    if (vehicleRenderingOnly) {
+        verifyDiligentTexturedMeshRendering(device, context, true);
         frame.waitForIdle();
         return;
     }
@@ -493,13 +499,19 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool ma
 } // namespace
 
 int main(int argc, char** argv) {
-    const bool mapTileCacheOnly = argc == 2 && std::string_view(argv[1]) == "--tile-cache-only";
-    if (argc > 2 || (argc == 2 && !mapTileCacheOnly)) {
-        std::cerr << "Usage: OpenBusDiligentVulkanProbe [O3D fixture path | --tile-cache-only]\n";
+    const std::string_view argument = argc == 2 ? std::string_view(argv[1]) : std::string_view{};
+    const bool mapTileCacheOnly = argument == "--tile-cache-only";
+    const bool vehicleRenderingOnly = argument == "--vehicle-rendering-only";
+    const bool hasMeshFixture = argc == 2 && !mapTileCacheOnly && !vehicleRenderingOnly;
+    const bool unrecognizedOption = argc == 2 && argument.starts_with("--") &&
+                                    !mapTileCacheOnly && !vehicleRenderingOnly;
+    if (argc > 2 || unrecognizedOption) {
+        std::cerr << "Usage: OpenBusDiligentVulkanProbe "
+                     "[O3D fixture path | --tile-cache-only | --vehicle-rendering-only]\n";
         return 1;
     }
-    const std::filesystem::path meshPath =
-        argc == 2 && !mapTileCacheOnly ? std::filesystem::path(argv[1]) : std::filesystem::path{};
+    const std::filesystem::path meshPath = hasMeshFixture ? std::filesystem::path(argv[1])
+                                                          : std::filesystem::path{};
     if (glfwInit() != GLFW_TRUE || glfwVulkanSupported() != GLFW_TRUE) {
         std::cerr << "GLFW could not initialize Vulkan for the Diligent probe.\n";
         glfwTerminate();
@@ -517,7 +529,8 @@ int main(int argc, char** argv) {
 
     int result = 0;
     try {
-        runProbe(window, argc == 2 && !mapTileCacheOnly ? &meshPath : nullptr, mapTileCacheOnly);
+        runProbe(window, hasMeshFixture ? &meshPath : nullptr, mapTileCacheOnly,
+                 vehicleRenderingOnly);
         if (diligentErrors.load() != 0) {
             std::cerr << "Diligent Vulkan probe reported engine errors.\n";
             result = 1;

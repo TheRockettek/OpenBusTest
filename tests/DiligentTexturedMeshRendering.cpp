@@ -74,7 +74,8 @@ void require(bool condition, const char* message) {
 } // namespace
 
 void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
-                                         Diligent::IDeviceContext& context) {
+                                         Diligent::IDeviceContext& context,
+                                         bool vehicleRenderingOnly) {
     using namespace Diligent;
     using namespace openbus::rendering;
     constexpr Uint32 size = 64;
@@ -736,22 +737,30 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         pixelIs(mapped, 19, 44, {0, 0, 255}) && pixelIs(mapped, 44, 44, {255, 255, 255});
     const bool depthAndSwitchCorrect = pixelIs(mapped, 32, 32, {255, 0, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
-    require(patternCorrect, "Textured mesh UV orientation, interpolation or depth is incorrect");
-    require(depthAndSwitchCorrect, "Textured mesh texture switching or depth testing is incorrect");
+    if (!vehicleRenderingOnly) {
+        require(patternCorrect,
+                "Textured mesh UV orientation, interpolation or depth is incorrect");
+        require(depthAndSwitchCorrect,
+                "Textured mesh texture switching or depth testing is incorrect");
+    }
 
     const float alphaClear[] = {0.0F, 0.0F, 1.0F, 1.0F};
-    context.ClearRenderTarget(targetView, alphaClear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
-                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    DiligentMaterialState bc1AlphaMaterial;
-    bc1AlphaMaterial.alphaMode = DiligentAlphaMode::Blend;
-    renderer.draw(context, full, *bc1AlphaTexture, identity, bc1AlphaMaterial);
-    mapped = readback();
-    const bool bc1AlphaCorrect = pixelIs(mapped, 32, 32, {0, 0, 255});
-    context.UnmapTextureSubresource(staging, 0, 0);
-    require(bc1AlphaCorrect, "Diligent BC1 alpha upload did not preserve transparent selectors");
+    if (!vehicleRenderingOnly) {
+        context.ClearRenderTarget(targetView, alphaClear,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        DiligentMaterialState bc1AlphaMaterial;
+        bc1AlphaMaterial.alphaMode = DiligentAlphaMode::Blend;
+        renderer.draw(context, full, *bc1AlphaTexture, identity, bc1AlphaMaterial);
+        mapped = readback();
+        const bool bc1AlphaCorrect = pixelIs(mapped, 32, 32, {0, 0, 255});
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(bc1AlphaCorrect,
+                "Diligent BC1 alpha upload did not preserve transparent selectors");
 
-    verifyDiligentHumanAsset();
+        verifyDiligentHumanAsset();
+    }
 
     const auto verifyDiligentVehicleAsset = [&] {
         const auto vehicleTexture = std::make_shared<Image>(Image{1, 1, {255, 0, 255, 255}});
@@ -772,6 +781,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 "Diligent vehicle shadow pass did not honor per-mesh shadow selection");
 
         auto foregroundTexture = std::make_shared<Image>(Image{1, 1, {255, 0, 0, 255}});
+        const Matrix4 reversedDepthProjection = {
+            1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.5, 0, 0, 0, 0.5, 1};
         DiligentVehicleBatchSource foregroundBatch;
         foregroundBatch.materialIndex = 0;
         foregroundBatch.vertices = nearVertices;
@@ -793,7 +804,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             device, std::span<const DiligentVehicleBatchSource>(&shadowBatch, 1));
         DiligentVehicleGroupTransform groundShadow;
         groundShadow.animationGroupIndex = 1;
-        groundShadow.modelViewProjection = identity;
+        groundShadow.modelViewProjection = reversedDepthProjection;
         groundShadow.modelView = identity;
         groundShadow.isGroundShadow = true;
         const std::array<DiligentVehicleGroupTransform, 1> groundShadowTransforms = {
@@ -802,14 +813,15 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         const std::size_t foregroundDrawCount =
-            foregroundAsset.drawPass(renderer, context, *patternView, identity, identity,
+            foregroundAsset.drawPass(renderer, context, *patternView, reversedDepthProjection,
+                                     identity,
                                      DiligentVehicleRenderPass::Opaque);
         require(foregroundDrawCount == 1, "Diligent vehicle foreground was not submitted");
         const std::size_t shadowDrawCount =
-            shadowAsset.drawPass(renderer, context, *patternView, identity, identity,
+            shadowAsset.drawPass(renderer, context, *patternView, reversedDepthProjection, identity,
                                  DiligentVehicleRenderPass::Transparent, {}, nullptr, {}, nullptr,
                                  groundShadowTransforms);
         require(shadowDrawCount == 1, "Diligent vehicle ground shadow was not submitted");
@@ -819,6 +831,78 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.UnmapTextureSubresource(staging, 0, 0);
         require(groundShadowRespectsVehicleDepth,
                 "Diligent ground shadow rendered through a nearer vehicle surface");
+
+        DiligentMaterialState vehicleAlphaDepthMaterial;
+        vehicleAlphaDepthMaterial.alphaMode = DiligentAlphaMode::Blend;
+        vehicleAlphaDepthMaterial.depthMode = DiligentDepthMode::LessEqual;
+        vehicleAlphaDepthMaterial.depthWrite = false;
+        DiligentVehicleBatchSource blendedForegroundBatch;
+        blendedForegroundBatch.materialIndex = 2;
+        blendedForegroundBatch.vertices = nearVertices;
+        blendedForegroundBatch.texture = foregroundTexture;
+        blendedForegroundBatch.material = vehicleAlphaDepthMaterial;
+        DiligentVehicleAsset blendedForegroundAsset(
+            device, std::span<const DiligentVehicleBatchSource>(&blendedForegroundBatch, 1));
+
+        context.SetRenderTargets(1, &targetView, depthView,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const std::size_t nearOpaqueDepthDrawCount = blendedForegroundAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::NearOpaqueDepth);
+        require(nearOpaqueDepthDrawCount == 1,
+                "Diligent vehicle alpha depth prepass skipped a blended body batch");
+        static_cast<void>(blendedForegroundAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::Transparent));
+        static_cast<void>(shadowAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::Transparent, {}, nullptr, {}, nullptr,
+            groundShadowTransforms));
+        auto blendedShadowMapped = readback();
+        const bool blendedVehicleDepthOccludesGroundShadow =
+            pixelIs(blendedShadowMapped, 32, 32, {255, 0, 0});
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(blendedVehicleDepthOccludesGroundShadow,
+                "Diligent ground shadow rendered through opaque texels in a blended vehicle");
+
+        const auto transparentForegroundTexture =
+            std::make_shared<Image>(Image{1, 1, {255, 0, 0, 0}});
+        blendedForegroundBatch.texture = transparentForegroundTexture;
+        DiligentVehicleAsset transparentForegroundAsset(
+            device, std::span<const DiligentVehicleBatchSource>(&blendedForegroundBatch, 1));
+        context.SetRenderTargets(1, &targetView, depthView,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, alphaClear,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        static_cast<void>(transparentForegroundAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::NearOpaqueDepth));
+        static_cast<void>(transparentForegroundAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::Transparent));
+        static_cast<void>(shadowAsset.drawPass(
+            renderer, context, *patternView, reversedDepthProjection, identity,
+            DiligentVehicleRenderPass::Transparent, {}, nullptr, {}, nullptr,
+            groundShadowTransforms));
+        auto transparentShadowMapped = readback();
+        const auto* transparentShadowPixel =
+            static_cast<const std::uint8_t*>(transparentShadowMapped.pData) +
+            32 * transparentShadowMapped.Stride + 32 * 4;
+        const bool transparentVehicleTexelDoesNotOccludeGroundShadow =
+            transparentShadowPixel[0] <= 35 && transparentShadowPixel[1] <= 35 &&
+            transparentShadowPixel[2] > 35;
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(transparentVehicleTexelDoesNotOccludeGroundShadow,
+                "Diligent vehicle alpha depth prepass occluded a transparent texel");
+
+        if (vehicleRenderingOnly) {
+            return;
+        }
 
         auto mipVehicleTexture =
             std::make_shared<Image>(Image{4, 4, std::vector<std::uint8_t>(4 * 4 * 4, 255)});
@@ -1276,6 +1360,9 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 "Diligent vehicle asset accepted an incomplete triangle batch");
     };
     verifyDiligentVehicleAsset();
+    if (vehicleRenderingOnly) {
+        return;
+    }
 
     DiligentTexturedMeshRenderer noDepth(device, targetDesc.Format, TEX_FORMAT_UNKNOWN);
     context.SetRenderTargets(1, &targetView, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);

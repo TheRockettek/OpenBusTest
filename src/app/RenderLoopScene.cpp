@@ -1709,6 +1709,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 };
                                 drawReflectionHumanPass(
                                     openbus::rendering::DiligentHumanRenderPass::Opaque);
+                                drawReflectionVehiclePass(
+                                    openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth);
                                 static_cast<void>(
                                     openbus::app::drawDiligentMapSceneryPreparedPlacementsInView(
                                         preparedReflectionMapScenery,
@@ -1807,6 +1809,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 renderer, fallbackTexture, humanDrawStates,
                 openbus::rendering::DiligentHumanRenderPass::Opaque));
             opaqueHumansTrace.finish();
+            openbus::rendering::TraceScope vehicleNearOpaqueDepthTrace(
+                "render", "RenderLoop::drawDiligentScene.opaque.vehicleNearOpaqueDepth");
+            static_cast<void>(openbus::app::vehicle::drawDiligentVehicleScenePass(
+                vehicleDrawStates, renderer, fallbackTexture,
+                openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth));
+            vehicleNearOpaqueDepthTrace.finish();
             openbus::app::prepareDiligentMapSceneryIndirectArguments(renderer,
                                                                      preparedMainMapScenery);
             openbus::rendering::TraceScope transmapDepthTrace(

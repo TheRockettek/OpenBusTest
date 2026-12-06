@@ -65,6 +65,12 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE)
         SKIP_RETURN_CODE 77
         ENVIRONMENT "OPENBUS_REFLECTION_AMBIENT_FLOOR=0.37"
     )
+    add_test(NAME OpenBusDiligentVehicleRenderProbe COMMAND OpenBusDiligentVulkanProbe
+        --vehicle-rendering-only)
+    set_tests_properties(OpenBusDiligentVehicleRenderProbe PROPERTIES
+        SKIP_RETURN_CODE 77
+        ENVIRONMENT "OPENBUS_REFLECTION_AMBIENT_FLOOR=0.37"
+    )
     add_test(NAME OpenBusDiligentMapTileCacheProbe COMMAND OpenBusDiligentVulkanProbe
         --tile-cache-only)
     set_tests_properties(OpenBusDiligentMapTileCacheProbe PROPERTIES SKIP_RETURN_CODE 77)

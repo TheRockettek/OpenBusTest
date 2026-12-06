@@ -129,6 +129,8 @@ struct DiligentVehicleGroupTransform {
 enum class DiligentVehicleRenderPass : std::uint8_t {
     All,
     Opaque,
+    // Writes depth for near-opaque texels in blended materials without changing color.
+    NearOpaqueDepth,
     Transparent,
 };
 
