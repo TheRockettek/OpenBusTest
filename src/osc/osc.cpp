@@ -1548,6 +1548,9 @@ class BytecodeCompiler {
                         std::cerr << "Warning: new block {" << peek().val << "} at line "
                                   << peek().line
                                   << " before {endif}; closing the conditional implicitly\n";
+                    } else if (is("else")) {
+                        std::cerr << "Warning: missing {endif} before {else} at line "
+                                  << peek().line << "; closing the conditional implicitly\n";
                     } else {
                         unsupported(token, "missing {endif}");
                     }

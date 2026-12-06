@@ -650,6 +650,41 @@ int main() {
         return 1;
     }
 
+    const std::filesystem::path missingEndifBeforeElseScript =
+        root / "missing_endif_before_else.osc";
+    {
+        std::ofstream missingEndifBeforeElseSource(missingEndifBeforeElseScript);
+        missingEndifBeforeElseSource << "{macro:legacy_nested_else}\n"
+                                        "1\n{if}\n"
+                                        "1\n{if}\n"
+                                        "2 (S.L.inner_true)\n"
+                                        "{else}\n"
+                                        "3 (S.L.inner_false)\n"
+                                        "{else}\n"
+                                        "4 (S.L.outer_false)\n"
+                                        "{endif}\n"
+                                        "{end}\n";
+    }
+    OscProgram missingEndifBeforeElseProgram;
+    std::string missingEndifBeforeElseError;
+    if (!compileOscToBytecode(missingEndifBeforeElseScript, missingEndifBeforeElseProgram,
+                              missingEndifBeforeElseError)) {
+        std::cerr << "missing {endif} before an outer {else} stopped OSC compilation: "
+                  << missingEndifBeforeElseError << "\n";
+        return 1;
+    }
+    const auto& nestedElseCode =
+        missingEndifBeforeElseProgram.functions.at("macro_legacy_nested_else");
+    const auto conditionalJumpCount =
+        std::count_if(nestedElseCode.begin(), nestedElseCode.end(),
+                      [](const OscInstruction& instruction) {
+                          return instruction.opcode == OscOpcode::JumpIfFalse;
+                      });
+    if (conditionalJumpCount != 2 || nestedElseCode.empty()) {
+        std::cerr << "nested legacy {else} did not preserve both conditional branches\n";
+        return 1;
+    }
+
     for (const char* backend : {"native", "lua"}) {
         if (!setScriptBackend(backend)) {
             return 1;
