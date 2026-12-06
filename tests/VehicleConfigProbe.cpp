@@ -284,6 +284,37 @@ int main(int argc, char** argv) {
         }
         return 1;
     }
+    const std::filesystem::path truckCouplingCharacterPath =
+        root / "truck_coupling_character.bus";
+    {
+        std::ofstream output(truckCouplingCharacterPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[coupling_front_character]\n52.5\n20\n-20\n0\n";
+    }
+    const VehicleConfig truckCouplingCharacter =
+        loadVehicleConfig(truckCouplingCharacterPath, VehicleFileKind::Bus, false);
+    if (truckCouplingCharacter.diagnostics.hasErrors() ||
+        !truckCouplingCharacter.frontCouplingCharacter ||
+        truckCouplingCharacter.frontCouplingCharacter->minimumBetaDegrees != 20.0 ||
+        truckCouplingCharacter.frontCouplingCharacter->maximumBetaDegrees != -20.0 ||
+        truckCouplingCharacter.frontCouplingCharacter->type != 0) {
+        std::cerr << "Unsupported truck coupling character was not retained\n";
+        return 1;
+    }
+    const std::filesystem::path reversedBusCouplingCharacterPath =
+        root / "reversed_bus_coupling_character.bus";
+    {
+        std::ofstream output(reversedBusCouplingCharacterPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[coupling_front_character]\n52.5\n20\n-20\n1\n";
+    }
+    const VehicleConfig reversedBusCouplingCharacter =
+        loadVehicleConfig(reversedBusCouplingCharacterPath, VehicleFileKind::Bus, false);
+    if (!reversedBusCouplingCharacter.diagnostics.hasErrors() ||
+        reversedBusCouplingCharacter.frontCouplingCharacter) {
+        std::cerr << "Reversed type-1 coupling limits were accepted\n";
+        return 1;
+    }
     const std::filesystem::path invalidControlCablePath = root / "invalid_control_cable.bus";
     {
         std::ofstream output(invalidControlCablePath);

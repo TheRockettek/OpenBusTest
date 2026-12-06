@@ -59,16 +59,26 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
 - **Vehicles:** Only representative HTTP scenarios have been captured. A
   one-file-at-a-time audit completed all 761 installed `.bus` files: 641 were
   reported valid and 120 had validation findings before the `[CTC]` and ticket
-  point compatibility fixes. The updated audit reports 650 valid and 111 with
-  findings, with no unexpected audit-process exits. The most common remaining
-  finding groups (which overlap) were invalid default driver-camera indices
-  (39 files),
+  point compatibility fixes. The updated audit reports 653 valid and 108 with
+  findings. The most common remaining finding groups (which overlap) are
+  invalid default driver-camera indices (39 files),
   missing/invalid bounding boxes (26), missing variable/constant references
   (21), missing center-of-gravity values (19), mass findings (10), coupling
-  records (9), and model-parent references (4). The prior six CTC and three
+  records (6), and model-parent references (4). The prior six CTC and three
   ticket-point parsing findings no longer occur.
-  These include configurations that may be AI-only or trailers and are not
-  proof that 111 player buses are broken; each finding still needs
+  The 39 camera-index findings are confined to configurations with a
+  `[coupling_front]` point; 33 also define `[coupling_front_character]`, and
+  their names include trailer/Beiwagen variants. This suggests that many are
+  companion sections rather than standalone player vehicles, but does not
+  certify their coupling or physics data. Thirty-seven have no other reported
+  error; two Beiwagen configurations also lack positive mass. These findings
+  remain unclassified for player use.
+  Three type-0 truck records with descending beta endpoints are now retained
+  with an explicit unsupported-coupling warning instead of being rejected;
+  type-0 physics remains unsupported. Four type-1 records with descending
+  endpoints remain errors because their exact OMSI sign/order semantics have
+  not been verified. Other configurations may also be AI-only or trailers and
+  are not proof that 108 player buses are broken; each finding still needs
   classification. The one-file mode avoided the prior whole-tree
   `OpenBusConfigAudit` heap-corruption failure, but a recursive package audit of
   `[Numazu_AI]Rainbow_Series` still crashes. Removing `[viewpoint]` from the
@@ -82,7 +92,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   work.
   Its `Model`, `sound`, and `Script System` subdirectories complete
   separately, including 34 valid OSC files in `Script System`. Per-package and
-  per-subdirectory isolation and resolution/classification of the 111
+  per-subdirectory isolation and resolution/classification of the 108
   per-file findings are still required before the vehicle corpus can be
   considered audited. An HTTP job reporting `succeeded` is insufficient:
   each player-bus case must also report `capture_ready=true` and complete a

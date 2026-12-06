@@ -1225,7 +1225,8 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                 parseDouble(values[1], character.minimumBetaDegrees) &&
                 parseDouble(values[2], character.maximumBetaDegrees) &&
                 parseInt(values[3], character.type) &&
-                character.minimumBetaDegrees <= character.maximumBetaDegrees &&
+                (character.type == 0 ||
+                 character.minimumBetaDegrees <= character.maximumBetaDegrees) &&
                 (character.type == 0 || character.type == 1)) {
                 result.frontCouplingCharacter = character;
                 result.diagnostics.warning(
@@ -1237,7 +1238,8 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             } else {
                 result.diagnostics.error(
                     line.number, keyword,
-                    "expected alpha, ordered beta limits, and type 0 (truck) or 1 (bus)");
+                    "expected numeric alpha/beta limits and type 0 (truck) or 1 (bus); "
+                    "type-1 beta minimum must not exceed its maximum");
             }
             continue;
         }

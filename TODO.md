@@ -173,8 +173,10 @@ verified OMSI parity:
   synchronized fixed-step accumulation and per-section collision dispatch in
   one shared world step. Type 1 bus coupling uses a universal joint with
   authored alpha/beta stops and is integrated into player-bus spawn, physics,
-  rendering, and teardown. Type 0 truck coupling, native axis parity, and
-  coupling sounds remain incomplete.
+  rendering, and teardown. Type-0 numeric character records, including
+  descending beta endpoints, are retained with an unsupported warning;
+  type-0 truck physics, native axis parity, and coupling sounds remain
+  incomplete.
 
 Done when the physics probe is repeatable and reports numerical bounds, and
 both supported vehicles pass it without wheel shake or explosive motion.
