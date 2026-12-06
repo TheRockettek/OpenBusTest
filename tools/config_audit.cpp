@@ -1,4 +1,5 @@
 #include "config/ModelConfigLoader.h"
+#include "config/SceneryObjectConfigLoader.h"
 #include "config/VehicleConfigLoader.h"
 #include "core/Variables.h"
 #include "map/MapConfigLoader.h"
@@ -55,7 +56,7 @@ bool hasModelSignature(const std::filesystem::path& path) {
         "nocollision", "rendertype", "scripttexture", "shadow", "smoke", "spotlight",
         "tcoordtransx", "tcoordtransy", "tex_detail_factor", "texcoordtransx",
         "texcoordtransy", "texttexture", "texttexture_enh", "usescripttexture",
-        "usetexttexture", "vfdmaxmin", "viewpoint", "visible"};
+        "usetexttexture", "vfdmaxmin", "visible"};
     std::ifstream input(path);
     std::string line;
     while (std::getline(input, line)) {
@@ -168,6 +169,32 @@ Finding validateModel(const std::filesystem::path& path) {
     return finding;
 }
 
+Finding validateSceneryObject(const std::filesystem::path& path) {
+    Finding finding;
+    finding.kind = "sco";
+    const SceneryObjectConfig configuration = loadSceneryObjectFile(path, false);
+    appendDiagnostics(finding, configuration.diagnostics);
+    if (configuration.modelPath.empty()) {
+        return finding;
+    }
+
+    const std::filesystem::path modelPath = resolveSceneryObjectModelConfigPath(configuration);
+    if (!std::filesystem::exists(modelPath)) {
+        finding.status = Status::Invalid;
+        finding.diagnostics.push_back(
+            {ConfigurationDiagnostic::Severity::Error, 0, "model",
+             "configured scenery model was not found: " + modelPath.string()});
+        return finding;
+    }
+    if (lower(modelPath.extension().string()) == ".cfg") {
+        openbus::scripting::SceneryObject variables;
+        const ModelConfig model =
+            loadSceneryObjectConfig(modelPath, modelRootFor(modelPath), variables);
+        appendDiagnostics(finding, model.diagnostics);
+    }
+    return finding;
+}
+
 Finding validateMap(const std::filesystem::path& path) {
     Finding finding;
     finding.kind = "map";
@@ -207,6 +234,9 @@ Finding validate(const std::filesystem::path& path, const std::filesystem::path&
     const std::string extension = lower(path.extension().string());
     if (extension == ".bus") {
         return validateVehicle(path, root);
+    }
+    if (extension == ".sco") {
+        return validateSceneryObject(path);
     }
     if (extension == ".osc") {
         return validateOsc(path);
@@ -330,7 +360,8 @@ int main(int argc, char** argv) {
             lower(iterator->path().filename().string()) == "global.cfg") {
             continue;
         }
-        if (extension != ".bus" && extension != ".cfg" && extension != ".osc") {
+        if (extension != ".bus" && extension != ".cfg" && extension != ".osc" &&
+            extension != ".sco") {
             continue;
         }
         ++files;

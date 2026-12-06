@@ -1,0 +1,96 @@
+# Release readiness: unverified items
+
+This document records the remaining evidence gaps from the installed-asset
+release-readiness pass. It is not a release certification. Do not mark the
+overall TODO backlog complete until the blockers below are closed with
+repeatable evidence.
+
+## Verified improvements
+
+- The native OSC backend is the default and does not fall back to Lua when
+  compilation fails. Lua remains available only when explicitly selected.
+- A mesh-level `[matl_item]` without a preceding `[matl]` now creates an
+  implicit material at index 0, emits a warning, and applies supported
+  modifiers. Native standalone-item semantics remain unverified.
+- The native OSC compiler now closes a legacy conditional implicitly when a
+  nested `{else}` is followed by an outer `{else}` without an intervening
+  `{endif}`. It emits a warning rather than silently accepting the structure.
+- Vehicle model roots are found by walking up to the `Model` directory, which
+  allows mesh references in deeply nested model configurations such as
+  `Model/Configuration Files/B7TL`.
+- With the native backend explicitly selected, HTTP scenarios on BRT Berlin
+  loaded both `Vehicles/MAN_DL05/MAN_DL05.bus` and the installed Gemini
+  `G1_B7_10.6m_ZF_First_Standard_NewDash.bus`. Both reported
+  `capture_ready=true`; capture jobs completed and produced the standard view
+  set and manifest.
+- Focused probes for model configuration, vehicle configuration, native script
+  runtime, and nested model-root resolution pass.
+
+These are representative checks only; they do not certify every installed
+asset or establish OMSI visual/behavioral parity.
+
+## Corpus validation still outstanding
+
+The configured OMSI installation contains 48 maps, 761 `.bus` files across 369
+vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
+
+- **Maps:** The all-map asset scan has not produced a complete, successful
+  report for all 48 maps. Reports produced so far exit with findings and state
+  that transitive assets, runtime-selected variants, and some OMSI formats are
+  not fully checked. The current report contains only five maps: Bad Karlstein,
+  Bad Kinzau 3, Baumgarten, Berlin 300, and Berlin-Gatow und Kladow. All five
+  reports exit with findings and are explicitly marked incomplete. HTTP
+  scenarios have not been run for every map.
+- **Vehicles:** Only representative HTTP scenarios have been captured. A
+  recursive `OpenBusConfigAudit` run over the whole `Vehicles` tree terminated
+  with Windows heap-corruption exit code `0xC0000374`. Removing `[viewpoint]`
+  from the model-CFG signature avoids misclassifying an engine sound CFG.
+  However, auditing the `[Numazu_AI]Rainbow_Series` package as a whole still
+  crashes; its `Model`, `sound`, and `Script System` subdirectories complete
+  separately, including 34 valid OSC files in `Script System`. Per-package and
+  per-subdirectory isolation is still required before the vehicle corpus can
+  be considered audited. An HTTP job reporting `succeeded` is insufficient:
+  each player-bus case must also report `capture_ready=true` and complete a
+  capture.
+- **Scenery objects:** The exhaustive `.sco` audit over the installation
+  terminates with the same heap-corruption exit code. Two small package
+  subsets passed (`Addon_British-Style_Road_Markings` with 18 files and
+  `ADDON_DRESDEN_GENERIC` with 5 files), but that is not evidence for the
+  remaining scenery corpus. The HTTP API does not expose a way to instantiate
+  each scenery object, so exhaustive static configuration/reference checks and
+  representative in-scenario validation are still needed.
+- **TODO backlog:** The backlog still contains unchecked and partial items.
+  The current count is 14 unchecked and 156 partial items. Existing
+  partial/unsupported behavior must not be changed to complete without
+  implementation evidence and the required runtime checks.
+
+## Evidence and follow-up
+
+- Use [the HTTP API procedure](GAME_CONTROL_HTTP_API.md) for map and player-bus
+  scenario checks. Record job status, `capture_ready`, and capture completion
+  separately.
+- Use [map implementation status](IMPLEMENTATION_STATUS_MAP.md),
+  [vehicle implementation status](IMPLEMENTATION_STATUS_BUS.md),
+  [scenery implementation status](IMPLEMENTATION_STATUS_SCENERY.md), and
+  [configuration keyword status](UNIMPLEMENTED_CONFIGURATION_KEYWORDS.md) to
+  distinguish active support from partial, ignored, or unsupported behavior.
+- Previously observed runtime diagnostics include itinerary-inaccurate
+  scheduled-route prefix fallbacks and passenger-stop matching warnings. Their
+  impact must be evaluated against the selected map/vehicle pair; they are not
+  proof that an unrelated timetable or traffic pipeline is invalid.
+- Native OMSI comparisons are still needed for behavior whose exact semantics
+  are undocumented or only partially implemented, including standalone
+  material-item scope and other explicitly partial configuration features.
+
+## Release exit criteria
+
+1. Complete static checks for all installed maps, buses, and scenery objects,
+   with every finding classified and actionable failures resolved or explicitly
+   waived.
+2. Complete HTTP scenario coverage for every map and bus configuration that can
+   be exercised as a player vehicle; require `capture_ready=true` and a
+   successful capture for each claimed player-bus validation.
+3. Confirm native is used throughout and that native failures never silently
+   switch a scenario to Lua.
+4. Close every TODO item with implementation and verification evidence, or
+   retain it as an explicit blocker rather than claiming release readiness.
