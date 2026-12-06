@@ -62,6 +62,8 @@ add_test(NAME OpenBusLoggerProbe.write-failure COMMAND OpenBusLoggerProbe write-
 add_test(NAME OpenBusLoggerProbe.trace COMMAND OpenBusLoggerProbe trace)
 set_tests_properties(OpenBusLoggerProbe.write-failure PROPERTIES SKIP_RETURN_CODE 77)
 openbus_add_probe(OpenBusVariablesProbe VariablesProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusGameControlApiProbe GameControlApiProbe.cpp
+    LIBS openbus_control openbus_http_headers openbus_json_headers Threads::Threads)
 openbus_add_probe(OpenBusSolarLightingProbe SolarLightingProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherEnvironmentProbe WeatherEnvironmentProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherSelectionProbe WeatherSelectionProbe.cpp LIBS openbus_core

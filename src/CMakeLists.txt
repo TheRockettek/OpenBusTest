@@ -88,6 +88,20 @@ endif()
 target_compile_definitions(openbus_core PUBLIC
     OPENBUS_ENABLE_PERF_TRACE=${OPENBUS_PERF_TRACE_DEFINE})
 
+openbus_add_module(openbus_control
+    SOURCES
+        app/GameControlApi.cpp
+    DEPENDS
+        openbus_core
+        Threads::Threads
+    PRIVATE_DEPENDS
+        openbus_http_headers
+        openbus_json_headers
+)
+if(WIN32)
+    target_link_libraries(openbus_control PRIVATE ws2_32)
+endif()
+
 openbus_add_module(openbus_osc
     SOURCES
         osc/osc.cpp
@@ -466,6 +480,7 @@ openbus_apply_project_settings(OpenBus)
 target_link_libraries(OpenBus PRIVATE
     openbus_audio
     openbus_bus_overrides
+    openbus_control
     openbus_input
     openbus_map
     openbus_physics

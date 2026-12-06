@@ -1,0 +1,137 @@
+#pragma once
+
+#include "core/WeatherState.h"
+
+#include <cstdint>
+#include <deque>
+#include <filesystem>
+#include <memory>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <thread>
+#include <variant>
+
+namespace httplib {
+class Server;
+}
+
+namespace openbus::app {
+
+struct ControlScenarioRequest {
+    std::string mapName;
+    std::string busConfiguration;
+    std::string spawnEntryPoint;
+    bool spawnInBus = true;
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    double timeSeconds = 0.0;
+};
+
+struct ControlCalendarRequest {
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    double timeSeconds = 0.0;
+};
+
+struct ControlWeatherRequest {
+    openbus::WeatherState weather;
+    std::optional<double> sunAltitudeDegrees;
+};
+
+struct ControlCameraRequest {
+    int driverViewIndex = 0;
+};
+
+struct ControlPauseRequest {
+    bool paused = false;
+};
+
+struct ControlCaptureRequest {};
+
+using ControlCommandPayload =
+    std::variant<ControlScenarioRequest, ControlCalendarRequest, ControlWeatherRequest,
+                 ControlCameraRequest, ControlPauseRequest, ControlCaptureRequest>;
+
+struct ControlCommand {
+    std::string jobId;
+    ControlCommandPayload payload;
+};
+
+enum class ControlJobStatus {
+    Queued,
+    Running,
+    Succeeded,
+    Failed,
+};
+
+struct ControlJob {
+    std::string id;
+    ControlJobStatus status = ControlJobStatus::Queued;
+    std::string message;
+};
+
+struct ControlStateSnapshot {
+    bool ready = false;
+    std::string phase = "starting";
+    std::string mapName;
+    std::string mapYearMetadataStart;
+    std::string mapYearMetadataEnd;
+    std::string busConfiguration;
+    bool captureReady = false;
+    int year = 0;
+    int month = 0;
+    int day = 0;
+    double timeSeconds = 0.0;
+    double simulationTimeSeconds = 0.0;
+    bool paused = false;
+    std::size_t trafficVehicleCount = 0;
+    std::size_t passengerRouteCount = 0;
+    std::size_t waitingPassengerCount = 0;
+    std::size_t timetableLineCount = 0;
+    std::size_t timetableCourseCount = 0;
+    std::size_t timetableTripCount = 0;
+    std::string selectedTimetableLine;
+    openbus::WeatherState weather;
+    std::string lastError;
+};
+
+class GameControlApi {
+  public:
+    GameControlApi(std::filesystem::path omsiRoot, std::filesystem::path captureRoot);
+    ~GameControlApi();
+
+    GameControlApi(const GameControlApi&) = delete;
+    GameControlApi& operator=(const GameControlApi&) = delete;
+
+    bool startFromEnvironment();
+    void start(std::uint16_t port);
+    void stop();
+
+    bool enabled() const noexcept;
+    std::uint16_t port() const noexcept;
+    const std::filesystem::path& omsiRoot() const noexcept;
+    const std::filesystem::path& captureRoot() const noexcept;
+
+    void publishState(ControlStateSnapshot snapshot);
+    ControlStateSnapshot state() const;
+
+    bool hasPendingScenario() const;
+    std::optional<ControlCommand> takeScenarioRequest();
+    std::optional<ControlCommand> takeRuntimeCommand();
+    void markRunning(const std::string& jobId);
+    void complete(const std::string& jobId, bool succeeded, std::string message);
+    std::optional<ControlJob> job(const std::string& jobId) const;
+
+    std::filesystem::path captureDirectoryForJob(const std::string& jobId) const;
+    void writeCaptureManifest(const std::string& jobId) const;
+
+  private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
+} // namespace openbus::app

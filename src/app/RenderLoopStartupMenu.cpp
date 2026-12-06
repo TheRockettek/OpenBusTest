@@ -1,5 +1,6 @@
 #include "app/RenderLoopInternal.h"
 #include "app/CustomWeatherUi.h"
+#include "app/GameControlApi.h"
 #include "app/ScopedSwapInterval.h"
 #include "app/SteamPresence.h"
 #include "app/traffic/PlayerTimetableDiagnostics.h"
@@ -75,8 +76,8 @@ std::string environmentValue(const char* name) {
 
 } // namespace
 
-bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot,
-                                StartupSelection& selection) {
+bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSelection& selection,
+                                GameControlApi* controlApi) {
     const openbus::app::ScopedSwapInterval menuVsync(*framePresenter_, true, vsyncEnabled_);
     imguiEnabled_ = true;
     mainMenuGraphicsOpen_ = false;
@@ -166,6 +167,11 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot,
         steamPresence_.runCallbacks();
         glfwPollEvents();
         if (shouldClose()) {
+            if (controlApi != nullptr && !selection.controlJobId.empty()) {
+                controlApi->complete(selection.controlJobId, false,
+                                     "startup menu closed before the scenario became ready");
+                selection.controlJobId.clear();
+            }
             return false;
         }
         if (assetValidationRequest.valid() &&
@@ -363,9 +369,8 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot,
             selection.day = day;
             selection.timeSeconds = static_cast<double>(hour * 3600 + minute * 60);
         };
-        if (ImGui::Button("Start map", ImVec2(-1.0F, 42.0F))) {
+        const auto startSelectedMap = [&] {
             mainMenuGraphicsOpen_ = false;
-            saveSelection();
             try {
                 TraceScope mapTrace("startup", "startup.beginInitialMapSceneLoad");
                 SetMap(selection.mapDefinition, selection.spawnEntryPoint,
@@ -378,8 +383,93 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot,
             } catch (const std::exception& error) {
                 mapLoadError = error.what();
                 selectedDefinition = selection.mapDefinition;
+                if (controlApi != nullptr && !selection.controlJobId.empty()) {
+                    controlApi->complete(selection.controlJobId, false, mapLoadError);
+                    selection.controlJobId.clear();
+                }
                 gameLog.Error("Unable to start map loading: " + mapLoadError);
             }
+        };
+        if (controlApi != nullptr) {
+            if (const auto command = controlApi->takeScenarioRequest(); command.has_value()) {
+                const auto& request = std::get<ControlScenarioRequest>(command->payload);
+                try {
+                    const auto map = std::find_if(
+                        maps.begin(), maps.end(), [&](const std::filesystem::path& path) {
+                            return pathToUtf8(path.filename()) == request.mapName;
+                        });
+                    if (map == maps.end()) {
+                        throw std::invalid_argument(
+                            "requested map is not in the discovered map catalog");
+                    }
+                    selectedMapIndex = static_cast<std::size_t>(map - maps.begin());
+                    loadSelectedMap();
+                    if (!selectedDefinition || selectedDefinition->entryPoints.empty()) {
+                        throw std::invalid_argument(
+                            "requested map has no valid definition or spawn entry points");
+                    }
+
+                    const std::filesystem::path requestedBus =
+                        std::filesystem::weakly_canonical(omsiRoot / request.busConfiguration);
+                    const auto bus =
+                        std::find_if(vehicleCatalog_.begin(), vehicleCatalog_.end(),
+                                     [&](const openbus::config::VehicleCatalogEntry& entry) {
+                                         return std::filesystem::weakly_canonical(
+                                                    entry.configurationPath) == requestedBus;
+                                     });
+                    if (bus == vehicleCatalog_.end()) {
+                        throw std::invalid_argument(
+                            "requested bus configuration is not in the discovered vehicle catalog");
+                    }
+
+                    if (!request.spawnEntryPoint.empty()) {
+                        const auto spawn =
+                            std::find_if(selectedDefinition->entryPoints.begin(),
+                                         selectedDefinition->entryPoints.end(),
+                                         [&](const openbus::map::MapEntryPoint& entry) {
+                                             return entry.name == request.spawnEntryPoint;
+                                         });
+                        if (spawn == selectedDefinition->entryPoints.end()) {
+                            throw std::invalid_argument(
+                                "requested spawn entry point was not found on the map");
+                        }
+                        selectedSpawn =
+                            static_cast<int>(spawn - selectedDefinition->entryPoints.begin());
+                    } else {
+                        selectedSpawn = static_cast<int>(
+                            openbus::map::selectMapSpawnPoint(*selectedDefinition, {}));
+                    }
+
+                    year = request.year;
+                    month = request.month;
+                    day = request.day;
+                    hour = static_cast<int>(request.timeSeconds / 3600.0);
+                    minute = static_cast<int>(std::fmod(request.timeSeconds, 3600.0) / 60.0);
+                    saveSelection();
+                    selection.initialSimulationBusConfigPath = bus->configurationPath;
+                    selection.simulationBusConfigCandidates = {bus->configurationPath};
+                    selection.controlJobId = command->jobId;
+                    selection.spawnInBus = request.spawnInBus;
+                    selection.timeSeconds = request.timeSeconds;
+                    startSelectedMap();
+                    if (!mapLoadError.empty()) {
+                        controlApi->complete(command->jobId, false, mapLoadError);
+                        selection.controlJobId.clear();
+                    }
+                } catch (const std::exception& error) {
+                    controlApi->complete(command->jobId, false, error.what());
+                    mapLoadError = error.what();
+                    gameLog.Error("Unable to apply HTTP scenario request: " + mapLoadError);
+                }
+            }
+        }
+        bool controlScenarioStarted = false;
+        if (controlApi != nullptr && !selection.controlJobId.empty()) {
+            controlScenarioStarted = mapLoadError.empty();
+        }
+        if (!controlScenarioStarted && ImGui::Button("Start map", ImVec2(-1.0F, 42.0F))) {
+            saveSelection();
+            startSelectedMap();
         }
         ImGui::EndDisabled();
         if (ImGui::Button("Graphics settings", ImVec2(-1.0F, 36.0F))) {

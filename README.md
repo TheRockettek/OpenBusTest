@@ -12,6 +12,9 @@ This table summarizes the current implementation, not complete OMSI parity.
 Parser probes establish only the parser behavior they exercise; they do not
 prove end-to-end rendering or runtime semantics.
 
+For repeatable in-game scenario setup, runtime diagnostics, and screenshots, see
+the [opt-in game control HTTP API](Docs/GAME_CONTROL_HTTP_API.md).
+
 | Feature | Current status | Implementation | Regression evidence |
 | --- | --- | --- | --- |
 | Physics and wheel simulation | Fixed-step ODE and per-wheel simulation are active; the deterministic bump/steering/braking stress probe covers two- and three-axle fixtures. Broader tuning remains incomplete. | [`BusSimulation.cpp`](src/physics/BusSimulation.cpp) | [`BusSimulationSteeringProbe.cpp`](tests/BusSimulationSteeringProbe.cpp), [`BusSimulationStabilityProbe.cpp`](tests/BusSimulationStabilityProbe.cpp), [`BusSimulationStressProbe.cpp`](tests/BusSimulationStressProbe.cpp) |

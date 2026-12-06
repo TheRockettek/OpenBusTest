@@ -218,6 +218,57 @@ void RenderLoop::SetWeather(const openbus::WeatherState& weather) {
     simulationState_.sharedVariables().setWeather(weather);
 }
 
+openbus::WeatherState RenderLoop::currentWeather() const {
+    return simulationState_.sharedVariables().weather();
+}
+
+std::size_t RenderLoop::passengerRouteCount() const noexcept {
+    return passengerNetwork_.routes.size();
+}
+
+std::size_t RenderLoop::waitingPassengerCount() const noexcept {
+    std::size_t count = 0;
+    for (const auto& [stopId, waitingCount] : passengerNetwork_.queues) {
+        static_cast<void>(stopId);
+        count += waitingCount;
+    }
+    return count;
+}
+
+std::size_t RenderLoop::playerTimetableLineCount() const noexcept {
+    return playerTimetableCatalog_.lines.size();
+}
+
+std::size_t RenderLoop::playerTimetableCourseCount() const noexcept {
+    std::size_t count = 0;
+    for (const auto& line : playerTimetableCatalog_.lines) {
+        count += line.courses.size();
+    }
+    return count;
+}
+
+std::size_t RenderLoop::playerTimetableTripCount() const noexcept {
+    std::size_t count = 0;
+    for (const auto& line : playerTimetableCatalog_.lines) {
+        for (const auto& course : line.courses) {
+            count += course.trips.size();
+        }
+    }
+    return count;
+}
+
+std::string RenderLoop::selectedPlayerTimetableLine() const {
+    return selectedPlayerLineName_;
+}
+
+bool RenderLoop::selectDriverViewForControl(int driverViewIndex) {
+    return selectDriverCameraView(driverViewIndex);
+}
+
+void RenderLoop::setPausedForControl(bool paused) {
+    setPausedState(paused);
+}
+
 void RenderLoop::EnableMetarRefresh(const std::string& station,
                                     const openbus::WeatherState& initialWeather) {
     weatherSelection_.enableMetarRefresh(station, initialWeather);

@@ -82,6 +82,41 @@ endif()
 
 include(FetchContent)
 
+FetchContent_Declare(openbus_cpp_httplib_src
+    GIT_REPOSITORY https://github.com/yhirose/cpp-httplib.git
+    GIT_TAG v0.18.6
+)
+FetchContent_GetProperties(openbus_cpp_httplib_src)
+if(NOT openbus_cpp_httplib_src_POPULATED)
+    cmake_policy(PUSH)
+    if(POLICY CMP0169)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_Populate(openbus_cpp_httplib_src)
+    cmake_policy(POP)
+endif()
+
+FetchContent_Declare(openbus_nlohmann_json_src
+    GIT_REPOSITORY https://github.com/nlohmann/json.git
+    GIT_TAG v3.11.3
+)
+FetchContent_GetProperties(openbus_nlohmann_json_src)
+if(NOT openbus_nlohmann_json_src_POPULATED)
+    cmake_policy(PUSH)
+    if(POLICY CMP0169)
+        cmake_policy(SET CMP0169 OLD)
+    endif()
+    FetchContent_Populate(openbus_nlohmann_json_src)
+    cmake_policy(POP)
+endif()
+
+add_library(openbus_http_headers INTERFACE)
+target_include_directories(openbus_http_headers SYSTEM INTERFACE
+    "${openbus_cpp_httplib_src_SOURCE_DIR}")
+add_library(openbus_json_headers INTERFACE)
+target_include_directories(openbus_json_headers SYSTEM INTERFACE
+    "${openbus_nlohmann_json_src_SOURCE_DIR}/single_include")
+
 find_package(ODE CONFIG QUIET)
 find_package(glfw3 CONFIG QUIET)
 find_package(OpenAL CONFIG REQUIRED)

@@ -14,6 +14,7 @@
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
 #include "app/RenderLoop.h"
+#include "app/GameControlApi.h"
 #include "app/SteamPresence.h"
 #include "app/vehicle/Vehicle.h"
 #include "render/CameraMath.h"
@@ -36,6 +37,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -50,6 +52,14 @@ std::filesystem::path captureDirectoryFromEnvironment() {
     const std::string configuredDirectory = environmentValue("OPENBUS_CAPTURE_DIR");
     const std::filesystem::path directory = configuredDirectory.empty()
                                                 ? std::filesystem::path("screenshots")
+                                                : openbus::pathFromUtf8(configuredDirectory);
+    return std::filesystem::absolute(directory).lexically_normal();
+}
+
+std::filesystem::path gameControlCaptureRootFromEnvironment() {
+    const std::string configuredDirectory = environmentValue("OPENBUS_CONTROL_CAPTURE_DIR");
+    const std::filesystem::path directory = configuredDirectory.empty()
+                                                ? std::filesystem::path("control-captures")
                                                 : openbus::pathFromUtf8(configuredDirectory);
     return std::filesystem::absolute(directory).lexically_normal();
 }
@@ -814,7 +824,23 @@ int main() {
         RenderLoop renderer(windowWidth, windowHeight, "OpenBus", steamPresence);
 
         const std::filesystem::path omsiRoot = omsiRootPath();
+        openbus::app::GameControlApi controlApi(omsiRoot, gameControlCaptureRootFromEnvironment());
+        const bool controlApiRequested =
+            openbus::rendering::parseEnabledFlag(openbus::getEnvironment("OPENBUS_CONTROL_HTTP"));
+        if (benchmarkMode && controlApiRequested) {
+            applicationLog.Warning(
+                "Game control HTTP API is unavailable while render benchmark mode is active.");
+        } else if (controlApi.startFromEnvironment()) {
+            applicationLog.Log("Game control HTTP API listening at http://127.0.0.1:" +
+                               std::to_string(controlApi.port()) +
+                               "/api/v1 (OPENBUS_CONTROL_HTTP=1; no token configured).");
+        }
         while (!renderer.shouldClose()) {
+            if (controlApi.enabled()) {
+                openbus::app::ControlStateSnapshot state;
+                state.phase = benchmarkMode ? "loading" : "menu";
+                controlApi.publishState(std::move(state));
+            }
             StartupSelection startupSelection;
             if (benchmarkMode) {
                 const std::string configuredMap = environmentValue("OPENBUS_MAP_PATH");
@@ -851,11 +877,13 @@ int main() {
                                                                    configuredEntryPoint)
                                : openbus::map::selectMapSpawnPoint(startupSelection.mapDefinition,
                                                                    {}));
-            } else if (!renderer.runStartupMenu(omsiRoot, startupSelection)) {
+            } else if (!renderer.runStartupMenu(omsiRoot, startupSelection,
+                                                controlApi.enabled() ? &controlApi : nullptr)) {
                 applicationLog.Log("Startup menu cancelled.");
                 break;
             }
 
+            std::string controlScenarioJobId = std::move(startupSelection.controlJobId);
             bool returnToMenu = false;
             {
                 renderer.showStartupStatus(
@@ -1326,7 +1354,7 @@ int main() {
                 renderer.showStartupStatus("Preparing the player vehicle and map traffic.");
                 openbus::rendering::TraceScope preFrameSetupTrace(
                     "startup", "main.prepareInitialVehiclesAndTraffic");
-                if (benchmarkMode) {
+                if (benchmarkMode || startupSelection.spawnInBus) {
                     openbus::rendering::TraceScope playerVehicleTrace("startup",
                                                                       "main.createPlayerVehicle");
                     applicationLog.Log("Loading player vehicle: " + busConfigPath.string());
@@ -1338,7 +1366,8 @@ int main() {
                     playerBusConfigPath = busConfigPath;
                     articulatedRear = createArticulatedRear(
                         *playerVehicle, playerBusConfigPath, busPlacement, *simulation,
-                        !benchmarkMode, {AssetLoadingMode::Deferred, AssetLoadingMode::Eager});
+                        !benchmarkMode && !startupSelection.spawnInBus,
+                        {AssetLoadingMode::Deferred, AssetLoadingMode::Eager});
                     if (articulatedRear.vehicle != nullptr) {
                         playerVehicle->attachPassengerServiceSection(*articulatedRear.vehicle);
                     }
@@ -2377,6 +2406,46 @@ int main() {
                     bool captureOnStartup = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_CAPTURE_VIEWS"));
                     bool pendingCaptureRequest = captureOnStartup;
+                    std::optional<std::string> pendingControlCaptureJobId;
+                    const auto publishControlState = [&] {
+                        if (!controlApi.enabled()) {
+                            return;
+                        }
+                        const MapCalendarRequest calendar = renderer.currentMapCalendar();
+                        openbus::app::ControlStateSnapshot state;
+                        state.ready = true;
+                        state.phase = "running";
+                        state.mapName = pathToUtf8(mapDirectory.filename());
+                        state.mapYearMetadataStart = mapDefinition.metadata.years[0];
+                        state.mapYearMetadataEnd = mapDefinition.metadata.years[1];
+                        const std::filesystem::path& stateBusConfig =
+                            playerBusConfigPath.empty() ? busConfigPath : playerBusConfigPath;
+                        state.busConfiguration =
+                            pathToUtf8(stateBusConfig.lexically_relative(omsiRoot));
+                        state.captureReady = renderer.isCaptureReady();
+                        state.year = calendar.year;
+                        state.month = calendar.month;
+                        state.day = calendar.day;
+                        state.timeSeconds = calendar.timeSeconds;
+                        state.simulationTimeSeconds = simulation->simulationTime();
+                        state.paused = renderer.isPaused();
+                        state.trafficVehicleCount = renderer.trafficVehicleCount();
+                        state.passengerRouteCount = renderer.passengerRouteCount();
+                        state.waitingPassengerCount = renderer.waitingPassengerCount();
+                        state.timetableLineCount = renderer.playerTimetableLineCount();
+                        state.timetableCourseCount = renderer.playerTimetableCourseCount();
+                        state.timetableTripCount = renderer.playerTimetableTripCount();
+                        state.selectedTimetableLine = renderer.selectedPlayerTimetableLine();
+                        state.weather = renderer.currentWeather();
+                        controlApi.publishState(std::move(state));
+                        if (!controlScenarioJobId.empty()) {
+                            controlApi.complete(controlScenarioJobId, true,
+                                                "scenario loaded and runtime state is ready");
+                            controlScenarioJobId.clear();
+                        }
+                    };
+                    publishControlState();
+                    auto nextControlStateUpdate = std::chrono::steady_clock::now();
                     const auto waitForMapGeometry = [&](double worldX, double worldY) {
                         const int tileX =
                             openbus::map::mapWorldTile(worldX, mapDefinition.coordinates.tileSize);
@@ -2400,6 +2469,16 @@ int main() {
                     };
 
                     while (!renderer.shouldClose()) {
+                        if (controlApi.enabled() && controlApi.hasPendingScenario()) {
+                            if (pendingControlCaptureJobId.has_value()) {
+                                controlApi.complete(
+                                    *pendingControlCaptureJobId, false,
+                                    "capture cancelled because a scenario change was requested");
+                                pendingControlCaptureJobId.reset();
+                            }
+                            returnToMenu = true;
+                            break;
+                        }
                         openbus::rendering::TraceScope frameTrace("frame", "main");
 
                         // Each frame updates input-backed variables first, advances physics,
@@ -2411,6 +2490,75 @@ int main() {
                         renderer.beginFrame();
                         openbus::rendering::TraceScope controlTrace("frame",
                                                                     "main.frameControlAndRequests");
+                        if (controlApi.enabled()) {
+                            while (const auto command = controlApi.takeRuntimeCommand()) {
+                                try {
+                                    std::visit(
+                                        [&](const auto& request) {
+                                            using Request = std::decay_t<decltype(request)>;
+                                            if constexpr (std::is_same_v<
+                                                              Request,
+                                                              openbus::app::
+                                                                  ControlCalendarRequest>) {
+                                                applyMapCalendarRequest({request.year,
+                                                                         request.month, request.day,
+                                                                         request.timeSeconds});
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request, openbus::app::ControlWeatherRequest>) {
+                                                renderer.SetWeather(request.weather);
+                                                if (request.sunAltitudeDegrees.has_value()) {
+                                                    renderer.SetSunAltitude(
+                                                        *request.sunAltitudeDegrees);
+                                                }
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request, openbus::app::ControlCameraRequest>) {
+                                                if (!renderer.selectDriverViewForControl(
+                                                        request.driverViewIndex)) {
+                                                    throw std::runtime_error(
+                                                        "requested driver camera view is "
+                                                        "unavailable");
+                                                }
+                                            } else if constexpr (
+                                                std::is_same_v<Request,
+                                                               openbus::app::ControlPauseRequest>) {
+                                                renderer.setPausedForControl(request.paused);
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request, openbus::app::ControlCaptureRequest>) {
+                                                if (pendingControlCaptureJobId.has_value()) {
+                                                    throw std::runtime_error(
+                                                        "a control screenshot is already pending");
+                                                }
+                                                if (!renderer.isCaptureReady()) {
+                                                    throw std::runtime_error(
+                                                        "capture requires a ready player bus");
+                                                }
+                                                pendingControlCaptureJobId = command->jobId;
+                                            } else {
+                                                throw std::logic_error(
+                                                    "scenario requests must be handled by the "
+                                                    "startup menu");
+                                            }
+                                        },
+                                        command->payload);
+                                    if (!std::holds_alternative<
+                                            openbus::app::ControlCaptureRequest>(
+                                            command->payload)) {
+                                        controlApi.complete(command->jobId, true,
+                                                            "command applied on the game thread");
+                                    }
+                                } catch (const std::exception& error) {
+                                    controlApi.complete(command->jobId, false, error.what());
+                                }
+                            }
+                            const auto now = std::chrono::steady_clock::now();
+                            if (now >= nextControlStateUpdate) {
+                                publishControlState();
+                                nextControlStateUpdate = now + std::chrono::milliseconds(250);
+                            }
+                        }
                         if (!renderer.isPaused()) {
                             renderer.updateOnFoot(*world, elapsed);
                         }
@@ -2721,6 +2869,22 @@ int main() {
                             renderer.captureViews(*simulation, *world,
                                                   captureDirectoryFromEnvironment());
                             renderer.requestClose();
+                        }
+                        if (pendingControlCaptureJobId.has_value() && renderer.isCaptureReady()) {
+                            const std::string jobId = *pendingControlCaptureJobId;
+                            pendingControlCaptureJobId.reset();
+                            try {
+                                const std::filesystem::path captureDirectory =
+                                    controlApi.captureDirectoryForJob(jobId);
+                                renderer.captureViews(*simulation, *world, captureDirectory);
+                                publishControlState();
+                                controlApi.writeCaptureManifest(jobId);
+                                controlApi.complete(jobId, true,
+                                                    "views and manifest were captured to " +
+                                                        pathToUtf8(captureDirectory));
+                            } catch (const std::exception& error) {
+                                controlApi.complete(jobId, false, error.what());
+                            }
                         }
                         drawTrace.finish();
 

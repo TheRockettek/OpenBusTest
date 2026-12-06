@@ -72,6 +72,10 @@ class SteamPresence;
 struct DiligentMapSceneryUpdate;
 } // namespace openbus::app
 
+namespace openbus::app {
+class GameControlApi;
+}
+
 enum class AssetLoadingMode {
     Eager,
     Deferred,
@@ -116,6 +120,8 @@ struct StartupSelection {
     std::vector<std::filesystem::path> simulationBusConfigCandidates;
     VehicleSetupOptions vehicleSetup;
     std::size_t spawnEntryPoint = 0;
+    std::string controlJobId;
+    bool spawnInBus = false;
     int year = 0;
     int month = 0;
     int day = 0;
@@ -246,20 +252,30 @@ class RenderLoop {
         bool allowIntermediarySegmentsBetweenRequired = false,
         bool allowReverseTraversalForRequired = false) const;
     std::size_t trafficVehicleCount() const;
+    std::size_t passengerRouteCount() const noexcept;
+    std::size_t waitingPassengerCount() const noexcept;
+    std::size_t playerTimetableLineCount() const noexcept;
+    std::size_t playerTimetableCourseCount() const noexcept;
+    std::size_t playerTimetableTripCount() const noexcept;
+    std::string selectedPlayerTimetableLine() const;
     void SetWeather(int precipitationType, double precipitationRate);
     void SetWeather(int precipitationType, double precipitationRate, double temperatureCelsius,
                     double absoluteHumidityGramsPerCubicMeter);
     void SetWeather(const openbus::WeatherState& weather);
+    openbus::WeatherState currentWeather() const;
     void EnableMetarRefresh(const std::string& station,
                             const openbus::WeatherState& initialWeather);
     void SetAutoClutch(bool enabled);
     void ConfigureDayNight(double latitudeDegrees);
     void SetSunAltitude(double altitudeDegrees);
+    bool selectDriverViewForControl(int driverViewIndex);
+    void setPausedForControl(bool paused);
 
     void SetPlayerVehicle(Vehicle* vehicle);
     void SetParkedPlayerBus(Vehicle* vehicle);
     void SetPlayerTimetableSelection(std::optional<SpawnBusRequest::TimetableSelection> selection);
-    bool runStartupMenu(const std::filesystem::path& omsiRoot, StartupSelection& selection);
+    bool runStartupMenu(const std::filesystem::path& omsiRoot, StartupSelection& selection,
+                        openbus::app::GameControlApi* controlApi = nullptr);
     void SetNoBusSpawnPoint(const VehiclePlacement& placement);
     std::optional<SpawnBusRequest> consumeSpawnBusRequest();
     bool consumeEnterMapBusRequest();
