@@ -143,6 +143,9 @@ reported configuration context; no semantics or aliases are inferred:
 | `[achse_inertia_inv]` in vehicle axle blocks | Not implemented | The axle subdirective is not applied. |
 | `[setbone]` in model CFG | Not implemented | Generic model bone bindings are not applied. |
 | `[Warnblinker]` in model animation | Not implemented | The animation operation is not applied. |
+| `[Panellights]` in model animation | Not implemented | The animation operation is not applied. |
+| `[LIGHT]` in model/SCO attachments | Not implemented | The attachment operation is not applied; its placement and light behavior remain unverified. |
+| `[noshadow]` in model CFG and SCO | Unresolved installed keyword | Observed in DBC_Map assets; no shadow-control semantics or alias are assumed. |
 | `[pos_x]`, `[pos_y]`, `[dir_x]`, `[dir_y]`, `[up_x]`, `[up_y]` in scenery-object attachments | Not implemented | Attachment operations are not applied; coordinate and direction semantics remain unverified. |
 | `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
 | `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |
@@ -150,7 +153,10 @@ reported configuration context; no semantics or aliases are inferred:
 Other warnings in that process included repeated empty `[matl_transmap]`
 records, map timetable-origin diagnostics, and a small set of missing
 `Kennz.bmp` texture lookups. Their owning assets and remaining impact still
-need corpus-wide classification.
+need corpus-wide classification. The DBC_Map HTTP run also confirmed these
+attachment and animation gaps in loaded assets and observed a zero-valued
+`[coin]` entry in `Money/DBC_Dollar/DBC.cfg`; the currency record's intended
+semantics remain unresolved.
 
 ## Sound configuration and audio data
 

@@ -2157,7 +2157,11 @@ platforms have a reproducible build-and-smoke procedure.
   asset revision and expected-result baseline are not recorded. Additional
   native HTTP captures now cover Baumgarten with MAN DL05 and Gemini G1,
   Berlin-Spandau with a Gemini Roadcar, Bowdenham V5, Borzsony-Fictional,
-  Bristol Airport, and Cranleigh with their selected Gemini variants. The
+  Bristol Airport, Cranleigh, and DBC_Map with their selected Gemini variants.
+  DBC_Map reached ready and produced the standard views, but its log contained
+  488 warnings, including 46 itinerary-inaccurate route-prefix fallbacks, and
+  no HOF was selected. These are startup/render captures, not warning-free
+  validation or the required same-map/weather matrix. The
   latter map captures have no selected HOF and do not replace the required
   same-map/weather matrix or establish timetable eligibility.
 - [~] Remove or label stale claims in README and the reference documents.

@@ -197,6 +197,20 @@ repeatable evidence.
   was enabled for 31 scripts; no Lua selection or fallback was observed, and
   the log contained no error-level entries. No HOF was selected, so timetable
   compatibility remains unverified.
+- A native HTTP run loaded DBC_Map with the Gemini First HX08
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_HX08_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed all six standard views plus
+  a manifest. The state reported 163 passenger routes, no traffic vehicles,
+  1,176 waiting passengers, and an empty `last_error`; the API timetable
+  catalog was empty because no HOF was selected. Logs enabled native OSC for
+  32 scripts, contained no `[ERROR]` entries, and showed no Lua selection or
+  fallback. However, the run emitted 488 `[WARNING]` entries, including
+  unimplemented attachment/animation operations, unknown scenery/model
+  keywords, a zero-valued coin record in `Money/DBC_Dollar/DBC.cfg`, and
+  itinerary-inaccurate AI route-prefix fallbacks (7 complete routes and 46
+  partial fallbacks). The coin record's intended semantics are unresolved;
+  this run validates startup/rendering only and is not warning-free or
+  timetable-service validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
