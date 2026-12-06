@@ -2175,7 +2175,9 @@ platforms have a reproducible build-and-smoke procedure.
   selected. All of these remain startup/rendering checks, not timetable
   validation. London reached ready and captured the standard views, but logged
   273 warnings, including 26 partial AI route-prefix fallbacks (one complete
-  route), and no HOF was selected.
+  route), and no HOF was selected. Vienna_2005_Line_24A's scenario job failed
+  because the installed map directory contains no terrain/tile payloads and
+  provides no valid spawn entry points; it remains blocked, not validated.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording

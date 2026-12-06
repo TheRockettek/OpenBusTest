@@ -86,6 +86,13 @@ repeatable evidence.
   Berlin-Gatow still fails because its map references the absent
   `Texture\\Bahnmap_Stein_Moos.bmp`; it has no ready state or capture and is not
   counted as validated.
+- A bounded native HTTP scenario for Vienna_2005_Line_24A failed with
+  `requested map has no valid definition or spawn entry points`; it produced
+  no ready state or capture. The installed map directory contains `global.cfg`,
+  `ailists.cfg`, description files, and `TTData`, but no terrain/tile files or
+  other `.map`, `.sco`, or `.sli` map payloads. This appears to be an incomplete
+  installed map copy rather than a runtime-ready scenario, and Vienna is not
+  counted as validated.
 - The Baumgarten validation process emitted no `[ERROR]`-level log entries,
   but its initialization/runtime logs contained 170 unhandled-configuration-tag
   warnings across 24 distinct tags, plus empty-transmap, timetable-origin, and
