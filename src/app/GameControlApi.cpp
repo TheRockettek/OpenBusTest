@@ -416,9 +416,9 @@ void GameControlApi::start(std::uint16_t requestedPort) {
             if (!body.is_object()) {
                 throw std::invalid_argument("request body must be a JSON object");
             }
-            requireOnlyFields(body, {"map", "bus_configuration", "hof_configuration",
-                                     "spawn_entry_point", "year", "spawn_in_bus", "month", "day",
-                                     "time_seconds"});
+            requireOnlyFields(body,
+                              {"map", "bus_configuration", "hof_configuration", "spawn_entry_point",
+                               "year", "spawn_in_bus", "month", "day", "time_seconds"});
             ControlScenarioRequest scenario;
             scenario.mapName = stringField(body, "map", 128);
             if (!validMapName(scenario.mapName)) {
@@ -437,8 +437,7 @@ void GameControlApi::start(std::uint16_t requestedPort) {
                     "bus_configuration must identify an installed .bus file");
             }
             if (body.contains("hof_configuration") && !body["hof_configuration"].is_null()) {
-                const std::string hofConfiguration =
-                    stringField(body, "hof_configuration", 512);
+                const std::string hofConfiguration = stringField(body, "hof_configuration", 512);
                 scenario.hofConfigurationPath =
                     validatedRelativePath(hofConfiguration, impl_->omsiRoot, "hof_configuration");
                 if (scenario.hofConfigurationPath.extension() != ".hof" ||

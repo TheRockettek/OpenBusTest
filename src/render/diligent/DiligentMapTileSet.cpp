@@ -28,6 +28,8 @@ namespace openbus::rendering {
 namespace {
 
 constexpr std::size_t distantTerrainMaximumIntervals = 16;
+// Keep legacy tile lightmaps disabled until their UV scale is verified against OMSI.
+constexpr bool useTileLightmaps = false;
 
 std::filesystem::path resolveMapTexturePath(const std::filesystem::path& mapRoot,
                                             const std::filesystem::path& omsiRoot,
@@ -268,7 +270,7 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
                 static_cast<float>(tiling.detailTextureRepeatsPerTile) * inverseIntervals,
                 static_cast<float>(tiling.detailTextureRepeatsPerTile) * inverseIntervals};
         }
-        if (tile.hasLightmapFile) {
+        if (useTileLightmaps && tile.hasLightmapFile) {
             layer.nightMapPath = tile.lightmapPath;
         }
         return layer;

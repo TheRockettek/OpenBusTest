@@ -1360,6 +1360,76 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 "Diligent vehicle asset accepted an incomplete triangle batch");
     };
     verifyDiligentVehicleAsset();
+    DiligentSceneryBatch visorScenery;
+    visorScenery.mesh = std::make_shared<DiligentTexturedMesh>(device, nearVertices);
+    visorScenery.source.batch.alphaMode = 0;
+    DiligentSceneryBatch lensScenery = visorScenery;
+    lensScenery.source.batch.alphaMode = 2;
+    lensScenery.source.batch.alpha = 0.5;
+    DiligentSceneryOpaqueDraw visorLensDraw;
+    visorLensDraw.seasonalTexture = cyanView;
+    DiligentSceneryOpaqueDraw lensDraw;
+    const Matrix4 visorLensProjection = {
+        1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.5, 0, 0, 0, 0.5, 1};
+    const auto clearReversedDepthScene = [&] {
+        context.SetRenderTargets(1, &targetView, depthView,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0F, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    };
+    clearReversedDepthScene();
+    require(lensScenery.drawTransparent(renderer, context, *magentaView, visorLensProjection,
+                                        lensDraw),
+            "Diligent standalone lens depth-order fixture did not submit");
+    mapped = readback();
+    const auto* standaloneLensPixel =
+        static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
+    const bool standaloneLensBlended = standaloneLensPixel[0] >= 110 &&
+                                       standaloneLensPixel[0] <= 145 &&
+                                       standaloneLensPixel[1] <= 5 &&
+                                       standaloneLensPixel[2] >= 110 &&
+                                       standaloneLensPixel[2] <= 145;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(standaloneLensBlended,
+            "Diligent standalone alpha-mode-2 lens did not blend at reversed depth");
+    clearReversedDepthScene();
+    require(visorScenery.drawOpaque(renderer, context, *magentaView, visorLensProjection,
+                                    visorLensDraw) &&
+                lensScenery.drawTransparent(renderer, context, *magentaView,
+                                            visorLensProjection, lensDraw),
+            "Diligent visor/lens depth-order fixture did not submit");
+    mapped = readback();
+    const bool opaqueVisorWonDepthTie = pixelIs(mapped, 32, 32, {0, 255, 255});
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(opaqueVisorWonDepthTie,
+            "Equal-depth scenery lens blended over an opaque visor");
+    auto nearerLensProjection = visorLensProjection;
+    nearerLensProjection[10] = -0.1F;
+    nearerLensProjection[14] = 0.9F;
+    clearReversedDepthScene();
+    require(visorScenery.drawOpaque(renderer, context, *magentaView, visorLensProjection,
+                                    visorLensDraw) &&
+                lensScenery.drawTransparent(renderer, context, *magentaView,
+                                            nearerLensProjection, lensDraw),
+            "Diligent foreground lens depth-order fixture did not submit");
+    mapped = readback();
+    const auto* nearerLensPixel =
+        static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
+    const std::array<std::uint8_t, 3> nearerLensColor = {
+        nearerLensPixel[0], nearerLensPixel[1], nearerLensPixel[2]};
+    const bool foregroundLensStillBlended = nearerLensPixel[0] >= 110 &&
+                                             nearerLensPixel[0] <= 145 &&
+                                             nearerLensPixel[1] >= 110 &&
+                                             nearerLensPixel[1] <= 145 &&
+                                             nearerLensPixel[2] >= 245;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    if (!foregroundLensStillBlended) {
+        throw std::runtime_error(
+            "Strict scenery depth comparison produced " + std::to_string(nearerLensColor[0]) +
+            "," + std::to_string(nearerLensColor[1]) + "," +
+            std::to_string(nearerLensColor[2]) + " for a lens in front of the visor");
+    }
     if (vehicleRenderingOnly) {
         return;
     }
@@ -4447,6 +4517,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     fileBackedTile.hasTerrainFile = true;
     fileBackedTile.waterPath = waterFilePath;
     fileBackedTile.hasWaterFile = true;
+    fileBackedTile.lightmapPath = imagePath;
+    fileBackedTile.hasLightmapFile = true;
     fileBackedTile.groundTextureSidecars.push_back({"1", imagePath});
     fileBackedMap.tiles.push_back(fileBackedTile);
     openbus::map::MapDefinition roadFileBackedMap = fileBackedMap;
@@ -4491,7 +4563,9 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(fileBackedLayers.size() == 2 && fileBackedLayers[0].mesh == fileBackedLayers[1].mesh &&
                 fileBackedLayers[0].texture == fileBackedLayers[1].texture &&
                 fileBackedLayers[0].detailMapTexture != nullptr &&
+                fileBackedLayers[0].nightMapTexture == nullptr &&
                 fileBackedLayers[1].transMapTexture != nullptr &&
+                fileBackedLayers[1].nightMapTexture == nullptr &&
                 fileBackedLayers[1].material.flipTransmapY &&
                 fileBackedLayers[1].material.transMapScale[0] == 1.0F &&
                 fileBackedLayers[1].material.transMapScale[1] == 1.0F &&

@@ -853,8 +853,8 @@ bool ScriptRuntime::Impl::tryInitializeNativeBackend() {
         std::shared_ptr<const OscProgram> program =
             cachedNativeProgram(sourcePath, error, compiledAnyScript);
         if (!program) {
-            const std::string message = "native OSC backend could not compile " +
-                                        sourcePath.string() + ": " + error;
+            const std::string message =
+                "native OSC backend could not compile " + sourcePath.string() + ": " + error;
             errors.push_back(message);
             log(LogLevel::Error, message);
             nativePrograms.clear();

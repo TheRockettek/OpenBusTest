@@ -264,7 +264,11 @@ bool DiligentSceneryBatch::drawPass(
                           (pass == DiligentSceneryPass::Opaque && !batch.noZwrite);
     material.blendEnabled = material.blendEnabled || batch.noZwrite;
     if (pass == DiligentSceneryPass::Transparent) {
-        material.depthMode = DiligentDepthMode::LessEqual;
+        // Without a transmap prepass, equal-depth blended texels must not cover opaque
+        // scenery such as a signal visor.
+        material.depthMode = batch.alphaMode == 2 && !textures.transmap
+                                 ? DiligentDepthMode::Less
+                                 : DiligentDepthMode::LessEqual;
         material.depthWrite = diligentSceneryTransparentDepthWrite(
             batch.alphaMode, batch.noZwrite, usesTextTexture, draw.visibilityFade < 1.0F);
     } else if (pass == DiligentSceneryPass::Opaque &&

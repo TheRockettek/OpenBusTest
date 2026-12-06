@@ -263,13 +263,12 @@ void RenderLoop::RefreshPlayerTimetableCatalog() {
     }
 
     const auto& hof = playerVehicle_->scripts->hofData();
-    if (playerTimetableCatalog_.update(passengerNetwork_.routes, passengerTimetableCourses_,
-                                       hof)) {
-        openbus::app::logPlayerTimetableCatalog(
-            playerTimetableCatalog_, passengerNetwork_.routes, passengerTimetableCourses_,
-            playerTimetableMapKeys_, playerTimetableMapPath_,
-            playerVehicle_->variables.getString("hof_file"), hof,
-            playerVehicle_->scripts->errors());
+    if (playerTimetableCatalog_.update(passengerNetwork_.routes, passengerTimetableCourses_, hof)) {
+        openbus::app::logPlayerTimetableCatalog(playerTimetableCatalog_, passengerNetwork_.routes,
+                                                passengerTimetableCourses_, playerTimetableMapKeys_,
+                                                playerTimetableMapPath_,
+                                                playerVehicle_->variables.getString("hof_file"),
+                                                hof, playerVehicle_->scripts->errors());
     }
 }
 
