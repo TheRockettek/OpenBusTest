@@ -822,7 +822,8 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
             collision.surface = definition.surface;
             collision.absoluteHeight = definition.absoluteHeight;
             collision.poleCrash = definition.poleCrash;
-            if (definition.boundingBox.has_value()) {
+            if (definition.boundingBox.has_value() && (*definition.boundingBox)[0] > 0.0 &&
+                (*definition.boundingBox)[1] > 0.0 && (*definition.boundingBox)[2] > 0.0) {
                 collision.boundingBoxMesh = makeBoundingBoxCollisionMesh(*definition.boundingBox);
             }
             config = configCache.emplace(configKey, std::move(collision)).first;

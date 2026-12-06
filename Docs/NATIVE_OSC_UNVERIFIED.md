@@ -21,3 +21,17 @@ them as an implicit `{frame}` block would invent syntax and execution behavior.
 Confirm the script against native OMSI or authoritative OSC documentation before
 changing the compiler. Do not silently wrap top-level statements or fall back to
 Lua.
+
+## BotW U-Bhf Ruhleben script has top-level statements
+
+- Installed script:
+  `Sceneryobjects\iomex objects\U Ruhleben\script\u_ruhleben.osc`
+- A native HTTP run for BotW 2.9 reports
+  `unsupported top-level OSC content at line 44` while the map itself reaches
+  `ready` and produces a capture.
+- The affected scenery-script behavior is not executed. The successful map
+  state does not establish that the object is fully supported, and Lua fallback
+  remains disabled unless explicitly selected.
+
+Inspect the script structure against native OMSI or authoritative OSC syntax
+before changing compilation behavior.

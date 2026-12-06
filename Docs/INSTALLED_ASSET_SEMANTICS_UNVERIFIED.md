@@ -101,6 +101,29 @@ source asset documentation or comparing the native runtime.
 Keep native visual parity and representative-asset validation open. Do not
 interpret compile or parser/audit success as proof of the rendered result.
 
+## Zero-size dimensions in `[boundingbox]`
+
+- Installed example:
+  `Sceneryobjects\Add-On London Objects\London_UKDT\Road-hog123\Addon_British-Style_Road_Signs\Generic\Poles\3,0m_Pole.sco`
+  specifies size values `0, 0, 1.5` and center values `0.05, 0.05, 3.0`.
+- The model parser previously rejected zero size dimensions. It now accepts
+  finite non-negative dimensions for scenery objects and preserves the
+  authored values; vehicle model configs still require positive sizes so they
+  cannot replace a validated BUS chassis box with zero dimensions. A focused
+  parser probe passes, and a BotW HTTP run reached ready and captured views;
+  its scenery-model-config skip count fell from 43 to 39.
+- The comparable
+  [openOMSI SCO parser](https://github.com/openOMSI-org/openOMSI/blob/main/crates/omsi-scenery/src/sco.rs)
+  treats the first three values as size magnitudes and does not reject zero.
+  This is not a native OMSI comparison.
+- OpenBus now avoids creating a degenerate collision box when any size
+  dimension is zero and falls back to usable first-LOD O3D geometry. A focused
+  collision-builder probe verifies that this produces the model's triangle
+  rather than zero-area box triangles.
+
+Whether native OMSI uses the same collision fallback remains unverified. If no
+usable model geometry exists, the zero-sized box does not provide collision.
+
 ## Scenery-object `[collision]` marker
 
 - Installed example: `Sceneryobjects\# LPO\Verkehr\1 - Verkehrszeichen\Gefahrschilder\Z 301 - VORFAHRT\Va 1\Vorfahrt.sco`, with `[collision]` at line 20 after `[collision_mesh]` and `[fixed]`.

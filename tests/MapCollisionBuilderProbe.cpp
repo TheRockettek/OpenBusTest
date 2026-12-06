@@ -887,6 +887,31 @@ void runSceneryGeometryFallbackProbe() {
     dGeomDestroy(sphere);
     dGeomDestroy(geometry);
     dGeomTriMeshDataDestroy(data);
+
+    MapDefinition zeroBoundsMap;
+    zeroBoundsMap.rootPath = root / "zero_bounds_map";
+    MapTileReference zeroBoundsTile;
+    zeroBoundsTile.textPath = zeroBoundsMap.rootPath / "tile_0_0.map";
+    writeText(zeroBoundsTile.textPath,
+              "[version]\n12\n[terrain]\n"
+              "[object]\n0\nSceneryobjects\\Test\\ZeroBoundsFallback.sco\n"
+              "6\n100\n50\n4\n0\n0\n0\n0\n");
+    writeText(sceneryRoot / "ZeroBoundsFallback.sco",
+              "[boundingbox]\n0\n0\n1.5\n0.05\n0.05\n3.0\n"
+              "[mesh]\nmodel.o3d\n");
+    zeroBoundsMap.tiles.push_back(zeroBoundsTile);
+    const auto zeroBoundsIndex = buildMapSceneryCollisionIndex(zeroBoundsMap, omsiRoot);
+    require(zeroBoundsIndex->objects.size() == 1 &&
+                zeroBoundsIndex->objects.front().meshes.size() == 1 &&
+                zeroBoundsIndex->objects.front().meshes.front()->positions.size() == 3 &&
+                zeroBoundsIndex->objects.front().meshes.front()->triangles.size() == 1,
+            "zero-size bounding boxes fall back to usable model collision geometry");
+    const auto zeroBoundsCollision = buildMapRoadCollisionTile(
+        zeroBoundsMap, omsiRoot, 0, 0, nullptr, zeroBoundsIndex.get());
+    require(zeroBoundsCollision.meshes.size() == 1 &&
+                zeroBoundsCollision.meshes.front().indices.size() == 3,
+            "zero-size bounding boxes do not produce degenerate static collision meshes");
+
     dCloseODE();
     openbus::probe::removeProbeDirectory(root);
 }

@@ -258,9 +258,12 @@ motion checks in both supported rendering modes.
 - [~] `[matl_envmap_mask]` textures are parsed, asset-validated, and carried
   through vehicle and scenery uploads; their alpha scales environment
   reflections, with diffuse alpha used when no mask is authored. Parser,
-  asset-validation, and installed-root audit checks pass. GPU assertions for
-  mask and fallback alpha are not yet reached because the Vulkan probe fails
-  an earlier primitive-readback check; native visual parity remains unverified.
+  asset-validation, and installed-root audit checks pass. A native HTTP
+  scenario with the mask-using Citaro on BRT Berlin reached `capture_ready` and
+  completed six views; BotW reached the same state and logged an active scenery
+  mask. GPU assertions for mask and fallback alpha remain unreached because the
+  Vulkan probe fails an earlier primitive-readback check; native visual parity
+  remains unverified.
 - [~] Transparent batches sort back-to-front with render type as a tie-breaker,
   and transmap triangles sort back-to-front within each batch. Probes cover
   overlapping alpha/no-Z-write behavior, both ordering rules, and separate
@@ -1667,8 +1670,11 @@ the outstanding implementation and validation tasks:
   O3D placement/winding, `[nocollision]`, and add/remove resource ownership;
   validate contact while crossing representative installed tile seams and tune
   duplicate contacts where road strips overlap terrain. Supported scenery
-  `[boundingbox]` fallback is probed; non-O3D collision formats remain
-  unsupported.
+  `[boundingbox]` fallback is probed; finite zero-size scenery-model bounds
+  are now accepted and covered by parser and collision-builder regressions.
+  Zero-size boxes fall back to usable first-LOD O3D geometry, while bus-model
+  bounds remain strictly positive. Native collision parity and non-O3D
+  collision formats remain unverified or unsupported.
 - [~] Extend the per-placement scenery `init`/`frame` and `[visible]` path with
   script-driven animations, dynamic material changes, sound dispatch, and
   mouse events after those runtime semantics are verified. `[varparent]`

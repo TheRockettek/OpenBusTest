@@ -1394,10 +1394,16 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                         break;
                     }
                 }
-                if (!valid || bounds[0] <= 0.0 || bounds[1] <= 0.0 || bounds[2] <= 0.0) {
+                const bool invalidSize =
+                    kind == ModelConfigKind::SceneryObject
+                        ? bounds[0] < 0.0 || bounds[1] < 0.0 || bounds[2] < 0.0
+                        : bounds[0] <= 0.0 || bounds[1] <= 0.0 || bounds[2] <= 0.0;
+                if (!valid || invalidSize) {
                     result.diagnostics.error(
                         line.number, keyword,
-                        "expected positive finite box sizes and finite center coordinates");
+                        kind == ModelConfigKind::SceneryObject
+                            ? "expected non-negative finite box sizes and finite center coordinates"
+                            : "expected positive finite box sizes and finite center coordinates");
                 } else {
                     result.boundingBox = bounds;
                     result.hasBoundingBox = true;

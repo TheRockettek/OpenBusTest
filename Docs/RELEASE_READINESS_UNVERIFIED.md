@@ -130,6 +130,27 @@ repeatable evidence.
   `[light_enh_2]`, `[nomaplighting]`, and `[detail_factor]` behavior. Separately,
   Berlin-300 `Lampe1.sco` exercises the `3.5--` inline-comment case. Native
   attenuation and visual parity remain unverified.
+- `[matl_envmap_mask]` is now parsed, asset-validated, and carried through
+  vehicle and scenery rendering. The installed Citaro Facelift UK model audit
+  reports the tag recognized and active; a native HTTP scenario on BRT Berlin
+  with `MB_O530GFL_Ecolife.bus` reached `ready` and `capture_ready=true`, then
+  produced all six views and a manifest with an empty `last_error`. BotW 2.9
+  with the E400 and selected `BoTW.hof` also reached ready and captured views;
+  its runtime log reports the mask active in `TudorHouse1.sco`. Both scenarios
+  had zero timetable lines/courses/trips. These smoke tests do not verify mask
+  alpha blending against native OMSI; the focused Vulkan probe still fails
+  before reaching the new mask assertions.
+- The scenery-model-config parser now accepts zero-sized finite `[boundingbox]`
+  dimensions, matching an installed sign-post record and the comparable
+  openOMSI parser's treatment of size magnitudes. After rebuilding, the BotW
+  HTTP scenario reached ready and captured all six views with an empty
+  `last_error`; scenery-model-config skips decreased from 43 to 39. The
+  installed-root config audit still reports 588 invalid and 21,315
+  unsupported/unrecognized findings. Zero-size boxes now fall back to usable
+  first-LOD O3D collision geometry; a focused builder probe verifies the
+  fallback rather than degenerate triangles. Bus-model bounds remain strictly
+  positive to prevent overriding a validated BUS collision box with zero
+  dimensions. Native OMSI collision parity remains unverified.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.

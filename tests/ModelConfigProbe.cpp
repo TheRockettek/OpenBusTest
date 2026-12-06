@@ -94,6 +94,39 @@ int main(int argc, char** argv) {
         std::cerr << "scenery model [isshadow] marker was rejected or not retained\n";
         return 1;
     }
+    const std::filesystem::path zeroBoundsPath = root / "zero-bounds.sco";
+    std::ofstream zeroBoundsConfig(zeroBoundsPath);
+    zeroBoundsConfig << "[mesh]\ndisplay.obj\n[boundingbox]\n0\n0\n1.5\n0.05\n0.05\n3.0\n";
+    zeroBoundsConfig.close();
+    Variables zeroBoundsVariables(ScriptObjectKind::SceneryObject);
+    const ModelConfig zeroBounds =
+        loadModelConfig(zeroBoundsPath, root, ModelConfigKind::SceneryObject,
+                        zeroBoundsVariables);
+    if (zeroBounds.diagnostics.hasErrors() || !zeroBounds.hasBoundingBox ||
+        zeroBounds.boundingBox != std::array<double, 6>{0.0, 0.0, 1.5, 0.05, 0.05, 3.0}) {
+        std::cerr << "zero-sized scenery model [boundingbox] dimensions were rejected: errors="
+                  << zeroBounds.diagnostics.hasErrors() << ", retained="
+                  << zeroBounds.hasBoundingBox << ", values=";
+        for (const double value : zeroBounds.boundingBox) {
+            std::cerr << value << ' ';
+        }
+        std::cerr << '\n';
+        for (const ConfigurationDiagnostic& diagnostic : zeroBounds.diagnostics.entries) {
+            std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
+        return 1;
+    }
+    const std::filesystem::path zeroBusBoundsPath = root / "zero-bus-bounds.cfg";
+    std::ofstream zeroBusBoundsConfig(zeroBusBoundsPath);
+    zeroBusBoundsConfig << "[mesh]\ndisplay.obj\n[boundingbox]\n0\n0\n1.5\n0.05\n0.05\n3.0\n";
+    zeroBusBoundsConfig.close();
+    Variables zeroBusBoundsVariables(ScriptObjectKind::Vehicle);
+    const ModelConfig zeroBusBounds =
+        loadModelConfig(zeroBusBoundsPath, root, ModelConfigKind::Bus, zeroBusBoundsVariables);
+    if (!zeroBusBounds.diagnostics.hasErrors() || zeroBusBounds.hasBoundingBox) {
+        std::cerr << "zero-sized bus model [boundingbox] dimensions replaced validated BUS bounds\n";
+        return 1;
+    }
     const std::filesystem::path descriptionPath = root / "description.sco";
     std::ofstream description(descriptionPath);
     description << "[description]\nFree-form text\n[mesh]\nmissing.obj\n"
