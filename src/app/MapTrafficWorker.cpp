@@ -177,7 +177,7 @@ findPopulationSpawn(const MapTrafficWorker::PopulationCandidate& candidate,
             continue;
         }
         const double radius = std::hypot(actor.lengthMeters, actor.widthMeters) * 0.5 + 2.0;
-        if (!context.spawnInView &&
+        if (!context.spawnInView && !candidate.allowVisibleSpawn &&
             (!context.cameraValid ||
              !mapTrafficEntryHiddenFromCameras(pose->position, radius, context.mainCamera,
                                                context.reflectionCameras, 50.0))) {
@@ -366,7 +366,7 @@ std::optional<MapTrafficWorker::PopulationSpawn> MapTrafficWorker::revalidatePop
             radius, centerOffset + std::hypot(footprint.lengthMeters, footprint.widthMeters) * 0.5);
     }
     radius += 2.0;
-    if ((!context.spawnInView &&
+    if ((!context.spawnInView && !current.allowVisibleSpawn &&
          (!context.cameraValid ||
           !mapTrafficEntryHiddenFromCameras(pose.position, radius, context.mainCamera,
                                             context.reflectionCameras, 50.0))) ||

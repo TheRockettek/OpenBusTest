@@ -463,21 +463,22 @@ the complete record because the layout is map-family-specific.
 List of sky texture filenames, normally one per line. Order maps to the
 environment's sky/time-of-day stages.
 
-OpenBus uses the three root `envir.cfg` entries for a screen-space backdrop,
-blending night to twilight below zero sun altitude and twilight to day above
-zero using `[twilight_start_end]`. This is an explicit approximation; exact
-native texture selection and interpolation have not been established. If the
-root configuration is unavailable or invalid, OpenBus tries the first
-map-local entry as a static fallback. Additional map-local entries are
-retained but are not selected. Unresolvable or undecodable images are logged
-and leave the procedural clear color in use. The backdrop remains screen
-space, not the native helper `skybox.x` geometry, and is not injected into
-reflection views.
+OpenBus uses the three root `envir.cfg` entries for the sky backdrop, blending
+night to twilight below zero sun altitude and twilight to day above zero using
+`[twilight_start_end]`. This is an explicit approximation; exact native
+texture selection and interpolation have not been established. If the root
+configuration is unavailable or invalid, OpenBus tries the first map-local
+entry as a static fallback. Additional map-local entries are retained but are
+not selected. Unresolvable or undecodable images are logged and leave the
+procedural clear color in use.
 
-OMSI's root `envir.cfg` configures three day/twilight/night sky textures and
-loads `helper/skybox.x`. Static analysis confirms those resources are
-initialized, but has not established the native skybox draw or
-texture-transition consumer.
+When available, `helper/skybox.x` is parsed and rendered with its authored
+geometry and UVs. If it is missing or cannot be loaded, the renderer uses a
+screen-space fallback. That fallback maps the texture's upper hemisphere from
+its zenith at the top edge to the horizon at the bottom edge; rays below the
+horizon sample the horizon edge. This matches the upper-hemisphere layout of
+the installed `himmel*.bmp` sky textures rather than treating them as
+full-sphere panoramas. The backdrop is not injected into reflection views.
 
 ### `[cloudtype]`
 

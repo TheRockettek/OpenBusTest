@@ -48,4 +48,3 @@ keyboard binding in a game CFG.
 5. `[description]` blocks end at `[end]`.
 6. Do not physically reorganize referenced files without rewriting relative
    paths.
-

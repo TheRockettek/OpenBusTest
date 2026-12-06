@@ -319,6 +319,13 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 }
                 if (!decision.isHuman && decision.stateIndex < trafficFleet_.vehicles.size()) {
                     TrafficVehicleState& state = trafficFleet_.vehicles[decision.stateIndex];
+                    if (!state.isBus() && decision.generation == state.workerGeneration) {
+                        if (state.populationEnabled || !decision.searchedSpawn) {
+                            state.visibleSpawnFallbackWaitSeconds = 0.0;
+                        } else if (!decision.spawnLocation) {
+                            state.visibleSpawnFallbackWaitSeconds += trafficInputElapsedSeconds;
+                        }
+                    }
                     if (!state.isBus() && !state.populationEnabled &&
                         decision.generation == state.workerGeneration && decision.searchedSpawn &&
                         !decision.spawnLocation) {
@@ -1100,9 +1107,12 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                     continue;
                 }
                 const auto& decision = populationDecisionsByVehicle[stateIndex];
-                const openbus::app::MapTrafficWorker::PopulationCandidate admissionCandidate{
+                openbus::app::MapTrafficWorker::PopulationCandidate admissionCandidate{
                     stateIndex, state.workerGeneration, state.actor.unscheduledGroupIndex,
                     false,      state.isBus(),          state.populationEnabled};
+                admissionCandidate.allowVisibleSpawn =
+                    !state.isBus() && openbus::app::mapTrafficVisibleSpawnFallbackReady(
+                                          state.visibleSpawnFallbackWaitSeconds);
                 if (state.isBus() && !state.populationEnabled && decision &&
                     decision->generation == state.workerGeneration &&
                     decision->busSearchDiagnostics &&
@@ -1177,6 +1187,7 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 state.wheelRouteDistanceInitialized = true;
                 state.populationEnabled = true;
                 state.spawnAdmissionWaitSeconds = 0.0;
+                state.visibleSpawnFallbackWaitSeconds = 0.0;
                 ++state.workerGeneration;
                 state.lastProgressDistanceMeters = state.actor.distanceMeters;
                 state.spawnedAtDistanceMeters = state.actor.distanceMeters;
@@ -1335,6 +1346,9 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 populationCandidates.push_back({stateIndex, state.workerGeneration,
                                                 state.actor.unscheduledGroupIndex, false,
                                                 state.isBus(), state.populationEnabled});
+                populationCandidates.back().allowVisibleSpawn =
+                    !state.isBus() && openbus::app::mapTrafficVisibleSpawnFallbackReady(
+                                          state.visibleSpawnFallbackWaitSeconds);
             }
             const openbus::app::MapTrafficWorker::PopulationBalance populationBalance(
                 populationCandidates, trafficFleet_.targetRoadTrafficCount,
@@ -1354,9 +1368,14 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                                 state.rejectedSpawnCandidateIndices,
                                 state.actor.lateralOffsetMeters};
                     }
-                } else if (!state.populationEnabled && !state.isBus() &&
-                           trafficFleet_.trafficSpawnDiagnosticsEnabled) {
-                    ++roadSpawnDiagnostics.vehiclesAtTarget;
+                } else {
+                    if (!state.isBus()) {
+                        state.visibleSpawnFallbackWaitSeconds = 0.0;
+                    }
+                    if (!state.populationEnabled && !state.isBus() &&
+                        trafficFleet_.trafficSpawnDiagnosticsEnabled) {
+                        ++roadSpawnDiagnostics.vehiclesAtTarget;
+                    }
                 }
                 candidate.canDespawn = populationBalance.needsDespawn(candidate) &&
                                        hidden(state.actor, state.actor.distanceMeters);

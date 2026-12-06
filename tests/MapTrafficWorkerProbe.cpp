@@ -1,4 +1,5 @@
 #include "app/MapTrafficWorker.h"
+#include "app/traffic/TrafficFleet.h"
 #include "map/MapTileWindow.h"
 
 #include <atomic>
@@ -46,6 +47,10 @@ openbus::map::MapTrafficActor makeActor() {
 openbus::app::MapTrafficWorker::ActorInput makeVehicleInput(
     std::size_t stateIndex, std::uint64_t generation, openbus::map::MapTrafficActor actor) {
     using Worker = openbus::app::MapTrafficWorker;
+    require(!openbus::app::mapTrafficVisibleSpawnFallbackReady(59.999),
+            "visible-spawn fallback remains disabled before one minute");
+    require(openbus::app::mapTrafficVisibleSpawnFallbackReady(60.0),
+            "visible-spawn fallback activates at one minute");
     Worker::ActorMotion motion;
     motion.distanceMeters = actor.distanceMeters;
     motion.speedMetersPerSecond = actor.speedMetersPerSecond;
@@ -701,9 +706,25 @@ int main(int argc, char** argv) {
         reflection.position = firstPose->position;
         searchContext.reflectionCameras.push_back(reflection);
         decision = search(searchCandidate, searchContext);
-        require(!decision.spawn, "worker rejects candidates visible to reflection cameras");
-        require(!revalidate(searchCandidate, admissionBalance, proposedRoadSpawn, searchContext, {}),
-                "revalidation rejects a proposal visible to a newly moved reflection camera");
+        require(!decision.spawn && decision.roadSearchDiagnostics.visibleCandidates == 1,
+                "off-screen-only search rejects candidates visible to reflection cameras");
+        searchCandidate.allowVisibleSpawn = true;
+        decision = search(searchCandidate, searchContext);
+        require(decision.spawn && decision.spawnLocation &&
+                    revalidate(searchCandidate, admissionBalance, decision, searchContext, {})
+                        .has_value(),
+                "authorized fallback spawns visibly and passes main-thread revalidation");
+        searchContext.occupied.push_back({*firstPose, 4.0, 2.0});
+        decision = search(searchCandidate, searchContext);
+        require(!decision.spawn && decision.roadSearchDiagnostics.obstructedCandidates == 1,
+                "visible-spawn fallback still rejects occupied spawn positions");
+        searchContext.occupied.clear();
+        searchCandidate.allowVisibleSpawn = false;
+        decision = search(searchCandidate, searchContext);
+        require(!decision.spawn &&
+                    !revalidate(searchCandidate, admissionBalance, proposedRoadSpawn,
+                                searchContext, {}),
+                "visible candidates remain rejected until fallback authorization");
         searchContext.reflectionCameras.clear();
         decision = search(searchCandidate, searchContext, 0);
         require(!decision.spawn && !decision.searchedSpawn,

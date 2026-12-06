@@ -19,6 +19,12 @@ namespace openbus::app {
 
 class MapTrafficWorker;
 
+inline constexpr double MAP_TRAFFIC_VISIBLE_SPAWN_FALLBACK_SECONDS = 60.0;
+
+inline constexpr bool mapTrafficVisibleSpawnFallbackReady(double waitedSeconds) noexcept {
+    return waitedSeconds >= MAP_TRAFFIC_VISIBLE_SPAWN_FALLBACK_SECONDS;
+}
+
 struct TrafficVehicleState {
     Vehicle* vehicle = nullptr;
     std::future<std::unique_ptr<Vehicle>> pendingVehicle;
@@ -56,6 +62,7 @@ struct TrafficVehicleState {
     std::optional<std::size_t> activeSpawnCandidateIndex;
     std::vector<std::size_t> rejectedSpawnCandidateIndices;
     double spawnAdmissionWaitSeconds = 0.0;
+    double visibleSpawnFallbackWaitSeconds = 0.0;
     double spawnedAtDistanceMeters = 0.0;
     double wheelTravelDistanceMeters = 0.0;
     double previousWheelRouteDistanceMeters = 0.0;

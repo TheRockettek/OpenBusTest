@@ -285,10 +285,11 @@ std::vector<SkyMeshVertex> makeSkyboxVertices(const ParsedObj& model) {
                 model.positions[static_cast<std::size_t>(index.position - 1)];
             const ObjTexCoord& texCoord =
                 model.texCoords[static_cast<std::size_t>(index.texCoord - 1)];
+            // XLoader normalizes X UVs; restore DirectX V for native skybox sampling.
             vertices.push_back(
                 {toSkyFloat(position.y, "X position"), toSkyFloat(-position.x, "Y position"),
                  toSkyFloat(position.z, "Z position"), toSkyFloat(texCoord.u, "texture U"),
-                 toSkyFloat(texCoord.v, "texture V")});
+                 toSkyFloat(1.0 - texCoord.v, "texture V")});
         }
     }
     return vertices;

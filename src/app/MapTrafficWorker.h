@@ -106,6 +106,7 @@ class MapTrafficWorker {
         bool canDespawn = false;
         double spawnPriorityMeters = std::numeric_limits<double>::infinity();
         std::optional<PopulationSpawnSearch> spawnSearch = std::nullopt;
+        bool allowVisibleSpawn = false;
     };
 
     struct PopulationSpawn {
