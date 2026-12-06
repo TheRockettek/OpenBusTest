@@ -674,6 +674,29 @@ int main(int argc, char** argv) {
         std::cerr << "empty material records changed later modifiers or item states\n";
         return 1;
     }
+    const std::filesystem::path implicitMaterialPath = root / "implicit_material_item.cfg";
+    std::ofstream implicitMaterial(implicitMaterialPath);
+    implicitMaterial << "[mesh]\ndisplay.obj\n"
+                        "[matl_item]\n"
+                        "[matl_nightmap]\nnight.dds\n";
+    implicitMaterial.close();
+    const ModelConfig implicitMaterialConfig =
+        loadModelConfig(implicitMaterialPath, root, ModelConfigKind::Bus, variables);
+    if (implicitMaterialConfig.diagnostics.hasErrors() ||
+        implicitMaterialConfig.parts.size() != 1 ||
+        implicitMaterialConfig.parts[0].materialStatesInOrder.size() != 1 ||
+        implicitMaterialConfig.parts[0].materialStatesInOrder[0].nightmapTextureName !=
+            "night.dds" ||
+        std::none_of(implicitMaterialConfig.diagnostics.entries.begin(),
+                     implicitMaterialConfig.diagnostics.entries.end(),
+                     [](const ConfigurationDiagnostic& diagnostic) {
+                         return diagnostic.keyword == "matl_item" &&
+                                diagnostic.severity ==
+                                    ConfigurationDiagnostic::Severity::Warning;
+                     })) {
+        std::cerr << "standalone material item did not use an implicit base material\n";
+        return 1;
+    }
     const std::filesystem::path vfdBoundsPath = root / "vfd_bounds.cfg";
     std::ofstream vfdBoundsConfig(vfdBoundsPath);
     vfdBoundsConfig << "[mesh]\ndisplay.obj\n"

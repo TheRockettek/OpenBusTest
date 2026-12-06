@@ -70,7 +70,9 @@ The common record is:
 Starts a material-item subrecord. The following material modifiers apply to
 that item until the next material declaration. If no `[matl_change]` controller
 exists, OpenBus warns and applies subsequent supported modifiers to the base
-material; native behavior for such standalone items is unverified.
+material; if no `[matl]` was declared, it creates an implicit material at
+index 0 for those modifiers. Native behavior for such standalone items is
+unverified.
 
 ### `[matl_change]`
 

@@ -1273,24 +1273,24 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
         // These material flags have no payload; their presence changes renderer state
         // or is accepted for compatibility with the source format.
         if (keyword == "matl_item") {
+            currentItem = nullptr;
             ModelPart* current = requirePart();
-            if (current != nullptr &&
-                currentMaterialIndex < current->materialStatesInOrder.size()) {
-                ModelMaterialState& base = current->materialStatesInOrder[currentMaterialIndex];
-                if (base.textureChanges.empty()) {
-                    currentItem = nullptr;
+            ModelMaterialState* base = current == nullptr ? nullptr : material();
+            if (current != nullptr && base == nullptr) {
+                base = requireMaterial();
+            }
+            if (base != nullptr) {
+                if (base->textureChanges.empty()) {
                     result.diagnostics.warning(
                         line.number, keyword,
                         "standalone item has no controller; subsequent modifiers apply to the "
                         "base material");
                 } else {
-                    auto item = std::make_shared<ModelMaterialState>(base);
+                    auto item = std::make_shared<ModelMaterialState>(*base);
                     item->textureChanges.clear();
-                    base.textureChanges.back().items.push_back(item);
+                    base->textureChanges.back().items.push_back(item);
                     currentItem = item.get();
                 }
-            } else if (current != nullptr) {
-                result.diagnostics.error(line.number, keyword, "item must follow [matl_change]");
             }
             continue;
         }

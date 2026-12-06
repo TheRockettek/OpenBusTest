@@ -700,8 +700,10 @@ for alignment is not mistaken for supporting it.
   coverage; representative
   OMSI visual parity remains unverified.
 - [~] Vehicle runtime selects controller-driven `[matl_item]` states and
-  applies supported auxiliary material properties. Independent item texture
-  replacement and complete native item scope remain unimplemented.
+  applies supported auxiliary material properties. A standalone item without
+  an explicit `[matl]` now warns and uses an implicit material at index 0.
+  Independent item texture replacement and complete native item scope remain
+  unimplemented.
 - [~] Apply complete `[rendertype]`, `[fixed]`, and `[absheight]` semantics.
   Scenery `[rendertype]` now routes recognized named/numeric categories, and
   model `[fixed]` suppresses animation-parent inheritance while preserving
