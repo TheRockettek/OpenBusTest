@@ -257,8 +257,7 @@ struct DiligentFrameRenderer::Impl {
             {-1.0F, -1.0F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
             {1.0F, -1.0F, 0.5F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
         }};
-        mapSkyBackgroundMesh =
-            std::make_unique<DiligentTexturedMesh>(frame.device(), skyVertices);
+        mapSkyBackgroundMesh = std::make_unique<DiligentTexturedMesh>(frame.device(), skyVertices);
         primitives = std::make_unique<DiligentPrimitiveRenderer>(
             frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
             multisamplingSelection.multisampling, includeLinearDepth);
@@ -312,12 +311,10 @@ struct DiligentFrameRenderer::Impl {
             std::filesystem::exists(environmentConfig, environmentConfigError);
         if (environmentConfigError) {
             gameLog.Warning("Could not inspect OMSI sky configuration '" +
-                            environmentConfig.string() + "': " +
-                            environmentConfigError.message());
+                            environmentConfig.string() + "': " + environmentConfigError.message());
         } else if (hasEnvironmentConfig) {
             try {
-                auto configuration =
-                    openbus::config::loadOmsiSkyConfiguration(environmentConfig);
+                auto configuration = openbus::config::loadOmsiSkyConfiguration(environmentConfig);
                 std::array<std::unique_ptr<DiligentTexture2D>, 3> loadedTextures;
                 for (std::size_t index = 0; index < configuration.texturePaths.size(); ++index) {
                     const std::filesystem::path resolved =
@@ -353,22 +350,21 @@ struct DiligentFrameRenderer::Impl {
         }
 
         try {
-            const std::filesystem::path resolved =
-                openbus::assets::findMapEnvironmentTexture(normalizedMapRoot,
-                                                            normalizedOmsiRoot, textureName);
+            const std::filesystem::path resolved = openbus::assets::findMapEnvironmentTexture(
+                normalizedMapRoot, normalizedOmsiRoot, textureName);
             if (resolved.empty()) {
                 gameLog.Warning("Map sky texture '" + textureName +
                                 "' could not be resolved; using the procedural clear color");
                 return;
             }
-            mapSkyBackgroundTexture = DiligentTexture2D::load(
-                frame.device(), resolved, generateMipmaps, mapTextureScale);
+            mapSkyBackgroundTexture =
+                DiligentTexture2D::load(frame.device(), resolved, generateMipmaps, mapTextureScale);
             gameLog.Info("Using the first configured map sky texture as a screen-space backdrop; "
                          "additional sky stages and face ordering are not inferred");
         } catch (const std::exception& error) {
             mapSkyBackgroundTexture.reset();
-            gameLog.Warning("Map sky texture '" + textureName + "' failed to load: " + error.what() +
-                            "; using the procedural clear color");
+            gameLog.Warning("Map sky texture '" + textureName + "' failed to load: " +
+                            error.what() + "; using the procedural clear color");
         }
     }
 

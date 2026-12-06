@@ -32,8 +32,7 @@ bool DiligentVehicleRuntimeTextures::synchronize(
         const Vehicle::Batch& batch = part.batches[batchIndex];
         const DiligentVehicleRuntimeTextureReferences references =
             diligentVehicleRuntimeTextureReferences(batch);
-        if (references.freeMapScriptTextureIndex < 0 &&
-            references.textMapTextureIndex < 0 &&
+        if (references.freeMapScriptTextureIndex < 0 && references.textMapTextureIndex < 0 &&
             references.transMapScriptTextureIndex < 0) {
             continue;
         }
@@ -44,14 +43,14 @@ bool DiligentVehicleRuntimeTextures::synchronize(
         override.sourceBatchIndex = batchIndex;
         bool ready = true;
         const auto synchronizedTexture =
-            [&](DiligentScriptTextureKind kind, int textureIndex)
-            -> const openbus::rendering::DiligentRuntimeTexture2D* {
+            [&](DiligentScriptTextureKind kind,
+                int textureIndex) -> const openbus::rendering::DiligentRuntimeTexture2D* {
             const TextureKey key{kind, textureIndex};
             auto texture = textures_.find(key);
             if (texture == textures_.end()) {
                 texture = textures_
-                              .emplace(key, std::make_unique<DiligentScriptTexture>(
-                                                *device_, kind, textureIndex))
+                              .emplace(key, std::make_unique<DiligentScriptTexture>(*device_, kind,
+                                                                                    textureIndex))
                               .first;
             }
             DiligentScriptTexture& scriptTexture = *texture->second;
@@ -63,18 +62,15 @@ bool DiligentVehicleRuntimeTextures::synchronize(
             return &scriptTexture.texture();
         };
         if (references.textMapTextureIndex >= 0) {
-            override.textMapTexture =
-                synchronizedTexture(DiligentScriptTextureKind::Text,
-                                    references.textMapTextureIndex);
+            override.textMapTexture = synchronizedTexture(DiligentScriptTextureKind::Text,
+                                                          references.textMapTextureIndex);
         } else if (references.freeMapScriptTextureIndex >= 0) {
-            override.freeMapTexture =
-                synchronizedTexture(DiligentScriptTextureKind::Script,
-                                    references.freeMapScriptTextureIndex);
+            override.freeMapTexture = synchronizedTexture(DiligentScriptTextureKind::Script,
+                                                          references.freeMapScriptTextureIndex);
         }
         if (references.transMapScriptTextureIndex >= 0) {
-            override.transMapTexture =
-                synchronizedTexture(DiligentScriptTextureKind::Script,
-                                    references.transMapScriptTextureIndex);
+            override.transMapTexture = synchronizedTexture(DiligentScriptTextureKind::Script,
+                                                           references.transMapScriptTextureIndex);
         }
         if (!ready) {
             overrides.clear();

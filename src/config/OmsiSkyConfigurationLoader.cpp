@@ -32,9 +32,9 @@ void validateTexturePath(const std::string& value, const std::filesystem::path& 
     if (texturePath.empty() || texturePath.is_absolute() || texturePath.has_root_name() ||
         std::any_of(texturePath.begin(), texturePath.end(),
                     [](const std::filesystem::path& component) { return component == ".."; })) {
-        throw std::runtime_error(pathToUtf8(sourcePath) +
-                                 ": sky texture path must stay relative to the OMSI texture root: " +
-                                 value);
+        throw std::runtime_error(
+            pathToUtf8(sourcePath) +
+            ": sky texture path must stay relative to the OMSI texture root: " + value);
     }
 }
 
@@ -58,8 +58,7 @@ OmsiSkyConfiguration loadOmsiSkyConfiguration(const std::filesystem::path& path)
         const std::string tag = lower(line.keyword());
         if (tag == "sky_textures") {
             if (foundSkyTextures) {
-                throw std::runtime_error(pathToUtf8(path) +
-                                         ": duplicate [sky_textures] section");
+                throw std::runtime_error(pathToUtf8(path) + ": duplicate [sky_textures] section");
             }
             foundSkyTextures = true;
             const std::vector<std::string> values =

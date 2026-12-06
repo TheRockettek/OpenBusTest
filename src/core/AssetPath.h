@@ -276,8 +276,8 @@ inline std::filesystem::path findSceneryTexture(const std::filesystem::path& obj
 
 inline std::array<std::filesystem::path, 4>
 mapEnvironmentTextureCandidates(const std::filesystem::path& mapRoot,
-                               const std::filesystem::path& omsiRoot,
-                               const std::string& textureName) {
+                                const std::filesystem::path& omsiRoot,
+                                const std::string& textureName) {
     std::string normalized = textureName;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
     const std::filesystem::path relative = openbus::pathFromUtf8(normalized);

@@ -6,8 +6,7 @@
 
 namespace openbus::rendering {
 
-std::array<double, 3> skyTextureStageWeights(double sunAltitudeDegrees,
-                                             double twilightStartDegrees,
+std::array<double, 3> skyTextureStageWeights(double sunAltitudeDegrees, double twilightStartDegrees,
                                              double twilightEndDegrees) {
     if (!std::isfinite(sunAltitudeDegrees) || sunAltitudeDegrees < -90.0 ||
         sunAltitudeDegrees > 90.0 || !std::isfinite(twilightStartDegrees) ||
@@ -20,8 +19,7 @@ std::array<double, 3> skyTextureStageWeights(double sunAltitudeDegrees,
         return {0.0, 0.0, 1.0};
     }
     if (sunAltitudeDegrees < 0.0) {
-        const double twilight =
-            (sunAltitudeDegrees - twilightStartDegrees) / -twilightStartDegrees;
+        const double twilight = (sunAltitudeDegrees - twilightStartDegrees) / -twilightStartDegrees;
         return {0.0, twilight, 1.0 - twilight};
     }
     if (sunAltitudeDegrees < twilightEndDegrees) {
