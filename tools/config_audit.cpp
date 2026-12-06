@@ -2,7 +2,6 @@
 #include "config/SceneryObjectConfigLoader.h"
 #include "config/VehicleConfigLoader.h"
 #include "core/Variables.h"
-#include "map/MapConfigLoader.h"
 #include "osc/OscConverter.h"
 
 #include <algorithm>
@@ -234,9 +233,12 @@ Finding validateSceneryObject(const std::filesystem::path& path) {
 Finding validateMap(const std::filesystem::path& path) {
     Finding finding;
     finding.kind = "map";
-    const openbus::map::MapDefinition map =
-        openbus::map::loadMapDefinition(path.parent_path());
-    appendDiagnostics(finding, map.diagnostics);
+    finding.status = Status::Unsupported;
+    finding.diagnostics.push_back(
+        {ConfigurationDiagnostic::Severity::Warning, 0, "global.cfg",
+         "full map loading is not performed by this config audit; use map-asset validation and "
+         "HTTP runtime checks for " +
+             path.string()});
     return finding;
 }
 
@@ -343,14 +345,42 @@ void printFinding(const std::filesystem::path& path, const Finding& finding) {
 
 int main(int argc, char** argv) {
     if (argc != 2) {
-        std::cerr << "Usage: OpenBusConfigAudit <OMSI-root-or-directory>\n";
+        std::cerr << "Usage: OpenBusConfigAudit <OMSI-root-or-directory-or-file>\n";
         return 2;
     }
 
     const std::filesystem::path root = std::filesystem::absolute(argv[1]);
     std::error_code error;
+    if (std::filesystem::is_regular_file(root, error) && !error) {
+        std::size_t files = 0;
+        std::size_t maps = 0;
+        std::size_t invalid = 0;
+        std::size_t unsupported = 0;
+        Finding finding;
+        if (lower(root.filename().string()) == "global.cfg") {
+            finding = validateMap(root.parent_path());
+            ++maps;
+        } else {
+            const std::string extension = lower(root.extension().string());
+            if (extension != ".bus" && extension != ".cfg" && extension != ".osc" &&
+                extension != ".sco") {
+                std::cerr << "Unsupported file type: " << root.string() << '\n';
+                return 2;
+            }
+            finding = validate(root, root.parent_path());
+            ++files;
+        }
+        printFinding(root, finding);
+        invalid += finding.status == Status::Invalid ? 1U : 0U;
+        unsupported += finding.status == Status::Unsupported ? 1U : 0U;
+        std::cout << "\nScanned " << files << " file(s) and " << maps << " map(s): " << invalid
+                  << " invalid, " << unsupported << " unsupported/unrecognized.\n";
+        return invalid == 0 ? 0 : 1;
+    }
+
+    error.clear();
     if (!std::filesystem::is_directory(root, error) || error) {
-        std::cerr << "Not a readable directory: " << root.string() << '\n';
+        std::cerr << "Not a readable directory or file: " << root.string() << '\n';
         return 2;
     }
 

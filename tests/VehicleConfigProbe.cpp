@@ -72,6 +72,15 @@ int main(int argc, char** argv) {
              "[ticket_sale_money_point_2]\n-0.126\n5.747\n1.49\n0.05\n0.08\nfahrertuer\n"
              "[ticket_sale_change_point_2]\n-0.216\n5.46375\n1.319\n0.03\n0.03\nfahrertuer\n";
     cabin.close();
+    const std::filesystem::path cabinWithoutDoorPath = root / "model/cabin-without-door.cfg";
+    {
+        std::ofstream cabinWithoutDoorFile(cabinWithoutDoorPath);
+        cabinWithoutDoorFile << "[ticket_sale_money_point_2]\n0\n1\n2\n0.05\n0.05\n"
+                                "[ticket_sale_change_point_2]\n3\n4\n5\n0.01\n0.01\n";
+    }
+    VehicleConfig cabinWithoutDoor;
+    cabinWithoutDoor.passengerCabinConfigPath = cabinWithoutDoorPath;
+    loadPassengerCabinConfiguration(cabinWithoutDoor);
     std::ofstream paths(root / "model/paths.cfg");
     paths << "[stepsoundpack]\n2\nstep_a.wav\nstep_b.wav\n"
              "0 (front door)\n[pathpnt]\n0\n0\n0\n"
@@ -112,6 +121,16 @@ int main(int argc, char** argv) {
               "[registration_free]\n"
               "[kmcounter_init]\n2026\n1234.5\n";
     config.close();
+
+    const std::filesystem::path presenceOnlyRegistrationPath = root / "automatic-registration.bus";
+    {
+        std::ofstream presenceOnlyRegistrationFile(presenceOnlyRegistrationPath);
+        presenceOnlyRegistrationFile << "[model]\nmodel.cfg\n"
+                                       "[registration_automatic]\n\n"
+                                       "[kmcounter_init]\n2026\n0\n";
+    }
+    const VehicleConfig presenceOnlyRegistration =
+        loadVehicleConfig(presenceOnlyRegistrationPath, VehicleFileKind::Bus, false);
 
     const std::filesystem::path viewConfigPath = root / "views.bus";
     {
@@ -457,6 +476,29 @@ int main(int argc, char** argv) {
     if (!reflectionCameraKeywordsParsed || !ovhModelLoaded || !inactiveRecordsReported ||
         !invalidViewRejected || !markersParsed) {
         std::cerr << "Reflection camera parsing or OVH vehicle model loading failed\n";
+        return 1;
+    }
+    if (presenceOnlyRegistration.diagnostics.hasErrors() ||
+        !presenceOnlyRegistration.registrationAutomatic ||
+        !presenceOnlyRegistration.registrationPrefix.empty() ||
+        !presenceOnlyRegistration.hasOdometerInitial) {
+        std::cerr << "Presence-only automatic registration state is invalid: errors="
+                  << presenceOnlyRegistration.diagnostics.hasErrors()
+                  << " automatic=" << presenceOnlyRegistration.registrationAutomatic
+                  << " prefix='" << presenceOnlyRegistration.registrationPrefix
+                  << "' odometer=" << presenceOnlyRegistration.hasOdometerInitial << '\n';
+        for (const ConfigurationDiagnostic& diagnostic :
+             presenceOnlyRegistration.diagnostics.entries) {
+            std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
+        return 1;
+    }
+    if (cabinWithoutDoor.diagnostics.hasErrors() ||
+        !cabinWithoutDoor.passengerTicketMoneyPoint.has_value() ||
+        !cabinWithoutDoor.passengerTicketMoneyPoint->doorName.empty() ||
+        !cabinWithoutDoor.passengerTicketChangePoint.has_value() ||
+        !cabinWithoutDoor.passengerTicketChangePoint->doorName.empty()) {
+        std::cerr << "Ticket-sale interaction points without optional door names did not parse\n";
         return 1;
     }
     if (axleLabelsConfig.diagnostics.hasErrors() || axleLabelsConfig.axles.size() != 1 ||

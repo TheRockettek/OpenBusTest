@@ -25,6 +25,10 @@ repeatable evidence.
   set and manifest.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
+- The vehicle parser now accepts presence-only `[registration_automatic]`
+  records without consuming the next section, and ticket-sale interaction
+  points with five required values and an optional door name. Regression tests
+  cover both forms.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -40,11 +44,23 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   not fully checked. The current report contains only five maps: Bad Karlstein,
   Bad Kinzau 3, Baumgarten, Berlin 300, and Berlin-Gatow und Kladow. All five
   reports exit with findings and are explicitly marked incomplete. HTTP
-  scenarios have not been run for every map.
+  scenarios have not been run for every map. Direct `global.cfg` validation
+  through `OpenBusConfigAudit` is explicitly reported as unsupported and
+  deferred to map-asset validation and HTTP runtime checks; it is not evidence
+  that any map passed.
 - **Vehicles:** Only representative HTTP scenarios have been captured. A
-  recursive `OpenBusConfigAudit` run over the whole `Vehicles` tree terminated
-  with Windows heap-corruption exit code `0xC0000374`. Removing `[viewpoint]`
-  from the model-CFG signature avoids misclassifying an engine sound CFG.
+  one-file-at-a-time audit completed all 761 installed `.bus` files: 641 were
+  reported valid and 120 had validation findings. The most common finding
+  groups (which overlap) were invalid default driver-camera indices (39 files),
+  missing/invalid bounding boxes (26), missing variable/constant references
+  (21), missing center-of-gravity values (19), mass findings (10), coupling
+  records (9), model-parent references (4), and ticket-point records (3).
+  These include configurations that may be AI-only or trailers and are not
+  proof that 120 player buses are broken; each finding still needs
+  classification. The one-file mode avoided the prior whole-tree
+  `OpenBusConfigAudit` heap-corruption failure, but a recursive package audit of
+  `[Numazu_AI]Rainbow_Series` still crashes. Removing `[viewpoint]` from the
+  model-CFG signature avoids misclassifying an engine sound CFG.
   Content-based passenger-cabin detection now routes those CFGs through the
   existing cabin parser instead of treating them as mesh models. Current
   package audits report 0 invalid files for MAN DL05 (73 files; 8 unsupported/
@@ -52,11 +68,11 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   remaining reports include passenger-path and sound CFG families, plus an
   unsupported MAN OSC script; they still require classification and parity
   work.
-  However, auditing the `[Numazu_AI]Rainbow_Series` package as a whole still
-  crashes; its `Model`, `sound`, and `Script System` subdirectories complete
+  Its `Model`, `sound`, and `Script System` subdirectories complete
   separately, including 34 valid OSC files in `Script System`. Per-package and
-  per-subdirectory isolation is still required before the vehicle corpus can
-  be considered audited. An HTTP job reporting `succeeded` is insufficient:
+  per-subdirectory isolation and resolution/classification of the 120
+  per-file findings are still required before the vehicle corpus can be
+  considered audited. An HTTP job reporting `succeeded` is insufficient:
   each player-bus case must also report `capture_ready=true` and complete a
   capture.
 - **Scenery objects:** The exhaustive `.sco` audit over the installation

@@ -353,6 +353,7 @@ recognized but incomplete semantics.
   playback coverage remains incomplete.
 - [~] `[registration_automatic]`, `[registration_free]`, and
   `[kmcounter_init]` now seed runtime registration and split odometer state.
+  `[registration_automatic]` accepts presence-only and optional-prefix forms.
   Explicit registration/index overrides and deterministic automatic numbers
   are available; the spawn UI now preserves automatic plates when fleet-number
   lists exist. Selection and odometer state persist; full OMSI selection UI
@@ -803,7 +804,8 @@ for alignment is not mistaken for supporting it.
   `[maplight]` runtime point sources are parsed and rendered separately.
 - [~] Passenger-cabin `[noticketsale]`, `[ticket_sale]`,
   `[ticket_sale_money_point_2]`, and `[ticket_sale_change_point_2]` locations
-  and parameters are retained with unsupported-behavior diagnostics. Ticket
+  and parameters are retained with unsupported-behavior diagnostics; the
+  money/change interaction points accept the optional door-name field. Ticket
   sales eligibility, machine interaction, and money/change handling remain
   unimplemented.
 - [~] Scenery SCO `[script]`, `[varnamelist]`, `[stringvarnamelist]`, and

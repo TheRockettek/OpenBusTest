@@ -490,8 +490,16 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
         if (keyword == "ticket_sale_money_point_2" || keyword == "ticket_sale_change_point_2") {
             std::vector<std::string> values;
             PassengerTicketSalePoint point;
-            if (!readValues(reader, keyword, 6, values, result.diagnostics)) {
+            if (!readValues(reader, keyword, 5, values, result.diagnostics)) {
                 continue;
+            }
+            Line doorName;
+            if (reader.next(doorName)) {
+                if (doorName.isKeyword()) {
+                    reader.pushBack(std::move(doorName));
+                } else {
+                    values.push_back(std::move(doorName.text));
+                }
             }
             bool valid = true;
             for (std::size_t index = 0; index < point.position.size(); ++index) {
@@ -501,7 +509,9 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
                 valid &= parseDouble(values[index + point.position.size()], point.size[index]) &&
                          point.size[index] > 0.0;
             }
-            point.doorName = trim(values.back());
+            if (values.size() == 6) {
+                point.doorName = trim(values.back());
+            }
             if (valid) {
                 if (keyword == "ticket_sale_money_point_2") {
                     result.passengerTicketMoneyPoint = std::move(point);
@@ -931,10 +941,14 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             continue;
         }
         if (keyword == "registration_automatic") {
-            std::string prefix;
-            if (readOneString(reader, keyword, prefix, result.diagnostics)) {
-                result.registrationAutomatic = true;
-                result.registrationPrefix = prefix;
+            result.registrationAutomatic = true;
+            Line value;
+            if (reader.next(value)) {
+                if (value.isKeyword()) {
+                    reader.pushBack(std::move(value));
+                } else {
+                    result.registrationPrefix = trim(value.text);
+                }
             }
             continue;
         }
