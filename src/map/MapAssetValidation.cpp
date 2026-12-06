@@ -626,8 +626,11 @@ void checkPassengerStepSounds(MapAssetValidationReport& report, const ::VehicleC
 void checkSeasonalSceneryTextures(MapAssetValidationReport& report,
                                   const std::filesystem::path& source,
                                   const std::filesystem::path& texturePath) {
+    static constexpr const char* seasonalDirectories[] = {
+        "Summer",      "SummerDry", "Spring", "Fall",
+        "Winter",      "WinterSnow", "WinterSnowfall"};
     try {
-        for (const char* season : rendering::map_detail::treeSeasonDirectories) {
+        for (const char* season : seasonalDirectories) {
             const auto directory =
                 assets::resolveCaseInsensitivePath(texturePath.parent_path() / season, true);
             if (!std::filesystem::is_directory(directory)) {
