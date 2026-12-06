@@ -262,12 +262,23 @@ void loadConstantFile(const std::filesystem::path& configPath, const std::string
         if (keyword == "const") {
             Line nameLine;
             Line valueLine;
-            float value = 0.0F;
             if (!reader.readPayload(nameLine, result.diagnostics, "const") ||
-                !reader.readPayload(valueLine, result.diagnostics, "const") ||
-                !parseFloat(valueLine.text, value)) {
+                !reader.readPayload(valueLine, result.diagnostics, "const")) {
                 result.diagnostics.error(line.number, "const", "expected a name and numeric value");
                 continue;
+            }
+            double parsedValue = 0.0;
+            if (!parseDouble(valueLine.text, parsedValue)) {
+                result.diagnostics.error(line.number, "const", "expected a name and numeric value");
+                continue;
+            }
+            constexpr double maxFloat = std::numeric_limits<float>::max();
+            float value = static_cast<float>(parsedValue);
+            if (parsedValue > maxFloat || parsedValue < -maxFloat) {
+                value = std::copysign(std::numeric_limits<float>::max(), parsedValue);
+                result.diagnostics.warning(
+                    valueLine.number, "const",
+                    "value exceeds the finite runtime float range and was saturated");
             }
             result.constants[lower(trim(nameLine.text))] = value;
             continue;

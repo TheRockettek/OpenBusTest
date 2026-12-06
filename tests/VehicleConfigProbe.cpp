@@ -9,6 +9,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <vector>
 
 int main(int argc, char** argv) {
@@ -632,6 +633,55 @@ int main(int argc, char** argv) {
     if (blinkOn == result.constants.end() || blinkOn->second != 0.6F ||
         blinkOff == result.constants.end() || blinkOff->second != 0.4F) {
         std::cerr << "BOM-prefixed constant file did not retain its first constant\n";
+        return 1;
+    }
+    const std::filesystem::path oversizedConstantRoot =
+        openbus::probe::makeProbeDirectory("openbus_vehicle_constant_range_probe");
+    std::filesystem::create_directories(oversizedConstantRoot);
+    const std::filesystem::path oversizedConstantsPath =
+        oversizedConstantRoot / "oversized_constfile.txt";
+    {
+        std::ofstream output(oversizedConstantsPath);
+        output << "[const]\nRHLib_infinity\n400000000000000000000000000000000000000\n"
+                  "[const]\nnegative_limit\n-400000000000000000000000000000000000000\n";
+    }
+    const std::filesystem::path oversizedConstantConfigPath =
+        oversizedConstantRoot / "oversized_constant.bus";
+    {
+        std::ofstream output(oversizedConstantConfigPath);
+        output << "[model]\nmodel.cfg\n[constfile]\n1\noversized_constfile.txt\n";
+    }
+    const VehicleConfig oversizedConstants =
+        loadVehicleConfig(oversizedConstantConfigPath, VehicleFileKind::Bus, false);
+    const auto infinityConstant = oversizedConstants.constants.find("rhlib_infinity");
+    const auto negativeLimitConstant = oversizedConstants.constants.find("negative_limit");
+    const std::size_t saturatedConstantWarnings = static_cast<std::size_t>(std::count_if(
+        oversizedConstants.diagnostics.entries.begin(), oversizedConstants.diagnostics.entries.end(),
+        [](const ConfigurationDiagnostic& diagnostic) {
+            return diagnostic.keyword == "const" &&
+                   diagnostic.severity == ConfigurationDiagnostic::Severity::Warning &&
+                   diagnostic.message.find("saturated") != std::string::npos;
+        }));
+    openbus::probe::removeProbeDirectory(oversizedConstantRoot);
+    if (oversizedConstants.diagnostics.hasErrors() ||
+        infinityConstant == oversizedConstants.constants.end() ||
+        infinityConstant->second != std::numeric_limits<float>::max() ||
+        negativeLimitConstant == oversizedConstants.constants.end() ||
+        negativeLimitConstant->second != -std::numeric_limits<float>::max() ||
+        saturatedConstantWarnings != 2) {
+        std::cerr << "Out-of-range constants were not saturated with diagnostics: errors="
+                  << oversizedConstants.diagnostics.hasErrors() << " infinity="
+                  << (infinityConstant == oversizedConstants.constants.end()
+                          ? 0.0F
+                          : infinityConstant->second)
+                  << " negative="
+                  << (negativeLimitConstant == oversizedConstants.constants.end()
+                          ? 0.0F
+                          : negativeLimitConstant->second)
+                  << " saturated_warnings=" << saturatedConstantWarnings << '\n';
+        for (const ConfigurationDiagnostic& diagnostic : oversizedConstants.diagnostics.entries) {
+            std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
         return 1;
     }
     const std::vector<PassengerPathPoint> cabinPoints = {

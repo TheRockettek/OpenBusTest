@@ -37,6 +37,11 @@ repeatable evidence.
   Signed coordinate variations are retained. The model parser also accepts the
   common two-value `[CTC]` form with an optional mode flag. Regression tests
   cover these forms.
+- Constant-file values outside the finite runtime `float` range are now
+  saturated to the nearest finite limit with an explicit warning. A focused
+  probe covers both signs; four installed London Citybus variants using a
+  `4e38` sentinel now audit as valid with that warning. Exact sentinel behavior
+  relative to OMSI remains unverified.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -59,7 +64,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
 - **Vehicles:** Only representative HTTP scenarios have been captured. A
   one-file-at-a-time audit completed all 761 installed `.bus` files: 641 were
   reported valid and 120 had validation findings before the `[CTC]` and ticket
-  point compatibility fixes. The updated audit reports 653 valid and 108 with
+  point compatibility fixes. The updated audit reports 657 valid and 104 with
   findings. The most common remaining finding groups (which overlap) are
   invalid default driver-camera indices (39 files),
   missing/invalid bounding boxes (26), missing variable/constant references
@@ -78,7 +83,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   type-0 physics remains unsupported. Four type-1 records with descending
   endpoints remain errors because their exact OMSI sign/order semantics have
   not been verified. Other configurations may also be AI-only or trailers and
-  are not proof that 108 player buses are broken; each finding still needs
+  are not proof that 104 player buses are broken; each finding still needs
   classification. The one-file mode avoided the prior whole-tree
   `OpenBusConfigAudit` heap-corruption failure, but a recursive package audit of
   `[Numazu_AI]Rainbow_Series` still crashes. Removing `[viewpoint]` from the
@@ -92,7 +97,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   work.
   Its `Model`, `sound`, and `Script System` subdirectories complete
   separately, including 34 valid OSC files in `Script System`. Per-package and
-  per-subdirectory isolation and resolution/classification of the 108
+  per-subdirectory isolation and resolution/classification of the 104
   per-file findings are still required before the vehicle corpus can be
   considered audited. An HTTP job reporting `succeeded` is insufficient:
   each player-bus case must also report `capture_ready=true` and complete a
