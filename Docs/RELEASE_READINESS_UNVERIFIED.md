@@ -173,6 +173,14 @@ repeatable evidence.
   was enabled for 32 scripts; no Lua selection or fallback was observed, and
   the log contained no error-level entries. No HOF was selected, so timetable
   compatibility remains unverified.
+- A native HTTP run loaded Borzsony-Fictional with the Gemini Stagecoach
+  (`Vehicles/[BP] Gemini/G1_B7_10.6m_ZF_Stagecoach_Standard_Gasket.bus`),
+  reached `ready` and `capture_ready=true`, and completed six standard views
+  plus a manifest. The captured state reported 105 passenger routes, 15
+  traffic vehicles, 580 waiting passengers, and an empty `last_error`. Native
+  OSC was enabled for 32 scripts; no Lua selection or fallback was observed,
+  and the log contained no error-level entries. No HOF was selected, so this
+  is not timetable validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
