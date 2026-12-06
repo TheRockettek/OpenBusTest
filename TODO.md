@@ -148,6 +148,10 @@ verified OMSI parity:
 - [ ] Validate the combined system on real maps and buses across clear, fog,
   rain, snow, ice, day/night and cabin heating. Record unsupported controls,
   missing data and native OMSI comparisons separately from local regressions.
+  A native HTTP smoke capture now covers BRT Berlin with
+  `MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus` at noon in clear weather
+  (`capture_ready=true`, capture job succeeded); the other weather/lighting
+  conditions, additional map/vehicle pairs and OMSI comparisons remain open.
 
 ## 1. Lock down physics and wheel stability
 
@@ -935,8 +939,10 @@ for alignment is not mistaken for supporting it.
 - [~] Native and converted Lua backends now preserve the top string on chained
   `(S.$...)` stores, and native system-macro dispatch enforces object-kind
   availability like Lua registration. A cross-backend probe covers chained
-  stores. Exact OMSI parity for string-store stack behavior and out-of-kind
-  macro calls still needs independent verification.
+  stores. The native compiler also treats the observed `$++` token as a string
+  no-op. Exact OMSI parity for string-store stack behavior, out-of-kind macro
+  calls, and other unknown dollar-prefixed words still needs independent
+  verification.
 - [~] Verify OMSI parity for `NrSpecRandom`; OpenBus now provides deterministic
   seeded output, and both backends reject non-finite/out-of-range seeds with a
   once-per-runtime warning instead of performing undefined conversions.

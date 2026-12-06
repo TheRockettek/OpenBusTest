@@ -24,8 +24,9 @@ Other BUS gaps include the complete configurable input map and vehicle-family-sp
 
 The native OSC backend is selected by default and fails closed on compilation
 errors; it does not silently switch to Lua. Set `OPENBUS_SCRIPT_BACKEND=lua` to
-explicitly select the Lua backend. Both script backends preserve the float-stack
-condition across `{if}` / `{else}` branches and macro calls. This is required by
+explicitly select the Lua backend. The native compiler treats the installed
+`$++` compatibility token as a string no-op. Both script backends preserve the
+float-stack condition across `{if}` / `{else}` branches and macro calls. This is required by
 the DL05 front-door interlock: the door macro combines the caller's retained
 condition with the ramp interlock. The `bus_20h-switch` control enables the stop
 brake, not the separate parking brake; normal electrical, speed, and ramp

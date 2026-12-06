@@ -1366,7 +1366,7 @@ int main() {
                     playerBusConfigPath = busConfigPath;
                     articulatedRear = createArticulatedRear(
                         *playerVehicle, playerBusConfigPath, busPlacement, *simulation,
-                        !benchmarkMode && !startupSelection.spawnInBus,
+                        !benchmarkMode,
                         {AssetLoadingMode::Deferred, AssetLoadingMode::Eager});
                     if (articulatedRear.vehicle != nullptr) {
                         playerVehicle->attachPassengerServiceSection(*articulatedRear.vehicle);

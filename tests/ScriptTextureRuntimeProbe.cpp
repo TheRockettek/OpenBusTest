@@ -735,6 +735,23 @@ int main() {
                   << "\n";
         return 1;
     }
+    const std::filesystem::path stringNoOpScript = root / "string_noop_operator.osc";
+    {
+        std::ofstream source(stringNoOpScript);
+        source << "{init}\n\"caption\" $++\n{end}\n";
+    }
+    OscProgram stringNoOpProgram;
+    std::string stringNoOpError;
+    if (!compileOscToBytecode(stringNoOpScript, stringNoOpProgram, stringNoOpError)) {
+        std::cerr << "OMSI no-op string compatibility token was rejected: " << stringNoOpError
+                  << "\n";
+        return 1;
+    }
+    const auto& stringNoOpCode = stringNoOpProgram.functions.at("init");
+    if (stringNoOpCode.size() != 2 || stringNoOpCode[1].opcode != OscOpcode::StringNoOp) {
+        std::cerr << "OMSI $++ compatibility token did not compile as a string no-op\n";
+        return 1;
+    }
     const std::string generatedCompareSource = readTextFile(generatedLuaPath(stringCompareScript));
     if (generatedCompareSource.find("a>=b and 1 or 0") == std::string::npos) {
         std::cerr << "Lua converter did not emit string >= comparison for $=>\n";

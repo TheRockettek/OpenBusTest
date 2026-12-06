@@ -23,6 +23,12 @@ repeatable evidence.
   `G1_B7_10.6m_ZF_First_Standard_NewDash.bus`. Both reported
   `capture_ready=true`; capture jobs completed and produced the standard view
   set and manifest.
+- A further native HTTP scenario loaded BRT Berlin with
+  `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
+  reported `capture_ready=true` and an empty `last_error`, and completed a
+  capture containing the standard views, driver view 7, and manifest. This
+  exercised the installed two-value `[CTC]` model form and articulated startup;
+  it covers one map/vehicle pair only.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
@@ -55,14 +61,14 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   reported valid and 120 had validation findings before the `[CTC]` and ticket
   point compatibility fixes. The updated audit reports 650 valid and 111 with
   findings, with no unexpected audit-process exits. The most common remaining
-  finding
-  groups (which overlap) were invalid default driver-camera indices (39 files),
+  finding groups (which overlap) were invalid default driver-camera indices
+  (39 files),
   missing/invalid bounding boxes (26), missing variable/constant references
   (21), missing center-of-gravity values (19), mass findings (10), coupling
   records (9), and model-parent references (4). The prior six CTC and three
   ticket-point parsing findings no longer occur.
   These include configurations that may be AI-only or trailers and are not
-  proof that 120 player buses are broken; each finding still needs
+  proof that 111 player buses are broken; each finding still needs
   classification. The one-file mode avoided the prior whole-tree
   `OpenBusConfigAudit` heap-corruption failure, but a recursive package audit of
   `[Numazu_AI]Rainbow_Series` still crashes. Removing `[viewpoint]` from the
@@ -76,7 +82,7 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   work.
   Its `Model`, `sound`, and `Script System` subdirectories complete
   separately, including 34 valid OSC files in `Script System`. Per-package and
-  per-subdirectory isolation and resolution/classification of the 120
+  per-subdirectory isolation and resolution/classification of the 111
   per-file findings are still required before the vehicle corpus can be
   considered audited. An HTTP job reporting `succeeded` is insufficient:
   each player-bus case must also report `capture_ready=true` and complete a

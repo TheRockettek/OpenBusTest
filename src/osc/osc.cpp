@@ -1491,7 +1491,8 @@ class BytecodeCompiler {
             emit(code, OscOpcode::StringLessEqual);
         } else if (op == "$>=" || op == "$=>") {
             emit(code, OscOpcode::StringGreaterEqual);
-        } else if (op == "$") {
+        } else if (op == "$" || op == "$++") {
+            // `$++` is an observed OMSI compatibility token with no stack effect.
             emit(code, OscOpcode::StringNoOp);
         } else if (op == "$msg") {
             emit(code, OscOpcode::DebugString);
