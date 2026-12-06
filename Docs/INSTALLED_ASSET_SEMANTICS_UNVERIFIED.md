@@ -55,6 +55,34 @@ Do not clamp this value or relax the renderer's material validation until the
 O3D convention is established with authoritative format evidence or native
 OMSI comparison. The Berlin-300 release gate remains open.
 
+## E400 passenger-cabin ticket-point records
+
+- Installed example: `Vehicles\Dennis_Enviro400\model\passengercabin.cfg`,
+  with `[ticket_sale_money_point]` at line 105 and
+  `[ticket_sale_change_point]` at line 112.
+- The E400 bus configuration audits as valid, but the audit reports both
+  unsuffixed passenger-cabin records as unhandled/unknown.
+- OpenBus currently parses the suffixed `_2` forms, retaining three position
+  values, two coordinate variations, and an optional animation-parent name.
+  The checked-in native keyword catalog confirms dispatch entries for the
+  unsuffixed names but does not recover their payload layout or consumer.
+
+Do not alias these records to the `_2` parser until their native field layout
+and runtime behavior are established.
+
+## E400 model `[viewpont]` records
+
+- Installed example: `Vehicles\Dennis_Enviro400\model\model_E400_NWFB_LTE.cfg`,
+  with `[viewpont]` at lines 3351 and 3370.
+- `OpenBusConfigAudit` reports both as unknown model-config tags. The E400
+  scenario nevertheless reached `capture_ready` and produced a capture, which
+  does not establish that the records are safely ignorable.
+- The spelling resembles a typo for another view-related keyword, but no
+  authoritative mapping has been verified.
+
+Do not normalize this spelling or infer camera behavior without checking the
+source asset documentation or comparing the native runtime.
+
 ## Required follow-up
 
 1. Establish each record's native meaning and valid boundaries.

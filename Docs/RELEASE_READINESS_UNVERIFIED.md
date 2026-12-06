@@ -34,6 +34,19 @@ repeatable evidence.
   were inspected. This is a local rendering/API smoke matrix for one
   map/vehicle pair, not visual OMSI parity or validation of ice accumulation
   or cabin heating.
+- Native HTTP captures also loaded Bad Karlstein with
+  `Vehicles/MAN_DL05/MAN_DL05.bus` and `BotW 2.9` with
+  `Vehicles/Dennis_Enviro400/E400_NWFB_fictional.bus` plus
+  `Vehicles/Dennis_Enviro400/BoTW.hof`. Both scenarios reached `ready`,
+  reported `capture_ready=true` and an empty `last_error`, and completed
+  standard-view captures. Bad Karlstein reported 20 passenger routes, two
+  traffic vehicles, and 208 waiting passengers. BotW reported 20 passenger
+  routes, 20 traffic vehicles, and 208 waiting passengers, but zero timetable
+  lines/courses/trips despite the selected HOF; timetable compatibility is not
+  established. The E400 audit reports the bus as valid but warns about
+  unhandled unsuffixed passenger-cabin ticket-point records and unknown
+  `[viewpont]` model records. Their semantics remain unresolved in
+  [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a

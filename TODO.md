@@ -158,6 +158,18 @@ verified OMSI parity:
   nighttime images were inspected. The run exercises one map/bus pair only and
   does not validate accumulated ice, cabin heating, or OMSI parity; additional
   map/vehicle pairs and those remaining checks are still open.
+  A native HTTP capture also loaded Bad Karlstein with
+  `Vehicles/MAN_DL05/MAN_DL05.bus`; the state had 20 passenger routes, two
+  traffic vehicles, 208 waiting passengers, no selected HOF, and no timetable
+  entries. A separate capture loaded `BotW 2.9` with
+  `Vehicles/Dennis_Enviro400/E400_NWFB_fictional.bus` and
+  `Vehicles/Dennis_Enviro400/BoTW.hof`; the API reported ready and
+  `capture_ready=true`, but zero timetable lines/courses/trips. These are
+  rendering/startup checks, not timetable validation. The E400 audit reports
+  the bus as valid but still warns that passenger-cabin
+  `[ticket_sale_money_point]` and `[ticket_sale_change_point]` are unhandled
+  and that `[viewpont]` is unknown in its model CFG; their intended semantics
+  are recorded in `Docs/INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md`.
   A native-backend HTTP capture also covers Cotterell with
   `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
   timetable lines/courses/trips and two itinerary-inaccurate AI prefix
