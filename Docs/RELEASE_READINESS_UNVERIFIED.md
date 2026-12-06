@@ -47,6 +47,14 @@ repeatable evidence.
   unhandled unsuffixed passenger-cabin ticket-point records and unknown
   `[viewpont]` model records. Their semantics remain unresolved in
   [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
+- Bad Kinzau 3 also reached `ready` with MAN DL05 (37 passenger routes, 30
+  traffic vehicles, 460 waiting passengers) and completed a standard-view
+  capture. HTTP scenario attempts for Baumgarten and Berlin-Gatow und Kladow
+  did not reach ready within bounded waits: their jobs remained running while
+  the API stayed at the menu with no selected map. Baumgarten's log reached
+  scene loading for 111 tiles; Berlin-Gatow emitted configuration diagnostics
+  but no ready state or capture. Neither map is counted as validated, and
+  these runtime-load blockers require separate diagnosis.
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a

@@ -170,6 +170,14 @@ verified OMSI parity:
   `[ticket_sale_money_point]` and `[ticket_sale_change_point]` are unhandled
   and that `[viewpont]` is unknown in its model CFG; their intended semantics
   are recorded in `Docs/INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md`.
+  Bad Kinzau 3 also reached ready with MAN DL05 (37 passenger routes, 30
+  traffic vehicles, 460 waiting passengers) and completed a standard-view
+  capture. In contrast, HTTP scenario attempts for Baumgarten and
+  Berlin-Gatow und Kladow did not reach ready within bounded waits: both jobs
+  remained running while the API stayed at the menu with no selected map.
+  Baumgarten's runtime log reached scene loading for 111 tiles before
+  progress stopped; Berlin-Gatow emitted configuration diagnostics but no
+  ready state or capture. These maps remain blocked, not validated.
   A native-backend HTTP capture also covers Cotterell with
   `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
   timetable lines/courses/trips and two itinerary-inaccurate AI prefix
