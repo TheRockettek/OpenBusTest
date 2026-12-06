@@ -223,6 +223,10 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                 restoreSetupDialogSize = true;
                 mapLoadError = error.what();
                 selectedDefinition = selection.mapDefinition;
+                if (controlApi != nullptr && !selection.controlJobId.empty()) {
+                    controlApi->complete(selection.controlJobId, false, mapLoadError);
+                    selection.controlJobId.clear();
+                }
                 gameLog.Error("Initial map tile loading failed: " + mapLoadError);
             }
             if (waitingForInitialMapWindow) {

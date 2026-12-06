@@ -238,6 +238,14 @@ int main() {
                     pendingScenarioCommand->payload)
                      .spawnInBus,
                 "scenario requests should allow explicitly starting on foot");
+        const std::string initialMapFailure =
+            "Could not resolve Diligent map spline profile: missing.sli";
+        api.complete(pendingScenarioJobId, false, initialMapFailure);
+        const auto failedScenarioJob = client.Get("/api/v1/jobs?id=" + pendingScenarioJobId);
+        require(failedScenarioJob && failedScenarioJob->status == 200 &&
+                    Json::parse(failedScenarioJob->body)["status"] == "failed" &&
+                    Json::parse(failedScenarioJob->body)["message"] == initialMapFailure,
+                "initial map-load errors should be reported as failed scenario jobs");
 
         bool rejectedCapturePath = false;
         try {

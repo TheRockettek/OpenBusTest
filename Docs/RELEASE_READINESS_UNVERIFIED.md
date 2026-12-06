@@ -9,6 +9,10 @@ repeatable evidence.
 
 - The native OSC backend is the default and does not fall back to Lua when
   compilation fails. Lua remains available only when explicitly selected.
+- HTTP scenario jobs now fail with the load error when initial spawn-area tile
+  preparation throws instead of remaining `running` after the setup menu
+  returns. The focused API probe covers failed-job reporting, and a trace-enabled
+  Haren retry returned the missing-profile error in the job result.
 - `OpenBusScriptTextureRuntimeProbe` verifies that failed native compilation
   does not execute generated Lua, while explicit Lua selection still works.
 - A mesh-level `[matl_item]` without a preceding `[matl]` now creates an
@@ -68,16 +72,29 @@ repeatable evidence.
   and active-tile loading began, but progress stopped after five terrain tiles:
   six parsed items were waiting for assets, with all four asset workers active
   and six tasks queued. No further progress appeared during the final bounded
-  wait. The exact blocking work is unknown; this is not evidence that the map
-  failed parsing or reached ready, and Haren is not counted as validated.
+  wait. The blocker was not isolated in that attempt; later trace evidence below
+  identifies a missing add-on profile. This is not evidence that the map
+  reached ready, and Haren is not counted as validated.
 - A second Haren attempt after the scenery model-config fixes started loading
   the 76-tile scene and parsed its tile index, but the last log entry was
   `Map tile index parsed; connecting road and traffic route networks.` The job
   remained `running`, API state stayed at `phase=menu` with no selected map or
   bus, and neither index-phase completion nor a capture appeared during a
-  further four-minute wait. This points to a stall during road/traffic network
-  finalization, but does not isolate the blocking operation. Haren remains
-  unvalidated.
+  further four-minute wait. That trace-less run did not establish a
+  network-finalization hang; a later trace-enabled retry exposed a hard
+  missing-asset failure during initial tile loading.
+- A trace-enabled Haren HTTP run logged `Initial map tile loading failed:
+  Could not resolve Diligent map spline profile:
+  Splines\ADDON_Bad_Huegelsdorf\Randstein_01.sli`. The referenced file and the
+  `Splines\ADDON_Bad_Huegelsdorf` and
+  `Sceneryobjects\ADDON_Bad_Huegelsdorf` folders are absent from the installed
+  root. `OpenBusMapAssetCheck` scanned 76 tiles and reported 165 missing spline
+  references (37 unique profiles) and 2,869 missing scenery-object references;
+  2,858 object references resolve into the absent add-on pack (755 unique
+  objects). Its 3,899 total findings also include unsupported records and the
+  report explicitly remains incomplete. The API job now fails promptly with
+  the missing profile path, but no ready state or capture is possible until
+  the required asset pack is installed. Haren is not counted as validated.
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a

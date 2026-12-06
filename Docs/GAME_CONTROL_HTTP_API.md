@@ -104,12 +104,13 @@ succeed.
 The request is applied through the normal startup menu catalogs. When issued
 while a map is running, OpenBus returns to the menu before loading the new
 scenario. The job remains `running` through app initialization and succeeds
-when the runtime publishes a ready state. A second pending scenario is
-rejected. Queued runtime commands are
-marked failed with a cancellation message when a scenario change supersedes
-them; runtime commands submitted while a scenario change is pending are
-rejected. This prevents old settings from being unexpectedly applied to the
-replacement scenario.
+when the runtime publishes a ready state. If initial spawn-area tile loading
+fails, the job is marked `failed` with the load error instead of remaining
+`running` after the setup menu returns. A second pending scenario is rejected.
+Queued runtime commands are marked failed with a cancellation message when a
+scenario change supersedes them; runtime commands submitted while a scenario
+change is pending are rejected. This prevents old settings from being
+unexpectedly applied to the replacement scenario.
 
 ### `POST /api/v1/commands`
 
