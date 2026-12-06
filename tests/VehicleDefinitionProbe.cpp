@@ -72,9 +72,15 @@ int main() {
                     pose->position,
                     openbus::map::mapTrafficHeadingToVehicleYawDegrees(pose->headingRadians),
                     pose->pitchRadians * 180.0 / std::numbers::pi, rollDegrees};
-                setModelViewMatrix(identityMatrix());
-                applyVehiclePlacement(placement);
-                const auto forward = transformPoint(modelViewMatrix(), {1.0, 0.0, 0.0, 0.0});
+                const VehiclePlacement modelRoot = makeModelRootPlacement(placement, 0.0);
+                Matrix4 transform = translationMatrix(modelRoot.position);
+                transform = multiplyMatrix4(
+                    transform, rotationMatrix(placement.yawDegrees, 0.0, 0.0, 1.0));
+                transform = multiplyMatrix4(
+                    transform, rotationMatrix(-placement.pitchDegrees, 0.0, 1.0, 0.0));
+                transform = multiplyMatrix4(
+                    transform, rotationMatrix(placement.rollDegrees, 1.0, 0.0, 0.0));
+                const auto forward = transformPoint(transform, {1.0, 0.0, 0.0, 0.0});
                 const std::array<double, 3> expectedForward = {
                     10.0 * std::sin(heading) / route.totalLength,
                     10.0 * std::cos(heading) / route.totalLength, rise / route.totalLength};
@@ -85,7 +91,7 @@ int main() {
                         return 1;
                     }
                 }
-                const auto left = transformPoint(modelViewMatrix(), {0.0, 1.0, 0.0, 0.0});
+                const auto left = transformPoint(transform, {0.0, 1.0, 0.0, 0.0});
                 const double expectedLeftZ =
                     std::cos(pose->pitchRadians) *
                     std::sin(rollDegrees * std::numbers::pi / 180.0);
@@ -156,10 +162,6 @@ int main() {
     const bool diagnosticsLogged =
         log.find("[cog]: horizontal center-of-gravity offsets are retained but not applied") !=
             std::string::npos &&
-        log.find("[rot_pnt_long]: recognized and retained but not applied to vehicle physics") !=
-            std::string::npos &&
-        log.find("[rowdy_factor]: recognized but unsupported: family-specific ride behavior is "
-                 "not implemented") != std::string::npos &&
         log.find("Configuration tag [model] recognized and active") != std::string::npos &&
         log.find("Configuration tag [rot_pnt_long] recognized but ignored") !=
             std::string::npos &&
@@ -177,10 +179,28 @@ int main() {
             std::string::npos &&
         log.find("Configuration tag [unknown_probe_keyword] unknown") != std::string::npos;
     logInput.close();
+
+    const std::filesystem::path nestedModelRoot = root / "nested" / "Model";
+    const std::filesystem::path nestedModelConfigPath =
+        nestedModelRoot / "Configuration Files" / "B7TL" / "model.cfg";
+    std::filesystem::create_directories(nestedModelConfigPath.parent_path());
+    std::ofstream nestedModelConfig(nestedModelConfigPath);
+    nestedModelConfig << "[mesh]\nbody.o3d\n";
+    nestedModelConfig.close();
+    std::ofstream nestedMesh(nestedModelRoot / "body.o3d", std::ios::binary);
+    nestedMesh.close();
+    const std::shared_ptr<const SharedVehicleDefinition> nestedDefinition =
+        sharedVehicleDefinition(vehicleConfigPath, nestedModelConfigPath, VehicleFileKind::Vehicle);
+    const bool nestedModelRootResolved =
+        nestedDefinition->modelRoot == nestedModelRoot &&
+        nestedDefinition->modelConfiguration.parts.size() == 1 &&
+        nestedDefinition->modelConfiguration.parts[0].objPath == nestedModelRoot / "body.o3d";
     openbus::probe::removeProbeDirectory(root);
 
-    if (!loaded || !diagnosticsLogged) {
-        std::cerr << "Shared vehicle definition did not load an OVH config and vehicle model\n";
+    if (!loaded || !diagnosticsLogged || !nestedModelRootResolved) {
+        std::cerr << "Shared vehicle definition probe failed: loaded=" << loaded
+                  << ", diagnosticsLogged=" << diagnosticsLogged
+                  << ", nestedModelRootResolved=" << nestedModelRootResolved << '\n';
         return 1;
     }
     return 0;

@@ -27,12 +27,21 @@ std::string normalizedConfigPath(const std::filesystem::path& path) {
 }
 
 std::filesystem::path modelRootFor(const std::filesystem::path& modelConfigPath) {
-    const std::filesystem::path directory = modelConfigPath.parent_path();
-    std::string directoryName = directory.filename().string();
-    std::transform(
-        directoryName.begin(), directoryName.end(), directoryName.begin(),
-        [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
-    return directoryName == "configuration files" ? directory.parent_path() : directory;
+    for (std::filesystem::path directory = modelConfigPath.parent_path(); !directory.empty();) {
+        std::string directoryName = directory.filename().string();
+        std::transform(
+            directoryName.begin(), directoryName.end(), directoryName.begin(),
+            [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+        if (directoryName == "model") {
+            return directory;
+        }
+        const std::filesystem::path parent = directory.parent_path();
+        if (parent == directory) {
+            break;
+        }
+        directory = parent;
+    }
+    return modelConfigPath.parent_path();
 }
 
 } // namespace
