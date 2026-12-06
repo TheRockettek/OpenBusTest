@@ -2,6 +2,7 @@
 
 #include "assets/ObjLoader.h"
 #include "config/ModelConfigTypes.h"
+#include "core/Utf8Path.h"
 
 #include <algorithm>
 #include <cctype>
@@ -16,7 +17,7 @@ namespace openbus::map {
 inline std::string sceneryTextureBasename(const std::string& name) {
     std::string normalized = name;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
-    std::string basename = std::filesystem::path(normalized).filename().string();
+    std::string basename = openbus::pathToUtf8(openbus::pathFromUtf8(normalized).filename());
     std::transform(basename.begin(), basename.end(), basename.begin(),
                    [](unsigned char value) { return static_cast<char>(std::tolower(value)); });
     return basename;

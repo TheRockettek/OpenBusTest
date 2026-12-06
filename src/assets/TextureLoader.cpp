@@ -309,8 +309,9 @@ bool readBmpImage(const std::filesystem::path& path, Image& image) {
     const std::uint16_t bitsPerPixel = static_cast<std::uint16_t>(header[28] | (header[29] << 8));
     const std::uint32_t compression = headerU32(30);
     const std::uint32_t colorsUsed = headerU32(46);
-    if (dibHeaderSize < 40 || width <= 0 || height == 0 || compression != 0 ||
-        (bitsPerPixel != 8 && bitsPerPixel != 24 && bitsPerPixel != 32)) {
+    const bool bitFields16 = compression == 3 && bitsPerPixel == 16;
+    if (dibHeaderSize < 40 || width <= 0 || height == 0 || (compression != 0 && !bitFields16) ||
+        (bitsPerPixel != 8 && bitsPerPixel != 16 && bitsPerPixel != 24 && bitsPerPixel != 32)) {
         return false;
     }
     if (height == std::numeric_limits<std::int32_t>::min()) {
@@ -318,6 +319,55 @@ bool readBmpImage(const std::filesystem::path& path, Image& image) {
     }
     const int absoluteHeight = std::abs(height);
     const int channels = bitsPerPixel / 8;
+    struct BmpColorMask {
+        std::uint32_t mask = 0;
+        unsigned int shift = 0;
+        std::uint32_t maximum = 0;
+    };
+    std::array<BmpColorMask, 3> colorMasks;
+    if (bitsPerPixel == 16) {
+        std::array<std::uint32_t, 3> rawMasks = {0x7c00U, 0x03e0U, 0x001fU};
+        if (bitFields16) {
+            const std::uint64_t maskOffset = dibHeaderSize >= 52 ? 54ULL : 14ULL + dibHeaderSize;
+            if (maskOffset > pixelOffset || 12ULL > pixelOffset - maskOffset) {
+                return false;
+            }
+            std::array<std::uint8_t, 12> maskBytes = {};
+            input.seekg(static_cast<std::streamoff>(maskOffset));
+            input.read(reinterpret_cast<char*>(maskBytes.data()),
+                       static_cast<std::streamsize>(maskBytes.size()));
+            if (!input) {
+                return false;
+            }
+            for (std::size_t channel = 0; channel < rawMasks.size(); ++channel) {
+                const std::size_t offset = channel * 4;
+                rawMasks[channel] = static_cast<std::uint32_t>(maskBytes[offset]) |
+                                    (static_cast<std::uint32_t>(maskBytes[offset + 1]) << 8) |
+                                    (static_cast<std::uint32_t>(maskBytes[offset + 2]) << 16) |
+                                    (static_cast<std::uint32_t>(maskBytes[offset + 3]) << 24);
+            }
+        }
+        for (std::size_t channel = 0; channel < rawMasks.size(); ++channel) {
+            std::uint32_t normalizedMask = rawMasks[channel];
+            if (normalizedMask == 0 || normalizedMask > 0xffffU) {
+                return false;
+            }
+            for (std::size_t other = 0; other < channel; ++other) {
+                if ((rawMasks[channel] & rawMasks[other]) != 0) {
+                    return false;
+                }
+            }
+            unsigned int shift = 0;
+            while ((normalizedMask & 1U) == 0) {
+                normalizedMask >>= 1;
+                ++shift;
+            }
+            if ((normalizedMask & (normalizedMask + 1U)) != 0) {
+                return false;
+            }
+            colorMasks[channel] = {rawMasks[channel], shift, normalizedMask};
+        }
+    }
     std::vector<std::array<std::uint8_t, 4>> palette;
     if (bitsPerPixel == 8) {
         const std::uint32_t paletteEntries = colorsUsed == 0 ? 256 : colorsUsed;
@@ -387,6 +437,17 @@ bool readBmpImage(const std::filesystem::path& path, Image& image) {
                 }
                 std::copy(palette[paletteIndex].begin(), palette[paletteIndex].end(),
                           image.rgba.begin() + static_cast<std::ptrdiff_t>(targetIndex));
+            } else if (bitsPerPixel == 16) {
+                const std::uint32_t pixel =
+                    static_cast<std::uint32_t>(source[sourceIndex]) |
+                    (static_cast<std::uint32_t>(source[sourceIndex + 1]) << 8);
+                for (std::size_t channel = 0; channel < colorMasks.size(); ++channel) {
+                    const BmpColorMask& colorMask = colorMasks[channel];
+                    const std::uint32_t value = (pixel & colorMask.mask) >> colorMask.shift;
+                    image.rgba[targetIndex + channel] = static_cast<std::uint8_t>(
+                        (value * 255U + colorMask.maximum / 2U) / colorMask.maximum);
+                }
+                image.rgba[targetIndex + 3] = 255;
             } else {
                 image.rgba[targetIndex + 0] = source[sourceIndex + 2];
                 image.rgba[targetIndex + 1] = source[sourceIndex + 1];

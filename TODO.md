@@ -288,8 +288,10 @@ motion checks in both supported rendering modes.
   the decoded fallback renders after retrying the same cache entry.
 - [~] Automated probes cover PNG RGBA, 32-bit alpha TGA, indexed/RLE TGA,
   DXT1/DXT4/DXT5 DDS, transmap alpha, lightmap, and free-texture rendering.
-  JPEG decoding is covered by a compact grayscale fixture, and all five
-  texture address modes are checked from CFG parsing through GL enum mapping.
+  JPEG decoding is covered by a compact grayscale fixture. BMP decoding now
+  covers 16-bit BI_RGB 5-5-5 and BI_BITFIELDS RGB565, including rejection of
+  overlapping masks. All five texture address modes are checked from CFG
+  parsing through GL enum mapping.
   Inline SCO address directives are recognized by both scenery and model
   loaders; GPU coverage verifies border sampling on both axes and wrap-state
   changes on a shared texture. Representative scenery parity remains unverified.

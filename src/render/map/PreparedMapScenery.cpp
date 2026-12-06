@@ -299,10 +299,10 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             if (state != nullptr && !state->textureName.empty()) {
                 textureName = state->textureName;
                 const std::string stateTexture =
-                    openbus::pathToUtf8(std::filesystem::path(state->textureName).filename());
+                    openbus::map::sceneryTextureBasename(state->textureName);
                 const auto materialForTexture = std::find_if(
                     parsed.materials.begin(), parsed.materials.end(), [&](const auto& entry) {
-                        return std::filesystem::path(entry.second.textureName).filename() ==
+                        return openbus::map::sceneryTextureBasename(entry.second.textureName) ==
                                stateTexture;
                     });
                 if (materialForTexture != parsed.materials.end()) {

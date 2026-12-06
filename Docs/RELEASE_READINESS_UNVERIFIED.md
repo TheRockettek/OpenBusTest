@@ -13,6 +13,13 @@ repeatable evidence.
   preparation throws instead of remaining `running` after the setup menu
   returns. The focused API probe covers failed-job reporting, and a trace-enabled
   Haren retry returned the missing-profile error in the job result.
+- BMP decoding now supports 16-bit BI_RGB (5-5-5) and BI_BITFIELDS images with
+  validated contiguous, non-overlapping channel masks. Synthetic RGB565 and
+  invalid-mask cases pass, and the installed Baumgarten `str_asphdrk.bmp`
+  decodes directly. Baumgarten also exposed Windows-1252 strings in installed
+  configuration files; the shared config reader now normalizes UTF-8 and
+  Windows-1252 text to UTF-8, and scenery material matching uses UTF-8-safe
+  basename handling.
 - `OpenBusScriptTextureRuntimeProbe` verifies that failed native compilation
   does not execute generated Lua, while explicit Lua selection still works.
 - A mesh-level `[matl_item]` without a preceding `[matl]` now creates an
@@ -59,12 +66,26 @@ repeatable evidence.
   [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
 - Bad Kinzau 3 also reached `ready` with MAN DL05 (37 passenger routes, 30
   traffic vehicles, 460 waiting passengers) and completed a standard-view
-  capture. HTTP scenario attempts for Baumgarten and Berlin-Gatow und Kladow
-  did not reach ready within bounded waits: their jobs remained running while
-  the API stayed at the menu with no selected map. Baumgarten's log reached
-  scene loading for 111 tiles; Berlin-Gatow emitted configuration diagnostics
-  but no ready state or capture. Neither map is counted as validated, and
-  these runtime-load blockers require separate diagnosis.
+  capture. Earlier bounded HTTP attempts for Baumgarten and Berlin-Gatow und
+  Kladow did not reach `ready`; Baumgarten reached 111 tiles before failing.
+  After the BMP and Windows-1252 fixes above, a new native HTTP run loaded
+  Baumgarten with `Vehicles/MAN_DL05/MAN_DL05.bus`, reached `ready` with
+  `capture_ready=true` and an empty `last_error`, and completed a six-image
+  capture plus manifest. The state reported seven passenger routes, 328
+  waiting passengers, no traffic vehicles, and no timetable lines/courses/trips
+  because no HOF was selected. The log confirmed native OSC for 25 scripts;
+  no Lua selection or fallback was observed. This is map/player startup and
+  rendering evidence, not timetable or full asset-parity validation.
+  Berlin-Gatow still fails because its map references the absent
+  `Texture\\Bahnmap_Stein_Moos.bmp`; it has no ready state or capture and is not
+  counted as validated.
+- The Baumgarten validation process emitted no `[ERROR]`-level log entries,
+  but its initialization/runtime logs contained 170 unhandled-configuration-tag
+  warnings across 24 distinct tags, plus empty-transmap, timetable-origin, and
+  missing-texture warnings. Some tags were already cataloged; newly observed
+  installed-only tags and their unresolved semantics are listed in
+  [UNIMPLEMENTED_CONFIGURATION_KEYWORDS.md](UNIMPLEMENTED_CONFIGURATION_KEYWORDS.md).
+  These logs are not evidence that the installed corpus is warning-free.
 - A fresh bounded HTTP attempt on Haren with MAN DL05 remained `running` with
   `scenario selection is being applied` for four minutes. The API state stayed
   at `phase=menu` with no selected map or bus and `capture_ready=false`; no

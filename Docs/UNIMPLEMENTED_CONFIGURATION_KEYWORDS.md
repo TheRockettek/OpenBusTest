@@ -132,6 +132,26 @@ validation notes.
 
 See [scenery status](IMPLEMENTATION_STATUS_SCENERY.md).
 
+## Additional installed-keyword findings
+
+The Baumgarten validation process emitted these additional unhandled-tag
+warnings while initializing installed assets. Names are grouped by their
+reported configuration context; no semantics or aliases are inferred:
+
+| Keyword(s) / context | Status | Details |
+| --- | --- | --- |
+| `[achse_inertia_inv]` in vehicle axle blocks | Not implemented | The axle subdirective is not applied. |
+| `[setbone]` in model CFG | Not implemented | Generic model bone bindings are not applied. |
+| `[Warnblinker]` in model animation | Not implemented | The animation operation is not applied. |
+| `[pos_x]`, `[pos_y]`, `[dir_x]`, `[dir_y]`, `[up_x]`, `[up_y]` in scenery-object attachments | Not implemented | Attachment operations are not applied; coordinate and direction semantics remain unverified. |
+| `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
+| `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |
+
+Other warnings in that process included repeated empty `[matl_transmap]`
+records, map timetable-origin diagnostics, and a small set of missing
+`Kennz.bmp` texture lookups. Their owning assets and remaining impact still
+need corpus-wide classification.
+
 ## Sound configuration and audio data
 
 | Keyword(s) / behavior | Status | Details |

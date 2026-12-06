@@ -82,6 +82,36 @@ std::vector<std::uint8_t> rgb16Tiff() {
     return bytes;
 }
 
+std::vector<std::uint8_t> rgb565Bmp() {
+    constexpr std::uint32_t pixelOffset = 70;
+    std::vector<std::uint8_t> bytes(pixelOffset, 0);
+    const auto writeBmpU32 = [&bytes](std::size_t offset, std::uint32_t value) {
+        bytes[offset + 0] = static_cast<std::uint8_t>(value & 0xffU);
+        bytes[offset + 1] = static_cast<std::uint8_t>((value >> 8) & 0xffU);
+        bytes[offset + 2] = static_cast<std::uint8_t>((value >> 16) & 0xffU);
+        bytes[offset + 3] = static_cast<std::uint8_t>((value >> 24) & 0xffU);
+    };
+    bytes[0] = 'B';
+    bytes[1] = 'M';
+    writeBmpU32(2, pixelOffset + 8);
+    writeBmpU32(10, pixelOffset);
+    writeBmpU32(14, 56);
+    writeBmpU32(18, 2);
+    writeBmpU32(22, 2);
+    bytes[26] = 1;
+    bytes[28] = 16;
+    writeBmpU32(30, 3);
+    writeBmpU32(34, 8);
+    writeBmpU32(54, 0xf800U);
+    writeBmpU32(58, 0x07e0U);
+    writeBmpU32(62, 0x001fU);
+    appendU16(bytes, 0x001fU);
+    appendU16(bytes, 0xffffU);
+    appendU16(bytes, 0xf800U);
+    appendU16(bytes, 0x07e0U);
+    return bytes;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -89,8 +119,7 @@ int main(int argc, char** argv) {
     openbus::rendering::Image sourceImage;
     sourceImage.width = 2;
     sourceImage.height = 2;
-    sourceImage.rgba = {0, 10, 20, 255, 40, 20, 40, 255,
-                        80, 30, 60, 255, 120, 40, 80, 255};
+    sourceImage.rgba = {0, 10, 20, 255, 40, 20, 40, 255, 80, 30, 60, 255, 120, 40, 80, 255};
     openbus::rendering::Image scaledImage;
     valid &= require(openbus::rendering::TextureLoader::scaleImage(sourceImage, 0.5, scaledImage),
                      "area resampler reduces a decoded image");
@@ -106,8 +135,7 @@ int main(int argc, char** argv) {
                          openbus::rendering::preferredMipLevelForScale(0.25, 1) == 0,
                      "compressed texture scaling selects a suitable authored mip");
 
-    const auto signatureDirectory =
-        openbus::probe::makeProbeDirectory("openbus_texture_signature");
+    const auto signatureDirectory = openbus::probe::makeProbeDirectory("openbus_texture_signature");
     const std::filesystem::path texturePathDirectory =
         openbus::probe::makeProbeDirectory("openbus_texture_path");
     const std::filesystem::path configuredGroundTexture =
@@ -148,8 +176,7 @@ int main(int argc, char** argv) {
         std::ofstream output(mixedCaseDirectory / "Model.cfg", std::ios::binary);
         output.put('x');
     }
-    const std::filesystem::path mixedCaseRequest =
-        texturePathDirectory / "assets" / "model.cfg";
+    const std::filesystem::path mixedCaseRequest = texturePathDirectory / "assets" / "model.cfg";
     const std::filesystem::path initialMixedCaseResolution =
         openbus::assets::resolveCaseInsensitivePath(mixedCaseRequest);
     valid &= require(std::filesystem::is_regular_file(initialMixedCaseResolution) &&
@@ -185,8 +212,7 @@ int main(int argc, char** argv) {
                 anotherMissingSiblingPath,
         "distinct missing files in one indexed directory resolve to their requested paths");
 
-    const std::filesystem::path missingPath =
-        texturePathDirectory / "missing" / "model.cfg";
+    const std::filesystem::path missingPath = texturePathDirectory / "missing" / "model.cfg";
     valid &= require(openbus::assets::resolveCaseInsensitivePath(missingPath) == missingPath &&
                          openbus::assets::resolveCaseInsensitivePath(missingPath) == missingPath,
                      "missing paths are negatively cached and resolve to the requested path");
@@ -434,6 +460,25 @@ int main(int argc, char** argv) {
                      "BMP signature overrides a misleading PNG extension");
     openbus::probe::removeProbeFile(mislabeledBmpPath);
 
+    const auto bitFieldsBmpPath = signatureDirectory / "rgb565.bmp";
+    const std::vector<std::uint8_t> bitFieldsBmpBytes = rgb565Bmp();
+    valid &= require(writeBytes(bitFieldsBmpPath, bitFieldsBmpBytes),
+                     "write 16-bit BI_BITFIELDS BMP fixture");
+    valid &= require(openbus::rendering::TextureLoader::readImage(bitFieldsBmpPath, image) &&
+                         image.width == 2 && image.height == 2 &&
+                         image.rgba == std::vector<std::uint8_t>({255, 0, 0, 255, 0, 255, 0, 255, 0,
+                                                                  0, 255, 255, 255, 255, 255, 255}),
+                     "16-bit BMP color masks decode to top-down RGBA");
+    auto invalidBitFieldsBmpBytes = bitFieldsBmpBytes;
+    invalidBitFieldsBmpBytes[58] = 0x00;
+    invalidBitFieldsBmpBytes[59] = 0xf8;
+    valid &=
+        require(writeBytes(signatureDirectory / "overlapping_masks.bmp", invalidBitFieldsBmpBytes),
+                "write overlapping BMP color-mask fixture");
+    valid &= require(!openbus::rendering::TextureLoader::readImage(
+                         signatureDirectory / "overlapping_masks.bmp", image),
+                     "overlapping 16-bit BMP color masks are rejected");
+
     const std::filesystem::path tgaPath =
         std::filesystem::temp_directory_path() / "openbus_tga_alpha_without_descriptor.tga";
     std::array<std::uint8_t, 18> tgaHeader = {};
@@ -460,17 +505,17 @@ int main(int argc, char** argv) {
     valid &= require(!openbus::rendering::TextureLoader::readImage(renamedTgaPath, image),
                      "signatureless TGA is not guessed from an unknown extension");
     tgaBytes.insert(tgaBytes.end(), 8, 0);
-    constexpr std::array<std::uint8_t, 18> tgaFooter = {
-        'T', 'R', 'U', 'E', 'V', 'I', 'S', 'I', 'O', 'N', '-', 'X', 'F', 'I', 'L', 'E', '.', 0};
+    constexpr std::array<std::uint8_t, 18> tgaFooter = {'T', 'R', 'U', 'E', 'V', 'I', 'S', 'I', 'O',
+                                                        'N', '-', 'X', 'F', 'I', 'L', 'E', '.', 0};
     tgaBytes.insert(tgaBytes.end(), tgaFooter.begin(), tgaFooter.end());
     valid &= require(writeBytes(renamedTgaPath, tgaBytes), "write TGA 2.0 footer fixture");
     valid &= require(openbus::rendering::TextureLoader::readImage(renamedTgaPath, image) &&
                          image.rgba == std::vector<std::uint8_t>({0, 255, 0, 0}),
                      "TGA 2.0 footer selects the TGA decoder without a TGA extension");
     const auto invalidTgaPath = signatureDirectory / "invalid-tga.data";
-    valid &= require(writeBytes(invalidTgaPath,
-                                std::vector<std::uint8_t>(tgaFooter.begin(), tgaFooter.end())),
-                     "write truncated TGA footer fixture");
+    valid &= require(
+        writeBytes(invalidTgaPath, std::vector<std::uint8_t>(tgaFooter.begin(), tgaFooter.end())),
+        "write truncated TGA footer fixture");
     valid &= require(!openbus::rendering::TextureLoader::readImage(invalidTgaPath, image),
                      "TGA footer alone does not decode as a valid image");
     openbus::probe::removeProbeFile(tgaPath);
@@ -524,8 +569,8 @@ int main(int argc, char** argv) {
     deflateTiff.resize(140);
     deflateTiff.insert(deflateTiff.end(), deflatedPixels.begin(), deflatedPixels.end());
     const auto compressedTiffPath = signatureDirectory / "deflate.data";
-    valid &= require(writeBytes(compressedTiffPath, deflateTiff),
-                     "write ZIP-compressed TIFF fixture");
+    valid &=
+        require(writeBytes(compressedTiffPath, deflateTiff), "write ZIP-compressed TIFF fixture");
     valid &= require(openbus::rendering::TextureLoader::readImage(compressedTiffPath, image) &&
                          image.rgba == std::vector<std::uint8_t>({255, 0, 128, 255}),
                      "ZIP-compressed TIFF decodes without a TIFF extension");
@@ -537,8 +582,8 @@ int main(int argc, char** argv) {
     valid &= require(!openbus::rendering::TextureLoader::readImage(oversizedTiffPath, image),
                      "oversized TIFF dimensions are rejected");
     const auto truncatedTiffPath = signatureDirectory / "truncated.tif";
-    valid &= require(writeBytes(truncatedTiffPath, {'I', 'I', 42, 0}),
-                     "write truncated TIFF fixture");
+    valid &=
+        require(writeBytes(truncatedTiffPath, {'I', 'I', 42, 0}), "write truncated TIFF fixture");
     valid &= require(!openbus::rendering::TextureLoader::readImage(truncatedTiffPath, image),
                      "truncated TIFF fails to decode");
     std::vector<std::uint8_t> truncatedTiffPixels = rgb16Tiff();
@@ -551,7 +596,8 @@ int main(int argc, char** argv) {
 
     const std::filesystem::path mislabeledPngPath =
         std::filesystem::temp_directory_path() / "openbus_png_payload.dds";
-    valid &= require(writeBytes(mislabeledPngPath, pngBytes), "write PNG payload with DDS filename");
+    valid &=
+        require(writeBytes(mislabeledPngPath, pngBytes), "write PNG payload with DDS filename");
     openbus::rendering::TextureAsset pngAsset;
     valid &= require(openbus::rendering::loadTextureAsset(mislabeledPngPath, pngAsset),
                      "texture asset loader accepts PNG payload with DDS filename");
@@ -610,8 +656,8 @@ int main(int argc, char** argv) {
     valid &= require(openbus::rendering::TextureLoader::readImage(jpegAsDdsPath, image) &&
                          image.width == 4 && image.height == 4,
                      "JPEG detection does not require JFIF and overrides a DDS extension");
-    valid &= require(writeBytes(renamedJpegPath, {0xff, 0xd8, 0xff}),
-                     "write truncated JPEG signature");
+    valid &=
+        require(writeBytes(renamedJpegPath, {0xff, 0xd8, 0xff}), "write truncated JPEG signature");
     valid &= require(!openbus::rendering::TextureLoader::readImage(renamedJpegPath, image),
                      "a JPEG signature alone does not make truncated data valid");
     openbus::probe::removeProbeFile(jpegPath);

@@ -3,6 +3,7 @@
 #include "core/Logger.h"
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
+#include "core/Utf8Text.h"
 
 #include <charconv>
 #include <cctype>
@@ -214,6 +215,7 @@ bool Reader::readRaw(Line& line, bool skipBlank) {
         if (!raw.empty() && raw.back() == '\r') {
             raw.pop_back();
         }
+        raw = openbus::decodeUtf8OrWindows1252(std::move(raw));
         const std::string text = trim(raw);
         if (text == "-<DISABLED>-") {
             disabled_ = true;

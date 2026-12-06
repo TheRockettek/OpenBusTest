@@ -22,8 +22,7 @@ int main(int argc, char** argv) {
                 loadModelConfig(path, path.parent_path(), ModelConfigKind::Bus, variables);
             for (const ConfigurationDiagnostic& diagnostic : parsed.diagnostics.entries) {
                 if (diagnostic.severity == ConfigurationDiagnostic::Severity::Error &&
-                    (diagnostic.keyword == "matl_transmap" ||
-                     diagnostic.keyword == "matl_item")) {
+                    (diagnostic.keyword == "matl_transmap" || diagnostic.keyword == "matl_item")) {
                     std::cerr << path << ':' << diagnostic.line << " [" << diagnostic.keyword
                               << "] " << diagnostic.message << '\n';
                     passed = false;
@@ -86,9 +85,8 @@ int main(int argc, char** argv) {
     sceneryShadowConfig << "[mesh]\nshadow.o3d\n[isshadow]\n";
     sceneryShadowConfig.close();
     Variables sceneryShadowVariables(ScriptObjectKind::SceneryObject);
-    const ModelConfig sceneryShadow =
-        loadModelConfig(sceneryShadowPath, root, ModelConfigKind::SceneryObject,
-                        sceneryShadowVariables);
+    const ModelConfig sceneryShadow = loadModelConfig(
+        sceneryShadowPath, root, ModelConfigKind::SceneryObject, sceneryShadowVariables);
     if (sceneryShadow.diagnostics.hasErrors() || sceneryShadow.parts.size() != 1 ||
         !sceneryShadow.parts[0].isShadow) {
         std::cerr << "scenery model [isshadow] marker was rejected or not retained\n";
@@ -100,13 +98,12 @@ int main(int argc, char** argv) {
     zeroBoundsConfig.close();
     Variables zeroBoundsVariables(ScriptObjectKind::SceneryObject);
     const ModelConfig zeroBounds =
-        loadModelConfig(zeroBoundsPath, root, ModelConfigKind::SceneryObject,
-                        zeroBoundsVariables);
+        loadModelConfig(zeroBoundsPath, root, ModelConfigKind::SceneryObject, zeroBoundsVariables);
     if (zeroBounds.diagnostics.hasErrors() || !zeroBounds.hasBoundingBox ||
         zeroBounds.boundingBox != std::array<double, 6>{0.0, 0.0, 1.5, 0.05, 0.05, 3.0}) {
         std::cerr << "zero-sized scenery model [boundingbox] dimensions were rejected: errors="
-                  << zeroBounds.diagnostics.hasErrors() << ", retained="
-                  << zeroBounds.hasBoundingBox << ", values=";
+                  << zeroBounds.diagnostics.hasErrors()
+                  << ", retained=" << zeroBounds.hasBoundingBox << ", values=";
         for (const double value : zeroBounds.boundingBox) {
             std::cerr << value << ' ';
         }
@@ -124,7 +121,8 @@ int main(int argc, char** argv) {
     const ModelConfig zeroBusBounds =
         loadModelConfig(zeroBusBoundsPath, root, ModelConfigKind::Bus, zeroBusBoundsVariables);
     if (!zeroBusBounds.diagnostics.hasErrors() || zeroBusBounds.hasBoundingBox) {
-        std::cerr << "zero-sized bus model [boundingbox] dimensions replaced validated BUS bounds\n";
+        std::cerr
+            << "zero-sized bus model [boundingbox] dimensions replaced validated BUS bounds\n";
         return 1;
     }
     const std::filesystem::path descriptionPath = root / "description.sco";
@@ -172,8 +170,7 @@ int main(int argc, char** argv) {
     if (optionalCtcModel.diagnostics.hasErrors() || optionalCtcModel.ctcTemplates.size() != 1 ||
         optionalCtcModel.ctcTemplates[0].name != "Default Scheme" ||
         optionalCtcModel.ctcTemplates[0].texturePath != "Texture\\Repaints" ||
-        optionalCtcModel.ctcTemplates[0].index != 0 ||
-        optionalCtcModel.ctcTextures.size() != 1 ||
+        optionalCtcModel.ctcTemplates[0].index != 0 || optionalCtcModel.ctcTextures.size() != 1 ||
         optionalCtcModel.ctcTextures[0].slot != "farbschema_tex1" ||
         optionalCtcModel.parts.size() != 1) {
         std::cerr << "two-value CTC record did not preserve the following CTCTexture\n";
@@ -188,19 +185,16 @@ int main(int argc, char** argv) {
     compatibility.close();
     const ModelConfig compatibilityModel =
         loadModelConfig(compatibilityPath, root, ModelConfigKind::SceneryObject, variables);
-    const SceneryObjectConfig compatibilityScenery =
-        loadSceneryObjectFile(compatibilityPath);
-    if (!compatibilityModel.diagnostics.entries.empty() ||
-        compatibilityModel.parts.size() != 1 ||
+    const SceneryObjectConfig compatibilityScenery = loadSceneryObjectFile(compatibilityPath);
+    if (!compatibilityModel.diagnostics.entries.empty() || compatibilityModel.parts.size() != 1 ||
         !compatibilityScenery.diagnostics.entries.empty()) {
         std::cerr << "known unsupported Project_Numazu keywords were not consumed cleanly\n";
         return 1;
     }
-    const std::filesystem::path animationCompatibilityPath =
-        root / "animation_compatibility.cfg";
+    const std::filesystem::path animationCompatibilityPath = root / "animation_compatibility.cfg";
     std::ofstream animationCompatibility(animationCompatibilityPath);
     animationCompatibility << "[mesh]\ndisplay.obj\n[newanim]\nScheiben\n"
-                             "[mesh]\ndisplay.obj\n";
+                              "[mesh]\ndisplay.obj\n";
     animationCompatibility.close();
     const ModelConfig animationCompatibilityModel =
         loadModelConfig(animationCompatibilityPath, root, ModelConfigKind::Bus, variables);
@@ -225,8 +219,8 @@ int main(int argc, char** argv) {
     objectScope << "[fixed]\n[nocollision]\n[absheight]\n"
                    "[mesh]\ndisplay.obj\n[fixed]\n[nocollision]\n";
     objectScope.close();
-    const ModelConfig objectScopeResult = loadModelConfig(
-        objectScopePath, root, ModelConfigKind::SceneryObject, variables);
+    const ModelConfig objectScopeResult =
+        loadModelConfig(objectScopePath, root, ModelConfigKind::SceneryObject, variables);
     const SceneryObjectConfig objectScopeScenery = loadSceneryObjectFile(objectScopePath);
     if (objectScopeResult.diagnostics.hasErrors() || objectScopeResult.parts.size() != 1 ||
         !objectScopeResult.absoluteHeight || !objectScopeResult.parts[0].fixed ||
@@ -239,11 +233,10 @@ int main(int argc, char** argv) {
     preMeshDirectives << "[rendertype]\nsurface\n[fixed]\n[absheight]\n"
                          "[mesh]\ndisplay.obj\n";
     preMeshDirectives.close();
-    const ModelConfig preMeshDirectivesResult = loadModelConfig(
-        preMeshDirectivesPath, root, ModelConfigKind::SceneryObject, variables);
+    const ModelConfig preMeshDirectivesResult =
+        loadModelConfig(preMeshDirectivesPath, root, ModelConfigKind::SceneryObject, variables);
     if (preMeshDirectivesResult.diagnostics.hasErrors() ||
-        preMeshDirectivesResult.parts.size() != 1 ||
-        !preMeshDirectivesResult.absoluteHeight ||
+        preMeshDirectivesResult.parts.size() != 1 || !preMeshDirectivesResult.absoluteHeight ||
         !preMeshDirectivesResult.parts[0].fixed ||
         !preMeshDirectivesResult.parts[0].hasRenderType ||
         preMeshDirectivesResult.parts[0].renderType != -2) {
@@ -276,8 +269,8 @@ int main(int argc, char** argv) {
         !trafficScenery.trafficPaths[0].trafficSignal->program ||
         trafficScenery.trafficPaths[0].trafficSignal->program->controlPoints.size() != 3 ||
         trafficScenery.trafficLightJumps.size() != 1 ||
-        trafficScenery.trafficPaths[0].trafficSignal->program->controlPoints[2]
-                .jumpToSeconds != 0.0) {
+        trafficScenery.trafficPaths[0].trafficSignal->program->controlPoints[2].jumpToSeconds !=
+            0.0) {
         std::cerr << "SCO traffic directives were not handled by the scenery parser\n";
         return 1;
     }
@@ -305,8 +298,8 @@ int main(int argc, char** argv) {
     std::ofstream invalidTrafficModel(invalidTrafficModelPath);
     invalidTrafficModel << "[path]\n0\n";
     invalidTrafficModel.close();
-    const ModelConfig invalidTrafficModelResult = loadModelConfig(
-        invalidTrafficModelPath, root, ModelConfigKind::SceneryObject, variables);
+    const ModelConfig invalidTrafficModelResult =
+        loadModelConfig(invalidTrafficModelPath, root, ModelConfigKind::SceneryObject, variables);
     if (invalidTrafficModelResult.diagnostics.entries.empty() ||
         invalidTrafficModelResult.diagnostics.entries[0].keyword != "path") {
         std::cerr << "SCO-only traffic directive was accepted in a model CFG\n";
@@ -404,6 +397,21 @@ int main(int argc, char** argv) {
         replacementBindings.at(0) != &replacementPart.materialStatesInOrder[0]) {
         std::cerr << "numeric SCO material override was not retained when it names a replacement "
                      "texture\n";
+        return 1;
+    }
+    const std::string unicodeTexture = std::string("Wei") + "\xC3\x9F" + ".bmp";
+    ParsedObj unicodeParsedMesh;
+    unicodeParsedMesh.materials.emplace(
+        "matl_0", ObjMaterial{.materialIndex = 0, .textureName = unicodeTexture});
+    ModelPart unicodePart;
+    ModelMaterialState unicodeState;
+    unicodeState.textureName = unicodeTexture;
+    unicodePart.materialStatesInOrder.push_back(unicodeState);
+    const auto unicodeBindings =
+        openbus::map::resolveSceneryMaterialStates(unicodeParsedMesh, unicodePart);
+    if (!unicodeBindings.contains(0) ||
+        unicodeBindings.at(0) != &unicodePart.materialStatesInOrder[0]) {
+        std::cerr << "Unicode O3D texture names were not bound to their SCO material states\n";
         return 1;
     }
     openbus::rendering::Matrix4 rootModelView = {1.0, 0.0, 0.0, 0.0, 0.0,  1.0,  0.0,  0.0,
@@ -737,7 +745,8 @@ int main(int argc, char** argv) {
     emptyMaterial << "[mesh]\ndisplay.obj\n"
                      "[matl]\ndisplay.bmp\n0\n"
                      "[matl_transmap]\nmask.tga\n"
-                     "[matl_transmap]\n\nErzeugt Partikelsystem Rauch, welches an vorherigem Mesh angeheftet ist\n"
+                     "[matl_transmap]\n\nErzeugt Partikelsystem Rauch, welches an vorherigem Mesh "
+                     "angeheftet ist\n"
                      "---------------\n"
                      "[matl_noZwrite]\n"
                      "[matl_item]\n[matl_alpha]\n2\n"
@@ -750,13 +759,12 @@ int main(int argc, char** argv) {
     const ModelConfig emptyMaterials =
         loadModelConfig(emptyMaterialPath, root, ModelConfigKind::Bus, variables);
     const auto warningsFor = [&](const std::string& keyword) {
-        return std::count_if(emptyMaterials.diagnostics.entries.begin(),
-                             emptyMaterials.diagnostics.entries.end(),
-                             [&](const ConfigurationDiagnostic& diagnostic) {
-                                 return diagnostic.keyword == keyword &&
-                                        diagnostic.severity ==
-                                            ConfigurationDiagnostic::Severity::Warning;
-                             });
+        return std::count_if(
+            emptyMaterials.diagnostics.entries.begin(), emptyMaterials.diagnostics.entries.end(),
+            [&](const ConfigurationDiagnostic& diagnostic) {
+                return diagnostic.keyword == keyword &&
+                       diagnostic.severity == ConfigurationDiagnostic::Severity::Warning;
+            });
     };
     if (emptyMaterials.diagnostics.hasErrors() || emptyMaterials.parts.size() != 1 ||
         emptyMaterials.parts[0].materialStatesInOrder.size() != 2 ||
@@ -791,8 +799,7 @@ int main(int argc, char** argv) {
                      implicitMaterialConfig.diagnostics.entries.end(),
                      [](const ConfigurationDiagnostic& diagnostic) {
                          return diagnostic.keyword == "matl_item" &&
-                                diagnostic.severity ==
-                                    ConfigurationDiagnostic::Severity::Warning;
+                                diagnostic.severity == ConfigurationDiagnostic::Severity::Warning;
                      })) {
         std::cerr << "standalone material item did not use an implicit base material\n";
         return 1;
@@ -1154,8 +1161,7 @@ int main(int argc, char** argv) {
         lax.parts[0].materialStatesInOrder.size() != 1 ||
         lax.parts[0].materialStatesInOrder[0].materialIndex != 0 ||
         lax.parts[0].materialStatesInOrder[0].environmentTextureName != "envmap.bmp" ||
-        lax.parts[0].materialStatesInOrder[0].environmentMaskTextureName !=
-            "reflection mask.bmp" ||
+        lax.parts[0].materialStatesInOrder[0].environmentMaskTextureName != "reflection mask.bmp" ||
         lax.parts[0].animations.size() != 3 || lax.parts[0].animations[0].variable != "flap1_pos" ||
         lax.parts[0].animations[0].originRotation[1] != 90.0 ||
         lax.parts[0].animations[1].variable != "second_rotation" ||
@@ -1193,8 +1199,8 @@ int main(int argc, char** argv) {
         setBoneResult.parts[0].boneBindings.size() != 2 ||
         setBoneResult.parts[0].boneBindings[0].name != "Bone.001" ||
         setBoneResult.parts[0].boneBindings[0].index != 0 ||
-        setBoneResult.parts[0].boneBindings[1].index != 1 ||
-        setBoneResult.parts[1].smoothSkin || !setBoneResult.parts[1].boneBindings.empty()) {
+        setBoneResult.parts[0].boneBindings[1].index != 1 || setBoneResult.parts[1].smoothSkin ||
+        !setBoneResult.parts[1].boneBindings.empty()) {
         std::cerr << "smoothskin/setbone records were not recognized and consumed\n";
         return 1;
     }
@@ -1221,18 +1227,16 @@ int main(int argc, char** argv) {
         result.spotlights.size() != 1 ||
         result.spotlights[0].parameters !=
             std::array<double, 12>{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12} ||
-        result.parts.size() != 1 ||
-        !result.parts[0].isShadow || !result.parts[0].castsShadow ||
-        !result.parts[0].noCollision ||
-        result.collisionMeshes.size() != 1 || !result.collisionMeshes[0].hasPart ||
-        !result.hasBoundingBox || result.scriptTextures.size() != 1 ||
-        result.smokes.size() != 1 || result.smokes[0].fields[6] != "SmokeController" ||
-        result.smokes[0].fields[18] != "Smoke\\Controller" ||
-        result.scriptTextures[0].slot != 0 || result.scriptTextures[0].width != 64 ||
-        result.scriptTextures[0].height != 16 || result.textTextures.size() != 1 ||
-        result.textTextures[0].slot != 0 || result.textTextures[0].values.empty() ||
-        result.textTextures[0].values[0] != "ident" || result.ctcTemplates.size() != 1 ||
-        result.ctcTemplates[0].name != "Colorscheme" ||
+        result.parts.size() != 1 || !result.parts[0].isShadow || !result.parts[0].castsShadow ||
+        !result.parts[0].noCollision || result.collisionMeshes.size() != 1 ||
+        !result.collisionMeshes[0].hasPart || !result.hasBoundingBox ||
+        result.scriptTextures.size() != 1 || result.smokes.size() != 1 ||
+        result.smokes[0].fields[6] != "SmokeController" ||
+        result.smokes[0].fields[18] != "Smoke\\Controller" || result.scriptTextures[0].slot != 0 ||
+        result.scriptTextures[0].width != 64 || result.scriptTextures[0].height != 16 ||
+        result.textTextures.size() != 1 || result.textTextures[0].slot != 0 ||
+        result.textTextures[0].values.empty() || result.textTextures[0].values[0] != "ident" ||
+        result.ctcTemplates.size() != 1 || result.ctcTemplates[0].name != "Colorscheme" ||
         result.ctcTemplates[0].texturePath != "Texture\\Advert" || result.ctcTextures.size() != 1 ||
         result.ctcTextures[0].slot != "farbschema_tex1" ||
         result.ctcTextures[0].textureName != "3803_l.tga" ||
@@ -1273,8 +1277,7 @@ int main(int argc, char** argv) {
         {.slot = 3, .enhanced = true, .values = {"Line", "Route\"Name"}, .placementLabel = true});
     jsonConfig.ctcTemplates.push_back(
         {.name = "Paint\"Scheme", .texturePath = "Texture\\Advert", .index = 2});
-    jsonConfig.ctcTextures.push_back(
-        {.slot = "Farbschema_Tex1", .textureName = "3803_l.tga"});
+    jsonConfig.ctcTextures.push_back({.slot = "Farbschema_Tex1", .textureName = "3803_l.tga"});
     jsonConfig.terrainMappings.push_back(
         {.sourceLine = 42, .payload = {"terrain\\ground.dds", "descriptor \"alpha\""}});
     jsonConfig.textureChangeRecords.push_back(
@@ -1285,8 +1288,7 @@ int main(int argc, char** argv) {
     jsonSmoke.fields[6] = "Smoke\"\\Controller";
     jsonConfig.smokes.push_back(std::move(jsonSmoke));
     ModelSpotlight jsonSpotlight;
-    jsonSpotlight.parameters = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
-                                7.0, 8.0, 9.0, 10.0, 11.0, 12.0};
+    jsonSpotlight.parameters = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0, 11.0, 12.0};
     jsonConfig.spotlights.push_back(jsonSpotlight);
     ModelEnhancedLight jsonEnhancedLight;
     jsonEnhancedLight.enhanced = true;
@@ -1295,25 +1297,24 @@ int main(int argc, char** argv) {
     jsonEnhancedLight.parameters = {1.25, 2.5};
     jsonEnhancedLight.textureName = "light_mask.bmp";
     jsonConfig.enhancedLights.push_back(jsonEnhancedLight);
-    jsonConfig.interiorLights.push_back(
-        {.controller = "Interior\"Light", .intensity = 0.75, .color = {0.125, 0.25, 0.5},
-         .position = {1.0, 2.0, 3.0}});
+    jsonConfig.interiorLights.push_back({.controller = "Interior\"Light",
+                                         .intensity = 0.75,
+                                         .color = {0.125, 0.25, 0.5},
+                                         .position = {1.0, 2.0, 3.0}});
     ModelAnimation jsonAnimation;
     jsonAnimation.type = "anim_rot";
     jsonAnimation.variable = "door_position";
     jsonAnimation.originFromMesh = true;
-    jsonAnimation.originOperations = {
-        {ModelAnimationOriginType::Translation, {1.0, 2.0, 3.0}},
-        {ModelAnimationOriginType::FromMesh, {}}};
+    jsonAnimation.originOperations = {{ModelAnimationOriginType::Translation, {1.0, 2.0, 3.0}},
+                                      {ModelAnimationOriginType::FromMesh, {}}};
     ModelPart jsonPart;
     jsonPart.animations.push_back(std::move(jsonAnimation));
     jsonConfig.parts.push_back(std::move(jsonPart));
-    jsonConfig.attachmentPoints.push_back(
-        {.name = "tow\"bar",
-         .translation = {1.0, 2.0, 3.0},
-         .rotationDegrees = {4.0, 5.0, 6.0},
-         .hasTranslation = true,
-         .hasRotation = true});
+    jsonConfig.attachmentPoints.push_back({.name = "tow\"bar",
+                                           .translation = {1.0, 2.0, 3.0},
+                                           .rotationDegrees = {4.0, 5.0, 6.0},
+                                           .hasTranslation = true,
+                                           .hasRotation = true});
     writeModelConfigurationJson(jsonOutput, "model.cfg", jsonConfig);
     std::string escapedControlCharacters;
     for (unsigned char character = 0; character < 0x20U; ++character) {
@@ -1344,41 +1345,36 @@ int main(int argc, char** argv) {
         jsonOutput.str().find(
             "\"terrain_mappings\": [{\"source_line\":42,\"payload\":[\"terrain\\\\ground.dds\","
             "\"descriptor \\\"alpha\\\"\"]}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"texture_change_records\": [{\"keyword\":\"newtexchangemaster\","
-            "\"source_line\":43,\"payload\":[\"base.dds\",\"PaintSlot\","
-            "\"entry \\\"one\\\"\"]}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"vfd_display_bounds\": [{\"bounds\":[-1,-2,-3,1,2,3],\"view_context_flag\":\"3\"}]") ==
+        jsonOutput.str().find("\"texture_change_records\": [{\"keyword\":\"newtexchangemaster\","
+                              "\"source_line\":43,\"payload\":[\"base.dds\",\"PaintSlot\","
+                              "\"entry \\\"one\\\"\"]}]") == std::string::npos ||
+        jsonOutput.str().find("\"vfd_display_bounds\": "
+                              "[{\"bounds\":[-1,-2,-3,1,2,3],\"view_context_flag\":\"3\"}]") ==
             std::string::npos ||
         jsonOutput.str().find("\"smoke_emitters\": [{\"fields\":[") == std::string::npos ||
         jsonOutput.str().find("Smoke\\\"\\\\Controller") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"spotlights\": [{\"parameters\":[1,2,3,4,5,6,7,8,9,10,11,12]}]") ==
+        jsonOutput.str().find("\"spotlights\": [{\"parameters\":[1,2,3,4,5,6,7,8,9,10,11,12]}]") ==
             std::string::npos ||
-        jsonOutput.str().find(
-            "\"enhanced_lights\": [{\"enhanced\":true,\"mesh_part_index\":2,"
-            "\"controller\":\"Light\\\"Controller\","
-            "\"parameters\":[1.25,2.5],\"texture_name\":\"light_mask.bmp\"}]") ==
+        jsonOutput.str().find("\"enhanced_lights\": [{\"enhanced\":true,\"mesh_part_index\":2,"
+                              "\"controller\":\"Light\\\"Controller\","
+                              "\"parameters\":[1.25,2.5],\"texture_name\":\"light_mask.bmp\"}]") ==
             std::string::npos ||
         jsonOutput.str().find(
             "\"interior_lights\": [{\"controller\":\"Interior\\\"Light\",\"intensity\":0.75,"
             "\"color\":[0.125,0.25,0.5],\"position\":[1,2,3]}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"script_textures\": [{\"slot\":2,\"width\":64,\"height\":32,"
-            "\"options\":[\"front\",\"rear\\\"screen\"]}]") == std::string::npos ||
+        jsonOutput.str().find("\"script_textures\": [{\"slot\":2,\"width\":64,\"height\":32,"
+                              "\"options\":[\"front\",\"rear\\\"screen\"]}]") ==
+            std::string::npos ||
         jsonOutput.str().find(
             "\"text_textures\": [{\"slot\":3,\"enhanced\":true,\"placement_label\":true,"
             "\"values\":[\"Line\",\"Route\\\"Name\"]}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"ctc_templates\": [{\"name\":\"Paint\\\"Scheme\","
-            "\"texture_path\":\"Texture\\\\Advert\",\"index\":2}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"ctc_textures\": [{\"slot\":\"Farbschema_Tex1\","
-            "\"texture_name\":\"3803_l.tga\"}]") == std::string::npos ||
-        jsonOutput.str().find(
-            "\"origin_operations\":[{\"type\":\"translation\",\"value\":[1,2,3]},"
-            "{\"type\":\"from_mesh\",\"value\":[0,0,0]}]") == std::string::npos ||
+        jsonOutput.str().find("\"ctc_templates\": [{\"name\":\"Paint\\\"Scheme\","
+                              "\"texture_path\":\"Texture\\\\Advert\",\"index\":2}]") ==
+            std::string::npos ||
+        jsonOutput.str().find("\"ctc_textures\": [{\"slot\":\"Farbschema_Tex1\","
+                              "\"texture_name\":\"3803_l.tga\"}]") == std::string::npos ||
+        jsonOutput.str().find("\"origin_operations\":[{\"type\":\"translation\",\"value\":[1,2,3]},"
+                              "{\"type\":\"from_mesh\",\"value\":[0,0,0]}]") == std::string::npos ||
         jsonOutput.str().find(
             "\"attachment_points\": [{\"name\":\"tow\\\"bar\",\"translation\":[1,2,3],"
             "\"rotation_degrees\":[4,5,6],\"has_translation\":true,\"has_rotation\":true}]") ==
