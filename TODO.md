@@ -1723,7 +1723,11 @@ the outstanding implementation and validation tasks:
   this does not verify track type, tile-specific, or date-specific presence.
   Unhandled section headers in parsed `.ttp`, `.ttr`, `.ttl`, `Busstops.cfg`,
   and `StnLinks.cfg` timetable files are reported as unsupported rather than
-  being silently skipped.
+  being silently skipped. Sound `[pnt]` volume-curve records, already parsed
+  by the vehicle sound runtime, are no longer misreported as unsupported by
+  the map dependency audit; the focused validation probe covers the regression.
+  A fresh Baumgarten scan dropped from 2,223 findings to 504 after this fix,
+  but remains explicitly incomplete with 216 unsupported-section findings.
   Base AI lists and discovered `ailists_#upd.cfg` files have supported `.bus`
   and `.ovh` references checked in `[ailist]`, `[aigroup_2]`, and
   `[aigroup_depot_typgroup_*]` records. Base `.zug` consists in `[ailist]` and

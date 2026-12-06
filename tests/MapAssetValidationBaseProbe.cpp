@@ -337,7 +337,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[sound]\n[trigger]\ninvalid\n[sound]\nmissing-later.wav\n1\n"
           "[sound]\nbroken.wav\n0.7\n"
           "[sound]\n\n0.5\n[3d]\n0\n0\n0\n5\n"
-          "[future_sound_keyword]\nopaque payload\n"
+          "[volcurve]\nVelocity\n[pnt]\n0\n0\n[pnt]\n80\n1\n"
+          "[future_sound_keyword]\nopaque payload\n[pnt]\n90\n1\n"
           "-<DISABLED>-\n[sound]\nignored.wav\n-<ENABLED>-\n");
     write(root / "Vehicles" / "car" / "sound" / "good.wav", pcmWav());
     write(root / "Vehicles" / "car" / "sound" / "broken.wav", "not a WAV file");
@@ -1124,6 +1125,15 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                        std::string::npos;
                         }),
             "unsupported sound-config keywords were not reported");
+    require(std::count_if(report.findings.begin(), report.findings.end(),
+                          [&](const auto& finding) {
+                              return finding.unsupported &&
+                                     finding.category == "unsupported section" &&
+                                     finding.source ==
+                                         root / "Vehicles" / "car" / "sound" / "sound.cfg" &&
+                                     finding.reference == "pnt";
+                          }) == 1,
+            "sound volume-curve points or standalone [pnt] records were misclassified");
     require(hasFinding(report, "human", "missing.hum"), "missing human not reported");
     require(hasFinding(report, "driver", "missing-driver.hum"), "missing driver not reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),

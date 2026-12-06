@@ -138,9 +138,18 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   deferred to map-asset validation and HTTP runtime checks; it is not evidence
   that any map passed. The full installation audit found 54 `global.cfg` paths,
   but classifies them as unsupported because it does not perform complete map
-  loading. A recent Berlin-300 HTTP scenario job reached runtime-ready, but the
-  application exited before state inspection or capture when drawing the
-  static `Taxi3.o3d` scenery model with a negative specular channel. This
+  loading. The Baumgarten `OpenBusMapAssetCheck` audit initially reported 2,223
+  findings, including 1,706 false unsupported-keyword reports for `[pnt]`
+  volume-curve entries that the sound runtime already implements. The validator
+  now recognizes `[pnt]` only inside `[volcurve]`; standalone occurrences
+  remain unsupported. The rerun reported 504 findings across 111 tiles and
+  remains explicitly incomplete, including 216 unsupported-section findings
+  such as timetable `path_2`, `newtour`, `priority`, and
+  `profile_otherstopping`. This audit correction improves diagnostics but does
+  not certify the map. A recent Berlin-300 HTTP scenario job reached
+  runtime-ready, but the application exited before state inspection or capture
+  while drawing the static `Taxi3.o3d` scenery model with a negative specular
+  channel. This
   persists with map AI and human traffic disabled; the unresolved material
   semantics are recorded in
   [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).

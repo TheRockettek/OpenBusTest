@@ -521,11 +521,20 @@ void checkSoundConfig(MapAssetValidationReport& report, const std::filesystem::p
         static const std::unordered_set<std::string> knownSoundKeywords = {
             "sound",  "loopsound", "trigger", "noloop",   "loop",
             "looped", "viewpoint", "3d",      "volcurve", "conditionsingle"};
+        bool inVolumeCurve = false;
         while (reader.next(line)) {
             if (!line.isKeyword()) {
                 continue;
             }
             const auto keyword = config::lower(line.keyword());
+            if (keyword == "volcurve") {
+                inVolumeCurve = true;
+                continue;
+            }
+            if (keyword == "pnt" && inVolumeCurve) {
+                continue;
+            }
+            inVolumeCurve = false;
             if (!knownSoundKeywords.contains(keyword)) {
                 report.findings.push_back(
                     {"unsupported section",
