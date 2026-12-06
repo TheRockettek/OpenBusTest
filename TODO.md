@@ -926,7 +926,7 @@ for alignment is not mistaken for supporting it.
   native input behavior remain unsupported or unverified.
 - [ ] Implement observed configuration records that remain unhandled in their
   current contexts: SCO `[crossingproblem]`, `[joinable]`, `[mass]`,
-  `[momentofintertia]`, `[newanim]`,
+  `[matl_envmap_mask]`, `[momentofintertia]`, `[newanim]`,
   `[nomaplighting]`, `[splinehelper]`, and `[terrainhole]`; model-config
   `[crashmode_pole]`, `[LightMapMapping]`,
   `[traffic_light]`, and `[traffic_lights_group]`; and spline-profile

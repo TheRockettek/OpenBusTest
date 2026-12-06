@@ -83,6 +83,28 @@ and runtime behavior are established.
 Do not normalize this spelling or infer camera behavior without checking the
 source asset documentation or comparing the native runtime.
 
+## `[matl_envmap_mask]` texture and reflection semantics
+
+- The installed root contains 106 SCO and 307 CFG records across 165 files.
+  Examples place one texture path after `[matl_envmap_mask]` in material
+  configuration, often near `[matl_envmap]`.
+- The checked-in native keyword catalog confirms dispatch to a shared material
+  modifier helper, but does not recover the payload consumer or rendering
+  behavior.
+- The [openOMSI model-format reference](https://openomsi.org/docs/formats/models-cfg-and-o3d/)
+  documents `[matl_envmap]` reflectivity but does not specify this mask. A
+  [community discussion](https://reboot.omsi-webdisk.de/community/thread/1700-verwendung-matl-envmap-mask/)
+  describes the texture as limiting where reflections appear and discusses
+  alpha transparency, but does not establish whether the mask replaces or
+  multiplies the authored envmap strength or which channel is sampled.
+- OpenBus currently reports the tag as unknown and does not load or apply its
+  texture. Do not ignore it or invent a channel/blend rule based on the name
+  alone.
+
+Verify the sampled channel, combination with `[matl_envmap]` strength and
+diffuse alpha, missing-texture behavior, and whether the same behavior applies
+to both vehicle model CFGs and scenery objects before implementing it.
+
 ## Scenery-object `[collision]` marker
 
 - Installed example: `Sceneryobjects\# LPO\Verkehr\1 - Verkehrszeichen\Gefahrschilder\Z 301 - VORFAHRT\Va 1\Vorfahrt.sco`, with `[collision]` at line 20 after `[collision_mesh]` and `[fixed]`.
