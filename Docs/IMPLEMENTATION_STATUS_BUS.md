@@ -22,7 +22,14 @@ Scope: the vehicle `.bus` file, its model CFG, and the passenger-cabin/path file
 
 Other BUS gaps include the complete configurable input map and vehicle-family-specific view systems. The player runtime currently dispatches physical W/A/S/D transitions to scripts rather than implementing every OMSI input-context record.
 
-Both script backends preserve the float-stack condition across `{if}` / `{else}` branches and macro calls. This is required by the DL05 front-door interlock: the door macro combines the caller's retained condition with the ramp interlock. The `bus_20h-switch` control enables the stop brake, not the separate parking brake; normal electrical, speed, and ramp interlocks still apply.
+The native OSC backend is selected by default and fails closed on compilation
+errors; it does not silently switch to Lua. Set `OPENBUS_SCRIPT_BACKEND=lua` to
+explicitly select the Lua backend. Both script backends preserve the float-stack
+condition across `{if}` / `{else}` branches and macro calls. This is required by
+the DL05 front-door interlock: the door macro combines the caller's retained
+condition with the ramp interlock. The `bus_20h-switch` control enables the stop
+brake, not the separate parking brake; normal electrical, speed, and ramp
+interlocks still apply.
 
 Script-written `axle_brakeforce_<axle>_<side>` values are preserved as physics
 commands; measured per-wheel force is published separately as

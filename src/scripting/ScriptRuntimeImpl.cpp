@@ -84,6 +84,21 @@ void ScriptRuntime::Impl::loadHofData() {
         ", bus stops=" + std::to_string(hofData.busstops.size()) +
         ", routes=" + std::to_string(hofData.routes.size()));
 }
+
+void ScriptRuntime::Impl::initializeLuaBackend() {
+    state = luaL_newstate();
+    if (!state) {
+        const std::string message = "unable to create Lua state";
+        errors.push_back(message);
+        log(LogLevel::Error, message);
+        return;
+    }
+    lua_atpanic(state, &Impl::panicHandler);
+    luaL_openlibs(state);
+    registerFunctions();
+    loadScripts();
+}
+
 ScriptRuntime::Impl::~Impl() {
     if (state) {
         luaL_unref(state, LUA_REGISTRYINDEX, scriptEnvironment.reference);

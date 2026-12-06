@@ -190,6 +190,10 @@ struct ScriptRuntime::Impl {
 
     bool executeNativeFunction(const std::string& functionName, int callDepth = 0);
 
+    bool initializeScriptBackend();
+
+    void initializeLuaBackend();
+
     bool tryInitializeNativeBackend();
 
     static bool compileOnlyRequested();
@@ -223,19 +227,9 @@ struct ScriptRuntime::Impl {
 
         loadHofData();
 
-        if (tryInitializeNativeBackend()) {
+        if (initializeScriptBackend()) {
             return;
         }
-
-        state = luaL_newstate();
-        if (!state) {
-            errors.push_back("unable to create Lua state");
-            return;
-        }
-        lua_atpanic(state, &Impl::panicHandler);
-        luaL_openlibs(state);
-        registerFunctions();
-        loadScripts();
     }
 
     void log(const std::string& message) const;

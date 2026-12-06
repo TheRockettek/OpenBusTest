@@ -822,13 +822,29 @@ bool ScriptRuntime::Impl::executeNativeFunction(const std::string& functionName,
     return false;
 }
 
-bool ScriptRuntime::Impl::tryInitializeNativeBackend() {
-    const char* backend = openbus::getEnvironment("OPENBUS_SCRIPT_BACKEND");
-    if (backend && lower(backend) == "lua") {
+bool ScriptRuntime::Impl::initializeScriptBackend() {
+    const char* configuredBackend = openbus::getEnvironment("OPENBUS_SCRIPT_BACKEND");
+    const std::string backend = configuredBackend ? lower(configuredBackend) : "native";
+    if (backend == "lua") {
         scriptRuntimeLogger.Log("Lua script backend explicitly selected");
+        initializeLuaBackend();
+        return state != nullptr;
+    }
+    if (backend != "native") {
+        const std::string message = "unsupported OPENBUS_SCRIPT_BACKEND value '" + backend +
+                                    "'; expected 'native' or 'lua'";
+        errors.push_back(message);
+        log(LogLevel::Error, message);
         return false;
     }
+    if (configuration.scripts.empty()) {
+        nativeBackend = true;
+        return true;
+    }
+    return tryInitializeNativeBackend();
+}
 
+bool ScriptRuntime::Impl::tryInitializeNativeBackend() {
     bool compiledAnyScript = false;
     for (const std::string& referencedPath : configuration.scripts) {
         const std::filesystem::path sourcePath =
@@ -837,8 +853,10 @@ bool ScriptRuntime::Impl::tryInitializeNativeBackend() {
         std::shared_ptr<const OscProgram> program =
             cachedNativeProgram(sourcePath, error, compiledAnyScript);
         if (!program) {
-            scriptRuntimeLogger.Warning("Native OSC backend falling back to Lua for " +
-                                        sourcePath.string() + ": " + error);
+            const std::string message = "native OSC backend could not compile " +
+                                        sourcePath.string() + ": " + error;
+            errors.push_back(message);
+            log(LogLevel::Error, message);
             nativePrograms.clear();
             return false;
         }

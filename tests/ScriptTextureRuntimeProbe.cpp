@@ -817,10 +817,29 @@ int main() {
         SimulationState fallbackSimulation;
         ScriptRuntime fallbackRuntime(fallbackConfiguration, fallbackVariables, fallbackSimulation);
         fallbackRuntime.initialize();
-        if (fallbackVariables.get("lua_fallback_seen") != 1.0) {
-            std::cerr << "native compilation failure did not fall back to Lua\n";
+        if (fallbackRuntime.valid() || fallbackVariables.get("lua_fallback_seen") != 0.0 ||
+            fallbackRuntime.errors().empty()) {
+            std::cerr << "native compilation failure did not fail closed\n";
             return 1;
         }
+    }
+    if (!setScriptBackend("lua")) {
+        std::cerr << "could not explicitly select Lua backend for compatibility probe\n";
+        return 1;
+    }
+    {
+        Variables luaVariables(ScriptObjectKind::Vehicle);
+        SimulationState luaSimulation;
+        ScriptRuntime luaRuntime(fallbackConfiguration, luaVariables, luaSimulation);
+        luaRuntime.initialize();
+        if (!luaRuntime.valid() || luaVariables.get("lua_fallback_seen") != 1.0) {
+            std::cerr << "explicit Lua backend did not run its selected script\n";
+            return 1;
+        }
+    }
+    if (!setScriptBackend(nullptr)) {
+        std::cerr << "could not restore native-default script backend after Lua probe\n";
+        return 1;
     }
     const std::filesystem::path numericScriptPath = root / "numeric.osc";
     {
