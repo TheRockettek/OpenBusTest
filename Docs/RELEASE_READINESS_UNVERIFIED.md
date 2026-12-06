@@ -222,6 +222,21 @@ repeatable evidence.
   (`[collisionsmesh]`, `[noshadow]`, and `[texture]`), and unsupported model
   operations. This is startup/rendering evidence only, not warning-free or
   timetable-service validation.
+- A native HTTP run loaded Yorkshire with the Gemini First HX08
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_First_HX08_Bonded.bus`), reached
+  `ready` and `capture_ready=true`, and completed all six standard views plus
+  a manifest. The state reported 117 passenger routes, 2 traffic vehicles,
+  1,072 waiting passengers, and an empty `last_error`; no HOF was selected.
+  Logs enabled native OSC for map and vehicle scripts and showed no Lua
+  selection or fallback. They contained 293 `[WARNING]` entries and two
+  `[ERROR]`-level scenery-config skip diagnostics; the first identifies
+  `Yorkshire_Lampost_Single.sco` line 32 `[shadow]` after an `[LOD]` boundary,
+  where the parser has no active mesh, and the summary reports 13 skipped
+  scenery-config diagnostics. Other warnings include unknown keywords and
+  route-search results of one complete route plus seven partial prefix
+  fallbacks.
+  The placement/ordering semantics of that `[shadow]` marker remain
+  unresolved, so this is not a clean asset or timetable validation.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`

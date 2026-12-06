@@ -2157,7 +2157,8 @@ platforms have a reproducible build-and-smoke procedure.
   asset revision and expected-result baseline are not recorded. Additional
   native HTTP captures now cover Baumgarten with MAN DL05 and Gemini G1,
   Berlin-Spandau with a Gemini Roadcar, Bowdenham V5, Borzsony-Fictional,
-  Bristol Airport, Cranleigh, and DBC_Map with their selected Gemini variants.
+  Bristol Airport, Cranleigh, DBC_Map, Express 91.06, and Yorkshire with their
+  selected Gemini variants.
   DBC_Map reached ready and produced the standard views, but its log contained
   488 warnings, including 46 itinerary-inaccurate route-prefix fallbacks, and
   no HOF was selected. These are startup/render captures, not warning-free
@@ -2165,7 +2166,10 @@ platforms have a reproducible build-and-smoke procedure.
   reached ready and produced the standard views with a Gemini HX08, but its
   log contained 393 warnings and no HOF was selected. These additional map
   captures do not replace the required same-map/weather matrix or establish
-  timetable eligibility.
+  timetable eligibility. Yorkshire also reached ready and produced the
+  standard views, but logged 293 warnings and two error-level scenery-config
+  skip diagnostics (13 skipped config diagnostics total), plus seven partial
+  route-prefix fallbacks; its `[shadow]` placement remains unresolved.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording
