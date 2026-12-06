@@ -1,6 +1,7 @@
 #include "config/ModelConfigLoader.h"
 #include "config/SceneryObjectConfigLoader.h"
 #include "config/VehicleConfigLoader.h"
+#include "core/Utf8Path.h"
 #include "core/Variables.h"
 #include "osc/OscConverter.h"
 
@@ -98,18 +99,23 @@ bool hasPassengerCabinSignature(const std::filesystem::path& path) {
 }
 
 ModelConfigKind modelKindForPath(const std::filesystem::path& path) {
+    bool sceneryObjectPath = false;
+    bool vehiclePath = false;
     for (const auto& component : path) {
-        const std::string name = lower(component.string());
+        const std::string name = lower(openbus::pathToUtf8(component));
         if (name == "sceneryobjects" || name == "scenery_objects") {
-            return ModelConfigKind::SceneryObject;
+            sceneryObjectPath = true;
+        } else if (name == "vehicles") {
+            vehiclePath = true;
         }
     }
-    return ModelConfigKind::Bus;
+    return sceneryObjectPath && !vehiclePath ? ModelConfigKind::SceneryObject
+                                              : ModelConfigKind::Bus;
 }
 
 std::filesystem::path modelRootFor(const std::filesystem::path& configPath) {
     for (std::filesystem::path directory = configPath.parent_path(); !directory.empty();) {
-        if (lower(directory.filename().string()) == "model") {
+        if (lower(openbus::pathToUtf8(directory.filename())) == "model") {
             return directory;
         }
         const std::filesystem::path parent = directory.parent_path();
@@ -173,7 +179,7 @@ Finding validateVehicle(const std::filesystem::path& path, const std::filesystem
             finding.status = Status::Invalid;
             finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Error, 0, "model",
                                            "configured model file was not found: " +
-                                               modelPath.string()});
+                                               openbus::pathToUtf8(modelPath)});
         } else {
             openbus::scripting::Vehicle variables;
             const ModelConfig model = loadModelConfig(modelPath, modelRootFor(modelPath),
@@ -218,7 +224,7 @@ Finding validateSceneryObject(const std::filesystem::path& path) {
         finding.status = Status::Invalid;
         finding.diagnostics.push_back(
             {ConfigurationDiagnostic::Severity::Error, 0, "model",
-             "configured scenery model was not found: " + modelPath.string()});
+             "configured scenery model was not found: " + openbus::pathToUtf8(modelPath)});
         return finding;
     }
     if (lower(modelPath.extension().string()) == ".cfg") {
@@ -238,7 +244,7 @@ Finding validateMap(const std::filesystem::path& path) {
         {ConfigurationDiagnostic::Severity::Warning, 0, "global.cfg",
          "full map loading is not performed by this config audit; use map-asset validation and "
          "HTTP runtime checks for " +
-             path.string()});
+             openbus::pathToUtf8(path)});
     return finding;
 }
 
@@ -269,7 +275,7 @@ Finding validateOsc(const std::filesystem::path& path) {
 }
 
 Finding validate(const std::filesystem::path& path, const std::filesystem::path& root) {
-    const std::string extension = lower(path.extension().string());
+    const std::string extension = lower(openbus::pathToUtf8(path.extension()));
     if (extension == ".bus") {
         return validateVehicle(path, root);
     }
@@ -320,16 +326,16 @@ const char* statusName(Status status) {
 bool excludedDirectory(const std::filesystem::path& path) {
     static const std::unordered_set<std::string> excluded = {
         ".git", ".venv", "venv", "env", "build", "build-benchmark", "build-ode",
-        "cmakefiles", "node_modules", "third_party", "vendor", "screenshots",
+        "cmakefiles", "node_modules", "third_party", "screenshots",
         "render-benchmark-results"};
-        const std::string name = lower(path.filename().string());
+        const std::string name = lower(openbus::pathToUtf8(path.filename()));
         return excluded.find(name) != excluded.end() || name.rfind("build-", 0) == 0 ||
             name.rfind("build_", 0) == 0;
 }
 
 void printFinding(const std::filesystem::path& path, const Finding& finding) {
-    std::cout << statusName(finding.status) << "\t" << finding.kind << "\t" << path.string()
-              << '\n';
+    std::cout << statusName(finding.status) << "\t" << finding.kind << "\t"
+              << openbus::pathToUtf8(path) << '\n';
     for (const ConfigurationDiagnostic& diagnostic : finding.diagnostics) {
         std::cout << "  " << (diagnostic.severity == ConfigurationDiagnostic::Severity::Error
                                    ? "error"
@@ -357,14 +363,14 @@ int main(int argc, char** argv) {
         std::size_t invalid = 0;
         std::size_t unsupported = 0;
         Finding finding;
-        if (lower(root.filename().string()) == "global.cfg") {
+        if (lower(openbus::pathToUtf8(root.filename())) == "global.cfg") {
             finding = validateMap(root.parent_path());
             ++maps;
         } else {
-            const std::string extension = lower(root.extension().string());
+            const std::string extension = lower(openbus::pathToUtf8(root.extension()));
             if (extension != ".bus" && extension != ".cfg" && extension != ".osc" &&
                 extension != ".sco") {
-                std::cerr << "Unsupported file type: " << root.string() << '\n';
+                std::cerr << "Unsupported file type: " << openbus::pathToUtf8(root) << '\n';
                 return 2;
             }
             finding = validate(root, root.parent_path());
@@ -380,7 +386,7 @@ int main(int argc, char** argv) {
 
     error.clear();
     if (!std::filesystem::is_directory(root, error) || error) {
-        std::cerr << "Not a readable directory or file: " << root.string() << '\n';
+        std::cerr << "Not a readable directory or file: " << openbus::pathToUtf8(root) << '\n';
         return 2;
     }
 
@@ -407,7 +413,7 @@ int main(int argc, char** argv) {
             error.clear();
             continue;
         }
-        if (lower(iterator->path().filename().string()) == "global.cfg") {
+        if (lower(openbus::pathToUtf8(iterator->path().filename())) == "global.cfg") {
             ++maps;
             try {
                 const Finding finding = validateMap(iterator->path());
@@ -424,9 +430,9 @@ int main(int argc, char** argv) {
                 ++invalid;
             }
         }
-        const std::string extension = lower(iterator->path().extension().string());
+        const std::string extension = lower(openbus::pathToUtf8(iterator->path().extension()));
         if (extension == ".cfg" &&
-            lower(iterator->path().filename().string()) == "global.cfg") {
+            lower(openbus::pathToUtf8(iterator->path().filename())) == "global.cfg") {
             continue;
         }
         if (extension != ".bus" && extension != ".cfg" && extension != ".osc" &&
