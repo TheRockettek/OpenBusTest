@@ -145,7 +145,7 @@ verified OMSI parity:
   zero-timegap behavior. A fallback for vehicles without authored thermal
   simulation, detailed thermal inputs, extreme values and visual verification
   remain open; avoid double-applying heat.
-- [ ] Validate the combined system on real maps and buses across clear, fog,
+- [~] Validate the combined system on real maps and buses across clear, fog,
   rain, snow, ice, day/night and cabin heating. Record unsupported controls,
   missing data and native OMSI comparisons separately from local regressions.
   A native HTTP smoke capture now covers BRT Berlin with
