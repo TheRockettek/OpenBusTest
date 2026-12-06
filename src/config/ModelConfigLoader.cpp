@@ -501,6 +501,8 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
     std::size_t currentMaterialIndex = static_cast<std::size_t>(-1);
     ModelMaterialState* currentItem = nullptr;
     int currentLodIndex = -1;
+    std::optional<int> pendingRenderType;
+    bool pendingFixed = false;
     // OMSI meshes inherit the previous illumination assignment.  The first
     // mesh receives the first four interior lights when no assignment exists.
     std::array<int, 4> inheritedInteriorLightIndexes = {0, 1, 2, 3};
@@ -701,6 +703,13 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             newPart.bundleEntry = std::move(bundleEntry);
             newPart.sourceMeshPath = meshValue;
             newPart.lodIndex = currentLodIndex;
+            if (pendingRenderType.has_value()) {
+                newPart.renderType = *pendingRenderType;
+                newPart.hasRenderType = true;
+                pendingRenderType.reset();
+            }
+            newPart.fixed = pendingFixed;
+            pendingFixed = false;
             if (hasPendingInteriorLightIndexes) {
                 newPart.interiorLightIndexes = pendingInteriorLightIndexes;
                 hasPendingInteriorLightIndexes = false;
@@ -795,26 +804,30 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 reader.readPayload(value, result.diagnostics, "rendertype");
                 continue;
             }
-            ModelPart* current = requirePart();
             Line value;
-            if (current != nullptr && reader.readPayload(value, result.diagnostics, "rendertype")) {
-                int renderType = 2;
-                const std::string type = lower(trim(value.text));
-                if (kind == ModelConfigKind::SceneryObject && type == "presurface") {
-                    renderType = -1;
-                } else if (type == "surface") {
-                    // Vehicle-model "surface" retains its legacy numeric mode;
-                    // scenery uses the named render pass also accepted by SCOs.
-                    renderType = kind == ModelConfigKind::SceneryObject ? -2 : 2;
-                } else if (kind == ModelConfigKind::SceneryObject && type == "on_surface") {
-                    renderType = -3;
-                } else if (!parseInt(type, renderType)) {
-                    result.diagnostics.error(value.number, "rendertype",
-                                             "expected a render type or named render category");
-                    continue;
-                }
+            if (!reader.readPayload(value, result.diagnostics, "rendertype")) {
+                continue;
+            }
+            int renderType = 2;
+            const std::string type = lower(trim(value.text));
+            if (kind == ModelConfigKind::SceneryObject && type == "presurface") {
+                renderType = -1;
+            } else if (type == "surface") {
+                // Vehicle-model "surface" retains its legacy numeric mode;
+                // scenery uses the named render pass also accepted by SCOs.
+                renderType = kind == ModelConfigKind::SceneryObject ? -2 : 2;
+            } else if (kind == ModelConfigKind::SceneryObject && type == "on_surface") {
+                renderType = -3;
+            } else if (!parseInt(type, renderType)) {
+                result.diagnostics.error(value.number, "rendertype",
+                                         "expected a render type or named render category");
+                continue;
+            }
+            if (ModelPart* current = part()) {
                 current->renderType = renderType;
                 current->hasRenderType = true;
+            } else {
+                pendingRenderType = renderType;
             }
             continue;
         }
@@ -1366,18 +1379,16 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
         }
         // [fixed]/[absheight]: marker records with no payload consumed here.
         if (keyword == "fixed" || keyword == "absheight") {
-            if (kind == ModelConfigKind::SceneryObject &&
-                lower(configPath.extension().string()) == ".sco" && part() == nullptr) {
-                if (keyword == "absheight") {
+            if (keyword == "absheight") {
+                if (kind == ModelConfigKind::SceneryObject) {
                     result.absoluteHeight = true;
                 }
                 continue;
             }
-            ModelPart* current = requirePart();
-            if (keyword == "fixed" && current != nullptr) {
+            if (ModelPart* current = part()) {
                 current->fixed = true;
-            } else if (keyword == "absheight" && kind == ModelConfigKind::SceneryObject) {
-                result.absoluteHeight = true;
+            } else {
+                pendingFixed = true;
             }
             continue;
         }

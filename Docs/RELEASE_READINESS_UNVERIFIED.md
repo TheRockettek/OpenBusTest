@@ -148,15 +148,18 @@ repeatable evidence.
   openOMSI parser's treatment of size magnitudes. After rebuilding, the BotW
   HTTP scenario reached ready and captured all six views with an empty
   `last_error`; scenery-model-config skips decreased from 43 to 39. The
-  installed-root config audit now reports 588 invalid and 3,116
-  unsupported/unrecognized findings. The audit now sends 18,199
-  image-adjacent texture-surface CFGs through their existing parser rather
-  than classifying them as unrecognized; this is audit coverage, not a change
-  to texture runtime semantics. Zero-size boxes now fall back to usable
-  first-LOD O3D collision geometry; a focused builder probe verifies the
-  fallback rather than degenerate triangles. Bus-model bounds remain strictly
-  positive to prevent overriding a validated BUS collision box with zero
-  dimensions. Native OMSI collision parity remains unverified.
+  installed-root config audit now reports 524 invalid and 3,116
+  unsupported/unrecognized findings. Scenery model CFGs accept pre-mesh
+  `[rendertype]` and `[fixed]` records for the following mesh; `[absheight]`
+  is retained at object scope without requiring an existing mesh. This removed
+  64 invalid files from the audit. The audit also sends 18,199 image-adjacent
+  texture-surface CFGs through their existing parser rather than classifying
+  them as unrecognized; this is audit coverage, not a change to texture
+  runtime semantics. Zero-size boxes now fall back to usable first-LOD O3D
+  collision geometry; a focused builder probe verifies the fallback rather
+  than degenerate triangles. Bus-model bounds remain strictly positive to
+  prevent overriding a validated BUS collision box with zero dimensions.
+  Native OMSI collision parity remains unverified.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -257,9 +260,9 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   761 vehicle-folder files still have 657 valid and 104 with findings.
 - **Scenery objects:** Full-root `OpenBusConfigAudit` now completes instead of
   terminating with heap corruption. The latest run scanned 110,644 files and
-  54 map roots and reported 588 invalid and 3,116 unsupported/unrecognized
-  entries. Its type totals include 80,824 valid and 412 invalid SCOs, 1,897
-  valid and 52 invalid model CFGs, 657 valid and 124 invalid BUS files, 5,085
+  54 map roots and reported 524 invalid and 3,116 unsupported/unrecognized
+  entries. Its type totals include 80,854 valid and 382 invalid SCOs, 1,931
+  valid and 18 invalid model CFGs, 657 valid and 124 invalid BUS files, 5,085
   valid OSC files, 332 passenger-cabin configs, and 18,199 valid
   texture-surface CFGs. The unsupported entries include 2,862 unrecognized
   CFGs, 54 map roots, and 200 unsupported OSC files; this is not complete map

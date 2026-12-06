@@ -773,8 +773,10 @@ for alignment is not mistaken for supporting it.
 - [~] Apply complete `[rendertype]`, `[fixed]`, and `[absheight]` semantics.
   Scenery `[rendertype]` now routes recognized named/numeric categories, and
   model `[fixed]` suppresses animation-parent inheritance while preserving
-  local animation. Native pass/transform parity and broader `[absheight]`
-  semantics remain unverified.
+  local animation. Pre-mesh `[rendertype]` and `[fixed]` records now apply to
+  the following mesh; scenery-model `[absheight]` is retained at object scope.
+  Native pass/transform parity and broader `[absheight]` semantics remain
+  unverified.
 - [~] `[isshadow]` meshes now render with their authored transparent material
   and a ground-plane projection. Scenery model configs now also accept and
   retain the marker for their shadow-specific ambient path. Model collision

@@ -234,6 +234,22 @@ int main(int argc, char** argv) {
         std::cerr << "SCO object- and mesh-scope markers were not handled correctly\n";
         return 1;
     }
+    const std::filesystem::path preMeshDirectivesPath = root / "pre_mesh_directives.cfg";
+    std::ofstream preMeshDirectives(preMeshDirectivesPath);
+    preMeshDirectives << "[rendertype]\nsurface\n[fixed]\n[absheight]\n"
+                         "[mesh]\ndisplay.obj\n";
+    preMeshDirectives.close();
+    const ModelConfig preMeshDirectivesResult = loadModelConfig(
+        preMeshDirectivesPath, root, ModelConfigKind::SceneryObject, variables);
+    if (preMeshDirectivesResult.diagnostics.hasErrors() ||
+        preMeshDirectivesResult.parts.size() != 1 ||
+        !preMeshDirectivesResult.absoluteHeight ||
+        !preMeshDirectivesResult.parts[0].fixed ||
+        !preMeshDirectivesResult.parts[0].hasRenderType ||
+        preMeshDirectivesResult.parts[0].renderType != -2) {
+        std::cerr << "pre-mesh scenery directives were not applied to following geometry\n";
+        return 1;
+    }
     const std::filesystem::path trafficObjectPath = root / "traffic_object.sco";
     std::ofstream trafficObject(trafficObjectPath);
     trafficObject << "[surface]\n[trafficlight]\n[traffic_lights_group]\n10\n"
