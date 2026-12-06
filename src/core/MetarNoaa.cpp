@@ -28,6 +28,36 @@ bool safeRunwayVisualRange(const std::string& value) {
     return std::regex_match(value, pattern);
 }
 
+int cloudCoverageRank(MetarCloudCoverage coverage) {
+    switch (coverage) {
+    case MetarCloudCoverage::Few:
+        return 1;
+    case MetarCloudCoverage::Scattered:
+        return 2;
+    case MetarCloudCoverage::Broken:
+        return 3;
+    case MetarCloudCoverage::Overcast:
+    case MetarCloudCoverage::VerticalVisibility:
+        return 4;
+    }
+    throw std::invalid_argument("Unsupported METAR cloud coverage");
+}
+
+WeatherCloudType cloudTypeForCoverage(MetarCloudCoverage coverage) {
+    switch (coverage) {
+    case MetarCloudCoverage::Few:
+        return WeatherCloudType::Cumulus1;
+    case MetarCloudCoverage::Scattered:
+        return WeatherCloudType::Cumulus2;
+    case MetarCloudCoverage::Broken:
+        return WeatherCloudType::Cumulus3;
+    case MetarCloudCoverage::Overcast:
+    case MetarCloudCoverage::VerticalVisibility:
+        return WeatherCloudType::Overcast1;
+    }
+    throw std::invalid_argument("Unsupported METAR cloud coverage");
+}
+
 } // namespace
 
 std::string noaaMetarStation(std::string_view station) {
@@ -119,14 +149,27 @@ WeatherState weatherFromMetar(const MetarObservation& observation) {
     weather.visibilityMeters = observation.visibility->meters;
     weather.windDirectionDegrees = observation.windDirectionDegrees;
     weather.windSpeedMetersPerSecond = observation.windSpeedMetersPerSecond;
+    int greatestCoverage = 0;
+    std::optional<double> lowestCloudBase;
+    std::optional<double> lowestNonFewCloudBase;
     for (const MetarCloudLayer& layer : observation.cloudLayers) {
-        if (layer.coverage != MetarCloudCoverage::VerticalVisibility &&
-            layer.heightAboveAerodromeMeters &&
-            (!weather.cloudBaseAboveGroundMeters ||
-             *layer.heightAboveAerodromeMeters < *weather.cloudBaseAboveGroundMeters)) {
-            weather.cloudBaseAboveGroundMeters = layer.heightAboveAerodromeMeters;
+        const int coverage = cloudCoverageRank(layer.coverage);
+        if (layer.heightAboveAerodromeMeters &&
+            (!lowestCloudBase || *layer.heightAboveAerodromeMeters < *lowestCloudBase)) {
+            lowestCloudBase = layer.heightAboveAerodromeMeters;
+        }
+        if (coverage > 1 && layer.heightAboveAerodromeMeters &&
+            (!lowestNonFewCloudBase ||
+             *layer.heightAboveAerodromeMeters < *lowestNonFewCloudBase)) {
+            lowestNonFewCloudBase = layer.heightAboveAerodromeMeters;
+        }
+        if (coverage > greatestCoverage) {
+            greatestCoverage = coverage;
+            weather.cloudType = cloudTypeForCoverage(layer.coverage);
         }
     }
+    weather.cloudBaseAboveGroundMeters =
+        lowestNonFewCloudBase.has_value() ? lowestNonFewCloudBase : lowestCloudBase;
     for (const std::string& code : observation.presentWeather) {
         std::string_view group(code);
         if (group.empty()) {

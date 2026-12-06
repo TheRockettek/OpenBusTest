@@ -235,9 +235,11 @@ advances and resolves odd-pixel ties toward the left for `4` and right for `5`;
 native parity for these spacing-aware modes remains unverified. The final grid field is a `0`/`1`
 vertical pixel-alignment mode, not extra horizontal glyph spacing: `0` centers
 using the font line height, while `1` centers using the visible glyph-pixel
-bounds. Text surfaces are refreshed after scripts run only when the local
-`Refresh_Strings` request is nonzero and the associated string has changed;
-OpenBus consumes that request after the script pass.
+bounds. In OpenBus, text surfaces are refreshed after scripts run when their
+source string changes; a nonzero local `Refresh_Strings` request also triggers
+a check and is consumed after the script pass. This covers installed scripts
+that update a configured text string without setting the request. Native
+refresh timing has not been independently verified.
 
 ### `[VFDmaxmin]`
 
@@ -460,6 +462,22 @@ the complete record because the layout is map-family-specific.
 
 List of sky texture filenames, normally one per line. Order maps to the
 environment's sky/time-of-day stages.
+
+OpenBus uses the three root `envir.cfg` entries for a screen-space backdrop,
+blending night to twilight below zero sun altitude and twilight to day above
+zero using `[twilight_start_end]`. This is an explicit approximation; exact
+native texture selection and interpolation have not been established. If the
+root configuration is unavailable or invalid, OpenBus tries the first
+map-local entry as a static fallback. Additional map-local entries are
+retained but are not selected. Unresolvable or undecodable images are logged
+and leave the procedural clear color in use. The backdrop remains screen
+space, not the native helper `skybox.x` geometry, and is not injected into
+reflection views.
+
+OMSI's root `envir.cfg` configures three day/twilight/night sky textures and
+loads `helper/skybox.x`. Static analysis confirms those resources are
+initialized, but has not established the native skybox draw or
+texture-transition consumer.
 
 ### `[cloudtype]`
 

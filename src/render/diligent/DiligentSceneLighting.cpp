@@ -147,9 +147,14 @@ DiligentSceneEnvironment buildDiligentSceneEnvironment(
         sunDirection.value_or(std::array<double, 3>{-0.35, 0.5, 0.8});
     const double directionLength =
         std::hypot(worldDirection[0], worldDirection[1], worldDirection[2]);
-    environment.sunAltitudeDegrees =
-        std::asin(std::clamp(worldDirection[2] / directionLength, -1.0, 1.0)) *
-        (180.0 / 3.14159265358979323846);
+    if (!std::isfinite(directionLength) || directionLength <= 1.0e-8) {
+        throw std::invalid_argument("Diligent scene sun direction must be finite and non-zero");
+    }
+    environment.sunDirection = {worldDirection[0] / directionLength,
+                                worldDirection[1] / directionLength,
+                                worldDirection[2] / directionLength};
+    environment.sunAltitudeDegrees = std::asin(std::clamp(environment.sunDirection[2], -1.0, 1.0)) *
+                                     (180.0 / 3.14159265358979323846);
     return environment;
 }
 

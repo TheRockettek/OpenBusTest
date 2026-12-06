@@ -80,22 +80,23 @@ int main(int argc, char** argv) {
         "2026/11/06 19:51\r\n"
         "KJFK 061951Z 34008KT 10SM BKN060 OVC120 18/16 A2979 RMK AO2\r\n";
     const auto report = parseNoaaMetar("kjfk", body, now);
-    const auto clear = weatherFromMetar(report.observation);
+    const auto layered = weatherFromMetar(report.observation);
     passed &= check(report.observation.station == "KJFK" &&
                         report.observedAtUtc == sys_days{year{2026}/11/6} + hours{19} + minutes{51} &&
-                        clear.precipitationType == 0 && clear.precipitationRate == 0.0 &&
-                        clear.temperatureCelsius == 18.0 &&
-                        clear.absoluteHumidityGramsPerCubicMeter > 13.0 &&
-                        clear.absoluteHumidityGramsPerCubicMeter < 14.0 &&
-                        clear.visibilityMeters && std::abs(*clear.visibilityMeters - 16093.44) < 0.01 &&
-                        clear.windDirectionDegrees == 340.0 &&
-                        clear.windSpeedMetersPerSecond &&
-                        std::abs(*clear.windSpeedMetersPerSecond - 8.0 * 0.5144444444) < 0.001 &&
-                        clear.cloudBaseAboveGroundMeters &&
-                        std::abs(*clear.cloudBaseAboveGroundMeters - 1828.8) < 0.01 &&
-                        !clear.cloudType && !clear.atmosphericPressureHectopascals &&
-                        !clear.brightness,
-                    "NOAA timestamp or clear-weather observations were applied incorrectly");
+                        layered.precipitationType == 0 && layered.precipitationRate == 0.0 &&
+                        layered.temperatureCelsius == 18.0 &&
+                        layered.absoluteHumidityGramsPerCubicMeter > 13.0 &&
+                        layered.absoluteHumidityGramsPerCubicMeter < 14.0 &&
+                        layered.visibilityMeters &&
+                        std::abs(*layered.visibilityMeters - 16093.44) < 0.01 &&
+                        layered.windDirectionDegrees == 340.0 &&
+                        layered.windSpeedMetersPerSecond &&
+                        std::abs(*layered.windSpeedMetersPerSecond - 8.0 * 0.5144444444) < 0.001 &&
+                        layered.cloudBaseAboveGroundMeters &&
+                        std::abs(*layered.cloudBaseAboveGroundMeters - 1828.8) < 0.01 &&
+                        layered.cloudType == WeatherCloudType::Overcast1 &&
+                        !layered.atmosphericPressureHectopascals && !layered.brightness,
+                    "NOAA timestamp, cloud layers, or clear-weather observations were applied incorrectly");
     const auto reportAt = [&](std::string_view time, std::string_view metar) {
         return parseNoaaMetar("KJFK", std::string(time) + "\n" + std::string(metar) + "\n", now);
     };
@@ -124,6 +125,18 @@ int main(int argc, char** argv) {
     const auto derive = [&](const char* reportText) {
         return weatherFromMetar(parseMetar(reportText));
     };
+    const auto fewClouds = derive("KJFK 061951Z 00000KT 10SM FEW020 18/16");
+    const auto scatteredClouds = derive("KJFK 061951Z 00000KT 10SM SCT030 18/16");
+    const auto brokenClouds = derive("KJFK 061951Z 00000KT 10SM BKN040 18/16");
+    const auto clearSky = derive("KJFK 061951Z 00000KT 10SM SKC 18/16");
+    passed &= check(fewClouds.cloudType == WeatherCloudType::Cumulus1 &&
+                        fewClouds.cloudBaseAboveGroundMeters &&
+                        std::abs(*fewClouds.cloudBaseAboveGroundMeters - 609.6) < 0.01 &&
+                        scatteredClouds.cloudType == WeatherCloudType::Cumulus2 &&
+                        brokenClouds.cloudType == WeatherCloudType::Cumulus3 &&
+                        clearSky.cloudType == std::nullopt &&
+                        clearSky.cloudBaseAboveGroundMeters == std::nullopt,
+                    "METAR cloud coverage was not mapped to renderable weather clouds");
     const auto light = derive("KJFK 061951Z 00000KT 1SM -RA BKN010 05/03");
     const auto rain = derive("KJFK 061951Z 00000KT 1SM SHRA BKN010 05/03");
     const auto snow = derive("KJFK 061951Z 00000KT M1/4SM +SN OVC010 M05/M08");

@@ -347,6 +347,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         render/diligent/DiligentSceneFrame.cpp
         render/diligent/DiligentSceneryAsset.cpp
         render/diligent/DiligentSceneryAssetCache.cpp
+        render/diligent/DiligentSkybox.cpp
         render/diligent/DiligentSmaa.cpp
         render/diligent/DiligentTexture2D.cpp
         render/diligent/DiligentTexture2DArray.cpp

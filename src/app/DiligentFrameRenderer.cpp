@@ -16,6 +16,7 @@
 #include "render/diligent/DiligentMapTileSet.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
+#include "render/diligent/DiligentSkybox.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentWeatherClouds.h"
@@ -189,7 +190,7 @@ struct DiligentFrameRenderer::Impl {
     std::unique_ptr<DiligentWeatherClouds> weatherClouds;
     std::unique_ptr<DiligentWeatherClouds> reflectionWeatherClouds;
     std::unique_ptr<DiligentWeatherPrecipitation> weatherPrecipitation;
-    std::unique_ptr<DiligentTexturedMesh> mapSkyBackgroundMesh;
+    std::unique_ptr<DiligentSkybox> skybox;
     std::unique_ptr<DiligentTexture2D> mapSkyBackgroundTexture;
     std::array<std::unique_ptr<DiligentTexture2D>, 3> omsiSkyStageTextures;
     std::optional<openbus::config::OmsiSkyConfiguration> omsiSkyConfiguration;
@@ -249,15 +250,7 @@ struct DiligentFrameRenderer::Impl {
           gui(window, frame.device(), swapChainDesc.ColorBufferFormat),
           sceneryAssets(frame.device(), generateTextureMipmaps),
           generateMipmaps(generateTextureMipmaps) {
-        constexpr std::array<ModelVertex, 6> skyVertices = {{
-            {-1.0F, 1.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-            {-1.0F, -1.0F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-            {1.0F, 1.0F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-            {1.0F, 1.0F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-            {-1.0F, -1.0F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-            {1.0F, -1.0F, 0.5F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        }};
-        mapSkyBackgroundMesh = std::make_unique<DiligentTexturedMesh>(frame.device(), skyVertices);
+        skybox = std::make_unique<DiligentSkybox>(frame.device());
         primitives = std::make_unique<DiligentPrimitiveRenderer>(
             frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
             multisamplingSelection.multisampling, includeLinearDepth);
@@ -359,8 +352,8 @@ struct DiligentFrameRenderer::Impl {
             }
             mapSkyBackgroundTexture =
                 DiligentTexture2D::load(frame.device(), resolved, generateMipmaps, mapTextureScale);
-            gameLog.Info("Using the first configured map sky texture as a screen-space backdrop; "
-                         "additional sky stages and face ordering are not inferred");
+            gameLog.Info("Using the first configured map sky texture as a direction-mapped sky "
+                         "backdrop");
         } catch (const std::exception& error) {
             mapSkyBackgroundTexture.reset();
             gameLog.Warning("Map sky texture '" + textureName + "' failed to load: " +
@@ -369,50 +362,34 @@ struct DiligentFrameRenderer::Impl {
     }
 
     void drawMapSkyBackground() {
-        const auto drawTexture = [&](Diligent::ITextureView& texture, double opacity) {
-            if (opacity <= 0.0) {
-                return;
-            }
-            DiligentMaterialState material;
-            material.depthMode = DiligentDepthMode::Disabled;
-            material.depthWrite = false;
-            material.useVertexColor = false;
-            material.addressU = TextureAddressMode::Clamp;
-            material.addressV = TextureAddressMode::Clamp;
-            material.baseColor[3] = static_cast<float>(opacity);
-            material.alphaMode =
-                opacity < 1.0 ? DiligentAlphaMode::Blend : DiligentAlphaMode::Opaque;
-            DiligentLightingParameters lighting;
-            lighting.objectToView[14] = -100000.0;
-            DiligentMotionParameters motion;
-            motion.previousModelViewProjection = identityMatrix();
-            motion.viewportWidth = scene.frameData().width;
-            motion.viewportHeight = scene.frameData().height;
-            motion.historyValid = false;
-            scene.meshes().drawMotion(frame.immediateContext(), *mapSkyBackgroundMesh, texture,
-                                      identityMatrix(), motion, material, lighting);
-        };
-
+        std::array<Diligent::ITextureView*, 3> textures = {&fallbackTexture->shaderResourceView(),
+                                                           &fallbackTexture->shaderResourceView(),
+                                                           &fallbackTexture->shaderResourceView()};
+        std::array<double, 3> weights{};
+        bool useStages = false;
+        bool hasSkyTexture = false;
         if (omsiSkyConfiguration.has_value() &&
             std::all_of(omsiSkyStageTextures.begin(), omsiSkyStageTextures.end(),
                         [](const auto& texture) { return texture != nullptr; })) {
-            const auto weights = openbus::rendering::skyTextureStageWeights(
-                activeEnvironment.has_value() ? activeEnvironment->sunAltitudeDegrees : 60.0,
-                omsiSkyConfiguration->twilightStartDegrees,
+            weights = openbus::rendering::skyTextureStageWeights(
+                activeEnvironment->sunAltitudeDegrees, omsiSkyConfiguration->twilightStartDegrees,
                 omsiSkyConfiguration->twilightEndDegrees);
-            drawTexture(omsiSkyStageTextures[2]->shaderResourceView(), 1.0);
-            const double lowerStageWeight = weights[1] + weights[2];
-            if (lowerStageWeight > 0.0 && weights[1] > 0.0) {
-                drawTexture(omsiSkyStageTextures[1]->shaderResourceView(),
-                            weights[1] / lowerStageWeight);
+            for (std::size_t index = 0; index < textures.size(); ++index) {
+                textures[index] = &omsiSkyStageTextures[index]->shaderResourceView();
             }
-            drawTexture(omsiSkyStageTextures[0]->shaderResourceView(), weights[0]);
-            return;
+            useStages = true;
+            hasSkyTexture = true;
+        } else if (mapSkyBackgroundTexture) {
+            textures[0] = &mapSkyBackgroundTexture->shaderResourceView();
+            weights[0] = 1.0;
+            hasSkyTexture = true;
         }
-        if (!mapSkyBackgroundTexture) {
-            return;
-        }
-        drawTexture(mapSkyBackgroundTexture->shaderResourceView(), 1.0);
+        const MotionDataFrame& frameData = scene.frameData();
+        const auto sunDirection = activeEnvironment.has_value()
+                                      ? activeEnvironment->sunDirection
+                                      : std::array<double, 3>{-0.35, 0.5, 0.8};
+        skybox->draw(frame.immediateContext(), frameData.currentView, frameData.currentProjection,
+                     textures, weights, sunDirection, useStages, hasSkyTexture);
     }
 
     void requireActiveScene(const char* operation) const {

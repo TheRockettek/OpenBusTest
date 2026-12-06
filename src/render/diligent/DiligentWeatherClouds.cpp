@@ -127,7 +127,7 @@ PixelOutput main(float2 positionNdc : TEXCOORD0)
     float3 cloudColor = lerp(float3(0.66, 0.69, 0.73), float3(1.0, 1.0, 1.0), shading) *
                         brightness;
     PixelOutput output;
-    output.Color = float4(lerp(background, cloudColor, coverage), 1.0);
+    output.Color = float4(cloudColor, coverage);
     output.Motion = float2(0.0, 0.0);
     output.Validity = 0.0;
     output.LinearDepth = 0.0;
@@ -222,7 +222,7 @@ PixelOutput main(float2 positionNdc : TEXCOORD0)
     float3 cloudColor = lerp(float3(0.66, 0.69, 0.73), float3(1.0, 1.0, 1.0), shading) *
                         brightness;
     PixelOutput output;
-    output.Color = float4(lerp(background, cloudColor, coverage), 1.0);
+    output.Color = float4(cloudColor, coverage);
     output.Motion = float2(0.0, 0.0);
     output.Validity = 0.0;
     return output;
@@ -309,7 +309,7 @@ float4 main(float2 positionNdc : TEXCOORD0) : SV_TARGET0
     float3 background = CloudBrightnessBackground.yzw;
     float3 cloudColor = lerp(float3(0.66, 0.69, 0.73), float3(1.0, 1.0, 1.0), shading) *
                         brightness;
-    return float4(lerp(background, cloudColor, coverage), 1.0);
+    return float4(cloudColor, coverage);
 }
 )";
 
@@ -376,6 +376,14 @@ struct DiligentWeatherClouds::Impl {
         info.GraphicsPipeline.RasterizerDesc.CullMode = CULL_MODE_NONE;
         info.GraphicsPipeline.DepthStencilDesc.DepthEnable = False;
         info.GraphicsPipeline.DepthStencilDesc.DepthWriteEnable = False;
+        auto& colorBlend = info.GraphicsPipeline.BlendDesc.RenderTargets[0];
+        colorBlend.BlendEnable = True;
+        colorBlend.SrcBlend = BLEND_FACTOR_SRC_ALPHA;
+        colorBlend.DestBlend = BLEND_FACTOR_INV_SRC_ALPHA;
+        colorBlend.BlendOp = BLEND_OPERATION_ADD;
+        colorBlend.SrcBlendAlpha = BLEND_FACTOR_ONE;
+        colorBlend.DestBlendAlpha = BLEND_FACTOR_INV_SRC_ALPHA;
+        colorBlend.BlendOpAlpha = BLEND_OPERATION_ADD;
         info.pVS = vertexShader;
         info.pPS = pixelShader;
         renderDevice.CreateGraphicsPipelineState(info, &pipeline);

@@ -30,6 +30,7 @@ struct DiligentSceneEnvironment {
     DiligentLightingParameters lighting{};
     DiligentWeatherFog fog{};
     std::array<float, 4> clearColor{0.45F, 0.65F, 0.88F, 1.0F};
+    std::array<double, 3> sunDirection{-0.35, 0.5, 0.8};
     double sunAltitudeDegrees = 0.0;
 };
 
