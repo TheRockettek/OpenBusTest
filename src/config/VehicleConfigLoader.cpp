@@ -505,12 +505,11 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
             for (std::size_t index = 0; index < point.position.size(); ++index) {
                 valid &= parseDouble(values[index], point.position[index]);
             }
-            for (std::size_t index = 0; index < point.size.size(); ++index) {
-                valid &= parseDouble(values[index + point.position.size()], point.size[index]) &&
-                         point.size[index] > 0.0;
+            for (std::size_t index = 0; index < point.variation.size(); ++index) {
+                valid &= parseDouble(values[index + point.position.size()], point.variation[index]);
             }
             if (values.size() == 6) {
-                point.doorName = trim(values.back());
+                point.animationParent = trim(values.back());
             }
             if (valid) {
                 if (keyword == "ticket_sale_money_point_2") {
@@ -520,12 +519,13 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
                 }
                 result.diagnostics.warning(
                     line.number, keyword,
-                    "interaction-point location retained; ticket buyers visit configured money and "
-                    "change points, but physical payment and coin output are not implemented");
+                    "location, coordinate variation, and optional animation-parent identifier "
+                    "retained; physical payment and coin output are not implemented");
             } else {
                 result.diagnostics.error(
                     line.number, keyword,
-                    "expected xyz, positive width/height, and optional door name");
+                    "expected xyz, finite x/y coordinate variations, and optional animation-parent "
+                    "identifier");
             }
             result.passengerCabinLoaded = true;
             continue;

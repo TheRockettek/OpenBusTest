@@ -805,9 +805,11 @@ for alignment is not mistaken for supporting it.
 - [~] Passenger-cabin `[noticketsale]`, `[ticket_sale]`,
   `[ticket_sale_money_point_2]`, and `[ticket_sale_change_point_2]` locations
   and parameters are retained with unsupported-behavior diagnostics; the
-  money/change interaction points accept the optional door-name field. Ticket
-  sales eligibility, machine interaction, and money/change handling remain
-  unimplemented.
+  money/change interaction points retain finite signed x/y coordinate
+  variations and an optional animation-parent mesh identifier. Passenger
+  movement uses the configured point locations; variation and parent behavior,
+  ticket-sale eligibility, machine interaction, and physical money/change
+  handling remain incomplete.
 - [~] Scenery SCO `[script]`, `[varnamelist]`, `[stringvarnamelist]`, and
   `[constfile]` resources now feed per-placement `init`/`frame` runtimes, and
   scenery `[visible]` controllers are checked during map drawing. The inline

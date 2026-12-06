@@ -65,8 +65,8 @@ struct PassengerCabinStamper {
 
 struct PassengerTicketSalePoint {
     std::array<double, 3> position = {};
-    std::array<double, 2> size = {};
-    std::string doorName;
+    std::array<double, 2> variation = {};
+    std::string animationParent;
 };
 
 struct PassengerPathPoint {

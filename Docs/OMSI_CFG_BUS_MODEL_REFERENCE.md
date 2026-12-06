@@ -146,8 +146,8 @@ One detail-texture strength/scaling value.
 
 ### `[CTC]`
 
-Starts a colour/texture-change scheme. Common values identify the scheme,
-texture directory/source, and a mode flag.
+Starts a colour/texture-change scheme. The common form supplies a scheme name
+and texture directory/source; an optional integer mode flag may follow.
 
 ### `[CTCTexture]`
 

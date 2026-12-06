@@ -69,18 +69,18 @@ int main(int argc, char** argv) {
              "[noticketsale]\n"
              "[stamper]\n7\n0.57833\n3.90257\n1.757\n"
              "[ticket_sale]\n2\n0.14959\n6.12376\n1.615\n"
-             "[ticket_sale_money_point_2]\n-0.126\n5.747\n1.49\n0.05\n0.08\nfahrertuer\n"
+             "[ticket_sale_money_point_2]\n-0.126\n5.747\n1.49\n0.05\n-0.08\nfahrertuer\n"
              "[ticket_sale_change_point_2]\n-0.216\n5.46375\n1.319\n0.03\n0.03\nfahrertuer\n";
     cabin.close();
-    const std::filesystem::path cabinWithoutDoorPath = root / "model/cabin-without-door.cfg";
+    const std::filesystem::path cabinWithoutParentPath = root / "model/cabin-without-parent.cfg";
     {
-        std::ofstream cabinWithoutDoorFile(cabinWithoutDoorPath);
-        cabinWithoutDoorFile << "[ticket_sale_money_point_2]\n0\n1\n2\n0.05\n0.05\n"
-                                "[ticket_sale_change_point_2]\n3\n4\n5\n0.01\n0.01\n";
+        std::ofstream cabinWithoutParentFile(cabinWithoutParentPath);
+        cabinWithoutParentFile << "[ticket_sale_money_point_2]\n0\n1\n2\n0.05\n-0.05\n"
+                                  "[ticket_sale_change_point_2]\n3\n4\n5\n0.01\n0.01\n";
     }
-    VehicleConfig cabinWithoutDoor;
-    cabinWithoutDoor.passengerCabinConfigPath = cabinWithoutDoorPath;
-    loadPassengerCabinConfiguration(cabinWithoutDoor);
+    VehicleConfig cabinWithoutParent;
+    cabinWithoutParent.passengerCabinConfigPath = cabinWithoutParentPath;
+    loadPassengerCabinConfiguration(cabinWithoutParent);
     std::ofstream paths(root / "model/paths.cfg");
     paths << "[stepsoundpack]\n2\nstep_a.wav\nstep_b.wav\n"
              "0 (front door)\n[pathpnt]\n0\n0\n0\n"
@@ -493,12 +493,14 @@ int main(int argc, char** argv) {
         }
         return 1;
     }
-    if (cabinWithoutDoor.diagnostics.hasErrors() ||
-        !cabinWithoutDoor.passengerTicketMoneyPoint.has_value() ||
-        !cabinWithoutDoor.passengerTicketMoneyPoint->doorName.empty() ||
-        !cabinWithoutDoor.passengerTicketChangePoint.has_value() ||
-        !cabinWithoutDoor.passengerTicketChangePoint->doorName.empty()) {
-        std::cerr << "Ticket-sale interaction points without optional door names did not parse\n";
+    if (cabinWithoutParent.diagnostics.hasErrors() ||
+        !cabinWithoutParent.passengerTicketMoneyPoint.has_value() ||
+        !cabinWithoutParent.passengerTicketMoneyPoint->animationParent.empty() ||
+        cabinWithoutParent.passengerTicketMoneyPoint->variation !=
+            std::array<double, 2>{0.05, -0.05} ||
+        !cabinWithoutParent.passengerTicketChangePoint.has_value() ||
+        !cabinWithoutParent.passengerTicketChangePoint->animationParent.empty()) {
+        std::cerr << "Ticket-sale interaction points without optional animation parents did not parse\n";
         return 1;
     }
     if (axleLabelsConfig.diagnostics.hasErrors() || axleLabelsConfig.axles.size() != 1 ||
@@ -554,13 +556,13 @@ int main(int argc, char** argv) {
         !result.passengerTicketMoneyPoint.has_value() ||
         result.passengerTicketMoneyPoint->position !=
             std::array<double, 3>{-0.126, 5.747, 1.49} ||
-        result.passengerTicketMoneyPoint->size != std::array<double, 2>{0.05, 0.08} ||
-        result.passengerTicketMoneyPoint->doorName != "fahrertuer" ||
+        result.passengerTicketMoneyPoint->variation != std::array<double, 2>{0.05, -0.08} ||
+        result.passengerTicketMoneyPoint->animationParent != "fahrertuer" ||
         !result.passengerTicketChangePoint.has_value() ||
         result.passengerTicketChangePoint->position !=
             std::array<double, 3>{-0.216, 5.46375, 1.319} ||
-        result.passengerTicketChangePoint->size != std::array<double, 2>{0.03, 0.03} ||
-        result.passengerTicketChangePoint->doorName != "fahrertuer" ||
+        result.passengerTicketChangePoint->variation != std::array<double, 2>{0.03, 0.03} ||
+        result.passengerTicketChangePoint->animationParent != "fahrertuer" ||
         result.passengerPositions[0].interiorLightIndexes != std::array<int, 4>{1, 2, 3, 4} ||
         !result.passengerPathsLoaded || result.passengerPathPoints.size() != 2 ||
         result.passengerPathLinks.size() != 2 ||

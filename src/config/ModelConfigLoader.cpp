@@ -1531,20 +1531,33 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 "implemented");
             continue;
         }
-        // [ctc]: template name, source texture path, and template index.
+        // [ctc]: template name and source texture path, with an optional mode flag.
         if (keyword == "ctc") {
             std::vector<std::string> values;
-            if (readValues(reader, line.number, keyword, 3, values, result.diagnostics)) {
+            if (readValues(reader, line.number, keyword, 2, values, result.diagnostics)) {
                 ModelCtcTemplate ctc;
                 ctc.name = trim(values[0]);
                 ctc.texturePath = trim(values[1]);
-                if (!parseInt(values[2], ctc.index) || ctc.name.empty() ||
-                    ctc.texturePath.empty() || ctc.index < 0) {
-                    result.diagnostics.error(line.number, keyword,
-                                             "expected template name, texture path, and index");
-                } else {
-                    result.ctcTemplates.push_back(std::move(ctc));
+                Line optionalMode;
+                bool hasOptionalMode = reader.next(optionalMode);
+                while (hasOptionalMode && isSeparatorLine(trim(optionalMode.text))) {
+                    hasOptionalMode = reader.next(optionalMode);
                 }
+                if (hasOptionalMode && optionalMode.isKeyword()) {
+                    reader.pushBack(std::move(optionalMode));
+                } else if (hasOptionalMode && !parseInt(optionalMode.text, ctc.index)) {
+                    result.diagnostics.error(line.number, keyword,
+                                             "expected an integer mode flag after template name "
+                                             "and texture path");
+                    continue;
+                }
+                if (ctc.name.empty() || ctc.texturePath.empty() || ctc.index < 0) {
+                    result.diagnostics.error(line.number, keyword,
+                                             "expected template name, texture path, and a "
+                                             "non-negative optional mode flag");
+                    continue;
+                }
+                result.ctcTemplates.push_back(std::move(ctc));
             }
             continue;
         }

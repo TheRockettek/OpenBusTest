@@ -115,6 +115,24 @@ int main(int argc, char** argv) {
         std::cerr << "unsupported terrainhole did not warn while preserving following mesh\n";
         return 1;
     }
+    const std::filesystem::path optionalCtcPath = root / "optional_ctc.cfg";
+    std::ofstream optionalCtc(optionalCtcPath);
+    optionalCtc << "[CTC]\nDefault Scheme\nTexture\\Repaints\n"
+                   "[CTCTexture]\nFarbschema_Tex1\nDefault.tga\n"
+                   "[mesh]\ndisplay.obj\n";
+    optionalCtc.close();
+    const ModelConfig optionalCtcModel =
+        loadModelConfig(optionalCtcPath, root, ModelConfigKind::Bus, variables);
+    if (optionalCtcModel.diagnostics.hasErrors() || optionalCtcModel.ctcTemplates.size() != 1 ||
+        optionalCtcModel.ctcTemplates[0].name != "Default Scheme" ||
+        optionalCtcModel.ctcTemplates[0].texturePath != "Texture\\Repaints" ||
+        optionalCtcModel.ctcTemplates[0].index != 0 ||
+        optionalCtcModel.ctcTextures.size() != 1 ||
+        optionalCtcModel.ctcTextures[0].slot != "farbschema_tex1" ||
+        optionalCtcModel.parts.size() != 1) {
+        std::cerr << "two-value CTC record did not preserve the following CTCTexture\n";
+        return 1;
+    }
     const std::filesystem::path compatibilityPath = root / "compatibility_keywords.sco";
     std::ofstream compatibility(compatibilityPath);
     compatibility << "[LightMapMapping]\n0\n"

@@ -27,8 +27,10 @@ repeatable evidence.
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
   records without consuming the next section, and ticket-sale interaction
-  points with five required values and an optional door name. Regression tests
-  cover both forms.
+  points with five numeric values and an optional animation-parent identifier.
+  Signed coordinate variations are retained. The model parser also accepts the
+  common two-value `[CTC]` form with an optional mode flag. Regression tests
+  cover these forms.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -50,11 +52,15 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   that any map passed.
 - **Vehicles:** Only representative HTTP scenarios have been captured. A
   one-file-at-a-time audit completed all 761 installed `.bus` files: 641 were
-  reported valid and 120 had validation findings. The most common finding
+  reported valid and 120 had validation findings before the `[CTC]` and ticket
+  point compatibility fixes. The updated audit reports 650 valid and 111 with
+  findings, with no unexpected audit-process exits. The most common remaining
+  finding
   groups (which overlap) were invalid default driver-camera indices (39 files),
   missing/invalid bounding boxes (26), missing variable/constant references
   (21), missing center-of-gravity values (19), mass findings (10), coupling
-  records (9), model-parent references (4), and ticket-point records (3).
+  records (9), and model-parent references (4). The prior six CTC and three
+  ticket-point parsing findings no longer occur.
   These include configurations that may be AI-only or trailers and are not
   proof that 120 player buses are broken; each finding still needs
   classification. The one-file mode avoided the prior whole-tree
