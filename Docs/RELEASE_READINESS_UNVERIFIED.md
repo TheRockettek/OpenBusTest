@@ -75,7 +75,14 @@ repeatable evidence.
   waiting passengers, no traffic vehicles, and no timetable lines/courses/trips
   because no HOF was selected. The log confirmed native OSC for 25 scripts;
   no Lua selection or fallback was observed. This is map/player startup and
-  rendering evidence, not timetable or full asset-parity validation.
+  rendering evidence, not timetable or full asset-parity validation. A second
+  native HTTP run with the installed Gemini G1
+  (`Vehicles/[BP] Gemini/G1_B7_10.6m_ZF_First_Standard_Gasket.bus`) also
+  reached `ready` and `capture_ready=true`, reported seven passenger routes,
+  21 traffic vehicles, 328 waiting passengers, and an empty `last_error`, and
+  completed six views plus a manifest. Its log confirmed native OSC for 32
+  scripts, with no Lua selection or fallback observed. This second run also had
+  no HOF, so it does not establish timetable compatibility.
   Berlin-Gatow still fails because its map references the absent
   `Texture\\Bahnmap_Stein_Moos.bmp`; it has no ready state or capture and is not
   counted as validated.
