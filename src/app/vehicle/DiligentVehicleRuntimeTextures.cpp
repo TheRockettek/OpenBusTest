@@ -1,8 +1,21 @@
 #include "app/vehicle/DiligentVehicleRuntimeTextures.h"
 
+#include "config/ScriptTextureLimits.h"
 #include "scripting/ScriptRuntime.h"
 
 namespace openbus::app::vehicle {
+
+DiligentVehicleRuntimeTextureReferences
+diligentVehicleRuntimeTextureReferences(const Vehicle::Batch& batch) noexcept {
+    DiligentVehicleRuntimeTextureReferences references;
+    references.textMapTextureIndex = batch.textTextureIndex;
+    if (batch.textTextureIndex < 0) {
+        references.freeMapScriptTextureIndex = batch.scriptTextureIndex;
+    }
+    references.transMapScriptTextureIndex =
+        openbus::scripting::scriptTextureReferenceIndex(batch.transmap.name);
+    return references;
+}
 
 DiligentVehicleRuntimeTextures::DiligentVehicleRuntimeTextures(Diligent::IRenderDevice& device)
     : device_(&device) {}
@@ -17,38 +30,55 @@ bool DiligentVehicleRuntimeTextures::synchronize(
 
     for (std::size_t batchIndex = 0; batchIndex < part.batches.size(); ++batchIndex) {
         const Vehicle::Batch& batch = part.batches[batchIndex];
-        const bool usesTextTexture = batch.textTextureIndex >= 0;
-        const int textureIndex =
-            usesTextTexture ? batch.textTextureIndex : batch.scriptTextureIndex;
-        if (textureIndex < 0) {
+        const DiligentVehicleRuntimeTextureReferences references =
+            diligentVehicleRuntimeTextureReferences(batch);
+        if (references.freeMapScriptTextureIndex < 0 &&
+            references.textMapTextureIndex < 0 &&
+            references.transMapScriptTextureIndex < 0) {
             continue;
-        }
-
-        const DiligentScriptTextureKind kind =
-            usesTextTexture ? DiligentScriptTextureKind::Text : DiligentScriptTextureKind::Script;
-        const TextureKey key{kind, textureIndex};
-        auto texture = textures_.find(key);
-        if (texture == textures_.end()) {
-            texture = textures_
-                          .emplace(key, std::make_unique<DiligentScriptTexture>(*device_, kind,
-                                                                                textureIndex))
-                          .first;
-        }
-        DiligentScriptTexture& scriptTexture = *texture->second;
-        const bool updated = scriptTexture.synchronize(scripts, immediateContext);
-        if (!updated && !scriptTexture.texture().initialized()) {
-            overrides.clear();
-            return false;
         }
 
         openbus::rendering::DiligentVehicleMaterialOverride override;
         override.materialIndex = batch.baseMaterial.materialIndex;
         override.animationGroupIndex = displayPartIndex;
         override.sourceBatchIndex = batchIndex;
-        if (usesTextTexture) {
-            override.textMapTexture = &scriptTexture.texture();
-        } else {
-            override.freeMapTexture = &scriptTexture.texture();
+        bool ready = true;
+        const auto synchronizedTexture =
+            [&](DiligentScriptTextureKind kind, int textureIndex)
+            -> const openbus::rendering::DiligentRuntimeTexture2D* {
+            const TextureKey key{kind, textureIndex};
+            auto texture = textures_.find(key);
+            if (texture == textures_.end()) {
+                texture = textures_
+                              .emplace(key, std::make_unique<DiligentScriptTexture>(
+                                                *device_, kind, textureIndex))
+                              .first;
+            }
+            DiligentScriptTexture& scriptTexture = *texture->second;
+            const bool updated = scriptTexture.synchronize(scripts, immediateContext);
+            if (!updated && !scriptTexture.texture().initialized()) {
+                ready = false;
+                return nullptr;
+            }
+            return &scriptTexture.texture();
+        };
+        if (references.textMapTextureIndex >= 0) {
+            override.textMapTexture =
+                synchronizedTexture(DiligentScriptTextureKind::Text,
+                                    references.textMapTextureIndex);
+        } else if (references.freeMapScriptTextureIndex >= 0) {
+            override.freeMapTexture =
+                synchronizedTexture(DiligentScriptTextureKind::Script,
+                                    references.freeMapScriptTextureIndex);
+        }
+        if (references.transMapScriptTextureIndex >= 0) {
+            override.transMapTexture =
+                synchronizedTexture(DiligentScriptTextureKind::Script,
+                                    references.transMapScriptTextureIndex);
+        }
+        if (!ready) {
+            overrides.clear();
+            return false;
         }
         synchronizedOverrides.push_back(std::move(override));
     }

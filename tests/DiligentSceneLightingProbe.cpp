@@ -42,6 +42,8 @@ int main() {
         const std::array<double, 3> sun = {-0.3, 0.5, 0.8};
         const Matrix4 firstView = makeLookDirectionMatrix(eye, {0.0, 1.0, 0.0}, up);
         const Matrix4 secondView = makeLookDirectionMatrix(eye, {1.0, 0.0, 0.0}, up);
+        const DiligentSceneEnvironment environment = buildDiligentSceneEnvironment(
+            firstView, sun, 1.0, false, 0.0, std::nullopt, std::nullopt);
         const DiligentLightingParameters first =
             buildDiligentSceneLighting(firstView, sun, 1.0, false);
         const DiligentLightingParameters second =
@@ -57,9 +59,13 @@ int main() {
             dot(transformedUp(second.normalTransform), normalized(second.lightDirectionView));
         const double expected =
             sun[2] / std::hypot(sun[0], sun[1], sun[2]);
+        const double expectedAltitude =
+            std::asin(expected) * (180.0 / 3.14159265358979323846);
         require(std::abs(firstDiffuse - expected) < 1.0e-5 &&
                     std::abs(secondDiffuse - expected) < 1.0e-5,
                 "directional lighting changed when the camera rotated");
+        require(std::abs(environment.sunAltitudeDegrees - expectedAltitude) < 1.0e-10,
+                "scene environment did not preserve sun altitude for sky stage selection");
         require(first.objectToView == firstView && second.objectToView == secondView,
                 "scene lighting did not retain the view transform for world-space geometry");
         require(night.ambientIntensity > 0.1F &&

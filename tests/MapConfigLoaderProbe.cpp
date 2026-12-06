@@ -1857,7 +1857,7 @@ void runFixtureProbe() {
                     std::string::npos &&
                 statusLog.find("Configuration tag [unknown_future_section] unknown") !=
                     std::string::npos &&
-                statusLog.find("Configuration tag [sky_textures] recognized but ignored") !=
+                statusLog.find("Configuration tag [sky_textures] recognized and active") !=
                     std::string::npos &&
                 statusLog.find("Configuration tag [cloudtype] recognized but ignored") !=
                     std::string::npos &&

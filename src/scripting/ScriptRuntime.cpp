@@ -442,7 +442,8 @@ void ScriptRuntime::update(bool isAiVehicle) {
                 impl_->invokeFrame(isAiVehicle);
             }
         }
-        if (impl_->localState.get("refresh_strings") != 0.0) {
+        if (impl_->localState.get("refresh_strings") != 0.0 ||
+            impl_->localState.stringRevision() != impl_->lastTextTextureStringRevision) {
             openbus::rendering::TraceScope textTextureTrace("script",
                                                             "ScriptRuntime.update.textTextures");
             impl_->updateTextTextures();

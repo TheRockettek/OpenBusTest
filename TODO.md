@@ -308,8 +308,14 @@ change from their controlling variables without manual texture replacement.
   cab surfaces again. Basic shader paths and generated probes exist.
 - [~] Complete `[texttexture]`/`[texttexture_enh]` compatibility with authored
   OMSI fonts, layout, and display-background/alpha semantics. Horizontal
-  alignments 0–5, grid spacing, and `Refresh_Strings`-gated updates are
-  implemented; fallback rasterization and remaining format details still differ.
+  alignments 0–5 and grid spacing are implemented. Text textures now refresh
+  when their source string changes, even when a bus script omits
+  `Refresh_Strings`; explicit refresh requests remain supported. Vehicle
+  `[matl_transmap]` references using `\S:n` now bind the corresponding script
+  texture through runtime material overrides. The focused probe covers slot
+  selection and draw-override propagation; the MAN DL05 displays still need
+  visual runtime confirmation. Fallback rasterization and remaining format
+  details still differ.
 - [x] Pair the selected number-list entry with `[registration_list]`, expose
   the plate as `ident`, and rasterize its text texture on initialization; the
   default E400 plate was visible in the real-model capture.
@@ -771,8 +777,9 @@ for alignment is not mistaken for supporting it.
   alignment values, and texture-memory-limit failures are also reported.
   Cached OFT paths are checked by file timestamp and size, and cached misses
   detect changed OFT metadata even when the directory timestamp is unchanged.
-  Existing text textures recheck fonts when `Refresh_Strings` is requested,
-  and script font handles recheck on draw or `TextLength`. `TextLength` shares
+  Existing text textures refresh when source strings change and recheck fonts
+  when `Refresh_Strings` is requested; script font handles recheck on draw or
+  `TextLength`. `TextLength` shares
   the authored glyph fallback rules with drawing, including lowercase-to-
   uppercase lookup and UTF-8 codepoint decoding; supported Latin-1 glyphs are
   resolved directly and unsupported codepoints fall back once. It reports the
@@ -840,8 +847,12 @@ for alignment is not mistaken for supporting it.
 - [~] Parse map `environment/sky.cfg` `[sky_textures]` entries,
   `environment/clouds.cfg` `[cloudtype]` records, and a valid `[startdate]`
   from environment CFGs or `global.cfg`. The date initializes the setup
-  calendar, including benchmark startup; sky/cloud data is retained in source
-  order but rendering remains unimplemented.
+  calendar, including benchmark startup. Root `envir.cfg` supplies three
+  day/twilight/night images and bounds; OpenBus now blends them by sun altitude
+  as a documented screen-space approximation, with map-local sky as fallback.
+  The helper `skybox.x` geometry, exact native stage selection, reflection
+  integration, and visual parity remain open. Cloud data is retained but not
+  yet rendered from the configured cloud assets.
 - [~] Map-referenced `[currency]` and `[coin]` records provide coin values to
   change-coin script macros; coin rendering and passenger transactions remain
   incomplete.

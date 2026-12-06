@@ -146,6 +146,7 @@ struct ScriptRuntime::Impl {
     std::vector<std::shared_ptr<const OscProgram>> nativePrograms;
     std::array<float, kOscRegisterCount> nativeRegisters = {};
     bool nativeBackend = false;
+    std::uint64_t lastTextTextureStringRevision = 0;
 
     static bool floatToInt(float value, int& result);
 

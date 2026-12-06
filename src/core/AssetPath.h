@@ -274,6 +274,31 @@ inline std::filesystem::path findSceneryTexture(const std::filesystem::path& obj
     return {};
 }
 
+inline std::array<std::filesystem::path, 4>
+mapEnvironmentTextureCandidates(const std::filesystem::path& mapRoot,
+                               const std::filesystem::path& omsiRoot,
+                               const std::string& textureName) {
+    std::string normalized = textureName;
+    std::replace(normalized.begin(), normalized.end(), '\\', '/');
+    const std::filesystem::path relative = openbus::pathFromUtf8(normalized);
+    return {mapRoot / "environment" / relative, omsiRoot / "Texture" / relative,
+            omsiRoot / relative, mapRoot / relative};
+}
+
+inline std::filesystem::path findMapEnvironmentTexture(const std::filesystem::path& mapRoot,
+                                                       const std::filesystem::path& omsiRoot,
+                                                       const std::string& textureName) {
+    openbus::rendering::TraceScope trace("filesystem", "AssetPath.findMapEnvironmentTexture");
+    const auto candidates = mapEnvironmentTextureCandidates(mapRoot, omsiRoot, textureName);
+    for (const auto& candidate : candidates) {
+        const auto resolved = resolveTexturePath(candidate);
+        if (std::filesystem::is_regular_file(resolved)) {
+            return resolved;
+        }
+    }
+    return {};
+}
+
 inline std::filesystem::path resolveReferencedPath(const std::filesystem::path& configPath,
                                                    const std::string& referencedPath,
                                                    bool strictAccess = false) {

@@ -9,16 +9,20 @@
 #include "assets/ScreenshotWriter.h"
 #include "core/AssetPath.h"
 #include "core/PerfTrace.h"
+#include "core/Logger.h"
+#include "config/OmsiSkyConfigurationLoader.h"
 #include "map/MapConfigLoader.h"
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/diligent/DiligentMapTileSet.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
 #include "render/diligent/DiligentTexture2D.h"
+#include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentWeatherClouds.h"
 #include "render/diligent/DiligentWeatherPrecipitation.h"
 #include "render/diligent/DiligentPrimitiveRenderer.h"
 #include "render/MatrixMath.h"
+#include "render/SkyTextureStages.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/DeviceContext.h>
@@ -38,6 +42,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -184,6 +189,16 @@ struct DiligentFrameRenderer::Impl {
     std::unique_ptr<DiligentWeatherClouds> weatherClouds;
     std::unique_ptr<DiligentWeatherClouds> reflectionWeatherClouds;
     std::unique_ptr<DiligentWeatherPrecipitation> weatherPrecipitation;
+    std::unique_ptr<DiligentTexturedMesh> mapSkyBackgroundMesh;
+    std::unique_ptr<DiligentTexture2D> mapSkyBackgroundTexture;
+    std::array<std::unique_ptr<DiligentTexture2D>, 3> omsiSkyStageTextures;
+    std::optional<openbus::config::OmsiSkyConfiguration> omsiSkyConfiguration;
+    std::filesystem::path mapSkyMapRoot;
+    std::filesystem::path mapSkyOmsiRoot;
+    std::string mapSkyTextureName;
+    bool mapSkyConfigurationCached = false;
+    bool mapSkyGenerateMipmaps = false;
+    double mapSkyTextureScale = 1.0;
     DiligentImGuiLayer gui;
     DiligentHumanPoseHistory humanPoseHistory;
     DiligentSceneryAssetCache sceneryAssets;
@@ -234,6 +249,16 @@ struct DiligentFrameRenderer::Impl {
           gui(window, frame.device(), swapChainDesc.ColorBufferFormat),
           sceneryAssets(frame.device(), generateTextureMipmaps),
           generateMipmaps(generateTextureMipmaps) {
+        constexpr std::array<ModelVertex, 6> skyVertices = {{
+            {-1.0F, 1.0F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+            {-1.0F, -1.0F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+            {1.0F, 1.0F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+            {1.0F, 1.0F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+            {-1.0F, -1.0F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+            {1.0F, -1.0F, 0.5F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        }};
+        mapSkyBackgroundMesh =
+            std::make_unique<DiligentTexturedMesh>(frame.device(), skyVertices);
         primitives = std::make_unique<DiligentPrimitiveRenderer>(
             frame.device(), Diligent::TEX_FORMAT_RGBA8_UNORM, Diligent::TEX_FORMAT_D32_FLOAT,
             multisamplingSelection.multisampling, includeLinearDepth);
@@ -253,6 +278,145 @@ struct DiligentFrameRenderer::Impl {
         if (multisamplingSelection.useFxaaFallback) {
             defaultColorFilter = DiligentColorFilter::Fxaa;
         }
+    }
+
+    void configureMapSkyBackground(const openbus::map::MapDefinition& map,
+                                   const std::filesystem::path& omsiRootPath) {
+        const std::filesystem::path normalizedMapRoot = map.rootPath.lexically_normal();
+        const std::filesystem::path normalizedOmsiRoot = omsiRootPath.lexically_normal();
+        const std::string textureName = map.environment.skyTexturePaths.empty()
+                                            ? std::string{}
+                                            : map.environment.skyTexturePaths.front();
+        if (mapSkyConfigurationCached && mapSkyMapRoot == normalizedMapRoot &&
+            mapSkyOmsiRoot == normalizedOmsiRoot && mapSkyTextureName == textureName &&
+            mapSkyGenerateMipmaps == generateMipmaps && mapSkyTextureScale == mapTextureScale) {
+            return;
+        }
+
+        mapSkyConfigurationCached = true;
+        mapSkyMapRoot = normalizedMapRoot;
+        mapSkyOmsiRoot = normalizedOmsiRoot;
+        mapSkyTextureName = textureName;
+        mapSkyGenerateMipmaps = generateMipmaps;
+        mapSkyTextureScale = mapTextureScale;
+        mapSkyBackgroundTexture.reset();
+
+        for (auto& skyTexture : omsiSkyStageTextures) {
+            skyTexture.reset();
+        }
+        omsiSkyConfiguration.reset();
+
+        const std::filesystem::path environmentConfig = normalizedOmsiRoot / "envir.cfg";
+        std::error_code environmentConfigError;
+        const bool hasEnvironmentConfig =
+            std::filesystem::exists(environmentConfig, environmentConfigError);
+        if (environmentConfigError) {
+            gameLog.Warning("Could not inspect OMSI sky configuration '" +
+                            environmentConfig.string() + "': " +
+                            environmentConfigError.message());
+        } else if (hasEnvironmentConfig) {
+            try {
+                auto configuration =
+                    openbus::config::loadOmsiSkyConfiguration(environmentConfig);
+                std::array<std::unique_ptr<DiligentTexture2D>, 3> loadedTextures;
+                for (std::size_t index = 0; index < configuration.texturePaths.size(); ++index) {
+                    const std::filesystem::path resolved =
+                        openbus::assets::findMapEnvironmentTexture(
+                            normalizedMapRoot, normalizedOmsiRoot,
+                            configuration.texturePaths[index]);
+                    if (resolved.empty()) {
+                        throw std::runtime_error("configured sky texture '" +
+                                                 configuration.texturePaths[index] +
+                                                 "' could not be resolved");
+                    }
+                    loadedTextures[index] = DiligentTexture2D::load(
+                        frame.device(), resolved, generateMipmaps, mapTextureScale);
+                }
+                omsiSkyConfiguration = std::move(configuration);
+                omsiSkyStageTextures = std::move(loadedTextures);
+                gameLog.Info("Using root envir.cfg sky textures with approximate linear "
+                             "night-to-twilight-to-day transitions; native draw parity is open");
+                return;
+            } catch (const std::exception& error) {
+                gameLog.Warning("OMSI sky configuration '" + environmentConfig.string() +
+                                "' failed to load: " + error.what() +
+                                "; trying the map-local sky texture");
+            }
+        }
+
+        if (textureName.empty()) {
+            if (!environmentConfigError && !hasEnvironmentConfig) {
+                gameLog.Info("No root envir.cfg or map-local sky texture is available; "
+                             "using the procedural clear color");
+            }
+            return;
+        }
+
+        try {
+            const std::filesystem::path resolved =
+                openbus::assets::findMapEnvironmentTexture(normalizedMapRoot,
+                                                            normalizedOmsiRoot, textureName);
+            if (resolved.empty()) {
+                gameLog.Warning("Map sky texture '" + textureName +
+                                "' could not be resolved; using the procedural clear color");
+                return;
+            }
+            mapSkyBackgroundTexture = DiligentTexture2D::load(
+                frame.device(), resolved, generateMipmaps, mapTextureScale);
+            gameLog.Info("Using the first configured map sky texture as a screen-space backdrop; "
+                         "additional sky stages and face ordering are not inferred");
+        } catch (const std::exception& error) {
+            mapSkyBackgroundTexture.reset();
+            gameLog.Warning("Map sky texture '" + textureName + "' failed to load: " + error.what() +
+                            "; using the procedural clear color");
+        }
+    }
+
+    void drawMapSkyBackground() {
+        const auto drawTexture = [&](Diligent::ITextureView& texture, double opacity) {
+            if (opacity <= 0.0) {
+                return;
+            }
+            DiligentMaterialState material;
+            material.depthMode = DiligentDepthMode::Disabled;
+            material.depthWrite = false;
+            material.useVertexColor = false;
+            material.addressU = TextureAddressMode::Clamp;
+            material.addressV = TextureAddressMode::Clamp;
+            material.baseColor[3] = static_cast<float>(opacity);
+            material.alphaMode =
+                opacity < 1.0 ? DiligentAlphaMode::Blend : DiligentAlphaMode::Opaque;
+            DiligentLightingParameters lighting;
+            lighting.objectToView[14] = -100000.0;
+            DiligentMotionParameters motion;
+            motion.previousModelViewProjection = identityMatrix();
+            motion.viewportWidth = scene.frameData().width;
+            motion.viewportHeight = scene.frameData().height;
+            motion.historyValid = false;
+            scene.meshes().drawMotion(frame.immediateContext(), *mapSkyBackgroundMesh, texture,
+                                      identityMatrix(), motion, material, lighting);
+        };
+
+        if (omsiSkyConfiguration.has_value() &&
+            std::all_of(omsiSkyStageTextures.begin(), omsiSkyStageTextures.end(),
+                        [](const auto& texture) { return texture != nullptr; })) {
+            const auto weights = openbus::rendering::skyTextureStageWeights(
+                activeEnvironment.has_value() ? activeEnvironment->sunAltitudeDegrees : 60.0,
+                omsiSkyConfiguration->twilightStartDegrees,
+                omsiSkyConfiguration->twilightEndDegrees);
+            drawTexture(omsiSkyStageTextures[2]->shaderResourceView(), 1.0);
+            const double lowerStageWeight = weights[1] + weights[2];
+            if (lowerStageWeight > 0.0 && weights[1] > 0.0) {
+                drawTexture(omsiSkyStageTextures[1]->shaderResourceView(),
+                            weights[1] / lowerStageWeight);
+            }
+            drawTexture(omsiSkyStageTextures[0]->shaderResourceView(), weights[0]);
+            return;
+        }
+        if (!mapSkyBackgroundTexture) {
+            return;
+        }
+        drawTexture(mapSkyBackgroundTexture->shaderResourceView(), 1.0);
     }
 
     void requireActiveScene(const char* operation) const {
@@ -1057,6 +1221,14 @@ std::size_t DiligentFrameRenderer::retainSceneryAssets(
     return impl_->sceneryAssets.retain(assets, seasonalTextures);
 }
 
+void DiligentFrameRenderer::configureMapSkyTexture(const openbus::map::MapDefinition& map,
+                                                   const std::filesystem::path& omsiRoot) {
+    if (impl_->sceneActive) {
+        throw std::logic_error("Cannot configure the Diligent map sky during scene drawing");
+    }
+    impl_->configureMapSkyBackground(map, omsiRoot);
+}
+
 std::size_t DiligentFrameRenderer::requestMapTileWindow(
     const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
     const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
@@ -1064,6 +1236,7 @@ std::size_t DiligentFrameRenderer::requestMapTileWindow(
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot update Diligent map tiles during scene drawing");
     }
+    configureMapSkyTexture(map, omsiRoot);
     const std::filesystem::path mapRoot = map.rootPath.lexically_normal();
     const std::filesystem::path normalizedOmsiRoot = omsiRoot.lexically_normal();
     const bool sourceChanged =
@@ -2186,6 +2359,7 @@ bool DiligentFrameRenderer::beginFrame(const MotionDataFrame& frame,
         return false;
     }
     impl_->activeEnvironment = environment;
+    impl_->drawMapSkyBackground();
     return true;
 }
 
@@ -2286,6 +2460,7 @@ bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t fra
         return false;
     }
     impl_->activeEnvironment = environment;
+    impl_->drawMapSkyBackground();
     return true;
 }
 

@@ -1,3 +1,4 @@
+#include "physics/BusConfiguration.h"
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
 #include "render/MatrixMath.h"
@@ -5,8 +6,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <exception>
 #include <iostream>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -529,7 +532,26 @@ bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, d
 
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
+    if (argc == 3 && std::string(argv[1]) == "--bus-config") {
+        try {
+            BusConfiguration configuration = loadBusConfiguration(argv[2]);
+            if (!runIdleWheelCase("configured-braked-idle", configuration, 1.0)) {
+                return 1;
+            }
+            StressMetrics metrics;
+            return runStressCase("configured-stress", std::move(configuration), metrics) ? 0 : 1;
+        } catch (const std::exception& error) {
+            std::cerr << "Unable to load or simulate vehicle configuration: " << error.what()
+                      << '\n';
+            return 2;
+        }
+    }
+    if (argc != 1) {
+        std::cerr << "Usage: OpenBusPhysicsStressProbe [--bus-config <path>]\n";
+        return 2;
+    }
+
     if (!runIdleWheelCase("two-axle-braked-idle", twoAxleConfiguration(), 1.0) ||
         !runIdleWheelCase("three-axle-braked-idle", threeAxleConfiguration(), 1.0) ||
         !runIdleWheelCase("two-axle-free-idle", twoAxleConfiguration(), 0.0) ||

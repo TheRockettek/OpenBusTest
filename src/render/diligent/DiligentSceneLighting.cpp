@@ -143,6 +143,13 @@ DiligentSceneEnvironment buildDiligentSceneEnvironment(
     environment.lighting.weatherFog = environment.fog;
     environment.clearColor = {environment.fog.color[0], environment.fog.color[1],
                               environment.fog.color[2], 1.0F};
+    const std::array<double, 3> worldDirection =
+        sunDirection.value_or(std::array<double, 3>{-0.35, 0.5, 0.8});
+    const double directionLength =
+        std::hypot(worldDirection[0], worldDirection[1], worldDirection[2]);
+    environment.sunAltitudeDegrees =
+        std::asin(std::clamp(worldDirection[2] / directionLength, -1.0, 1.0)) *
+        (180.0 / 3.14159265358979323846);
     return environment;
 }
 

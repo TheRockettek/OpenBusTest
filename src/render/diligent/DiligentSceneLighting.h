@@ -30,6 +30,7 @@ struct DiligentSceneEnvironment {
     DiligentLightingParameters lighting{};
     DiligentWeatherFog fog{};
     std::array<float, 4> clearColor{0.45F, 0.65F, 0.88F, 1.0F};
+    double sunAltitudeDegrees = 0.0;
 };
 
 // Builds coherent lighting, fog, and background inputs for one scene view.

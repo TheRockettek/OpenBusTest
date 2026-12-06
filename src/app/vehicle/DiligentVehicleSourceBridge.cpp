@@ -266,6 +266,7 @@ DiligentVehicleMaterialOverrideSet buildDiligentVehicleMaterialOverrides(
             if (runtimeTexture != runtimeTexturesByBatch.end()) {
                 override.freeMapTexture = runtimeTexture->second->freeMapTexture;
                 override.textMapTexture = runtimeTexture->second->textMapTexture;
+                override.transMapTexture = runtimeTexture->second->transMapTexture;
                 ++runtimeTextureCount;
             }
             result.overrides.push_back(std::move(override));

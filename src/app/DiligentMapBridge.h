@@ -263,6 +263,7 @@ DiligentMapStreamingUpdate
 updateDiligentMapTiles(openbus::rendering::DiligentFrameRenderer& frameRenderer,
                        const MapSource& mapSource, double worldX, double worldY, int radius) {
     DiligentMapStreamingUpdate update;
+    frameRenderer.configureMapSkyTexture(mapSource.mapDefinition(), mapSource.omsiRoot());
     const auto roadConnections = mapSource.roadConnectionIndex();
     if (!roadConnections) {
         return update;

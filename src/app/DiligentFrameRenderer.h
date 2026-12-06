@@ -201,6 +201,9 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     std::size_t retainSceneryAssets(
         std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
         std::span<const std::filesystem::path> seasonalTextures);
+    // Loads root envir.cfg sky stages, with the first map-local sky image as fallback.
+    void configureMapSkyTexture(const openbus::map::MapDefinition& map,
+                                const std::filesystem::path& omsiRoot);
     std::size_t requestMapTileWindow(
         const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
         const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,

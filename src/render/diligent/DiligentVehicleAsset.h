@@ -98,6 +98,7 @@ struct DiligentVehicleMaterialOverride {
     const DiligentRuntimeTexture2D* runtimeTexture = nullptr;
     const DiligentRuntimeTexture2D* freeMapTexture = nullptr;
     const DiligentRuntimeTexture2D* textMapTexture = nullptr;
+    const DiligentRuntimeTexture2D* transMapTexture = nullptr;
     std::optional<std::size_t> animationGroupIndex;
     std::optional<std::size_t> sourceBatchIndex;
 };

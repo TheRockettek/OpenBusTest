@@ -529,11 +529,15 @@ void loadMapEnvironmentConfigFile(MapDefinition& definition,
         if (section == "[sky_textures]" || section == "[cloudtype]" || section == "[startdate]") {
             openbus::config::logConfigurationTagStatus(
                 format, configPath, sectionLine + 1, keyword,
-                section == "[startdate]" ? openbus::config::ConfigurationTagStatus::Active
-                                         : openbus::config::ConfigurationTagStatus::Ignored,
+                section == "[startdate]" || section == "[sky_textures]"
+                    ? openbus::config::ConfigurationTagStatus::Active
+                    : openbus::config::ConfigurationTagStatus::Ignored,
                 section == "[startdate]"
                     ? "valid environment start date initializes the startup calendar"
-                    : "environment assets are retained but not rendered by the runtime");
+                    : section == "[sky_textures]"
+                          ? "map-local sky textures are retained as a fallback behind the root "
+                            "OMSI sky configuration"
+                          : "cloud assets are retained but are not rendered by the runtime");
         } else {
             openbus::config::logConfigurationTagStatus(
                 format, configPath, sectionLine + 1, keyword,

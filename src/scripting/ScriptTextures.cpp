@@ -1258,7 +1258,8 @@ bool ScriptRuntime::Impl::drawBitmapFontText(ScriptTexture& texture, const std::
 }
 
 void ScriptRuntime::Impl::updateTextTextures(bool force) {
-    if (!force && localState.get("refresh_strings") == 0.0) {
+    if (!force && localState.get("refresh_strings") == 0.0 &&
+        localState.stringRevision() == lastTextTextureStringRevision) {
         return;
     }
     std::string vehicleName = scriptIdentity;
@@ -1341,7 +1342,9 @@ void ScriptRuntime::Impl::updateTextTextures(bool force) {
         }
     }
     // Refresh_Strings is a one-shot request, consumed after the script pass
-    // even if all configured strings were unchanged.
+    // even if all configured strings were unchanged. Variable changes are
+    // also detected separately through stringRevision().
+    lastTextTextureStringRevision = localState.stringRevision();
     localState.set("refresh_strings", 0.0);
 }
 

@@ -136,6 +136,8 @@ openbus_add_probe(OpenBusPhysicsProbe BusSimulationSteeringProbe.cpp LIBS openbu
 openbus_add_probe(OpenBusStabilityProbe BusSimulationStabilityProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusPhysicsStressProbe BusSimulationStressProbe.cpp
     LIBS openbus_physics openbus_render)
+openbus_add_probe(OpenBusMapPhysicsProbe BusMapPhysicsProbe.cpp
+    LIBS openbus_map NO_TEST)
 openbus_add_probe(OpenBusPhysicsContactProbe BusSimulationContactProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusRoadFeaturesProbe RoadFeaturesProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusBusConfigurationCollisionProbe BusConfigurationCollisionProbe.cpp
@@ -147,6 +149,11 @@ openbus_add_probe(OpenBusArticulatedStepProbe BusSimulationArticulatedStepProbe.
 
 # Map
 openbus_add_probe(OpenBusMapConfigProbe MapConfigLoaderProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusMapSkyTexturePathProbe MapSkyTexturePathProbe.cpp LIBS openbus_core
+    ARGS "${OPENBUS_FIXTURES}/map_sky_texture")
+openbus_add_probe(OpenBusOmsiSkyConfigurationProbe OmsiSkyConfigurationProbe.cpp
+    LIBS openbus_assets openbus_config openbus_core openbus_render
+    ARGS "${OPENBUS_FIXTURES}/omsi_sky_configuration")
 openbus_add_probe(OpenBusMapAssetValidationProbe MapAssetValidationProbe.cpp LIBS openbus_map)
 target_sources(OpenBusMapAssetValidationProbe PRIVATE
     MapAssetValidationBaseProbe.cpp
@@ -295,6 +302,8 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentMapSceneryPassProbe DiligentMapSceneryPassProbe.cpp
         LIBS openbus_diligent_render openbus_diligent_ui openbus_render)
     target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+    openbus_add_probe(OpenBusDiligentVehicleScriptTextureProbe
+        DiligentVehicleScriptTextureProbe.cpp LIBS openbus_diligent_app)
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)

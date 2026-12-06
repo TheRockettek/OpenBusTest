@@ -721,8 +721,10 @@ std::size_t DiligentVehicleAsset::drawPass(
         const bool hasRuntimeBase = override != nullptr && override->runtimeTexture != nullptr;
         const bool hasRuntimeFreeMap = override != nullptr && override->freeMapTexture != nullptr;
         const bool hasRuntimeTextMap = override != nullptr && override->textMapTexture != nullptr;
+        const bool hasRuntimeTransMap = override != nullptr && override->transMapTexture != nullptr;
         const bool isGroundShadow = transform != nullptr && transform->isGroundShadow;
-        if (hasRuntimeBase || hasRuntimeFreeMap || hasRuntimeTextMap || isGroundShadow) {
+        if (hasRuntimeBase || hasRuntimeFreeMap || hasRuntimeTextMap || hasRuntimeTransMap ||
+            isGroundShadow) {
             if (textureOverride != nullptr) {
                 if (hasRuntimeBase) {
                     throw std::invalid_argument(
@@ -760,6 +762,14 @@ std::size_t DiligentVehicleAsset::drawPass(
                 }
                 runtimeMaterial.textMap = override->textMapTexture->shaderResourceView();
                 runtimeMaterial.nearestTextTexture = !override->textMapTexture->filtered();
+            }
+            if (hasRuntimeTransMap) {
+                if (!override->transMapTexture->initialized() ||
+                    override->transMapTexture->shaderResourceView() == nullptr) {
+                    throw std::logic_error(
+                        "Diligent vehicle runtime transmap texture is not initialized");
+                }
+                runtimeMaterial.transMap = override->transMapTexture->shaderResourceView();
             }
             materialOverride = &runtimeMaterial;
         }

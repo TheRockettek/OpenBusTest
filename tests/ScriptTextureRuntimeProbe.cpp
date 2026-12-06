@@ -1881,32 +1881,28 @@ int main() {
     const std::uint64_t firstBitmapRevision = bitmapTextTexture.revision;
     variables.setString("bitmapdisplay", "01");
     runtime.update(false);
-    if (!runtime.copyTextTexture(1, bitmapTextTexture) ||
-        bitmapTextTexture.revision != firstBitmapRevision) {
-        std::cerr << "text changed without refresh_strings being incorrectly rasterized\n";
-        return 1;
-    }
-    variables.set("refresh_strings", 1.0);
-    runtime.update(false);
     ScriptRuntime::ScriptTextureSnapshot digits;
     if (!runtime.copyTextTexture(1, digits) || digits.pixels[(1U * 6U + 2U) * 4U + 3U] != 255 ||
         digits.pixels[(1U * 6U + 4U) * 4U + 3U] != 128 || digits.revision == firstBitmapRevision) {
-        std::cerr << "OFT digit glyphs, right alignment, or refresh gating failed\n";
+        std::cerr << "OFT text did not update after its source string changed\n";
         return 1;
     }
+    const std::uint64_t refreshedBitmapRevision = digits.revision;
+    variables.set("refresh_strings", 1.0);
+    runtime.update(false);
+    if (!runtime.copyTextTexture(1, digits) ||
+        digits.revision != refreshedBitmapRevision ||
+        variables.get("refresh_strings") != 0.0) {
+        std::cerr << "explicit Refresh_Strings was not consumed without rerasterizing unchanged text\n";
+        return 1;
+    }
+
     variables.setString("display", "WORLD 456");
     runtime.update(false);
     ScriptRuntime::ScriptTextureSnapshot changedTextTexture;
     if (!runtime.copyTextTexture(0, changedTextTexture) ||
-        changedTextTexture.revision != firstTextRevision) {
-        std::cerr << "text changed without refresh_strings being incorrectly rasterized\n";
-        return 1;
-    }
-    variables.set("refresh_strings", 1.0);
-    runtime.update(false);
-    if (!runtime.copyTextTexture(0, changedTextTexture) ||
         changedTextTexture.revision == firstTextRevision) {
-        std::cerr << "changed text texture was not regenerated\n";
+        std::cerr << "text texture did not regenerate after its source string changed\n";
         return 1;
     }
     const auto probeFontPath = fonts / "probe.oft";

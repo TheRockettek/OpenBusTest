@@ -101,6 +101,7 @@ openbus_add_module(openbus_config
         config/HumanConfigLoader.cpp
         config/ModelConfigJson.cpp
         config/ModelConfigLoader.cpp
+        config/OmsiSkyConfigurationLoader.cpp
         config/SceneryObjectConfigLoader.cpp
         config/TextureSurfaceConfigLoader.cpp
         config/VehicleCatalog.cpp
@@ -256,6 +257,7 @@ openbus_add_module(openbus_render
         render/LightSelectionSettings.cpp
         render/ReflectionSettings.cpp
         render/SpotlightShadowCamera.cpp
+        render/SkyTextureStages.cpp
         render/map/MapRenderer.cpp
         render/map/MapRendererHelpers.cpp
         render/map/MapSceneLoader.cpp
