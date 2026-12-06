@@ -192,6 +192,7 @@ Json toJson(const ControlStateSnapshot& state) {
         {"map", state.mapName},
         {"map_year_metadata", Json::array({state.mapYearMetadataStart, state.mapYearMetadataEnd})},
         {"bus_configuration", state.busConfiguration},
+        {"hof_configuration", state.hofConfiguration},
         {"capture_ready", state.captureReady},
         {"calendar",
          {{"year", state.year},
@@ -415,8 +416,9 @@ void GameControlApi::start(std::uint16_t requestedPort) {
             if (!body.is_object()) {
                 throw std::invalid_argument("request body must be a JSON object");
             }
-            requireOnlyFields(body, {"map", "bus_configuration", "spawn_entry_point", "year",
-                                     "spawn_in_bus", "month", "day", "time_seconds"});
+            requireOnlyFields(body, {"map", "bus_configuration", "hof_configuration",
+                                     "spawn_entry_point", "year", "spawn_in_bus", "month", "day",
+                                     "time_seconds"});
             ControlScenarioRequest scenario;
             scenario.mapName = stringField(body, "map", 128);
             if (!validMapName(scenario.mapName)) {
@@ -433,6 +435,17 @@ void GameControlApi::start(std::uint16_t requestedPort) {
             if (busPath.extension() != ".bus" || !std::filesystem::is_regular_file(busPath)) {
                 throw std::invalid_argument(
                     "bus_configuration must identify an installed .bus file");
+            }
+            if (body.contains("hof_configuration") && !body["hof_configuration"].is_null()) {
+                const std::string hofConfiguration =
+                    stringField(body, "hof_configuration", 512);
+                scenario.hofConfigurationPath =
+                    validatedRelativePath(hofConfiguration, impl_->omsiRoot, "hof_configuration");
+                if (scenario.hofConfigurationPath.extension() != ".hof" ||
+                    !std::filesystem::is_regular_file(scenario.hofConfigurationPath)) {
+                    throw std::invalid_argument(
+                        "hof_configuration must identify an installed .hof file");
+                }
             }
             if (body.contains("spawn_entry_point") && !body["spawn_entry_point"].is_null()) {
                 scenario.spawnEntryPoint = stringField(body, "spawn_entry_point", 128);

@@ -22,6 +22,7 @@ namespace openbus::app {
 struct ControlScenarioRequest {
     std::string mapName;
     std::string busConfiguration;
+    std::filesystem::path hofConfigurationPath;
     std::string spawnEntryPoint;
     bool spawnInBus = true;
     int year = 0;
@@ -81,6 +82,7 @@ struct ControlStateSnapshot {
     std::string mapYearMetadataStart;
     std::string mapYearMetadataEnd;
     std::string busConfiguration;
+    std::string hofConfiguration;
     bool captureReady = false;
     int year = 0;
     int month = 0;

@@ -155,7 +155,22 @@ verified OMSI parity:
   A native-backend HTTP capture also covers Cotterell with
   `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
   timetable lines/courses/trips and two itinerary-inaccurate AI prefix
-  fallbacks, so timetable service remains unverified.
+  fallbacks. Those zero catalog counts predate explicit HOF selection in the
+  HTTP API and do not establish map/HOF incompatibility. The API now accepts a
+  root-relative `hof_configuration`, reports the selected HOF in state, and
+  refreshes the catalog before publishing its counts.
+  A native HTTP capture also covers Berlin-Spandau with
+  `MAN_DL05/MAN_DL05.bus`, `Vehicles/MAN_DL05/Spandau 94.hof`, and calendar
+  year 1994 (matching the raw `[years]` metadata endpoint). The API reported
+  `ready`, `capture_ready=true`, an empty `last_error`, 129 passenger routes,
+  and 4 timetable lines / 6 courses / 1,037 trips; the capture completed with
+  the standard views, driver view 7, and manifest. Logs confirmed native OSC
+  for 25 scripts and loaded 71 HOF routes / 172 stops. The catalog matched 36
+  map routes, with 84 having no matching sequence, 1 ambiguous, and 8 too
+  short; stop-pose matching also reported 62 missing stops on 25 routes,
+  including 14 routes with no located stops. Timetable service is therefore
+  only partially validated, and this single pair does not close map or vehicle
+  coverage.
 
 ## 1. Lock down physics and wheel stability
 

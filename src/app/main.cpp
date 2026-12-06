@@ -2440,6 +2440,17 @@ int main() {
                             playerBusConfigPath.empty() ? busConfigPath : playerBusConfigPath;
                         state.busConfiguration =
                             pathToUtf8(stateBusConfig.lexically_relative(omsiRoot));
+                        if (playerVehicle != nullptr) {
+                            const std::string selectedHof =
+                                playerVehicle->variables.getString("hof_file");
+                            if (!selectedHof.empty()) {
+                                std::filesystem::path hofPath(selectedHof);
+                                if (hofPath.is_absolute()) {
+                                    hofPath = hofPath.lexically_relative(omsiRoot);
+                                }
+                                state.hofConfiguration = pathToUtf8(hofPath);
+                            }
+                        }
                         state.captureReady = renderer.isCaptureReady();
                         state.year = calendar.year;
                         state.month = calendar.month;
@@ -2450,6 +2461,7 @@ int main() {
                         state.trafficVehicleCount = renderer.trafficVehicleCount();
                         state.passengerRouteCount = renderer.passengerRouteCount();
                         state.waitingPassengerCount = renderer.waitingPassengerCount();
+                        renderer.RefreshPlayerTimetableCatalog();
                         state.timetableLineCount = renderer.playerTimetableLineCount();
                         state.timetableCourseCount = renderer.playerTimetableCourseCount();
                         state.timetableTripCount = renderer.playerTimetableTripCount();

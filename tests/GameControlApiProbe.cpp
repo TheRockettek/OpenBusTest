@@ -30,6 +30,7 @@ class TemporaryDirectory {
         std::filesystem::create_directories(path_ / "Vehicles" / "Test");
         std::ofstream(path_ / "maps" / "Fixture" / "global.cfg") << "[name]\nFixture\n";
         std::ofstream(path_ / "Vehicles" / "Test" / "Test.bus") << "[friendlyname]\nTest\n";
+        std::ofstream(path_ / "Vehicles" / "Test" / "Test.hof") << "[name]\nTest\n";
     }
 
     ~TemporaryDirectory() {
@@ -82,7 +83,7 @@ int main() {
                 "browser-origin requests should be rejected");
 
         const std::string scenarioBody =
-            R"({"map":"Fixture","bus_configuration":"Vehicles/Test/Test.bus","spawn_entry_point":"Depot","year":2026,"month":12,"day":6,"time_seconds":43200})";
+            R"({"map":"Fixture","bus_configuration":"Vehicles/Test/Test.bus","hof_configuration":"Vehicles/Test/Test.hof","spawn_entry_point":"Depot","year":2026,"month":12,"day":6,"time_seconds":43200})";
         const auto scenarioResponse =
             client.Post("/api/v1/scenario", scenarioBody, "application/json");
         require(scenarioResponse && scenarioResponse->status == 202,
@@ -98,8 +99,11 @@ int main() {
             std::get<openbus::app::ControlScenarioRequest>(scenarioCommand->payload);
         require(scenario.mapName == "Fixture" && scenario.year == 2026 &&
                     scenario.busConfiguration == "Vehicles/Test/Test.bus" &&
+                    scenario.hofConfigurationPath ==
+                        std::filesystem::weakly_canonical(
+                            fixture.path() / "Vehicles" / "Test" / "Test.hof") &&
                     scenario.spawnInBus,
-                "scenario fields should be preserved");
+                "scenario and HOF fields should be preserved");
         const auto runningScenarioJob = api.job(scenarioJobId);
         require(runningScenarioJob &&
                     runningScenarioJob->status == openbus::app::ControlJobStatus::Running,
@@ -124,6 +128,18 @@ int main() {
                         "application/json");
         require(windowsTraversal && windowsTraversal->status == 400,
                 "Windows-style path traversal should be rejected on every platform");
+        const auto hofTraversal =
+            client.Post("/api/v1/scenario",
+                        R"({"map":"Fixture","bus_configuration":"Vehicles/Test/Test.bus","hof_configuration":"../outside.hof","year":2026,"month":12,"day":6,"time_seconds":0})",
+                        "application/json");
+        require(hofTraversal && hofTraversal->status == 400,
+                "HOF paths escaping the OMSI root should be rejected");
+        const auto invalidHof =
+            client.Post("/api/v1/scenario",
+                        R"({"map":"Fixture","bus_configuration":"Vehicles/Test/Test.bus","hof_configuration":"Vehicles/Test/Test.bus","year":2026,"month":12,"day":6,"time_seconds":0})",
+                        "application/json");
+        require(invalidHof && invalidHof->status == 400,
+                "HOF selections should identify existing .hof files");
         const auto oversized =
             client.Post("/api/v1/commands", std::string(16 * 1024 + 1, ' '),
                         "application/json");
@@ -140,6 +156,7 @@ int main() {
         state.mapName = "Fixture";
         state.mapYearMetadataStart = "2005";
         state.mapYearMetadataEnd = "2016";
+        state.hofConfiguration = "Vehicles/Test/Test.hof";
         state.captureReady = false;
         state.year = 2026;
         state.month = 12;
@@ -149,8 +166,10 @@ int main() {
         require(stateResponse && stateResponse->status == 200 &&
                     Json::parse(stateResponse->body)["map_year_metadata"] ==
                         Json::array({"2005", "2016"}) &&
+                    Json::parse(stateResponse->body)["hof_configuration"] ==
+                        "Vehicles/Test/Test.hof" &&
                     Json::parse(stateResponse->body)["capture_ready"] == false,
-                "state should expose raw map year metadata without interpreting it");
+                "state should expose map metadata and selected HOF configuration");
         const auto captureNotReady =
             client.Post("/api/v1/commands", R"({"type":"capture_views"})",
                         "application/json");

@@ -35,15 +35,8 @@
 void RenderLoop::drawPlayerTimetableSelectionUi() {
     selectedPlayerTimetableSelection_.reset();
     {
+        RefreshPlayerTimetableCatalog();
         const auto& hof = playerVehicle_->scripts->hofData();
-        if (playerTimetableCatalog_.update(passengerNetwork_.routes, passengerTimetableCourses_,
-                                           hof)) {
-            openbus::app::logPlayerTimetableCatalog(
-                playerTimetableCatalog_, passengerNetwork_.routes, passengerTimetableCourses_,
-                playerTimetableMapKeys_, playerTimetableMapPath_,
-                playerVehicle_->variables.getString("hof_file"), hof,
-                playerVehicle_->scripts->errors());
-        }
         const auto& lines = playerTimetableCatalog_.lines;
         if (!lines.empty()) {
             if (std::ranges::find(lines, selectedPlayerLineName_,
@@ -258,6 +251,25 @@ void RenderLoop::drawPlayerTimetableSelectionUi() {
             selectedPlayerTimetableSelection_.reset();
             ImGui::CloseCurrentPopup();
         }
+    }
+}
+
+void RenderLoop::RefreshPlayerTimetableCatalog() {
+    if (playerVehicle_ == nullptr || !playerVehicle_->scripts) {
+        playerTimetableCatalog_.invalidate();
+        playerTimetableCatalog_.routes.clear();
+        playerTimetableCatalog_.lines.clear();
+        return;
+    }
+
+    const auto& hof = playerVehicle_->scripts->hofData();
+    if (playerTimetableCatalog_.update(passengerNetwork_.routes, passengerTimetableCourses_,
+                                       hof)) {
+        openbus::app::logPlayerTimetableCatalog(
+            playerTimetableCatalog_, passengerNetwork_.routes, passengerTimetableCourses_,
+            playerTimetableMapKeys_, playerTimetableMapPath_,
+            playerVehicle_->variables.getString("hof_file"), hof,
+            playerVehicle_->scripts->errors());
     }
 }
 

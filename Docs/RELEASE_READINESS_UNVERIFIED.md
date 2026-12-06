@@ -37,7 +37,25 @@ repeatable evidence.
   manifest. The state had 11 passenger routes, 136 traffic vehicles, and 196
   waiting passengers, but zero timetable lines/courses/trips. Logs reported
   zero complete timetable routes and two partial prefix fallbacks, so this is
-  not timetable-service validation.
+  not timetable-service validation. Those catalog counts predate explicit
+  HOF selection in the HTTP API and do not establish map/HOF incompatibility.
+- The HTTP scenario API now accepts an optional root-relative
+  `hof_configuration`, reports the selected HOF in state, and refreshes the
+  player timetable catalog before publishing API counts. The focused API probe
+  covers HOF selection, extension/existence validation, and traversal
+  rejection.
+- A native HTTP scenario on Berlin-Spandau selected
+  `Vehicles/MAN_DL05/Spandau 94.hof` for
+  `Vehicles/MAN_DL05/MAN_DL05.bus` at calendar year 1994 (the map's raw
+  metadata is `1986`/`1994`). The API reported `ready`, `capture_ready=true`,
+  an empty `last_error`, 129 passenger routes, and 4 timetable lines, 6
+  courses, and 1,037 trips. Capture job `job-2` completed with the standard
+  views, driver view 7, and manifest. Logs confirmed native OSC for 25 scripts
+  and 71 HOF routes / 172 stops. Catalog diagnostics matched 36 map routes,
+  found 84 with no matching sequence, 1 ambiguous match, and 8 with too few
+  stops. Separately, stop-pose registration reported 62 missing stops on 25
+  routes, including 14 with no located stops. This validates a selected
+  map/HOF pair and catalog availability, not every route or stop.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`

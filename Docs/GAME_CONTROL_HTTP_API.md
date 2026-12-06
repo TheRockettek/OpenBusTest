@@ -57,9 +57,11 @@ current phase, such as `menu` or `loading`.
 ### `GET /api/v1/state`
 
 Returns a snapshot containing readiness and phase, selected map and bus,
-calendar and simulation time, pause and `capture_ready` state, traffic and passenger counts,
-timetable catalog counts and selected line, selected weather values, and the
-last reported runtime error. Weather values that are unavailable are `null`.
+selected HOF configuration, calendar and simulation time, pause and
+`capture_ready` state, traffic and passenger counts, timetable catalog counts
+and selected line, selected weather values, and the last reported runtime
+error. `hof_configuration` is relative to the OMSI root and is empty when no
+HOF is selected. Weather values that are unavailable are `null`.
 `map_year_metadata` contains the two raw values from the map's `[years]`
 section; their meaning is not verified by OpenBus, so the API does not infer a
 supported date range from them.
@@ -72,6 +74,7 @@ Queues a scenario selection and returns `202 Accepted` with a job ID:
 {
   "map": "Cotterell",
   "bus_configuration": "Vehicles/MAN_DL05/MAN_DL05.bus",
+  "hof_configuration": "Vehicles/MAN_DL05/Spandau 94.hof",
   "spawn_entry_point": "Depot",
   "spawn_in_bus": true,
   "year": 2026,
@@ -83,7 +86,12 @@ Queues a scenario selection and returns `202 Accepted` with a job ID:
 
 `map` is a single installed map-directory name containing `global.cfg`.
 `bus_configuration` is a forward-slash-separated path to an installed `.bus`
-file, relative to the OMSI root. `spawn_entry_point` is optional.
+file, relative to the OMSI root. `hof_configuration` is an optional
+forward-slash-separated path to an installed `.hof` file, relative to the OMSI
+root; when provided, it selects that HOF for the spawned bus. The API reports
+the selected path and the timetable catalog counts in state, but a non-empty
+catalog still depends on the map schedules matching that HOF's stop
+definitions. `spawn_entry_point` is optional.
 `spawn_in_bus` defaults to `true`, entering the selected bus for automated
 dashboard and view validation; set it to `false` to start on foot. The date must
 be a valid calendar date, and `time_seconds` must be finite and in

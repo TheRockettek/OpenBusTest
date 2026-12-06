@@ -258,6 +258,7 @@ class RenderLoop {
     std::size_t playerTimetableCourseCount() const noexcept;
     std::size_t playerTimetableTripCount() const noexcept;
     std::string selectedPlayerTimetableLine() const;
+    void RefreshPlayerTimetableCatalog();
     void SetWeather(int precipitationType, double precipitationRate);
     void SetWeather(int precipitationType, double precipitationRate, double temperatureCelsius,
                     double absoluteHumidityGramsPerCubicMeter);

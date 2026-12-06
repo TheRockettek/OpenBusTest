@@ -448,6 +448,11 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                     saveSelection();
                     selection.initialSimulationBusConfigPath = bus->configurationPath;
                     selection.simulationBusConfigCandidates = {bus->configurationPath};
+                    if (!request.hofConfigurationPath.empty()) {
+                        selection.vehicleSetup.depotPath = request.hofConfigurationPath;
+                        selection.vehicleSetup.depotName =
+                            pathToUtf8(request.hofConfigurationPath.stem());
+                    }
                     selection.controlJobId = command->jobId;
                     selection.spawnInBus = request.spawnInBus;
                     selection.timeSeconds = request.timeSeconds;
