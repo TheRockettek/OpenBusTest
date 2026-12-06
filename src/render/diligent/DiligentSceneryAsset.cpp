@@ -220,6 +220,14 @@ bool DiligentSceneryBatch::drawPass(
                               runtime.texcoordOffsetY.value_or(0.0F)};
     material.specularColor = batch.material.specularColor;
     material.emissionColor = batch.material.emissionColor;
+    for (std::size_t channel = 0; channel < material.specularColor.size(); ++channel) {
+        if (material.specularColor[channel] < 0.0F) {
+            throw std::invalid_argument(
+                "Diligent scenery mesh has negative specular color in " + source.meshKey +
+                " material " + std::to_string(source.materialIndex) + " channel " +
+                std::to_string(channel) + ": " + std::to_string(material.specularColor[channel]));
+        }
+    }
     for (float& value : material.emissionColor) {
         value = std::clamp(value, 0.0F, 1.0F);
     }

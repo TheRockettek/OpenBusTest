@@ -146,8 +146,7 @@ bool validForKind(const std::string& keyword, ModelConfigKind kind) {
         kind != ModelConfigKind::SceneryObject) {
         return false;
     }
-    if ((keyword == "isshadow" || keyword == "viewpoint") &&
-        kind == ModelConfigKind::SceneryObject) {
+    if (keyword == "viewpoint" && kind == ModelConfigKind::SceneryObject) {
         return false;
     }
     if (keyword == "mouseevent" && kind == ModelConfigKind::Vehicle) {

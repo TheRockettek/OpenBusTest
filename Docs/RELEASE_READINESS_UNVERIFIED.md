@@ -9,6 +9,8 @@ repeatable evidence.
 
 - The native OSC backend is the default and does not fall back to Lua when
   compilation fails. Lua remains available only when explicitly selected.
+- `OpenBusScriptTextureRuntimeProbe` verifies that failed native compilation
+  does not execute generated Lua, while explicit Lua selection still works.
 - A mesh-level `[matl_item]` without a preceding `[matl]` now creates an
   implicit material at index 0, emits a warning, and applies supported
   modifiers. Native standalone-item semantics remain unverified.
@@ -73,6 +75,19 @@ repeatable evidence.
   treated as an explicitly disabled rear coupling and reported as a warning.
   Two AEG companion configs no longer have a coupling parse error, but remain
   invalid because mass, bounding-box, and center-of-gravity data are missing.
+- Scenery model configs now accept `[isshadow]`, which the model parser
+  already retained and the scenery renderer uses for shadow-specific ambient
+  handling. The focused model probe passes, and both an installed parked-car
+  model CFG and its SCO audit as valid. Native scenery-shadow parity remains
+  unverified.
+- SCO `[maplight]` records now accept finite non-negative authored RGB
+  intensities above one and `--` comment suffixes on numeric records. The
+  scenery probe passes. The installed Berlin-300
+  `bstg_neonlicht_2_gross.sco` audits valid with `[maplight]` RGB values
+  `2.9, 2.9, 3` and radius `2`; it still reports unimplemented
+  `[light_enh_2]`, `[nomaplighting]`, and `[detail_factor]` behavior. Separately,
+  Berlin-300 `Lampe1.sco` exercises the `3.5--` inline-comment case. Native
+  attenuation and visual parity remain unverified.
 
 These are representative checks only; they do not certify every installed
 asset or establish OMSI visual/behavioral parity.
@@ -91,7 +106,17 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   scenarios have not been run for every map. Direct `global.cfg` validation
   through `OpenBusConfigAudit` is explicitly reported as unsupported and
   deferred to map-asset validation and HTTP runtime checks; it is not evidence
-  that any map passed.
+  that any map passed. The full installation audit found 54 `global.cfg` paths,
+  but classifies them as unsupported because it does not perform complete map
+  loading. A recent Berlin-300 HTTP scenario job reached runtime-ready, but the
+  application exited before state inspection or capture when drawing the
+  static `Taxi3.o3d` scenery model with a negative specular channel. This
+  persists with map AI and human traffic disabled; the unresolved material
+  semantics are recorded in
+  [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
+  Native compilation also rejects the Berlin-300 Soundbox OSC script's
+  top-level statements; see
+  [NATIVE_OSC_UNVERIFIED.md](NATIVE_OSC_UNVERIFIED.md).
 - **Vehicles:** Only representative HTTP scenarios have been captured. A
   one-file-at-a-time audit completed all 761 installed `.bus` files: 641 were
   reported valid and 120 had validation findings before the `[CTC]` and ticket
@@ -132,14 +157,30 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
   per-file findings are still required before the vehicle corpus can be
   considered audited. An HTTP job reporting `succeeded` is insufficient:
   each player-bus case must also report `capture_ready=true` and complete a
-  capture.
-- **Scenery objects:** The exhaustive `.sco` audit over the installation
-  terminates with the same heap-corruption exit code. Two small package
-  subsets passed (`Addon_British-Style_Road_Markings` with 18 files and
-  `ADDON_DRESDEN_GENERIC` with 5 files), but that is not evidence for the
-  remaining scenery corpus. The HTTP API does not expose a way to instantiate
-  each scenery object, so exhaustive static configuration/reference checks and
-  representative in-scenario validation are still needed.
+  capture. A diagnostic BRT Berlin scenario using `MAN_DL05` reached
+  `capture_ready` and captured the standard views with map AI and human traffic
+  disabled. No HOF was selected and its timetable catalog was empty, so this
+  validates rendering only, not timetable eligibility. The same bus loaded on
+  Berlin 300 but could not be captured because of the static scenery failure
+  described above. The latest full-root audit reports 657 valid and 124 invalid BUS
+  files; 20 of the invalid files are nested below `Sceneryobjects`, while the
+  761 vehicle-folder files still have 657 valid and 104 with findings.
+- **Scenery objects:** Full-root `OpenBusConfigAudit` now completes instead of
+  terminating with heap corruption. The latest run scanned 110,644 files and
+  54 map roots and reported 588 invalid and 21,315 unsupported/unrecognized
+  entries. Its type totals include 80,824 valid and 412 invalid SCOs, 1,897
+  valid and 52 invalid model CFGs, 657 valid and 124 invalid BUS files, 5,085
+  valid OSC files, and 332 passenger-cabin configs. The unsupported entries
+  include 21,061 unrecognized CFGs, 54 map roots, and 200 unsupported OSC
+  files; this is not complete map or runtime validation.
+  Recent fixes removed 44 maplight and 160 scenery-model `[isshadow]`
+  diagnostic errors. Remaining SCO findings include 85 missing `[model]`
+  entries, 40 `[tree]` range errors, and 40 zero-valued `[crashmode_pole]`
+  records. Their unresolved semantics are tracked in
+  [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md).
+  Other missing variable/constant files and parser findings still require
+  classification. The HTTP API does not expose a way to instantiate each
+  scenery object, so representative in-scenario validation remains necessary.
 - **TODO backlog:** The backlog still contains unchecked and partial items.
   The current count is 14 unchecked and 156 partial items. Existing
   partial/unsupported behavior must not be changed to complete without
@@ -162,6 +203,13 @@ vehicle packages, and 79,988 `.sco` files across 274 scenery packages.
 - Native OMSI comparisons are still needed for behavior whose exact semantics
   are undocumented or only partially implemented, including standalone
   material-item scope and other explicitly partial configuration features.
+- Unresolved installed SCO value semantics are listed in
+  [INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md](INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md);
+  do not infer valid zero-value crash-pole behavior or tree parameter ranges
+  from parser assumptions alone.
+- The Berlin-300 native OSC compilation blocker is recorded in
+  [NATIVE_OSC_UNVERIFIED.md](NATIVE_OSC_UNVERIFIED.md); do not infer a Lua
+  fallback or an implicit frame block.
 
 ## Release exit criteria
 

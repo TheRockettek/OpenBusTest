@@ -2465,29 +2465,49 @@ void DiligentTexturedMeshRenderer::drawImpl(
         throw std::invalid_argument(
             "Diligent material contains non-finite color, UV, lighting, weather, or fade data");
     }
-    if (material.specularPower <= 0.0F || material.normalMapStrength < 0.0F ||
-        material.normalMapStrength > 1.0F || material.lightMapStrength < 0.0F ||
-        material.lightMapStrength > 1.0F || material.nightMapStrength < 0.0F ||
-        material.nightMapStrength > 1.0F || material.environmentBrightness < 0.0F ||
-        material.interiorLightCount > DILIGENT_MAX_INTERIOR_LIGHTS ||
-        lighting.weatherBrightness < 0.0F || lighting.weatherBrightness > 1.0F ||
-        std::any_of(material.interiorLightColors.begin(), material.interiorLightColors.end(),
+    if (material.specularPower <= 0.0F) {
+        throw std::invalid_argument("Diligent material specular power is out of range");
+    }
+    if (material.normalMapStrength < 0.0F || material.normalMapStrength > 1.0F) {
+        throw std::invalid_argument("Diligent material normal-map strength is out of range");
+    }
+    if (material.lightMapStrength < 0.0F || material.lightMapStrength > 1.0F) {
+        throw std::invalid_argument("Diligent material light-map strength is out of range");
+    }
+    if (material.nightMapStrength < 0.0F || material.nightMapStrength > 1.0F) {
+        throw std::invalid_argument("Diligent material night-map strength is out of range");
+    }
+    if (material.environmentBrightness < 0.0F) {
+        throw std::invalid_argument("Diligent material environment brightness is out of range");
+    }
+    if (material.interiorLightCount > DILIGENT_MAX_INTERIOR_LIGHTS) {
+        throw std::invalid_argument("Diligent material interior-light count is out of range");
+    }
+    if (lighting.weatherBrightness < 0.0F || lighting.weatherBrightness > 1.0F) {
+        throw std::invalid_argument("Diligent weather brightness is out of range");
+    }
+    if (std::any_of(material.interiorLightColors.begin(), material.interiorLightColors.end(),
                     [](const auto& color) {
                         return std::any_of(color.begin(), color.end(), [](float value) {
                             return value < 0.0F || value > 1.0F;
                         });
-                    }) ||
-        std::any_of(material.interiorLightStrengths.begin(), material.interiorLightStrengths.end(),
-                    [](float value) { return value < 0.0F; }) ||
-        material.dynamicTextureBrightness < 0.0F ||
-        std::any_of(
-            material.specularColor.begin(), material.specularColor.end(),
-            [](float value) { return value < 0.0F; }) ||
-        std::any_of(
-            material.emissionColor.begin(), material.emissionColor.end(),
-            [](float value) { return value < 0.0F || value > 1.0F; })) {
-        throw std::invalid_argument("Diligent material specular, emission, map-strength, or "
-                                    "weather values are out of range");
+                    })) {
+        throw std::invalid_argument("Diligent material interior-light color is out of range");
+    }
+    if (std::any_of(material.interiorLightStrengths.begin(), material.interiorLightStrengths.end(),
+                    [](float value) { return value < 0.0F; })) {
+        throw std::invalid_argument("Diligent material interior-light strength is out of range");
+    }
+    if (material.dynamicTextureBrightness < 0.0F) {
+        throw std::invalid_argument("Diligent material dynamic-texture brightness is out of range");
+    }
+    if (std::any_of(material.specularColor.begin(), material.specularColor.end(),
+                    [](float value) { return value < 0.0F; })) {
+        throw std::invalid_argument("Diligent material specular color is out of range");
+    }
+    if (std::any_of(material.emissionColor.begin(), material.emissionColor.end(),
+                    [](float value) { return value < 0.0F || value > 1.0F; })) {
+        throw std::invalid_argument("Diligent material emission color is out of range");
     }
     if (lighting.weatherFog.density < 0.0F ||
         (lighting.weatherFog.layerHeight < 0.0F && lighting.weatherFog.layerHeight != -1.0F) ||

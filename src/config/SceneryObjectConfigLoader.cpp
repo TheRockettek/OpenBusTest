@@ -41,8 +41,13 @@ bool readDoubles(Reader& reader, const std::string& keyword, std::size_t count,
     values.clear();
     values.reserve(raw.size());
     for (const std::string& text : raw) {
+        std::string valueText = text;
+        if (const std::size_t commentStart = valueText.find("--");
+            commentStart != std::string::npos) {
+            valueText = openbus::config::trim(valueText.substr(0, commentStart));
+        }
         double value = 0.0;
-        if (!parseDouble(text, value)) {
+        if (!parseDouble(valueText, value)) {
             diagnostics.error(0, keyword, "expected numeric values");
             return false;
         }
@@ -515,13 +520,13 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                                 [](double value) { return std::isfinite(value); });
                 const bool validColor =
                     std::all_of(values.begin() + 3, values.begin() + 6, [](double value) {
-                        return std::isfinite(value) && value >= 0.0 && value <= 1.0;
+                        return std::isfinite(value) && value >= 0.0;
                     });
                 if (!validPosition || !validColor || !std::isfinite(values[6]) ||
                     values[6] <= 0.0) {
                     result.diagnostics.error(
                         line.number, keyword,
-                        "position must be finite, RGB values must be between zero and one, "
+                        "position must be finite, RGB values must be finite and non-negative, "
                         "and radius must be finite and greater than zero");
                 } else {
                     result.mapLights.push_back({{values[0], values[1], values[2]},
@@ -748,7 +753,11 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         path.trafficSignal = *result.trafficLightSchedules[lightIndex];
     }
 
-    if (result.modelPath.empty() && !hasInlineModel && result.trees.empty()) {
+    const bool hasStandaloneSceneryData =
+        result.onlyEditor || !result.trafficPaths.empty() || !result.trafficLights.empty() ||
+        !result.mapLights.empty();
+    if (result.modelPath.empty() && !hasInlineModel && result.trees.empty() &&
+        !hasStandaloneSceneryData) {
         result.diagnostics.error(0, "model", "SceneryObject configuration has no [model] entry");
     }
     result.scriptConfiguration.sourcePath = configPath;

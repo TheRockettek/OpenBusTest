@@ -736,10 +736,11 @@ for alignment is not mistaken for supporting it.
   local animation. Native pass/transform parity and broader `[absheight]`
   semantics remain unverified.
 - [~] `[isshadow]` meshes now render with their authored transparent material
-  and a ground-plane projection; model collision meshes/bounds and
-  `[nocollision]` now affect the bus ODE collider. Scenery collision has a
-  separate supported mesh/box path; shadow grounding against elevated road
-  surfaces remains incomplete.
+  and a ground-plane projection. Scenery model configs now also accept and
+  retain the marker for their shadow-specific ambient path. Model collision
+  meshes/bounds and `[nocollision]` now affect the bus ODE collider. Scenery
+  collision has a separate supported mesh/box path; shadow grounding against
+  elevated road surfaces and native scenery-shadow parity remain incomplete.
 - [~] Basic `[illumination_interior]`/`[interiorlight]` controller-driven
   point-light shading, mesh assignments, and distance attenuation are active;
   their retained records are serialized in model-config JSON. A GPU probe

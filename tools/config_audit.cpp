@@ -1,6 +1,7 @@
 #include "config/ModelConfigLoader.h"
 #include "config/SceneryObjectConfigLoader.h"
 #include "config/VehicleConfigLoader.h"
+#include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "core/Variables.h"
 #include "osc/OscConverter.h"
@@ -23,6 +24,11 @@ struct Finding {
     Status status = Status::Valid;
     std::string kind;
     std::vector<ConfigurationDiagnostic> diagnostics;
+};
+
+struct AuditResult {
+    std::filesystem::path path;
+    Finding finding;
 };
 
 std::string lower(std::string value) {
@@ -334,17 +340,18 @@ bool excludedDirectory(const std::filesystem::path& path) {
 }
 
 void printFinding(const std::filesystem::path& path, const Finding& finding) {
-    std::cout << statusName(finding.status) << "\t" << finding.kind << "\t"
-              << openbus::pathToUtf8(path) << '\n';
+    std::string output(statusName(finding.status));
+    output += "\t" + finding.kind + "\t" + openbus::pathToUtf8(path) + '\n';
     for (const ConfigurationDiagnostic& diagnostic : finding.diagnostics) {
-        std::cout << "  " << (diagnostic.severity == ConfigurationDiagnostic::Severity::Error
-                                   ? "error"
-                                   : "warning");
+        output += "  ";
+        output += diagnostic.severity == ConfigurationDiagnostic::Severity::Error ? "error"
+                                                                                   : "warning";
         if (diagnostic.line != 0) {
-            std::cout << " line " << diagnostic.line;
+            output += " line " + std::to_string(diagnostic.line);
         }
-        std::cout << " [" << diagnostic.keyword << "]: " << diagnostic.message << '\n';
+        output += " [" + diagnostic.keyword + "]: " + diagnostic.message + '\n';
     }
+    std::cout << output;
 }
 
 } // namespace
@@ -376,6 +383,7 @@ int main(int argc, char** argv) {
             finding = validate(root, root.parent_path());
             ++files;
         }
+        Logger::Flush();
         printFinding(root, finding);
         invalid += finding.status == Status::Invalid ? 1U : 0U;
         unsupported += finding.status == Status::Unsupported ? 1U : 0U;
@@ -394,6 +402,7 @@ int main(int argc, char** argv) {
     std::size_t maps = 0;
     std::size_t invalid = 0;
     std::size_t unsupported = 0;
+    std::vector<AuditResult> results;
     std::filesystem::recursive_directory_iterator iterator(
         root, std::filesystem::directory_options::skip_permission_denied, error);
     const std::filesystem::recursive_directory_iterator end;
@@ -417,7 +426,7 @@ int main(int argc, char** argv) {
             ++maps;
             try {
                 const Finding finding = validateMap(iterator->path());
-                printFinding(iterator->path().parent_path(), finding);
+                results.push_back({iterator->path().parent_path(), finding});
                 invalid += finding.status == Status::Invalid ? 1U : 0U;
                 unsupported += finding.status == Status::Unsupported ? 1U : 0U;
             } catch (const std::exception& exception) {
@@ -426,7 +435,7 @@ int main(int argc, char** argv) {
                 finding.kind = "map";
                 finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Error, 0,
                                                "global.cfg", exception.what()});
-                printFinding(iterator->path().parent_path(), finding);
+                results.push_back({iterator->path().parent_path(), std::move(finding)});
                 ++invalid;
             }
         }
@@ -442,7 +451,7 @@ int main(int argc, char** argv) {
         ++files;
         try {
             const Finding finding = validate(iterator->path(), root);
-            printFinding(iterator->path(), finding);
+            results.push_back({iterator->path(), finding});
             invalid += finding.status == Status::Invalid ? 1U : 0U;
             unsupported += finding.status == Status::Unsupported ? 1U : 0U;
         } catch (const std::exception& exception) {
@@ -451,9 +460,14 @@ int main(int argc, char** argv) {
             finding.kind = extension.substr(1);
             finding.diagnostics.push_back({ConfigurationDiagnostic::Severity::Error, 0, "file",
                                            exception.what()});
-            printFinding(iterator->path(), finding);
+            results.push_back({iterator->path(), std::move(finding)});
             ++invalid;
         }
+    }
+
+    Logger::Flush();
+    for (const AuditResult& result : results) {
+        printFinding(result.path, result.finding);
     }
 
     std::cout << "\nScanned " << files << " file(s) and " << maps << " map(s): " << invalid

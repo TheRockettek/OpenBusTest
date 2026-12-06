@@ -81,6 +81,19 @@ int main(int argc, char** argv) {
     config.close();
 
     Variables variables(ScriptObjectKind::Vehicle);
+    const std::filesystem::path sceneryShadowPath = root / "scenery-shadow.cfg";
+    std::ofstream sceneryShadowConfig(sceneryShadowPath);
+    sceneryShadowConfig << "[mesh]\nshadow.o3d\n[isshadow]\n";
+    sceneryShadowConfig.close();
+    Variables sceneryShadowVariables(ScriptObjectKind::SceneryObject);
+    const ModelConfig sceneryShadow =
+        loadModelConfig(sceneryShadowPath, root, ModelConfigKind::SceneryObject,
+                        sceneryShadowVariables);
+    if (sceneryShadow.diagnostics.hasErrors() || sceneryShadow.parts.size() != 1 ||
+        !sceneryShadow.parts[0].isShadow) {
+        std::cerr << "scenery model [isshadow] marker was rejected or not retained\n";
+        return 1;
+    }
     const std::filesystem::path descriptionPath = root / "description.sco";
     std::ofstream description(descriptionPath);
     description << "[description]\nFree-form text\n[mesh]\nmissing.obj\n"
@@ -217,6 +230,26 @@ int main(int argc, char** argv) {
         trafficScenery.trafficPaths[0].trafficSignal->program->controlPoints[2]
                 .jumpToSeconds != 0.0) {
         std::cerr << "SCO traffic directives were not handled by the scenery parser\n";
+        return 1;
+    }
+    const std::filesystem::path pathOnlySceneryPath = root / "traffic_path_only.sco";
+    std::ofstream pathOnlyScenery(pathOnlySceneryPath);
+    pathOnlyScenery << "[path]\n"
+                       "1\n2\n3\n4\n5\n6\n7\n8\n0\n2.5\n0\n0\n";
+    pathOnlyScenery.close();
+    const SceneryObjectConfig pathOnlySceneryConfiguration =
+        loadSceneryObjectFile(pathOnlySceneryPath);
+    if (pathOnlySceneryConfiguration.diagnostics.hasErrors() ||
+        pathOnlySceneryConfiguration.trafficPaths.size() != 1) {
+        std::cerr << "SCO traffic path data without a render model was rejected\n";
+        return 1;
+    }
+    const std::filesystem::path editorOnlySceneryPath = root / "editor_only.sco";
+    std::ofstream editorOnlyScenery(editorOnlySceneryPath);
+    editorOnlyScenery << "[onlyeditor]\n";
+    editorOnlyScenery.close();
+    if (loadSceneryObjectFile(editorOnlySceneryPath).diagnostics.hasErrors()) {
+        std::cerr << "editor-only SCO without a render model was rejected\n";
         return 1;
     }
     const std::filesystem::path invalidTrafficModelPath = root / "traffic_model.cfg";

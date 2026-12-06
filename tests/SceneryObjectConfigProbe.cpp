@@ -77,6 +77,8 @@ int main(int argc, char** argv) {
     const std::filesystem::path invalidPolePath = directory / "invalid-pole.sco";
     const std::filesystem::path nonFinitePolePath = directory / "non-finite-pole.sco";
     const std::filesystem::path invalidMapLightPath = directory / "invalid-map-light.sco";
+    const std::filesystem::path negativeMapLightPath = directory / "negative-map-light.sco";
+    const std::filesystem::path mapLightIntensityPath = directory / "map-light-intensity.sco";
     const std::filesystem::path editorStopPath = directory / "editor-stop.sco";
     const std::filesystem::path editorPassengersPath = directory / "editor-passengers.sco";
     const std::filesystem::path carParkPath = directory / "car-park.sco";
@@ -226,6 +228,14 @@ int main(int argc, char** argv) {
         output << "[maplight]\n0\n0\n0\n1\n1\n1\n0\n";
     }
     {
+        std::ofstream output(negativeMapLightPath);
+        output << "[maplight]\n0\n0\n0\n-0.1\n0\n0\n2\n";
+    }
+    {
+        std::ofstream output(mapLightIntensityPath);
+        output << "[maplight]\n0\n0\n8\n2.9\n2.9\n3\n3.5--\n";
+    }
+    {
         std::ofstream output(editorStopPath);
         output << "[onlyeditor]\n[mesh]\nstop.x\n[busstop]\n"
                   "[boundingbox]\n1\n2\n3\n0\n0\n1.5\n";
@@ -323,6 +333,10 @@ int main(int argc, char** argv) {
         loadSceneryObjectFile(nonFinitePolePath);
     const SceneryObjectConfig invalidMapLightConfiguration =
         loadSceneryObjectFile(invalidMapLightPath);
+    const SceneryObjectConfig negativeMapLightConfiguration =
+        loadSceneryObjectFile(negativeMapLightPath);
+    const SceneryObjectConfig mapLightIntensityConfiguration =
+        loadSceneryObjectFile(mapLightIntensityPath);
     const SceneryObjectConfig editorStop = loadSceneryObjectFile(editorStopPath);
     const SceneryObjectConfig editorPassengers = loadSceneryObjectFile(editorPassengersPath);
     const SceneryObjectConfig carPark = loadSceneryObjectFile(carParkPath);
@@ -378,8 +392,15 @@ int main(int argc, char** argv) {
                          statusConfiguration.mapLights[0].color ==
                              std::array<double, 3>{0.9, 1.0, 0.776} &&
                          statusConfiguration.mapLights[0].radius == 7.0 &&
-                         invalidMapLightConfiguration.diagnostics.hasErrors(),
-                     "maplight fields are retained and invalid radii are rejected");
+                         invalidMapLightConfiguration.diagnostics.hasErrors() &&
+                         negativeMapLightConfiguration.diagnostics.hasErrors(),
+                     "maplight fields are retained; invalid radii and negative intensities are rejected");
+    valid &= require(!mapLightIntensityConfiguration.diagnostics.hasErrors() &&
+                         mapLightIntensityConfiguration.mapLights.size() == 1 &&
+                         mapLightIntensityConfiguration.mapLights[0].color ==
+                             std::array<double, 3>{2.9, 2.9, 3.0} &&
+                         mapLightIntensityConfiguration.mapLights[0].radius == 3.5,
+                     "maplight accepts authored intensity values and inline comments");
     valid &= require(statusLog.find("Configuration tag [busstop] recognized and active") !=
                          std::string::npos,
                      "SCO active status is logged");
