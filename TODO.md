@@ -150,8 +150,14 @@ verified OMSI parity:
   missing data and native OMSI comparisons separately from local regressions.
   A native HTTP smoke capture now covers BRT Berlin with
   `MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus` at noon in clear weather
-  (`capture_ready=true`, capture job succeeded); the other weather/lighting
-  conditions, additional map/vehicle pairs and OMSI comparisons remain open.
+  (`capture_ready=true`, capture job succeeded). A further native HTTP run
+  loaded BRT Berlin with `MAN_DL05/MAN_DL05.bus` and captured clear, fog, rain
+  and snow at noon and 23:00 (eight successful capture jobs, six PNGs plus a
+  state manifest each). The manifests recorded the requested weather values,
+  `capture_ready=true`, and no runtime error; representative daytime and
+  nighttime images were inspected. The run exercises one map/bus pair only and
+  does not validate accumulated ice, cabin heating, or OMSI parity; additional
+  map/vehicle pairs and those remaining checks are still open.
   A native-backend HTTP capture also covers Cotterell with
   `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
   timetable lines/courses/trips and two itinerary-inaccurate AI prefix

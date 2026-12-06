@@ -25,6 +25,15 @@ repeatable evidence.
   `G1_B7_10.6m_ZF_First_Standard_NewDash.bus`. Both reported
   `capture_ready=true`; capture jobs completed and produced the standard view
   set and manifest.
+- A further native HTTP run loaded BRT Berlin with
+  `Vehicles/MAN_DL05/MAN_DL05.bus` and captured clear, fog, rain, and snow at
+  noon and 23:00. All eight jobs succeeded; each produced six PNGs and a
+  manifest recording the requested clock/weather state, `capture_ready=true`,
+  and an empty `last_error`. The run used default map traffic (nine traffic
+  vehicles in the clear-day manifest), and representative day/night images
+  were inspected. This is a local rendering/API smoke matrix for one
+  map/vehicle pair, not visual OMSI parity or validation of ice accumulation
+  or cabin heating.
 - A further native HTTP scenario loaded BRT Berlin with
   `Vehicles/MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus`. The API reached `ready`,
   reported `capture_ready=true` and an empty `last_error`, and completed a
