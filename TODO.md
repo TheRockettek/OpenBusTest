@@ -2154,7 +2154,12 @@ platforms have a reproducible build-and-smoke procedure.
   Berlin; a post-fix E400 capture on BotW 2.9 also completed with all standard
   views. The E400 run used the installed OMSI root and code at `bd523c24`, but
   the two buses do not yet have a paired same-map/weather comparison, and the
-  asset revision and expected-result baseline are not recorded.
+  asset revision and expected-result baseline are not recorded. Additional
+  native HTTP captures now cover Baumgarten with MAN DL05 and Gemini G1,
+  Berlin-Spandau with a Gemini Roadcar, Bowdenham V5, Borzsony-Fictional,
+  Bristol Airport, and Cranleigh with their selected Gemini variants. The
+  latter map captures have no selected HOF and do not replace the required
+  same-map/weather matrix or establish timetable eligibility.
 - [~] Remove or label stale claims in README and the reference documents.
   The high-FPS profiling guidance in README has been checked against the CPU
   trace, GPU timer, and reflection setting consumers. Context-version wording
