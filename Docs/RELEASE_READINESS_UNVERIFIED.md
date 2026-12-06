@@ -165,6 +165,14 @@ repeatable evidence.
   was selected: the timetable catalog remained empty, and the route-search log
   found zero complete routes and 45 partial prefix fallbacks. This validates
   startup/rendering for this map/bus pair, not timetable eligibility.
+- A native HTTP run loaded Bowdenham V5 with the Gemini Arriva Sapphire
+  (`Vehicles/[BP] Gemini/G1_B9_10.4m_ZF_Arriva_Sapphire_Gasket.bus`), reached
+  `ready` and `capture_ready=true`, and completed six standard views plus a
+  manifest. The captured state reported 98 passenger routes, 3 traffic
+  vehicles, 1,984 waiting passengers, and an empty `last_error`. Native OSC
+  was enabled for 32 scripts; no Lua selection or fallback was observed, and
+  the log contained no error-level entries. No HOF was selected, so timetable
+  compatibility remains unverified.
 - Focused probes for model configuration, vehicle configuration, native script
   runtime, and nested model-root resolution pass.
 - The vehicle parser now accepts presence-only `[registration_automatic]`
