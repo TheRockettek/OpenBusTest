@@ -132,6 +132,14 @@ void writeModelConfigurationJson(std::ostream& output, const std::filesystem::pa
     } else {
         output << "null";
     }
+    output << ",\n  \"pole_crash\": ";
+    if (configuration.poleCrash.has_value()) {
+        output << "{\"resistance_radians_per_tonne_meter_per_second\":"
+               << configuration.poleCrash->resistanceRadiansPerTonneMeterPerSecond
+               << ",\"break_angle_radians\":" << configuration.poleCrash->breakAngleRadians << '}';
+    } else {
+        output << "null";
+    }
     output << ",\n  \"detail_factor\": ";
     if (configuration.detailFactor) {
         output << *configuration.detailFactor;

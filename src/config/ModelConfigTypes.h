@@ -158,6 +158,11 @@ struct ModelAttachmentPoint {
     bool hasRotation = false;
 };
 
+struct SceneryPoleCrashConfiguration {
+    double resistanceRadiansPerTonneMeterPerSecond = 0.0;
+    double breakAngleRadians = 0.0;
+};
+
 struct ModelDisplayBounds {
     std::array<double, 6> minimumAndMaximum = {};
     std::optional<std::string> viewContextFlag;
@@ -239,6 +244,7 @@ struct ModelConfig {
     std::vector<ModelTextTexture> textTextures;
     std::vector<ModelCollisionMesh> collisionMeshes;
     std::vector<ModelAttachmentPoint> attachmentPoints;
+    std::optional<SceneryPoleCrashConfiguration> poleCrash;
     bool hasBoundingBox = false;
     // OMSI model bounds: size X/Y/Z followed by center X/Y/Z.
     std::array<double, 6> boundingBox = {};

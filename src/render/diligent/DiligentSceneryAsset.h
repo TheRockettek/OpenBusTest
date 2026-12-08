@@ -85,8 +85,7 @@ struct DiligentSceneryDrawResult {
 };
 
 [[nodiscard]] inline DiligentLightingParameters
-diligentSceneryLighting(const DiligentLightingParameters& lighting,
-                        bool noMapLighting) noexcept {
+diligentSceneryLighting(const DiligentLightingParameters& lighting, bool noMapLighting) noexcept {
     if (!noMapLighting) {
         return lighting;
     }

@@ -777,13 +777,12 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
         const bool submitted =
             pass == openbus::rendering::DiligentSceneryPass::Opaque
                 ? batches[index].drawOpaque(meshes, context, fallbackTexture, modelViewProjection,
-                                        draw, sceneryLighting)
+                                            draw, sceneryLighting)
             : pass == openbus::rendering::DiligentSceneryPass::Transparent
                 ? batches[index].drawTransparent(meshes, context, fallbackTexture,
-                                             modelViewProjection, draw, sceneryLighting)
-                : batches[index].drawTransmapDepthPrepass(meshes, context, fallbackTexture,
-                                                      modelViewProjection, draw,
-                                                      sceneryLighting);
+                                                 modelViewProjection, draw, sceneryLighting)
+                : batches[index].drawTransmapDepthPrepass(
+                      meshes, context, fallbackTexture, modelViewProjection, draw, sceneryLighting);
         result.batchesDrawn += submitted ? 1U : 0U;
     };
     const auto drawTree = [&](std::size_t index) {
@@ -791,11 +790,10 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
         if (variables != nullptr) {
             draw.variables = variables;
         }
-        result.treesDrawn +=
-            trees[index]
-                .draw(meshes, context, fallbackTexture, modelViewProjection, draw, sceneryLighting)
-                ? 1U
-                : 0U;
+        result.treesDrawn += trees[index].draw(meshes, context, fallbackTexture,
+                                               modelViewProjection, draw, sceneryLighting)
+                                 ? 1U
+                                 : 0U;
     };
     if (pass == openbus::rendering::DiligentSceneryPass::Transparent) {
         for (const auto& submission : transparentOrder) {

@@ -143,6 +143,9 @@ bool validForKind(const std::string& keyword, ModelConfigKind kind) {
     if (keyword == "new_attachment" && kind != ModelConfigKind::SceneryObject) {
         return false;
     }
+    if (keyword == "crashmode_pole" && kind != ModelConfigKind::SceneryObject) {
+        return false;
+    }
     if ((keyword == "friendlyname" || keyword == "groups" || keyword == "helparrow") &&
         kind != ModelConfigKind::SceneryObject) {
         return false;
@@ -157,19 +160,28 @@ bool validForKind(const std::string& keyword, ModelConfigKind kind) {
 }
 
 bool isCompatibilityOnlyKeyword(const std::string& keyword) {
-    static const std::unordered_set<std::string> compatibilityOnlyKeywords = {
-        "lightmapmapping", "crossingproblem",
-        "onlyeditor",      "tree",
-        "matl_nozread",    "particle_emitter",
-        "ps_attachto",     "sound",
-        "joinable",        "collisionmesh",
-        "splinehelper",    "crashmode_pole",
-        "matl_allcolor",   "nomaplighting",
-        "petrolstation",   "maplight",
-        "passengercabin",  "carpark_p",
-        "entrypoint",      "busstop",
-        "groups]",         "mass",
-        "momentofintertia"};
+    static const std::unordered_set<std::string> compatibilityOnlyKeywords = {"lightmapmapping",
+                                                                              "crossingproblem",
+                                                                              "onlyeditor",
+                                                                              "tree",
+                                                                              "matl_nozread",
+                                                                              "particle_emitter",
+                                                                              "ps_attachto",
+                                                                              "sound",
+                                                                              "joinable",
+                                                                              "collisionmesh",
+                                                                              "splinehelper",
+                                                                              "matl_allcolor",
+                                                                              "nomaplighting",
+                                                                              "petrolstation",
+                                                                              "maplight",
+                                                                              "passengercabin",
+                                                                              "carpark_p",
+                                                                              "entrypoint",
+                                                                              "busstop",
+                                                                              "groups]",
+                                                                              "mass",
+                                                                              "momentofintertia"};
     return compatibilityOnlyKeywords.contains(keyword);
 }
 
@@ -549,6 +561,7 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 "use_traffic_light",
                 "traffic_light_stop",
                 "traffic_light_jump",
+                "crashmode_pole",
                 "model",
                 "script",
                 "varnamelist",
@@ -1418,6 +1431,23 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 } else {
                     result.boundingBox = bounds;
                     result.hasBoundingBox = true;
+                }
+            }
+            continue;
+        }
+        if (keyword == "crashmode_pole") {
+            std::vector<std::string> values;
+            if (readValues(reader, line.number, keyword, 2, values, result.diagnostics)) {
+                std::array<double, 2> parsed = {};
+                const bool valid = parseDouble(values[0], parsed[0]) && std::isfinite(parsed[0]) &&
+                                   parsed[0] > 0.0 && parseDouble(values[1], parsed[1]) &&
+                                   std::isfinite(parsed[1]) && parsed[1] > 0.0;
+                if (!valid) {
+                    result.diagnostics.error(
+                        line.number, keyword,
+                        "resistance and break angle must both be finite and greater than zero");
+                } else {
+                    result.poleCrash = SceneryPoleCrashConfiguration{parsed[0], parsed[1]};
                 }
             }
             continue;

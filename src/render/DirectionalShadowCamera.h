@@ -30,6 +30,6 @@ makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& ca
 [[nodiscard]] double directionalShadowCascadeBlendStart(double splitDepth) noexcept;
 // Smooth transition weight for the next cascade in [blendStart, splitDepth].
 [[nodiscard]] double directionalShadowCascadeBlendWeight(double viewDepth,
-                                                          double splitDepth) noexcept;
+                                                         double splitDepth) noexcept;
 
 } // namespace openbus::rendering

@@ -52,8 +52,7 @@ Matrix4 deviceNdcDepthTransform(const Matrix4& clipFromWorld, double minimumNdcZ
     for (std::size_t column = 0; column < 4; ++column) {
         const std::size_t zIndex = column * 4 + 2;
         const std::size_t wIndex = column * 4 + 3;
-        result[zIndex] =
-            clipFromWorld[zIndex] * zScale + clipFromWorld[wIndex] * zBias;
+        result[zIndex] = clipFromWorld[zIndex] * zScale + clipFromWorld[wIndex] * zBias;
         if (!std::isfinite(result[zIndex])) {
             throw std::invalid_argument("Device NDC depth transform overflowed");
         }

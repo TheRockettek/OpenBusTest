@@ -123,9 +123,9 @@ passengerStopCallQueuePose(openbus::map::MapTrafficPose stopPose, bool leftHandT
     return stopPose;
 }
 
-inline openbus::map::MapTrafficPose passengerCurbPose(
-    const openbus::map::MapTrafficPose& stopPose, bool leftHandTraffic, double laneOffset,
-    double vehicleWidth) {
+inline openbus::map::MapTrafficPose passengerCurbPose(const openbus::map::MapTrafficPose& stopPose,
+                                                      bool leftHandTraffic, double laneOffset,
+                                                      double vehicleWidth) {
     const double passengerSide = openbus::map::mapTrafficPassengerSideSign(leftHandTraffic);
     const double curbOffset = openbus::map::mapTrafficPassengerCurbOffsetMeters(
         leftHandTraffic, laneOffset, vehicleWidth, 0.35);

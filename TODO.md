@@ -82,6 +82,10 @@ verified OMSI parity:
   equivalent to its water/snow/ice model and remain retained but unapplied.
   `OpenBusWeatherPresetProbe` and `OpenBusPhysicsContactProbe` pass for the
   implemented approximation; they do not establish parity for the other fields.
+  Keep the additional ground-wetness effects blocked until a documented surface
+  mapping or controlled reference establishes their effect on water, snow, ice,
+  or friction. Keep preset fog height blocked until its units and rendered
+  effect are established; do not map it to a world-space layer by assumption.
   `FUN_006ff0fc` publishes the preset precipitation type unchanged and the
   intensity byte divided by 255 to the native script variables; OpenBus now
   uses the same 0/1/2 clear/rain/snow convention rather than its earlier 1/2/3.
@@ -954,22 +958,29 @@ for alignment is not mistaken for supporting it.
   map-local point/spot lights is unresolved: OpenBus supplies those separately,
   and the native trace did not establish their filtering behavior. See
   [`OMSI_SCENERY_CONFIG_FINDINGS.md`](./decomp-investigation/OMSI_SCENERY_CONFIG_FINDINGS.md).
-- [ ] Implement observed configuration records that remain unhandled in their
-  current contexts: SCO `[crossingproblem]`, `[joinable]`, `[mass]`,
-  `[momentofintertia]`, `[newanim]`, `[splinehelper]`, and `[terrainhole]`;
-  model-config
-  `[crashmode_pole]`, `[LightMapMapping]`,
-  `[traffic_light]`, and `[traffic_lights_group]`; and spline-profile
-  `[length]`, custom spline-profile `[matl]` bindings, `[nightmapmode]`, and
-  `[rail_enh]`. Some names have
+  Keep local-light filtering blocked until a renderer-side reference or
+  controlled behavior comparison establishes whether those contributions are
+  part of the flag.
+- [~] Model-config `[crashmode_pole]` now parses the same finite, positive
+  resistance and break-angle values already supported in the SCO, and applies
+  model-config values when the SCO does not specify them. Focused parser and
+  streamed-collision probes cover the external model-config path; native
+  hinge/fall dynamics and broad asset parity remain unverified. Still open are
+  SCO `[crossingproblem]`, `[joinable]`, `[mass]`, `[momentofintertia]`,
+  `[newanim]`, `[splinehelper]`, and `[terrainhole]`; model-config
+  `[LightMapMapping]`, `[traffic_light]`, and `[traffic_lights_group]`; and
+  spline-profile `[length]`, custom spline-profile `[matl]` bindings,
+  `[nightmapmode]`, and `[rail_enh]`. Some names have
   implementations in other contexts (for example, `[traffic_light]` data in
   SCO files and `[matl]` model materials); the missing scope is the context
   shown by the runtime warning, not the keyword globally. SCO `[approachdist]`
   is parsed for traffic signals, and SCO `[collision_mesh]` feeds supported
-  scenery collision; native parity remains unverified. Terrain-hole investigation found polygon records in the installed
-  model/cache path, but OpenBus does not yet transform and clip those polygons
-  into terrain meshes or establish corresponding collision and cache-freshness
-  semantics. This is blocked rather than approximated with a coarse mask; see
+  scenery collision; native parity remains unverified. Terrain-hole investigation
+  found polygon records in the installed model/cache path, but representative
+  source/cache fixtures are not checked into this repository. OpenBus does not
+  yet transform and clip those polygons into terrain meshes or establish
+  corresponding collision and cache-freshness semantics. This is blocked rather
+  than approximated with a coarse mask; see
   [`OMSI_TERRAIN_HOLE_FINDINGS.md`](./decomp-investigation/OMSI_TERRAIN_HOLE_FINDINGS.md).
   SCO `[complexity]`
   filters visual placements through `visibility.scenery_complexity_limit`;

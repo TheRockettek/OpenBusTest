@@ -1,5 +1,6 @@
 #pragma once
 
+#include "config/ModelConfigTypes.h"
 #include "config/VehicleConfigLoader.h"
 #include "map/MapTrafficSignal.h"
 
@@ -41,11 +42,6 @@ struct SceneryObjectTrafficLight {
     std::string name;
     std::vector<openbus::map::MapTrafficSignalPhase> phases;
     std::optional<double> approachDistanceMeters;
-};
-
-struct SceneryPoleCrashConfiguration {
-    double resistanceRadiansPerTonneMeterPerSecond = 0.0;
-    double breakAngleRadians = 0.0;
 };
 
 struct SceneryObjectMapLight {

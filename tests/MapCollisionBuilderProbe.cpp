@@ -754,13 +754,14 @@ void runProbe() {
         writeText(adjacentPoleTile.textPath, "[version]\n12\n[terrain]\n");
         poleMap.tiles.push_back(adjacentPoleTile);
         writeText(omsiRoot / "Sceneryobjects" / "Test" / "Pole.sco",
-                  "[model]\npole.cfg\n[crashmode_pole]\n0.25\n1.2\n");
+                  "[model]\npole.cfg\n");
         writeText(omsiRoot / "Sceneryobjects" / "Test" / "BoundingBoxPole.sco",
                   "[model]\nboundingboxpole.cfg\n[crashmode_pole]\n0.25\n1.2\n");
         writeText(omsiRoot / "Sceneryobjects" / "Test" / "boundingboxpole.cfg",
-                  "[boundingbox]\n0.4\n0.4\n4\n0.8\n-0.5\n2\n");
+                  "[boundingbox]\n0.4\n0.4\n4\n0.8\n-0.5\n2\n"
+                  "[crashmode_pole]\n0.3\n1.3\n");
         writeText(omsiRoot / "Sceneryobjects" / "Test" / "pole.cfg",
-                  "[collision_mesh]\npole.o3d\n");
+                  "[collision_mesh]\npole.o3d\n[crashmode_pole]\n0.25\n1.2\n");
         writePoleO3D(omsiRoot / "Sceneryobjects" / "Test" / "pole.o3d");
         const auto poleCollisions = buildMapPoleCollisionTile(poleMap, omsiRoot, 0, 0);
         require(
@@ -775,6 +776,8 @@ void runProbe() {
                 poleCollisions.front().resistanceRadiansPerTonneMeterPerSecond == 0.25 &&
                 poleCollisions.front().breakAngleRadians == 1.2 &&
                 poleCollisions[1].mapObjectId == 78 &&
+                poleCollisions[1].resistanceRadiansPerTonneMeterPerSecond == 0.25 &&
+                poleCollisions[1].breakAngleRadians == 1.2 &&
                 poleCollisions[1].radiusMeters > 0.0 &&
                 std::hypot(
                     poleCollisions[1].topPosition[0] - poleCollisions[1].basePosition[0],

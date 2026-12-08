@@ -191,6 +191,30 @@ int main(int argc, char** argv) {
         std::cerr << "known unsupported Project_Numazu keywords were not consumed cleanly\n";
         return 1;
     }
+    const std::filesystem::path poleModelPath = root / "pole_model.cfg";
+    std::ofstream poleModel(poleModelPath);
+    poleModel << "[crashmode_pole]\n0.25\n1.2\n[mesh]\ndisplay.obj\n";
+    poleModel.close();
+    const ModelConfig poleModelConfig =
+        loadModelConfig(poleModelPath, root, ModelConfigKind::SceneryObject, variables);
+    if (poleModelConfig.diagnostics.hasErrors() || poleModelConfig.parts.size() != 1 ||
+        !poleModelConfig.poleCrash.has_value() ||
+        poleModelConfig.poleCrash->resistanceRadiansPerTonneMeterPerSecond != 0.25 ||
+        poleModelConfig.poleCrash->breakAngleRadians != 1.2) {
+        std::cerr << "[crashmode_pole] model CFG did not retain pole collision settings\n";
+        return 1;
+    }
+    const std::filesystem::path invalidPoleModelPath = root / "invalid_pole_model.cfg";
+    std::ofstream invalidPoleModel(invalidPoleModelPath);
+    invalidPoleModel << "[crashmode_pole]\nnan\n1.2\n";
+    invalidPoleModel.close();
+    const ModelConfig invalidPoleModelConfig =
+        loadModelConfig(invalidPoleModelPath, root, ModelConfigKind::SceneryObject, variables);
+    if (!invalidPoleModelConfig.diagnostics.hasErrors() ||
+        invalidPoleModelConfig.poleCrash.has_value()) {
+        std::cerr << "[crashmode_pole] model CFG accepted invalid values\n";
+        return 1;
+    }
     const std::filesystem::path animationCompatibilityPath = root / "animation_compatibility.cfg";
     std::ofstream animationCompatibility(animationCompatibilityPath);
     animationCompatibility << "[mesh]\ndisplay.obj\n[newanim]\nScheiben\n"
@@ -1315,6 +1339,7 @@ int main(int argc, char** argv) {
                                            .rotationDegrees = {4.0, 5.0, 6.0},
                                            .hasTranslation = true,
                                            .hasRotation = true});
+    jsonConfig.poleCrash = SceneryPoleCrashConfiguration{0.25, 1.2};
     writeModelConfigurationJson(jsonOutput, "model.cfg", jsonConfig);
     std::string escapedControlCharacters;
     for (unsigned char character = 0; character < 0x20U; ++character) {
@@ -1342,6 +1367,9 @@ int main(int argc, char** argv) {
         jsonOutput.str().find("\"texture_detail_factor\": 0.34999999999999998") ==
             std::string::npos ||
         jsonOutput.str().find("\"detail_factor\": 2.5") == std::string::npos ||
+        jsonOutput.str().find(
+            "\"pole_crash\": {\"resistance_radians_per_tonne_meter_per_second\":0.25,"
+            "\"break_angle_radians\":1.2}") == std::string::npos ||
         jsonOutput.str().find(
             "\"terrain_mappings\": [{\"source_line\":42,\"payload\":[\"terrain\\\\ground.dds\","
             "\"descriptor \\\"alpha\\\"\"]}]") == std::string::npos ||

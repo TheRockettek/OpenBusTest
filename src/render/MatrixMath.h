@@ -16,8 +16,7 @@ namespace openbus::rendering {
 [[nodiscard]] Matrix4 multiplyMatrix4(const Matrix4& left, const Matrix4& right);
 
 // Converts clip-space depth from [-1, 1] to the device's NDC depth interval.
-[[nodiscard]] Matrix4 deviceNdcDepthTransform(const Matrix4& clipFromWorld,
-                                               double minimumNdcZ);
+[[nodiscard]] Matrix4 deviceNdcDepthTransform(const Matrix4& clipFromWorld, double minimumNdcZ);
 
 [[nodiscard]] std::array<double, 4> transformPoint(const Matrix4& matrix,
                                                    const std::array<double, 4>& point);

@@ -710,6 +710,9 @@ SceneryCollisionDefinition readSceneryCollisionDefinition(const std::filesystem:
         loadModelConfig(modelConfigPath, modelRoot, ModelConfigKind::SceneryObject, variables);
     const bool surfaceOverridesNoCollision = scenery.surface;
     definition.absoluteHeight = definition.absoluteHeight || model.absoluteHeight;
+    if (!definition.poleCrash.has_value() && model.poleCrash.has_value()) {
+        definition.poleCrash = model.poleCrash;
+    }
     if (!definition.boundingBox && model.hasBoundingBox) {
         definition.boundingBox = model.boundingBox;
     }

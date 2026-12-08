@@ -80,6 +80,10 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
                 loadModelConfig(prepared.modelConfigPath, prepared.modelRoot,
                                 ModelConfigKind::SceneryObject, prepared.variables);
             prepared.hasModelConfiguration = true;
+            if (!prepared.objectConfiguration.poleCrash.has_value() &&
+                prepared.modelConfiguration.poleCrash.has_value()) {
+                prepared.objectConfiguration.poleCrash = prepared.modelConfiguration.poleCrash;
+            }
             if (prepareRenderAssets) {
                 for (const ModelPart& part : prepared.modelConfiguration.parts) {
                     if (part.objPath.empty()) {

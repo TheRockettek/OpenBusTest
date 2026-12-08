@@ -68,8 +68,7 @@ makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& ca
                      [](double value) { return std::isfinite(value); }) ||
         std::hypot(sunDirection[0], sunDirection[1], sunDirection[2]) <= 1.0e-12 ||
         shadowResolution < 64 || shadowResolution > 8192 || !std::isfinite(minimumNdcZ) ||
-        (minimumNdcZ != -1.0F && minimumNdcZ != 0.0F) ||
-        !std::isfinite(cameraProjection[0]) ||
+        (minimumNdcZ != -1.0F && minimumNdcZ != 0.0F) || !std::isfinite(cameraProjection[0]) ||
         !std::isfinite(cameraProjection[5]) || std::abs(cameraProjection[0]) <= 1.0e-12 ||
         std::abs(cameraProjection[5]) <= 1.0e-12) {
         throw std::invalid_argument("Invalid directional shadow camera parameters");
@@ -157,8 +156,8 @@ makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& ca
             throw std::invalid_argument("Directional shadow cascade has invalid depth bounds");
         }
         const Matrix4 projection = directionalOrthographicProjection(radius, nearPlane, farPlane);
-        const Matrix4 clipFromWorld = deviceNdcDepthTransform(
-            multiplyMatrix4(projection, lightView), minimumNdcZ);
+        const Matrix4 clipFromWorld =
+            deviceNdcDepthTransform(multiplyMatrix4(projection, lightView), minimumNdcZ);
         if (!finiteMatrix(lightView) || !finiteMatrix(projection) || !finiteMatrix(clipFromWorld)) {
             throw std::invalid_argument("Directional shadow cascade matrix is not finite");
         }
