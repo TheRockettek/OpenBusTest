@@ -370,6 +370,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
                                            TextureProvider textureProvider) {
     diligent_detail::validateTextureScale(textureScale);
     lodThresholds_ = prepared.modelConfiguration.lodThresholds;
+    noMapLighting_ = prepared.objectConfiguration.noMapLighting;
     if (prepared.preparationError) {
         std::rethrow_exception(prepared.preparationError);
     }
@@ -552,6 +553,10 @@ std::span<const DiligentSceneryTreeBatch> DiligentSceneryAsset::trees() const no
 
 std::span<const std::size_t> DiligentSceneryAsset::freeTextureBatchIndexes() const noexcept {
     return freeTextureBatchIndexes_;
+}
+
+bool DiligentSceneryAsset::noMapLighting() const noexcept {
+    return noMapLighting_;
 }
 
 std::size_t DiligentSceneryAsset::selectLod(double distance) const noexcept {

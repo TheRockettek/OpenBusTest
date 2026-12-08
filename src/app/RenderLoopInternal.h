@@ -121,21 +121,6 @@ inline openbus::map::MapTrafficPose playerPassengerDoorQueuePose(const Vehicle& 
         pose, bus.trafficLengthMeters * 0.3, bus.trafficWidthMeters, leftHandTraffic, queueSlot));
 }
 
-inline openbus::map::MapTrafficPose passengerCurbPose(const openbus::map::MapTrafficPose& stopPose,
-                                                      bool leftHandTraffic, double laneOffset,
-                                                      double vehicleWidth) {
-    const double passengerSide = openbus::map::mapTrafficPassengerSideSign(leftHandTraffic);
-    const double curbOffset = openbus::map::mapTrafficPassengerCurbOffsetMeters(
-        leftHandTraffic, laneOffset, vehicleWidth, 0.35);
-    const auto offset = openbus::map::mapTrafficPassengerWorldOffset(
-        leftHandTraffic, stopPose.headingRadians, curbOffset + passengerSide * 1.8, 0.0);
-    auto pose = stopPose;
-    pose.position[0] += offset[0];
-    pose.position[1] += offset[1];
-    pose.headingRadians -= passengerSide * std::numbers::pi * 0.5;
-    return pose;
-}
-
 inline openbus::map::MapTrafficPose
 passengerCabinSectionPose(const Vehicle& lead, std::size_t sectionIndex,
                           const openbus::map::MapTrafficPose& leadPose,

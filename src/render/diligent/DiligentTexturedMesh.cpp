@@ -533,7 +533,7 @@ float directionalShadowCompare(float2 uv, float receiverDepth, uint cascade,
     float storedDepth = DirectionalShadowMaps.SampleLevel(
         DirectionalShadowMaps_sampler,
         float3(uv + texelOffset * texel, cascade), 0.0);
-    return receiverDepth - 0.0015 <= storedDepth ? 1.0 : 0.0;
+    return receiverDepth - DirectionalShadowQualityParameters.w <= storedDepth ? 1.0 : 0.0;
 }
 float directionalShadowCascadeVisibility(float3 viewPosition, uint cascade,
                                          uint width, uint height, uint layers)
@@ -610,13 +610,15 @@ float directionalShadowVisibility(float3 viewPosition)
     {
         float splitDepth = cascade == 0 ? DirectionalShadowParameters.y
                                         : DirectionalShadowParameters.z;
-        float blendWidth = max(2.0, splitDepth * 0.05);
-        float blendStart = splitDepth - blendWidth;
+        float blendStart = cascade == 0 ? DirectionalShadowQualityParameters.y
+                                        : DirectionalShadowQualityParameters.z;
         if (viewDepth > blendStart)
         {
             float nextVisibility = directionalShadowCascadeVisibility(
                 viewPosition, cascade + 1, width, height, layers);
-            float blend = saturate((viewDepth - blendStart) / blendWidth);
+            float blendAmount =
+                saturate((viewDepth - blendStart) / max(splitDepth - blendStart, 0.000001));
+            float blend = blendAmount * blendAmount * (3.0 - 2.0 * blendAmount);
             visibility = lerp(visibility, nextVisibility, blend);
         }
     }
@@ -1402,6 +1404,7 @@ struct DiligentTexturedMeshRenderer::Impl {
         Diligent::IShaderResourceVariable* pointLightVariable = nullptr;
         Diligent::IShaderResourceVariable* spotLightVariable = nullptr;
         Diligent::IShaderResourceVariable* sceneryInstancesVariable = nullptr;
+        Diligent::IShaderResourceVariable* shadowAlphaTextureVariable = nullptr;
     };
 
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
@@ -1621,6 +1624,10 @@ struct DiligentTexturedMeshRenderer::Impl {
             pipeline.state->CreateShaderResourceBinding(&pipeline.binding, true);
             require(static_cast<bool>(pipeline.binding),
                     "Failed to create Diligent spotlight shadow shader bindings");
+            pipeline.shadowAlphaTextureVariable =
+                pipeline.binding->GetVariableByName(SHADER_TYPE_PIXEL, textureName);
+            require(pipeline.shadowAlphaTextureVariable != nullptr,
+                    "Diligent spotlight shadow alpha-texture binding is missing");
         };
         createShadowPipeline("OpenBus 2D spotlight shadow casters", "ShadowAlphaTexture",
                              "ShadowAlphaTexture_sampler", shadowPixelShader, false, false,
@@ -2324,6 +2331,10 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
     const Diligent::Viewport shadowViewport{
         0.0F, 0.0F, static_cast<float>(resolution), static_cast<float>(resolution), 0.0F, 1.0F};
     context.SetViewports(1, &shadowViewport, resolution, resolution);
+    Diligent::IPipelineState* boundPipeline = nullptr;
+    Diligent::IBuffer* boundVertices = nullptr;
+    Diligent::IBuffer* boundSkinWeights = nullptr;
+    Diligent::IBuffer* boundIndices = nullptr;
     for (const PreparedCaster& caster : preparedCasters) {
         const bool skinned = caster.bones.has_value();
         auto& pipeline =
@@ -2336,13 +2347,10 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
                                                        : impl_->shadowSkinnedPipeline)
                            : (caster.alphaTextureArray ? impl_->shadowArrayPipeline
                                                        : impl_->shadowPipeline));
-        const char* textureResource =
-            caster.alphaTextureArray ? "ShadowAlphaTextureArray" : "ShadowAlphaTexture";
-        context.SetPipelineState(pipeline.state);
-        auto* alphaTextureVariable =
-            pipeline.binding->GetVariableByName(Diligent::SHADER_TYPE_PIXEL, textureResource);
-        require(alphaTextureVariable != nullptr,
-                "Diligent spotlight shadow alpha-texture binding is missing");
+        if (boundPipeline != pipeline.state.RawPtr()) {
+            context.SetPipelineState(pipeline.state);
+            boundPipeline = pipeline.state.RawPtr();
+        }
         updateDynamicBuffer(context, *impl_->shadowDrawParameters, &caster.parameters,
                             sizeof(caster.parameters),
                             "Failed to map Diligent shadow draw parameters");
@@ -2353,19 +2361,27 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
         Diligent::ITextureView* fallbackTexture = caster.alphaTextureArray
                                                       ? impl_->fallbackArrayView.RawPtr()
                                                       : impl_->fallback2DView.RawPtr();
-        alphaTextureVariable->Set(caster.alphaTexture != nullptr ? caster.alphaTexture
-                                                                 : fallbackTexture);
+        pipeline.shadowAlphaTextureVariable->Set(
+            caster.alphaTexture != nullptr ? caster.alphaTexture : fallbackTexture);
         context.CommitShaderResources(pipeline.binding,
                                       Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        Diligent::IBuffer* vertexBuffers[] = {caster.mesh->impl_->vertices,
-                                              caster.mesh->impl_->skinWeights};
-        context.SetVertexBuffers(0, skinned ? 2 : 1, vertexBuffers, nullptr,
-                                 Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
-                                 Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
+        if (boundVertices != caster.mesh->impl_->vertices ||
+            (skinned && boundSkinWeights != caster.mesh->impl_->skinWeights)) {
+            Diligent::IBuffer* vertexBuffers[] = {caster.mesh->impl_->vertices,
+                                                  caster.mesh->impl_->skinWeights};
+            context.SetVertexBuffers(0, skinned ? 2 : 1, vertexBuffers, nullptr,
+                                     Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
+                                     Diligent::SET_VERTEX_BUFFERS_FLAG_RESET);
+            boundVertices = caster.mesh->impl_->vertices;
+            boundSkinWeights = skinned ? caster.mesh->impl_->skinWeights : nullptr;
+        }
         if (caster.mesh->impl_->indices) {
             caster.mesh->ensureIndicesInitialized(context);
-            context.SetIndexBuffer(caster.mesh->impl_->indices, 0,
-                                   Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            if (boundIndices != caster.mesh->impl_->indices) {
+                context.SetIndexBuffer(caster.mesh->impl_->indices, 0,
+                                       Diligent::RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                boundIndices = caster.mesh->impl_->indices;
+            }
             Diligent::DrawIndexedAttribs attributes;
             attributes.NumIndices = caster.mesh->impl_->count;
             attributes.IndexType = Diligent::VT_UINT32;
@@ -2814,7 +2830,12 @@ void DiligentTexturedMeshRenderer::drawImpl(
         directionalShadowsEnabled ? 1.0F : 0.0F, lighting.directionalShadowSplitDepths[0],
         lighting.directionalShadowSplitDepths[1], lighting.directionalShadowSplitDepths[2]};
     materialParameters.directionalShadowQualityParameters = {
-        static_cast<float>(lighting.directionalShadowPcfTaps), 0.0F, 0.0F, 0.0F};
+        static_cast<float>(lighting.directionalShadowPcfTaps),
+        static_cast<float>(
+            directionalShadowCascadeBlendStart(lighting.directionalShadowSplitDepths[0])),
+        static_cast<float>(
+            directionalShadowCascadeBlendStart(lighting.directionalShadowSplitDepths[1])),
+        DIRECTIONAL_SHADOW_RECEIVER_DEPTH_BIAS};
     if (directionalShadowsEnabled) {
         for (std::size_t cascade = 0; cascade < DIRECTIONAL_SHADOW_CASCADE_COUNT; ++cascade) {
             const auto rows =

@@ -528,6 +528,14 @@ int main(int argc, char** argv) {
                 "a required reverse SCO path joins across the permitted 2.5 m elevation gap");
         MapTrafficActor oneWayActor =
             makeMapTrafficActor(*route, "Vehicles\\one_way.bus", 2.0, 0.0, false);
+        const MapTrafficActor rightHandActor =
+            makeMapTrafficActor(*route, "Vehicles\\right_hand.bus", 2.0, 1.5, false);
+        const MapTrafficActor leftHandActor =
+            makeMapTrafficActor(*route, "Vehicles\\left_hand.bus", 2.0, 1.5, true);
+        requireNear(rightHandActor.lateralOffsetMeters, 1.5,
+                    "right-hand traffic actors are placed on the right side of travel");
+        requireNear(leftHandActor.lateralOffsetMeters, -1.5,
+                    "left-hand traffic actors are placed on the left side of travel");
         oneWayActor.distanceMeters = 19.5;
         require(!advanceMapTrafficActor(oneWayActor, 0.5) &&
                     oneWayActor.distanceMeters == route->totalLength,

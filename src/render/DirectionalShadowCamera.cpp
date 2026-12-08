@@ -41,6 +41,21 @@ Matrix4 directionalOrthographicProjection(double radius, double nearPlane, doubl
 
 } // namespace
 
+double directionalShadowCascadeBlendStart(double splitDepth) noexcept {
+    return splitDepth - std::max(2.0, splitDepth * 0.05);
+}
+
+double directionalShadowCascadeBlendWeight(double viewDepth, double splitDepth) noexcept {
+    const double blendStart = directionalShadowCascadeBlendStart(splitDepth);
+    const double blendWidth = splitDepth - blendStart;
+    if (!std::isfinite(viewDepth) || !std::isfinite(blendWidth) || blendWidth <= 0.0) {
+        return 0.0;
+    }
+
+    const double amount = std::clamp((viewDepth - blendStart) / blendWidth, 0.0, 1.0);
+    return amount * amount * (3.0 - 2.0 * amount);
+}
+
 std::array<DirectionalShadowCascadeCamera, DIRECTIONAL_SHADOW_CASCADE_COUNT>
 makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& cameraProjection,
                                     double cameraNearPlane, double shadowDistance,
@@ -53,7 +68,8 @@ makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& ca
                      [](double value) { return std::isfinite(value); }) ||
         std::hypot(sunDirection[0], sunDirection[1], sunDirection[2]) <= 1.0e-12 ||
         shadowResolution < 64 || shadowResolution > 8192 || !std::isfinite(minimumNdcZ) ||
-        minimumNdcZ < 0.0F || minimumNdcZ >= 1.0F || !std::isfinite(cameraProjection[0]) ||
+        (minimumNdcZ != -1.0F && minimumNdcZ != 0.0F) ||
+        !std::isfinite(cameraProjection[0]) ||
         !std::isfinite(cameraProjection[5]) || std::abs(cameraProjection[0]) <= 1.0e-12 ||
         std::abs(cameraProjection[5]) <= 1.0e-12) {
         throw std::invalid_argument("Invalid directional shadow camera parameters");
@@ -141,24 +157,8 @@ makeDirectionalShadowCascadeCameras(const Matrix4& cameraView, const Matrix4& ca
             throw std::invalid_argument("Directional shadow cascade has invalid depth bounds");
         }
         const Matrix4 projection = directionalOrthographicProjection(radius, nearPlane, farPlane);
-        const Matrix4 zAdjustment = {1.0,
-                                     0.0,
-                                     0.0,
-                                     0.0,
-                                     0.0,
-                                     1.0,
-                                     0.0,
-                                     0.0,
-                                     0.0,
-                                     0.0,
-                                     (1.0 - minimumNdcZ) * 0.5,
-                                     0.0,
-                                     0.0,
-                                     0.0,
-                                     (1.0 + minimumNdcZ) * 0.5,
-                                     1.0};
-        const Matrix4 clipFromWorld =
-            multiplyMatrix4(zAdjustment, multiplyMatrix4(projection, lightView));
+        const Matrix4 clipFromWorld = deviceNdcDepthTransform(
+            multiplyMatrix4(projection, lightView), minimumNdcZ);
         if (!finiteMatrix(lightView) || !finiteMatrix(projection) || !finiteMatrix(clipFromWorld)) {
             throw std::invalid_argument("Directional shadow cascade matrix is not finite");
         }

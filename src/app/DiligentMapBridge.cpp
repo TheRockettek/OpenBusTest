@@ -59,10 +59,10 @@ bool outsideShadowClipXY(const openbus::rendering::Matrix4& clipFromTile, double
 
 } // namespace
 
-std::vector<openbus::rendering::DiligentShadowCaster>
-buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset& tile,
-                                  double tileSize, const openbus::rendering::Matrix4& view,
-                                  const openbus::rendering::Matrix4& lightClipFromView) {
+void appendDiligentMapTileShadowCasters(
+    const openbus::rendering::DiligentMapTileAsset& tile, double tileSize,
+    const openbus::rendering::Matrix4& view, const openbus::rendering::Matrix4& lightClipFromView,
+    std::vector<openbus::rendering::DiligentShadowCaster>& casters) {
     using namespace openbus::rendering;
     const auto validMatrix = [](const Matrix4& matrix) {
         return std::all_of(matrix.begin(), matrix.end(),
@@ -73,7 +73,6 @@ buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset
         throw std::invalid_argument("Invalid Diligent map shadow view or tile size");
     }
 
-    std::vector<DiligentShadowCaster> casters;
     const auto appendBatch = [&](const DiligentMapMeshBatch& batch,
                                  const Matrix4& lightClipFromTile) {
         if (!batch.mesh) {
@@ -125,6 +124,14 @@ buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset
             appendBatch(road, lightClipFromTile);
         }
     }
+}
+
+std::vector<openbus::rendering::DiligentShadowCaster>
+buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset& tile,
+                                  double tileSize, const openbus::rendering::Matrix4& view,
+                                  const openbus::rendering::Matrix4& lightClipFromView) {
+    std::vector<openbus::rendering::DiligentShadowCaster> casters;
+    appendDiligentMapTileShadowCasters(tile, tileSize, view, lightClipFromView, casters);
     return casters;
 }
 

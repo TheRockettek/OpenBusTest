@@ -1,4 +1,5 @@
 #include "map/MapSplineProfile.h"
+#include "map/MapRoadRenderGeometry.h"
 #include "core/Logger.h"
 #include "ProbeTempDirectory.h"
 
@@ -209,6 +210,71 @@ void runMalformedProfileProbe(const std::filesystem::path& fixture) {
                 "a valid strip following an invalid index is retained");
 }
 
+void runPatchworkFallbackProbe(const std::filesystem::path& fixture) {
+    {
+        std::ofstream output(fixture);
+        output << "[texture]\n"
+                  "asphalt_atlas.bmp\n"
+                  "[patchwork_chain]\n"
+                  "5\n"
+                  "AAAABBAACAAADAAAA\n"
+                  "0011311111111133\n"
+                  "0000000000000000\n"
+                  "[matl]\n"
+                  "asphalt_base.bmp\n"
+                  "0\n"
+                  "[matl_alpha]\n"
+                  "2\n"
+                  "[profile]\n"
+                  "0\n"
+                  "[profilepnt]\n"
+                  "-4\n"
+                  "0.1\n"
+                  "0\n"
+                  "0.2\n"
+                  "[profilepnt]\n"
+                  "4\n"
+                  "0.1\n"
+                  "1\n"
+                  "0.2\n";
+        require(output.good(), "patchwork fallback fixture is written");
+    }
+
+    const openbus::map::MapSplineProfile profile = openbus::map::loadMapSplineProfile(fixture);
+    require(profile.textures.size() == 1 && profile.textures.front() == "asphalt_base.bmp",
+            "unsupported patchwork uses the declared base material texture");
+    require(profile.textureAlphaModes.size() == 1 && profile.textureAlphaModes.front() == 2,
+            "the base material keeps its authored alpha mode");
+    require(profile.sections.size() == 1 && profile.sections.front().textureIndex == 0 &&
+                profile.sections.front().points.size() == 2,
+            "patchwork fallback preserves the road profile strip");
+    require(profile.unsupportedDirectives.size() == 1 &&
+                profile.unsupportedDirectives.front().keyword == "patchwork_chain",
+            "unsupported patchwork variation remains explicitly diagnosed");
+
+    const std::filesystem::path textureDirectory = fixture.parent_path() / "texture";
+    std::filesystem::create_directories(textureDirectory);
+    const std::filesystem::path baseTexture = textureDirectory / "asphalt_base.bmp";
+    {
+        std::ofstream output(baseTexture, std::ios::binary);
+        output.put('x');
+        require(output.good(), "base asphalt texture fixture is written");
+    }
+
+    openbus::map::MapRoadSplineRenderInput input;
+    input.spline.geometryValid = true;
+    input.spline.splineId = 1;
+    input.spline.length = 5.0;
+    input.profilePath = fixture;
+    input.profile = &profile;
+    const auto batches = openbus::map::prepareMapRoadRenderBatches(
+        0, 0, openbus::map::MapCoordinates{}, fixture.parent_path(),
+        std::span<const openbus::map::MapRoadSplineRenderInput>(&input, 1));
+    require(batches.size() == 1 && batches.begin()->second.textured &&
+                batches.begin()->second.texturePath == baseTexture,
+            "road rendering resolves the patchwork base material texture");
+}
+
 void runInstalledProfileSmoke(const std::filesystem::path& path) {
     const openbus::map::MapSplineProfile profile = openbus::map::loadMapSplineProfile(path);
     require(!profile.editorOnly, "selected installed road profile is runtime-visible");
@@ -262,6 +328,7 @@ int main(int argc, char** argv) {
                     std::filesystem::path(argv[1]).parent_path() / "map_spline_profile_mixed_case.sli");
                 runMalformedProfileProbe(
                     std::filesystem::path(argv[1]).parent_path() / "map_spline_profile_malformed.sli");
+                runPatchworkFallbackProbe(diagnosticsDirectory / "patchwork_fallback.sli");
 
                 const std::filesystem::path statusPath = diagnosticsDirectory / "status.sli";
                 {

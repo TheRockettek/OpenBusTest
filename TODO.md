@@ -30,6 +30,13 @@ GPU field in exterior/free-camera views; map/vehicle nightmaps and interior ligh
 have partial support. The following stages are incomplete and do not imply
 verified OMSI parity:
 
+- [~] Directional shadows now share depth conversion between cascade projection
+  and receiver sampling for both supported NDC depth ranges, blend smoothly
+  across cascade boundaries, cull casters per cascade, and reuse submission
+  state during incremental refresh. Low/Medium/High presets select 1024/2048/
+  4096 texels per cascade; refresh work is bounded per frame. Camera,
+  preference, scene-lighting and map-scenery probes pass. Live GPU frame-time,
+  dense-scene visual transitions and native parity remain unverified.
 - [~] Establish a validated shared weather snapshot with explicit units and
   optional unknown observations. Precipitation, temperature and absolute
   humidity are published to the existing system variables; the additional
@@ -69,7 +76,12 @@ verified OMSI parity:
   `FUN_0063cef0`. `FUN_007d2500` normalizes the precipitation byte by 255
   before a separate squared use. `FUN_007e0368` reads the first ground-wet
   value divided by 79 and the third by 255 for certain surface flags; its
-  complete surface/ice behavior is not yet mapped into OpenBus.
+  surface-update path also uses the second and third values under additional
+  surface-flag and temperature conditions. OpenBus currently maps only the
+  first value to classified-road water; the remaining effects are not
+  equivalent to its water/snow/ice model and remain retained but unapplied.
+  `OpenBusWeatherPresetProbe` and `OpenBusPhysicsContactProbe` pass for the
+  implemented approximation; they do not establish parity for the other fields.
   `FUN_006ff0fc` publishes the preset precipitation type unchanged and the
   intensity byte divided by 255 to the native script variables; OpenBus now
   uses the same 0/1/2 clear/rain/snow convention rather than its earlier 1/2/3.
@@ -80,11 +92,10 @@ verified OMSI parity:
   `FUN_0063cef0` stores the numeric part of METAR Q pressure directly in the
   same field loaded by `[press]`, supporting hectopascal units. OpenBus stores
   that value but does not yet model pressure effects.
-  `FUN_00753224` derives a fog-height value for lighting, with special snow
-  handling, and `FUN_00752d38` combines it with an exponential visibility
-  term and cloud-dependent inputs. The conversion to an actual vertical layer
-  and the complete native lighting inputs remain unresolved; the preset value
-  is therefore not yet applied.
+  The preset fog-height value feeds a cloud/fog color blend with snow-specific
+  handling. The traced path does not establish a conversion to an actual
+  vertical layer or enough inputs to reproduce its lighting behavior, so OpenBus
+  keeps the value unapplied rather than treating it as a world-space height.
   Automatic station selection, cloud-type mapping, broader
   precipitation support and offline caching remain open.
 - [~] Compute sun direction and altitude from the simulation date/time and
@@ -937,10 +948,16 @@ for alignment is not mistaken for supporting it.
   `OpenBusVehicleInputBindingsProbe`; missing/unsupported bindings retain
   defaults. `[game]`, `[ctrl]`, `[axis]`, other input contexts, and complete
   native input behavior remain unsupported or unverified.
+- [~] SCO `[nomaplighting]` is parsed and applied to suppress per-object map
+  ambient, directional, upper-sky fill, and directional-shadow lighting;
+  configuration and scenery-pass probes pass. Whether it also suppresses
+  map-local point/spot lights is unresolved: OpenBus supplies those separately,
+  and the native trace did not establish their filtering behavior. See
+  [`OMSI_SCENERY_CONFIG_FINDINGS.md`](./decomp-investigation/OMSI_SCENERY_CONFIG_FINDINGS.md).
 - [ ] Implement observed configuration records that remain unhandled in their
   current contexts: SCO `[crossingproblem]`, `[joinable]`, `[mass]`,
-  `[momentofintertia]`, `[newanim]`,
-  `[nomaplighting]`, `[splinehelper]`, and `[terrainhole]`; model-config
+  `[momentofintertia]`, `[newanim]`, `[splinehelper]`, and `[terrainhole]`;
+  model-config
   `[crashmode_pole]`, `[LightMapMapping]`,
   `[traffic_light]`, and `[traffic_lights_group]`; and spline-profile
   `[length]`, custom spline-profile `[matl]` bindings, `[nightmapmode]`, and
@@ -949,7 +966,12 @@ for alignment is not mistaken for supporting it.
   SCO files and `[matl]` model materials); the missing scope is the context
   shown by the runtime warning, not the keyword globally. SCO `[approachdist]`
   is parsed for traffic signals, and SCO `[collision_mesh]` feeds supported
-  scenery collision; native parity remains unverified. SCO `[complexity]`
+  scenery collision; native parity remains unverified. Terrain-hole investigation found polygon records in the installed
+  model/cache path, but OpenBus does not yet transform and clip those polygons
+  into terrain meshes or establish corresponding collision and cache-freshness
+  semantics. This is blocked rather than approximated with a coarse mask; see
+  [`OMSI_TERRAIN_HOLE_FINDINGS.md`](./decomp-investigation/OMSI_TERRAIN_HOLE_FINDINGS.md).
+  SCO `[complexity]`
   filters visual placements through `visibility.scenery_complexity_limit`;
   hidden objects are excluded before asset preparation while traffic paths are
   retained. Native settings parity remains unverified. `[newachse]`
@@ -1507,9 +1529,16 @@ the outstanding implementation and validation tasks:
   Validate native turning/right-of-way behavior and deadlock recovery at
   representative live junctions.
 - [ ] **Add advanced vehicle behavior:** implement safe overtaking and lane
-  changes, initially limited to verified same-direction adjacent lanes. Do not
-  infer opposing-lane passes without validated visibility and prohibition
-  semantics.
+  changes, initially limited to verified same-direction adjacent lanes. This is
+  currently blocked: route segments expose spline direction, lateral offset,
+  and width, but the lane network only joins endpoints and does not identify
+  parallel paths as lanes of the same road. The model also has no visibility or
+  sight-line data, and although path/group overtaking prohibitions are parsed,
+  the driving runtime does not yet resolve and apply them to lane-change
+  decisions. Current geometry cannot distinguish an adjacent lane from a side
+  road, opposing carriageway, or grade-separated path, so no merge/pass decision
+  can be validated. Keep current behavior; do not infer opposing-lane passes or
+  add lane-change behavior until those semantics are represented and verified.
 - [~] Extend swept-footprint handling to articulated vehicles. Player type-1
   physics coupling and scheduled-AI route-following rear sections are active,
   and AI collision sweeps/spawn clearance test both body OBBs along the route.
@@ -1539,7 +1568,8 @@ the outstanding implementation and validation tasks:
 
 - [ ] Implement or explicitly scope out the remaining runtime effects of
   retained `global.cfg` settings: `[description]`, `[NextIDCode]`,
-  `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]`,
+  `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]` beyond its
+  current use for actor lane offsets and passenger-side placement,
   `[backgroundimage]`, `[mapcam]`, `[moneysystem]`, `[ticketpack]`,
   `[repair_time_min]`, `[years]`, `[realyearoffset]`, `[standarddepot]`,
   `[addseason]`, `[trafficdensity_road]`, and `[trafficdensity_passenger]` beyond the

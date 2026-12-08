@@ -301,6 +301,7 @@ int main(int argc, char** argv) {
                   "[complexity]\n2\n"
                   "[nightmapmode]\n1\n"
                   "[maplight]\n0\n0\n0\n0.9\n1\n0.776\n7\n"
+                  "[nomaplighting]\n"
                   "[unknown_probe_keyword]\n";
     }
     {
@@ -381,8 +382,11 @@ int main(int argc, char** argv) {
     openbus::probe::removeProbeDirectory(directory);
 
     bool valid = require(configuration.trafficPaths.size() == 2, "path sections parsed");
+    valid &= require(!configuration.noMapLighting && statusConfiguration.noMapLighting,
+                     "[nomaplighting] is opt-in and retained in the SCO configuration");
     valid &= require(statusConfiguration.busStop && !statusConfiguration.diagnostics.hasErrors() &&
-                         statusConfiguration.mapLights.size() == 1 && statusLogOpened,
+                         statusConfiguration.mapLights.size() == 1 &&
+                         statusConfiguration.noMapLighting && statusLogOpened,
                      "SCO configuration statuses distinguish active, ignored, and unknown tags");
     valid &= require(statusConfiguration.description == "editor description" &&
                          statusConfiguration.friendlyName == "editor name" &&
@@ -418,6 +422,8 @@ int main(int argc, char** argv) {
                          statusLog.find("Configuration tag [nightmapmode] recognized and active") !=
                              std::string::npos &&
                          statusLog.find("Configuration tag [maplight] recognized and active") !=
+                             std::string::npos &&
+                         statusLog.find("Configuration tag [nomaplighting] recognized and active") !=
                              std::string::npos &&
                          statusLog.find("Configuration tag [puddles] recognized and active") !=
                              std::string::npos &&

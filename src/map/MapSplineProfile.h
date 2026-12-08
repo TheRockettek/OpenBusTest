@@ -74,6 +74,7 @@ struct MapSplineProfile {
 
 // Reads text-based StreetCreator/OMSI .sli cross-sections, UVs, height profiles,
 // path records, texture references, [scaleTexByLength], [halfcantwidth], and [nocollision].
+// Unsupported [patchwork_chain] textures use their declared base [matl] texture.
 MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path);
 
 // Returns [halfcantwidth] when valid, otherwise the maximum absolute x extent

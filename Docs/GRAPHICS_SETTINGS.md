@@ -82,6 +82,21 @@ vehicle_frustum_culling = true
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
 
+Directional shadows are enabled by default, with **Medium** selected. The shadow-quality
+preference is saved independently of the general quality preset:
+
+| Shadow quality | Resolution per cascade | Shadow range | PCF taps | Refresh interval |
+| --- | ---: | ---: | ---: | ---: |
+| Low | 1024x1024 | 350 m | 1 | 8 frames |
+| Medium | 2048x2048 | 650 m | 4 | 6 frames |
+| High | 4096x4096 | 1200 m | 9 | 4 frames |
+
+Adjacent cascades blend smoothly over the final 5% of each split (at least 2 m).
+Caster bounds are culled per cascade, and shadow submissions reuse render state
+to avoid repeated per-caster shader and pipeline setup. Incremental refreshes
+keep the last complete shadow maps active until the staged cascades are ready;
+live frame-time and dense-scene visual behavior still need runtime validation.
+
 Map render content and collision data stream around the player. The radius is measured in map
 tiles on each axis (a square/Chebyshev window): the default radius `2` keeps up to `5x5` tiles
 active, with inactive tile content evicted as the player moves. Changing the radius in either

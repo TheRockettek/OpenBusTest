@@ -1,6 +1,7 @@
 #include "core/GraphicsPreferences.h"
 #include "ProbeTempDirectory.h"
 
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -114,6 +115,21 @@ int main() {
                 "unknown keys and comments must survive saving");
         require(loadGraphicsPreferences(path).values == file.values,
                 "graphics INI settings did not round-trip");
+        constexpr std::array shadowQualities = {DirectionalShadowQuality::Low,
+                                                DirectionalShadowQuality::Medium,
+                                                DirectionalShadowQuality::High};
+        constexpr std::array shadowQualityNames = {"low", "medium", "high"};
+        const auto shadowQualityPath = root / "shadow-quality.ini";
+        for (std::size_t index = 0; index < shadowQualities.size(); ++index) {
+            GraphicsPreferences shadowPreferences;
+            shadowPreferences.directionalShadowQuality = shadowQualities[index];
+            saveGraphicsPreferences(shadowQualityPath, {shadowPreferences, {}});
+            const auto serialized = read(shadowQualityPath);
+            require(loadGraphicsPreferences(shadowQualityPath).values == shadowPreferences &&
+                        serialized.find(std::string("directional_shadow_quality = ") +
+                                        shadowQualityNames[index]) != std::string::npos,
+                    "directional shadow quality presets must serialize and round-trip");
+        }
         for (const std::string mode : {"off", "fxaa", "msaa", "smaa"}) {
             write(path, "[antialiasing]\nmode = " + mode + "\n");
             require(loadGraphicsPreferences(path).values.antiAliasingMode == mode,

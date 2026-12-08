@@ -423,6 +423,14 @@ void runFixtureProbe() {
                     definition.metadata.hasDynamicHelperActive && definition.metadata.hasRealRail &&
                     definition.metadata.hasLeftHandTraffic,
                 "global map identity, description, version, and marker metadata captured");
+        const std::filesystem::path rightHandTrafficMap = root / "right-hand-traffic";
+        std::filesystem::create_directories(rightHandTrafficMap);
+        writeUtf16Le(rightHandTrafficMap / "global.cfg", "[map]\n0\n0\ntile_0_0.map\n");
+        writeUtf16Le(rightHandTrafficMap / "tile_0_0.map", "");
+        const auto rightHandTrafficDefinition =
+            openbus::map::loadMapDefinition(rightHandTrafficMap);
+        require(!rightHandTrafficDefinition.metadata.hasLeftHandTraffic,
+                "global.cfg without [LHT] retains the right-hand traffic default");
         require(definition.environment.skyTexturePaths ==
                         std::vector<std::string>{"sky\\day.bmp", "sky\\evening.dds"} &&
                     definition.environment.cloudTypes.size() == 2 &&

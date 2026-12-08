@@ -84,6 +84,22 @@ struct DiligentSceneryDrawResult {
     bool culled = false;
 };
 
+[[nodiscard]] inline DiligentLightingParameters
+diligentSceneryLighting(const DiligentLightingParameters& lighting,
+                        bool noMapLighting) noexcept {
+    if (!noMapLighting) {
+        return lighting;
+    }
+
+    DiligentLightingParameters unlit = lighting;
+    unlit.directionalEnabled = false;
+    unlit.ambientIntensity = 1.0F;
+    unlit.diffuseIntensity = 0.0F;
+    unlit.skyLightIntensity = 0.0F;
+    unlit.directionalShadowsEnabled = false;
+    return unlit;
+}
+
 struct DiligentSceneryBatch {
     PreparedSceneryBatch source;
     std::shared_ptr<DiligentTexturedMesh> mesh;
@@ -200,6 +216,7 @@ class DiligentSceneryAsset final {
     [[nodiscard]] std::span<const DiligentSceneryBatch> batches() const noexcept;
     [[nodiscard]] std::span<const DiligentSceneryTreeBatch> trees() const noexcept;
     [[nodiscard]] std::span<const std::size_t> freeTextureBatchIndexes() const noexcept;
+    [[nodiscard]] bool noMapLighting() const noexcept;
     [[nodiscard]] std::size_t selectLod(double distance) const noexcept;
     [[nodiscard]] bool mayRenderPass(DiligentSceneryPass pass, float visibilityFade) const noexcept;
     // Missing optional or authored textures remain visible to callers rather than failing silently.
@@ -212,6 +229,7 @@ class DiligentSceneryAsset final {
     std::vector<DiligentSceneryTreeBatch> trees_;
     std::vector<std::size_t> freeTextureBatchIndexes_;
     std::vector<std::string> diagnostics_;
+    bool noMapLighting_ = false;
     bool hasOpaqueBatches_ = false;
     bool hasTransparentBatches_ = false;
     bool hasTransmapDepthBatches_ = false;

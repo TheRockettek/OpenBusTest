@@ -136,6 +136,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
     std::size_t currentTextureIndex = 0;
     bool hasCurrentTexture = false;
     std::vector<bool> scaleTextureByLength;
+    std::vector<bool> hasPatchworkChain;
     const auto logStatus = [&](std::size_t line, const std::string& tag,
                                openbus::config::ConfigurationTagStatus status,
                                const std::string& detail) {
@@ -240,6 +241,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                 profile.textures.push_back(std::move(texture));
                 profile.textureAlphaModes.push_back(0);
                 scaleTextureByLength.push_back(false);
+                hasPatchworkChain.push_back(false);
                 currentTextureIndex = profile.textures.size() - 1;
                 hasCurrentTexture = true;
                 logStatus(sectionLine, "texture", openbus::config::ConfigurationTagStatus::Active,
@@ -254,23 +256,48 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
             std::string materialIndexText;
             int materialIndex = -1;
             bool applied = false;
+            bool usedPatchworkFallback = false;
             if (readPayload(lines, cursor, materialTexture) &&
                 readPayload(lines, cursor, materialIndexText)) {
                 const char* begin = materialIndexText.data();
                 const char* end = begin + materialIndexText.size();
                 const auto parsed = std::from_chars(begin, end, materialIndex);
-                applied = parsed.ec == std::errc{} && parsed.ptr == end && materialIndex == 0 &&
-                          openbus::config::lower(materialTexture) ==
-                              openbus::config::lower(profile.textures[currentTextureIndex]);
+                const bool validDefaultMaterial =
+                    parsed.ec == std::errc{} && parsed.ptr == end && materialIndex == 0;
+                const bool matchesTexture =
+                    openbus::config::lower(materialTexture) ==
+                    openbus::config::lower(profile.textures[currentTextureIndex]);
+                if (validDefaultMaterial && !matchesTexture &&
+                    hasPatchworkChain[currentTextureIndex]) {
+                    profile.textures[currentTextureIndex] = std::move(materialTexture);
+                    applied = true;
+                    usedPatchworkFallback = true;
+                } else {
+                    applied = validDefaultMaterial && matchesTexture;
+                }
             }
             logStatus(sectionLine, "matl",
                       applied ? openbus::config::ConfigurationTagStatus::Active
                               : openbus::config::ConfigurationTagStatus::Ignored,
-                      applied ? "default material binding matches the active profile texture"
+                      applied ? (usedPatchworkFallback
+                                     ? "base material texture is used because patchwork "
+                                       "variation is not implemented"
+                                     : "default material binding matches the active profile "
+                                       "texture")
                               : "custom or malformed material binding is not applied");
             if (!applied) {
                 profile.unsupportedDirectives.push_back({"matl", sectionLine});
             }
+        } else if (section == "[patchwork_chain]" && hasCurrentTexture) {
+            hasPatchworkChain[currentTextureIndex] = true;
+            profile.unsupportedDirectives.push_back({"patchwork_chain", sectionLine});
+            logStatus(sectionLine, "patchwork_chain",
+                      openbus::config::ConfigurationTagStatus::Ignored,
+                      "texture variation is not implemented; a valid [matl] texture is used "
+                      "instead");
+            openbus::config::logUnhandledConfigurationTag(
+                "spline profile (.sli)", path, sectionLine, "patchwork_chain",
+                "texture variation is not implemented; using the declared base material texture");
         } else if (section == "[matl_alpha]" && hasCurrentTexture) {
             std::string alphaModeText;
             int alphaMode = 0;

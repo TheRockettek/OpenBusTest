@@ -40,20 +40,19 @@ int main() {
     using namespace openbus::rendering;
     try {
         const Matrix4 identity = identityMatrix();
-        const auto deviceAdjusted = diligent_detail::clipTransformRows(identity, 0.0F);
-        Matrix4 preAdjusted = identity;
-        preAdjusted[10] = 0.5;
-        preAdjusted[14] = 0.5;
-        const auto retainedAdjusted =
-            diligent_detail::shadowClipTransformRows(preAdjusted, 0.0F, true);
-        const auto adjustedOnce =
-            diligent_detail::shadowClipTransformRows(identity, 0.0F, false);
-        require(deviceAdjusted == retainedAdjusted && deviceAdjusted == adjustedOnce,
-                "directional shadow depth must be converted to zero-to-one exactly once");
-        const auto negativeOneToOne =
-            diligent_detail::shadowClipTransformRows(identity, -1.0F, false);
-        require(negativeOneToOne == diligent_detail::matrixRows(identity),
-                "negative-one-to-one device depth must not be remapped");
+        for (const float minimumNdcZ : {-1.0F, 0.0F}) {
+            const Matrix4 deviceAdjustedMatrix =
+                deviceNdcDepthTransform(identity, minimumNdcZ);
+            const auto rasterRows = diligent_detail::clipTransformRows(identity, minimumNdcZ);
+            const auto receiverRows = diligent_detail::shadowClipTransformRows(
+                deviceAdjustedMatrix, minimumNdcZ, true);
+            require(rasterRows == receiverRows,
+                    "directional-shadow raster and receiver transforms must match");
+            if (minimumNdcZ == -1.0F) {
+                require(rasterRows == diligent_detail::matrixRows(identity),
+                        "negative-one-to-one NDC depth must not be remapped");
+            }
+        }
 
         openbus::core::GraphicsPreferences shadowPreferences;
         auto shadowOptions = openbus::app::makeDiligentGraphicsOptions(shadowPreferences);

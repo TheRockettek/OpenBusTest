@@ -1345,13 +1345,32 @@ void verifyDrivingBehavior() {
             makeMapTrafficActor(adjacentLane, "adjacent-stopped.ovh", 0.0, 0.0, false);
         adjacentStoppedCar.distanceMeters = 40.0;
         auto passingCar = makeMapTrafficActor(road, "passing.ovh", 10.0, 0.0, false);
+        const double originalLateralOffset = passingCar.lateralOffsetMeters;
         for (int frame = 0; frame < 80; ++frame) {
             advanceMapTrafficDriving({&passingCar, &adjacentStoppedCar}, {}, 0.1);
+            requireNear(passingCar.lateralOffsetMeters, originalLateralOffset,
+                        "unverified adjacent paths do not trigger a lane change");
         }
         require(passingCar.distanceMeters > 60.0 && passingCar.speedMetersPerSecond > 9.0,
                 "a stopped vehicle in a narrow adjacent lane is not followed as a leader");
         require(passingCar.blockReason == MapTrafficBlockReason::None,
                 "free-flowing traffic reports no blocking constraint");
+    }
+    {
+        auto prohibitedRoad = road;
+        prohibitedRoad.segments.front().pathRules.overtakingProhibited = true;
+        auto stoppedLeader =
+            makeMapTrafficActor(prohibitedRoad, "prohibited-leader.ovh", 0.0, 0.0, false);
+        auto follower = makeMapTrafficActor(prohibitedRoad, "prohibited-follower.ovh", 10.0, 0.0,
+                                            false);
+        stoppedLeader.distanceMeters = 40.0;
+        for (int frame = 0; frame < 120; ++frame) {
+            advanceMapTrafficDriving({&follower, &stoppedLeader}, {}, 0.1);
+            require(follower.distanceMeters < stoppedLeader.distanceMeters,
+                    "an explicitly prohibited path never passes its leader");
+            requireNear(follower.lateralOffsetMeters, 0.0,
+                        "an explicitly prohibited path never triggers a lane change");
+        }
     }
     {
         auto stoppedLeader = makeMapTrafficActor(road, "stopped-leader.ovh", 0.0, 0.0, false);

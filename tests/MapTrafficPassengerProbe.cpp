@@ -27,6 +27,27 @@ void verifyPassengerSideOffsets() {
                 "right-hand passenger curb offset includes lane and vehicle width");
     requireNear(mapTrafficPassengerCurbOffsetMeters(true, -0.2, 2.0, 0.35), -1.55,
                 "left-hand passenger curb offset includes lane and vehicle width");
+    MapTrafficPose busPose;
+    busPose.headingRadians = 0.0;
+    const auto rightHandDoorQueue = openbus::app::passengerDoorQueuePose(
+        busPose, 0.0, 2.0, false, 0);
+    const auto leftHandDoorQueue = openbus::app::passengerDoorQueuePose(
+        busPose, 0.0, 2.0, true, 0);
+    require(rightHandDoorQueue.position[0] > busPose.position[0] &&
+                leftHandDoorQueue.position[0] < busPose.position[0],
+            "live door-queue placement switches passenger sides with traffic handedness");
+    const auto rightHandCurb = openbus::app::passengerCurbPose(busPose, false, 0.2, 2.0);
+    const auto leftHandCurb = openbus::app::passengerCurbPose(busPose, true, -0.2, 2.0);
+    require(rightHandCurb.position[0] > busPose.position[0] &&
+                leftHandCurb.position[0] < busPose.position[0],
+            "live bus-stop curb placement switches passenger sides with traffic handedness");
+    const auto rightHandStopQueue =
+        openbus::app::passengerStopCallQueuePose(busPose, false, 0, 2.0);
+    const auto leftHandStopQueue =
+        openbus::app::passengerStopCallQueuePose(busPose, true, 0, 2.0);
+    require(rightHandStopQueue.position[0] > busPose.position[0] &&
+                leftHandStopQueue.position[0] < busPose.position[0],
+            "live stop-call queue placement switches passenger sides with traffic handedness");
     const auto northboundRight = mapSplineRightOffset(0.0, 1.0);
     requireNear(northboundRight[0], 1.0,
                 "northbound passenger curb offset points east on map coordinates");

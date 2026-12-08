@@ -1588,7 +1588,8 @@ DiligentSceneryDrawResult DiligentFrameRenderer::drawSceneryAsset(
         throw std::invalid_argument("Diligent scenery draw state count does not match the asset");
     }
     const DiligentLightingParameters objectLighting =
-        diligentLightingForObject(lighting, modelView);
+        diligentLightingForObject(diligentSceneryLighting(lighting, asset.noMapLighting()),
+                                  modelView);
     const char* prepareTraceName =
         pass == DiligentSceneryPass::Opaque
             ? "DiligentFrameRenderer::drawSceneryAsset.opaque.prepareSubmissions"

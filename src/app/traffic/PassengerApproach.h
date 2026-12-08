@@ -115,12 +115,27 @@ passengerStopCallQueuePose(openbus::map::MapTrafficPose stopPose, bool leftHandT
     const double curbOffset =
         openbus::map::mapTrafficPassengerCurbOffsetMeters(leftHandTraffic, 0.0, vehicleWidth, 0.35);
     const auto offset = openbus::map::mapTrafficPassengerWorldOffset(
-        leftHandTraffic, stopPose.headingRadians, curbOffset + passengerSide * 0.8,
+        leftHandTraffic, stopPose.headingRadians, passengerSide * curbOffset + 0.8,
         -0.8 * static_cast<double>(queueSlot));
     stopPose.position[0] += offset[0];
     stopPose.position[1] += offset[1];
     stopPose.headingRadians -= passengerSide * std::numbers::pi * 0.5;
     return stopPose;
+}
+
+inline openbus::map::MapTrafficPose passengerCurbPose(
+    const openbus::map::MapTrafficPose& stopPose, bool leftHandTraffic, double laneOffset,
+    double vehicleWidth) {
+    const double passengerSide = openbus::map::mapTrafficPassengerSideSign(leftHandTraffic);
+    const double curbOffset = openbus::map::mapTrafficPassengerCurbOffsetMeters(
+        leftHandTraffic, laneOffset, vehicleWidth, 0.35);
+    const auto offset = openbus::map::mapTrafficPassengerWorldOffset(
+        leftHandTraffic, stopPose.headingRadians, passengerSide * curbOffset + 1.8, 0.0);
+    auto pose = stopPose;
+    pose.position[0] += offset[0];
+    pose.position[1] += offset[1];
+    pose.headingRadians -= passengerSide * std::numbers::pi * 0.5;
+    return pose;
 }
 
 inline double passengerApproachDuration(const openbus::map::MapTrafficPose& start,

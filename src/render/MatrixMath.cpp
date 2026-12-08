@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace openbus::rendering {
 
@@ -35,6 +36,26 @@ Matrix4 multiplyMatrix4(const Matrix4& left, const Matrix4& right) {
             for (int inner = 0; inner < 4; ++inner) {
                 result[row + column * 4] += left[row + inner * 4] * right[inner + column * 4];
             }
+        }
+    }
+    return result;
+}
+
+Matrix4 deviceNdcDepthTransform(const Matrix4& clipFromWorld, double minimumNdcZ) {
+    if (!std::isfinite(minimumNdcZ)) {
+        throw std::invalid_argument("Device NDC minimum depth must be finite");
+    }
+
+    Matrix4 result = clipFromWorld;
+    const double zScale = (1.0 - minimumNdcZ) * 0.5;
+    const double zBias = (1.0 + minimumNdcZ) * 0.5;
+    for (std::size_t column = 0; column < 4; ++column) {
+        const std::size_t zIndex = column * 4 + 2;
+        const std::size_t wIndex = column * 4 + 3;
+        result[zIndex] =
+            clipFromWorld[zIndex] * zScale + clipFromWorld[wIndex] * zBias;
+        if (!std::isfinite(result[zIndex])) {
+            throw std::invalid_argument("Device NDC depth transform overflowed");
         }
     }
     return result;

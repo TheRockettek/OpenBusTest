@@ -73,7 +73,6 @@ const char* unsupportedSceneryObjectKeywordReason(const std::string& keyword) {
         {"newanim", "scenery-object animation directives are not implemented"},
         {"matl_allcolor", "material color overrides are not implemented"},
         {"light_enh_2", "enhanced-light variant 2 is not implemented for scenery objects"},
-        {"nomaplighting", "map-lighting overrides are not implemented"},
         {"petrolstation", "petrol-station behavior is not implemented"},
         {"ctc", "scenery-object texture-change selection is not implemented"},
         {"ctctexture", "scenery-object texture-change selection is not implemented"},
@@ -160,6 +159,7 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         "surface",
         "crashmode_pole",
         "maplight",
+        "nomaplighting",
         "complexity",
         "nightmapmode",
         "rendertype",
@@ -477,6 +477,10 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         }
         if (keyword == "nocollision") {
             result.noCollision = true;
+            continue;
+        }
+        if (keyword == "nomaplighting") {
+            result.noMapLighting = true;
             continue;
         }
         if (keyword == "onlyeditor") {

@@ -198,6 +198,10 @@ buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileSet& 
 buildDiligentMapTileShadowCasters(const openbus::rendering::DiligentMapTileAsset& tile,
                                   double tileSize, const openbus::rendering::Matrix4& view,
                                   const openbus::rendering::Matrix4& lightClipFromView);
+void appendDiligentMapTileShadowCasters(
+    const openbus::rendering::DiligentMapTileAsset& tile, double tileSize,
+    const openbus::rendering::Matrix4& view, const openbus::rendering::Matrix4& lightClipFromView,
+    std::vector<openbus::rendering::DiligentShadowCaster>& casters);
 
 // Submit the main-view tile phases using the frame host's current matrices and motion history.
 [[nodiscard]] DiligentMapMainViewDrawResult
@@ -671,6 +675,8 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
     const ::Variables* variables = nullptr) {
     const auto batches = asset.batches();
     const auto trees = asset.trees();
+    const auto sceneryLighting =
+        openbus::rendering::diligentSceneryLighting(lighting, asset.noMapLighting());
     const bool transparentTrees =
         pass == openbus::rendering::DiligentSceneryPass::Transparent &&
         (std::any_of(trees.begin(), trees.end(),
@@ -771,12 +777,13 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
         const bool submitted =
             pass == openbus::rendering::DiligentSceneryPass::Opaque
                 ? batches[index].drawOpaque(meshes, context, fallbackTexture, modelViewProjection,
-                                            draw, lighting)
+                                        draw, sceneryLighting)
             : pass == openbus::rendering::DiligentSceneryPass::Transparent
                 ? batches[index].drawTransparent(meshes, context, fallbackTexture,
-                                                 modelViewProjection, draw, lighting)
+                                             modelViewProjection, draw, sceneryLighting)
                 : batches[index].drawTransmapDepthPrepass(meshes, context, fallbackTexture,
-                                                          modelViewProjection, draw, lighting);
+                                                      modelViewProjection, draw,
+                                                      sceneryLighting);
         result.batchesDrawn += submitted ? 1U : 0U;
     };
     const auto drawTree = [&](std::size_t index) {
@@ -785,7 +792,8 @@ inline openbus::rendering::DiligentSceneryDrawResult drawDiligentMapSceneryInVie
             draw.variables = variables;
         }
         result.treesDrawn +=
-            trees[index].draw(meshes, context, fallbackTexture, modelViewProjection, draw, lighting)
+            trees[index]
+                .draw(meshes, context, fallbackTexture, modelViewProjection, draw, sceneryLighting)
                 ? 1U
                 : 0U;
     };
@@ -849,13 +857,13 @@ Diligent::ITextureView* resolveDiligentMapSeasonalTexture(
     return nullptr;
 }
 
-inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSceneryShadowCasters(
+inline void appendDiligentMapSceneryShadowCasters(
     const DiligentMapSceneryPlacement& placement,
     const openbus::rendering::DiligentSceneryAsset& asset, const openbus::rendering::Matrix4& view,
     const openbus::rendering::Matrix4& lightClipFromView,
-    std::span<Diligent::ITextureView* const> seasonalBatchTextures = {},
-    std::span<Diligent::ITextureView* const> seasonalTreeTextures = {},
-    float visibilityFade = 1.0F) {
+    std::span<Diligent::ITextureView* const> seasonalBatchTextures,
+    std::span<Diligent::ITextureView* const> seasonalTreeTextures, float visibilityFade,
+    std::vector<openbus::rendering::DiligentShadowCaster>& casters) {
     using namespace openbus::rendering;
     const auto validMatrix = [](const Matrix4& matrix) {
         return std::all_of(matrix.begin(), matrix.end(),
@@ -867,7 +875,7 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
         throw std::invalid_argument("Invalid Diligent map scenery shadow placement or view");
     }
     if (visibilityFade == 0.0F) {
-        return {};
+        return;
     }
 
     const auto batches = asset.batches();
@@ -923,7 +931,6 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
         }
         return false;
     };
-    std::vector<DiligentShadowCaster> casters;
     const auto visible = [&](const openbus::map::MapSceneryBatch& batch) {
         return batch.visibilityVariable.empty() ||
                (placement.variables != nullptr ? placement.variables->get(batch.visibilityVariable)
@@ -1016,6 +1023,19 @@ inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSce
         appendCaster(tree.mesh.get(), tree.source.alphaMode, texture, tree.source, textureTransform,
                      tree.source.alpha);
     }
+}
+
+inline std::vector<openbus::rendering::DiligentShadowCaster> buildDiligentMapSceneryShadowCasters(
+    const DiligentMapSceneryPlacement& placement,
+    const openbus::rendering::DiligentSceneryAsset& asset, const openbus::rendering::Matrix4& view,
+    const openbus::rendering::Matrix4& lightClipFromView,
+    std::span<Diligent::ITextureView* const> seasonalBatchTextures = {},
+    std::span<Diligent::ITextureView* const> seasonalTreeTextures = {},
+    float visibilityFade = 1.0F) {
+    std::vector<openbus::rendering::DiligentShadowCaster> casters;
+    appendDiligentMapSceneryShadowCasters(placement, asset, view, lightClipFromView,
+                                          seasonalBatchTextures, seasonalTreeTextures,
+                                          visibilityFade, casters);
     return casters;
 }
 

@@ -15,6 +15,33 @@ int main() {
     using namespace openbus::app;
     using openbus::rendering::DiligentSceneryPass;
 
+    openbus::rendering::DiligentLightingParameters mapLighting;
+    mapLighting.directionalEnabled = true;
+    mapLighting.ambientIntensity = 0.4F;
+    mapLighting.diffuseIntensity = 0.5F;
+    mapLighting.skyLightIntensity = 0.1F;
+    mapLighting.directionalShadowsEnabled = true;
+    const auto unlitSceneryLighting =
+        openbus::rendering::diligentSceneryLighting(mapLighting, true);
+    const auto unchangedSceneryLighting =
+        openbus::rendering::diligentSceneryLighting(mapLighting, false);
+    if (unlitSceneryLighting.directionalEnabled ||
+        unlitSceneryLighting.ambientIntensity != 1.0F ||
+        unlitSceneryLighting.diffuseIntensity != 0.0F ||
+        unlitSceneryLighting.skyLightIntensity != 0.0F ||
+        unlitSceneryLighting.directionalShadowsEnabled ||
+        unlitSceneryLighting.weatherFog.density != mapLighting.weatherFog.density ||
+        unlitSceneryLighting.weatherBrightness != mapLighting.weatherBrightness ||
+        unchangedSceneryLighting.directionalEnabled != mapLighting.directionalEnabled ||
+        unchangedSceneryLighting.ambientIntensity != mapLighting.ambientIntensity ||
+        unchangedSceneryLighting.diffuseIntensity != mapLighting.diffuseIntensity ||
+        unchangedSceneryLighting.skyLightIntensity != mapLighting.skyLightIntensity ||
+        unchangedSceneryLighting.directionalShadowsEnabled !=
+            mapLighting.directionalShadowsEnabled) {
+        std::cerr << "SCO no-map-lighting did not isolate scenery from map lighting\n";
+        return 1;
+    }
+
     openbus::rendering::DiligentSceneryBatch depthTestedBatch;
     openbus::rendering::DiligentSceneryBatch noDepthTestBatch;
     noDepthTestBatch.source.batch.noZcheck = true;

@@ -63,6 +63,7 @@ struct SceneryObjectConfig {
     ConfigurationDiagnostics passengerCabinDiagnostics;
     std::filesystem::path collisionMesh;
     bool noCollision = false;
+    bool noMapLighting = false;
     bool surface = false;
     bool onlyEditor = false;
     bool carPark = false;

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/CameraMath.h"
+#include "render/MatrixMath.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>
@@ -71,19 +71,7 @@ inline std::array<float, 16> matrixRows(const Matrix4& matrix) {
 }
 
 inline std::array<float, 16> clipTransformRows(const Matrix4& matrix, float minimumNdcZ) {
-    if (!std::isfinite(minimumNdcZ)) {
-        throw std::invalid_argument("Diligent device reported invalid NDC depth");
-    }
-    std::array<float, 16> rows = matrixRows(matrix);
-    const float zScale = (1.0f - minimumNdcZ) * 0.5f;
-    const float zBias = (1.0f + minimumNdcZ) * 0.5f;
-    for (std::size_t column = 0; column < 4; ++column) {
-        rows[8 + column] = rows[8 + column] * zScale + rows[12 + column] * zBias;
-        if (!std::isfinite(rows[8 + column])) {
-            throw std::invalid_argument("Diligent depth transform overflowed");
-        }
-    }
-    return rows;
+    return matrixRows(deviceNdcDepthTransform(matrix, minimumNdcZ));
 }
 
 inline std::array<float, 16> shadowClipTransformRows(const Matrix4& matrix, float minimumNdcZ,

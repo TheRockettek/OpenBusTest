@@ -48,6 +48,9 @@ struct RenderLoop::DiligentDirectionalShadowRefresh {
     std::array<bool, openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT> layersCleared = {};
     std::array<std::size_t, openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT> casterOffsets =
         {};
+    std::array<std::vector<openbus::rendering::DiligentShadowCaster>,
+               openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
+        workCasters;
     std::vector<std::pair<int, int>> tileCoordinates;
     std::vector<ScenerySource> placements;
     openbus::rendering::Matrix4 view;
@@ -1495,43 +1498,45 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             const auto buildSceneryPlacementShadowCasters =
                 [&](const openbus::app::DiligentMapSceneryPlacement& placement,
                     const Matrix4& sourceView, const Matrix4& sourceProjection,
-                    const Matrix4& clipFromView)
-                -> std::vector<openbus::rendering::DiligentShadowCaster> {
-                const auto* asset =
-                    renderer.sceneryAsset(placement.configPathValue(), placement.assetRootValue());
-                if (asset == nullptr) {
-                    return {};
-                }
-                const auto resolveSeasonalTexture = [&renderer,
-                                                     &placement](const auto& seasonalPaths) {
-                    if (!seasonalPaths) {
-                        return static_cast<Diligent::ITextureView*>(nullptr);
+                    const Matrix4& clipFromView,
+                    std::vector<openbus::rendering::DiligentShadowCaster>& casters) {
+                    const auto* asset = renderer.sceneryAsset(placement.configPathValue(),
+                                                              placement.assetRootValue());
+                    if (asset == nullptr) {
+                        casters.clear();
+                        return;
                     }
-                    return openbus::app::resolveDiligentMapSeasonalTexture(
-                        placement.seasonIndex, *seasonalPaths,
-                        [&renderer](const std::filesystem::path& path) {
-                            const auto* texture = renderer.seasonalSceneryTexture(path);
-                            return texture ? &texture->shaderResourceView() : nullptr;
-                        });
+                    const auto resolveSeasonalTexture = [&renderer,
+                                                         &placement](const auto& seasonalPaths) {
+                        if (!seasonalPaths) {
+                            return static_cast<Diligent::ITextureView*>(nullptr);
+                        }
+                        return openbus::app::resolveDiligentMapSeasonalTexture(
+                            placement.seasonIndex, *seasonalPaths,
+                            [&renderer](const std::filesystem::path& path) {
+                                const auto* texture = renderer.seasonalSceneryTexture(path);
+                                return texture ? &texture->shaderResourceView() : nullptr;
+                            });
+                    };
+                    std::vector<Diligent::ITextureView*> seasonalBatchTextures;
+                    seasonalBatchTextures.reserve(asset->batches().size());
+                    for (const auto& batch : asset->batches()) {
+                        seasonalBatchTextures.push_back(
+                            resolveSeasonalTexture(batch.source.seasonTexturePaths));
+                    }
+                    std::vector<Diligent::ITextureView*> seasonalTreeTextures;
+                    seasonalTreeTextures.reserve(asset->trees().size());
+                    for (const auto& tree : asset->trees()) {
+                        seasonalTreeTextures.push_back(
+                            resolveSeasonalTexture(tree.seasonTexturePaths));
+                    }
+                    const float visibilityFade = openbus::app::diligentMapSceneryVisibilityFade(
+                        placement, sourceView, sourceProjection,
+                        mainViewMinimumObjectViewportFraction_);
+                    openbus::app::appendDiligentMapSceneryShadowCasters(
+                        placement, *asset, sourceView, clipFromView, seasonalBatchTextures,
+                        seasonalTreeTextures, visibilityFade, casters);
                 };
-                std::vector<Diligent::ITextureView*> seasonalBatchTextures;
-                seasonalBatchTextures.reserve(asset->batches().size());
-                for (const auto& batch : asset->batches()) {
-                    seasonalBatchTextures.push_back(
-                        resolveSeasonalTexture(batch.source.seasonTexturePaths));
-                }
-                std::vector<Diligent::ITextureView*> seasonalTreeTextures;
-                seasonalTreeTextures.reserve(asset->trees().size());
-                for (const auto& tree : asset->trees()) {
-                    seasonalTreeTextures.push_back(resolveSeasonalTexture(tree.seasonTexturePaths));
-                }
-                const float visibilityFade = openbus::app::diligentMapSceneryVisibilityFade(
-                    placement, sourceView, sourceProjection,
-                    mainViewMinimumObjectViewportFraction_);
-                return openbus::app::buildDiligentMapSceneryShadowCasters(
-                    placement, *asset, sourceView, clipFromView, seasonalBatchTextures,
-                    seasonalTreeTextures, visibilityFade);
-            };
             const auto appendStaticShadowCasters =
                 [&](std::vector<openbus::rendering::DiligentShadowCaster>& shadowCasters,
                     const Matrix4& clipFromView) {
@@ -1543,8 +1548,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                              mapCasters.end());
                     }
                     for (const auto& placement : sceneryUpdate.placements) {
-                        auto sceneryCasters = buildSceneryPlacementShadowCasters(
-                            placement, view, projection, clipFromView);
+                        std::vector<openbus::rendering::DiligentShadowCaster> sceneryCasters;
+                        buildSceneryPlacementShadowCasters(placement, view, projection,
+                                                           clipFromView, sceneryCasters);
                         shadowCasters.insert(shadowCasters.end(), sceneryCasters.begin(),
                                              sceneryCasters.end());
                     }
@@ -1673,9 +1679,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     if (remainingBudget == 0) {
                         break;
                     }
-                    std::array<std::vector<openbus::rendering::DiligentShadowCaster>,
-                               openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT>
-                        workCasters;
+                    auto& workCasters = diligentDirectionalShadowRefresh_->workCasters;
+                    for (auto& casters : workCasters) {
+                        casters.clear();
+                    }
                     {
                         openbus::rendering::TraceScope preparationTrace(
                             "render",
@@ -1701,12 +1708,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                          cascade <
                                          openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
                                          ++cascade) {
-                                        workCasters[cascade] =
-                                            openbus::app::buildDiligentMapTileShadowCasters(
-                                                **tile, tileSize,
-                                                diligentDirectionalShadowRefresh_->view,
-                                                diligentDirectionalShadowRefresh_
-                                                    ->clipFromView[cascade]);
+                                        openbus::app::appendDiligentMapTileShadowCasters(
+                                            **tile, tileSize,
+                                            diligentDirectionalShadowRefresh_->view,
+                                            diligentDirectionalShadowRefresh_
+                                                ->clipFromView[cascade],
+                                            workCasters[cascade]);
                                     }
                                 }
                             }
@@ -1720,10 +1727,11 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             for (std::size_t cascade = 0;
                                  cascade < openbus::rendering::DIRECTIONAL_SHADOW_CASCADE_COUNT;
                                  ++cascade) {
-                                workCasters[cascade] = buildSceneryPlacementShadowCasters(
+                                buildSceneryPlacementShadowCasters(
                                     placement, diligentDirectionalShadowRefresh_->view,
                                     diligentDirectionalShadowRefresh_->projection,
-                                    diligentDirectionalShadowRefresh_->clipFromView[cascade]);
+                                    diligentDirectionalShadowRefresh_->clipFromView[cascade],
+                                    workCasters[cascade]);
                             }
                         }
                         preparationTrace.finish();
