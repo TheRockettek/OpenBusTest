@@ -80,6 +80,7 @@ const std::unordered_set<std::string>& knownVehicleKeywords() {
         "end",
         "description",
         "friendlyname",
+        "friendlyname_inv",
         "type",
         "model",
         "sound",
@@ -117,6 +118,7 @@ const std::unordered_set<std::string>& knownVehicleKeywords() {
         "rot_pnt_long",
         "inv_min_turnradius",
         "ai_deltaheight",
+        "couple_front",
         "coupling_front",
         "coupling_back",
         "coupling_front_character",
@@ -169,6 +171,14 @@ std::string ignoredVehicleKeywordReason(const std::string& keyword) {
     if (keyword == "couple_back") {
         return "rear path drives supported type-1 player coupling; flag semantics remain "
                "unsupported";
+    }
+    if (keyword == "friendlyname_inv") {
+        return "inverse friendly-name strings are retained as metadata; lookup behavior is not "
+               "implemented";
+    }
+    if (keyword == "couple_front") {
+        return "front coupling payload is retained as metadata; front coupling behavior is not "
+               "implemented";
     }
     if (keyword == "control_cable_front" || keyword == "control_cable_back") {
         return "control-cable transfer requires an already-loaded, uniquely referenced vehicle "
@@ -910,6 +920,15 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             }
             continue;
         }
+        if (keyword == "friendlyname_inv") {
+            std::vector<std::string> values;
+            if (readValues(reader, keyword, 3, values, result.diagnostics)) {
+                result.inverseFriendlyName =
+                    std::array<std::string, 3>{std::move(values[0]), std::move(values[1]),
+                                               std::move(values[2])};
+            }
+            continue;
+        }
         if (keyword == "type") {
             Line value;
             int vehicleType = 0;
@@ -1207,6 +1226,14 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                 } else {
                     result.longitudinalRotationPoint = values[0];
                 }
+            }
+            continue;
+        }
+        if (keyword == "couple_front") {
+            std::vector<std::string> values;
+            if (readValues(reader, keyword, 2, values, result.diagnostics)) {
+                result.frontCouplingPayload =
+                    std::array<std::string, 2>{std::move(values[0]), std::move(values[1])};
             }
             continue;
         }

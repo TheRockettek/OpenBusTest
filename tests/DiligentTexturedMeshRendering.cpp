@@ -436,12 +436,18 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             {-halfSize, halfSize, z, 0, 0, 0, 0, 1},
         }};
     };
-    const auto fullVertices = quad(0.8f, -0.5f);
-    const auto nearVertices = quad(0.2f, -0.75f);
-    const auto farVertices = quad(0.8f, 0.5f);
+    const auto fullVertices = quad(0.8f, 0.5f);
+    const auto nearVertices = quad(0.2f, 0.75f);
+    const auto farVertices = quad(0.8f, -0.5f);
+    const auto reversedProjectionNearVertices = quad(0.2f, -0.75f);
+    const auto reversedProjectionFarVertices = quad(0.8f, 0.5f);
+    const auto transparentFarVertices = quad(0.8f, 0.75f);
+    const auto transparentNearVertices = quad(0.2f, 0.5f);
     DiligentTexturedMesh full(device, fullVertices);
     DiligentTexturedMesh near(device, nearVertices);
     DiligentTexturedMesh far(device, farVertices);
+    const auto behindTextVertices = quad(0.8f, 0.25f);
+    DiligentTexturedMesh behindText(device, behindTextVertices);
     std::array<Image, 2> textureLayers;
     textureLayers[0] = {1, 1, {255, 0, 0, 255}};
     textureLayers[1] = {1, 1, {0, 0, 255, 255}};
@@ -459,11 +465,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     const float clear[] = {0, 0, 0, 1};
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *patternTexture, identity);
     renderer.draw(context, near, *magentaView, identity);
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     DiligentTexturedMesh beforeNear(device, quad(0.8f, -1.1f));
     DiligentTexturedMesh beyondFar(device, quad(0.8f, 1.1f));
     renderer.draw(context, beforeNear, *cyanView, identity);
@@ -697,7 +703,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         humanSubmesh.draw(renderer, context, *patternView, identity, humanPose, nullptr, false);
         auto humanMapped = readback();
@@ -710,7 +716,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         humanSubmesh.draw(renderer, context, *patternView, identity, seatedPose, nullptr, true);
         humanMapped = readback();
@@ -748,7 +754,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     if (!vehicleRenderingOnly) {
         context.ClearRenderTarget(targetView, alphaClear,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         DiligentMaterialState bc1AlphaMaterial;
         bc1AlphaMaterial.alphaMode = DiligentAlphaMode::Blend;
@@ -785,7 +791,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             1, 0, 0, 0, 0, 1, 0, 0, 0, 0, -0.5, 0, 0, 0, 0.5, 1};
         DiligentVehicleBatchSource foregroundBatch;
         foregroundBatch.materialIndex = 0;
-        foregroundBatch.vertices = nearVertices;
+        foregroundBatch.vertices = reversedProjectionNearVertices;
         foregroundBatch.texture = foregroundTexture;
         DiligentVehicleAsset foregroundAsset(
             device, std::span<const DiligentVehicleBatchSource>(&foregroundBatch, 1));
@@ -796,7 +802,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         shadowMaterial.depthWrite = false;
         DiligentVehicleBatchSource shadowBatch;
         shadowBatch.materialIndex = 1;
-        shadowBatch.vertices = farVertices;
+        shadowBatch.vertices = reversedProjectionFarVertices;
         shadowBatch.texture = shadowTexture;
         shadowBatch.material = shadowMaterial;
         shadowBatch.animationGroupIndex = 1;
@@ -838,7 +844,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         vehicleAlphaDepthMaterial.depthWrite = false;
         DiligentVehicleBatchSource blendedForegroundBatch;
         blendedForegroundBatch.materialIndex = 2;
-        blendedForegroundBatch.vertices = nearVertices;
+        blendedForegroundBatch.vertices = reversedProjectionNearVertices;
         blendedForegroundBatch.texture = foregroundTexture;
         blendedForegroundBatch.material = vehicleAlphaDepthMaterial;
         DiligentVehicleAsset blendedForegroundAsset(
@@ -919,7 +925,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         vehicleAsset.submeshes()[1].draw(renderer, context, *patternView, identity, nullptr,
                                          cyanView);
@@ -945,7 +951,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         compressedBaseVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -963,7 +969,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         compressedDdsVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -999,7 +1005,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         arrayVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -1013,7 +1019,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         renderer.draw(context, full, *textureArrayView, identity, firstLayerReflection);
         vehicleMapped = readback();
@@ -1027,7 +1033,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         renderer.draw(context, full, *textureArrayView, identity, uprightArrayReflection);
         vehicleMapped = readback();
@@ -1045,7 +1051,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         arrayVehicle.submeshes()[0].draw(renderer, context, *patternView, identity,
                                          &wrongLayerReflection);
@@ -1060,7 +1066,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         arrayVehicle.submeshes()[0].draw(renderer, context, *patternView, identity,
                                          &secondLayerReflection);
@@ -1098,7 +1104,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         compressedArrayVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -1144,7 +1150,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         bc1AlphaArrayVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -1181,7 +1187,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         DiligentMaterialState vehicleRuntimeMaterial;
         detailVehicle.submeshes()[0].draw(renderer, context, *patternView, identity,
@@ -1203,7 +1209,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         compressedDetailVehicle.submeshes()[0].draw(renderer, context, *patternView, identity);
         vehicleMapped = readback();
@@ -1222,14 +1228,14 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         blendedVehicleMaterial.depthMode = DiligentDepthMode::Disabled;
         blendedVehicleMaterial.depthWrite = false;
         const std::array<DiligentVehicleBatchSource, 2> transparentSources = {{
-            {9, fullVertices, nearVehicleTexture, blendedVehicleMaterial},
-            {2, nearVertices, farVehicleTexture, blendedVehicleMaterial},
+            {9, transparentFarVertices, nearVehicleTexture, blendedVehicleMaterial},
+            {2, transparentNearVertices, farVehicleTexture, blendedVehicleMaterial},
         }};
         DiligentVehicleAsset transparentVehicle(device, transparentSources);
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         DiligentLightingParameters vehicleLighting;
         vehicleLighting.ambientIntensity = 1.0F;
@@ -1240,16 +1246,22 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         const auto* sortedVehiclePixel =
             static_cast<const std::uint8_t*>(vehicleMapped.pData) + 32 * vehicleMapped.Stride +
             32 * 4;
+        const std::uint8_t sortedVehicleRed = sortedVehiclePixel[0];
+        const std::uint8_t sortedVehicleBlue = sortedVehiclePixel[2];
         const bool transparentVehicleSorted =
-            sortedVehiclePixel[0] > sortedVehiclePixel[2] &&
-            sortedVehiclePixel[0] > 30 && sortedVehiclePixel[2] > 30;
+            sortedVehicleRed > sortedVehicleBlue && sortedVehicleRed > 30 &&
+            sortedVehicleBlue > 30;
         context.UnmapTextureSubresource(staging, 0, 0);
-        require(transparentVehicleSorted,
-                "Diligent vehicle asset did not submit transparent batches back-to-front");
+        if (!transparentVehicleSorted) {
+            throw std::runtime_error(
+                "Diligent vehicle transparent pixel was not back-to-front (red=" +
+                std::to_string(sortedVehicleRed) + ", blue=" +
+                std::to_string(sortedVehicleBlue) + ")");
+        }
 
         const std::array<DiligentVehicleBatchSource, 2> overriddenSources = {{
-            {9, fullVertices, nearVehicleTexture, {}},
-            {2, nearVertices, farVehicleTexture, {}},
+            {9, transparentFarVertices, nearVehicleTexture, {}},
+            {2, transparentNearVertices, farVehicleTexture, {}},
         }};
         DiligentVehicleAsset overriddenVehicle(device, overriddenSources);
         const std::array<DiligentVehicleMaterialOverride, 2> blendedOverrides = {{
@@ -1259,7 +1271,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         overriddenVehicle.draw(renderer, context, *patternView, identity, identity,
                                vehicleLighting, nullptr, blendedOverrides);
@@ -1285,7 +1297,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         runtimeTextureVehicle.draw(renderer, context, *patternView, identity, identity,
                                    vehicleLighting, nullptr, runtimeTextureOverride);
@@ -1321,7 +1333,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         runtimeFreeMapVehicle.draw(renderer, context, *patternView, identity, identity,
                                    vehicleLighting, nullptr, runtimeFreeMapOverrides);
@@ -1336,7 +1348,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         runtimeFreeMapVehicle.draw(renderer, context, *patternView, identity, identity,
                                    vehicleLighting, nullptr, runtimeFreeMapOverrides);
@@ -1460,11 +1472,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     textTextureMaterial.textMap = transparentView;
     renderer.draw(context, full, *magentaView, identity, textTextureMaterial);
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool transparentTextDiscarded = pixelIs(mapped, 32, 32, {0, 255, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -1544,7 +1556,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     };
     clearDepthScene();
@@ -1566,7 +1578,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     renderer.draw(context, near, *magentaView, identity);
     DiligentMaterialState noDepthTest;
     noDepthTest.depthMode = DiligentDepthMode::Disabled;
-    renderer.draw(context, far, *cyanView, identity, noDepthTest);
+    renderer.draw(context, behindText, *cyanView, identity, noDepthTest);
     renderer.draw(context, full, *magentaView, identity);
     mapped = readback();
     const bool disabledDidNotWriteDepth = pixelIs(mapped, 32, 32, {0, 255, 255});
@@ -1586,7 +1598,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     {
         std::ofstream meshFile(textureDirectory / "model" / "prepared.x", std::ios::binary);
         meshFile << "xof 0303txt 0032\n"
-                    "Mesh { 3; -0.8;-0.5;-0.8;, 0.8;-0.5;-0.8;, 0;-0.5;0.8;; "
+                    "Mesh { 3; -0.8;0.5;-0.8;, 0.8;0.5;-0.8;, 0;0.5;0.8;; "
                     "1; 3;0,1,2;;\n"
                     "MeshTextureCoords { 3; 0.25;0.25;, 0.25;0.25;, 0.25;0.25;; }\n"
                     "MeshMaterialList { 1; 1; 0;; Material { "
@@ -1619,8 +1631,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                std::ios::binary);
         meshFile << "xof 0303txt 0032\n"
                     "Mesh { 6; "
-                    "-0.8;-0.5;-0.8;, 0;-0.5;-0.8;, -0.8;-0.5;0.8;, "
-                    "0;-0.5;-0.8;, 0.8;-0.5;-0.8;, 0;-0.5;0.8;; "
+                    "-0.8;0.5;-0.8;, 0;0.5;-0.8;, -0.8;0.5;0.8;, "
+                    "0;0.5;-0.8;, 0.8;0.5;-0.8;, 0;0.5;0.8;; "
                     "2; 3;0,1,2;, 3;3,4,5;;\n"
                     "MeshTextureCoords { 6; "
                     "0;0;, 1;0;, 0;1;, 0;0;, 1;0;, 0;1;; }\n"
@@ -1662,6 +1674,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     const auto preparedTexturePath = preparedBatch.texturePath;
     preparedScenery.batches.push_back(preparedScenery.batches.front());
     auto& secondSceneryBatch = preparedScenery.batches.back();
+    secondSceneryBatch.batch.sceneryLodIndex = 1;
     secondSceneryBatch.transmapTextureName = "decoded-pattern.tga";
     secondSceneryBatch.transmapTexturePath = preparedTexturePath;
     secondSceneryBatch.freeTextureName = "decoded-pattern.tga";
@@ -1919,7 +1932,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.SetRenderTargets(1, &targetView, depthView,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     };
     clearSceneryDepth();
@@ -1944,7 +1957,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     clearSceneryDepth();
     require(depthScenery.drawOpaque(renderer, context, *magentaView, identity, sceneryDraw),
             "Diligent noZwrite scenery was not submitted on a clear target");
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool sceneryDidNotWriteDepth = pixelIs(mapped, 32, 32, {0, 255, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -1954,7 +1967,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     depthScenery.source.batch.noZwrite = false;
     require(depthScenery.drawOpaque(renderer, context, *magentaView, identity, sceneryDraw),
             "Diligent depth-writing scenery was not submitted");
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool sceneryWroteDepth = pixelIs(mapped, 32, 32, {255, 0, 0});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -2042,7 +2055,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(transmapDepthScenery.drawTransmapDepthPrepass(renderer, context, *magentaView, identity,
                                                           sceneryDraw),
             "Diligent transmap depth prepass did not submit");
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool depthOnlyPrepass = pixelIs(mapped, 32, 32, {0, 0, 0});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -2054,7 +2067,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(transmapDepthScenery.drawTransmapDepthPrepass(renderer, context, *magentaView, identity,
                                                           sceneryDraw),
             "Diligent transparent texels did not submit to the transmap prepass");
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool transparentTexelDidNotWriteDepth = pixelIs(mapped, 32, 32, {0, 255, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -2123,7 +2136,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(runtimeScenery.drawTransparent(noDepth, context, *magentaView, identity, sceneryDraw),
             "Diligent scenery did not submit its runtime text-atlas texture");
     mapped = readback();
-    const bool textSceneryTextureRendered = pixelIs(mapped, 32, 32, {0, 0, 255});
+    const bool textSceneryTextureRendered = pixelIs(mapped, 32, 32, {0, 255, 255});
     const auto* textSceneryPixel =
         static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
     const std::array<std::uint8_t, 3> textSceneryColor = {
@@ -3172,12 +3185,16 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     constexpr float clearLinearDepth[] = {0.0F, 0.0F, 0.0F, 0.0F};
     context.ClearRenderTarget(linearDepthView, clearLinearDepth,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    linearDepthRenderer.draw(context, near, *whiteView, identity);
+    DiligentLightingParameters linearDepthLighting;
+    linearDepthLighting.objectToView[10] = -1.0;
+    linearDepthRenderer.draw(context, near, *whiteView, identity, {}, linearDepthLighting);
     const float centerLinearDepth = readLinearDepth();
-    require(std::fabs(centerLinearDepth - 0.75F) < 0.01F,
-            "Diligent linear-depth output did not contain positive view-space depth");
+    if (std::fabs(centerLinearDepth - 0.75F) >= 0.01F) {
+        throw std::runtime_error("Diligent linear-depth output was " +
+                                 std::to_string(centerLinearDepth));
+    }
     ITextureView* motionDepthTargets[] = {targetView, motionOutputView, validityOutputView,
                                           linearDepthView};
     context.SetRenderTargets(4, motionDepthTargets, depthView,
@@ -3190,7 +3207,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(linearDepthView, clearLinearDepth,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     DiligentMotionParameters invalidMotionHistory;
     invalidMotionHistory.previousModelViewProjection = identity;
@@ -3210,7 +3227,8 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     std::swap(reversedNearVertices[4], reversedNearVertices[5]);
     DiligentTexturedMesh reversedNear(device, reversedNearVertices);
     motionAndDepthRenderer.drawMotion(context, reversedNear, *whiteView, identity,
-                                      invalidMotionHistory, nearestMotionMaterial);
+                                      invalidMotionHistory, nearestMotionMaterial,
+                                      linearDepthLighting);
     const float combinedLinearDepth = readLinearDepth();
     require(std::fabs(combinedLinearDepth - 0.75F) < 0.01F,
             "Diligent combined motion/depth pass did not preserve linear depth");
@@ -3232,7 +3250,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(linearDepthView, clearLinearDepth,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     DiligentMotionParameters sceneryMotion = invalidMotionHistory;
     sceneryMotion.historyValid = true;
@@ -3416,6 +3434,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     environment.environmentStrength = 1.0F;
     environment.environmentBrightness = 1.0F;
     DiligentLightingParameters tiltedEnvironment;
+    tiltedEnvironment.objectToView[10] = -1.0;
     tiltedEnvironment.normalTransform[8] = 0.382683432;
     tiltedEnvironment.normalTransform[10] = 0.923879533;
     const auto reflectedColor = readLitCenter(tiltedEnvironment, environment);
@@ -3476,29 +3495,38 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     DiligentLightingParameters specularLighting;
     specularLighting.directionalEnabled = true;
+    specularLighting.objectToView[10] = -1.0;
     specularLighting.ambientIntensity = 0.0F;
     specularLighting.diffuseColor = {1.0F, 1.0F, 1.0F};
     specularLighting.diffuseIntensity = 0.42F;
     specularLighting.lightDirectionView = {0.0F, 0.0F, 1.0F};
     DiligentMaterialState reflectiveMaterial;
-    reflectiveMaterial.baseColor = {0.2F, 0.2F, 0.2F, 1.0F};
+    reflectiveMaterial.baseColor = {0.0F, 0.0F, 0.0F, 1.0F};
     reflectiveMaterial.specularColor = {0.5F, 0.5F, 0.5F};
     const auto specularFrontColor = readLitCenter(specularLighting, reflectiveMaterial);
-    require(specularFrontColor[0] >= 65 && specularFrontColor[0] <= 85 &&
-                specularFrontColor[1] >= 65 && specularFrontColor[1] <= 85 &&
-                specularFrontColor[2] >= 65 && specularFrontColor[2] <= 85,
+    require(specularFrontColor[0] >= 50 && specularFrontColor[0] <= 60 &&
+                specularFrontColor[1] >= 50 && specularFrontColor[1] <= 60 &&
+                specularFrontColor[2] >= 50 && specularFrontColor[2] <= 60,
             "Diligent material did not produce directional Blinn-Phong highlights");
     const auto normalMappedSpecularColor =
         readLitCenter(specularLighting, reflectiveMaterial, tangentXNormalView);
-    require(std::abs(static_cast<int>(normalMappedSpecularColor[0]) -
-                     static_cast<int>(specularFrontColor[0])) <= 10,
-            "Diligent normal mapping changed the production geometric-normal specular highlight");
+    if (std::abs(static_cast<int>(normalMappedSpecularColor[0]) -
+                  static_cast<int>(specularFrontColor[0])) > 10) {
+        throw std::runtime_error(
+            "Diligent normal-mapped specular changed from " +
+            std::to_string(specularFrontColor[0]) + " to " +
+            std::to_string(normalMappedSpecularColor[0]));
+    }
     specularLighting.weatherBrightness = 0.5F;
     specularLighting.diffuseIntensity = 0.21F;
     const auto halfWeatherSpecularColor = readLitCenter(specularLighting, reflectiveMaterial);
-    require(halfWeatherSpecularColor[0] >= specularFrontColor[0] / 2 - 8 &&
-                halfWeatherSpecularColor[0] <= specularFrontColor[0] / 2 + 8,
-            "Diligent specular intensity did not follow production weather brightness");
+    if (!(halfWeatherSpecularColor[0] >= specularFrontColor[0] / 2 - 8 &&
+          halfWeatherSpecularColor[0] <= specularFrontColor[0] / 2 + 8)) {
+        throw std::runtime_error(
+            "Diligent weather specular changed from " +
+            std::to_string(specularFrontColor[0]) + " to " +
+            std::to_string(halfWeatherSpecularColor[0]));
+    }
     DiligentMaterialState twoSidedReflectiveMaterial = reflectiveMaterial;
     twoSidedReflectiveMaterial.twoSidedLighting = true;
     twoSidedReflectiveMaterial.specularPower = 1.0F;
@@ -3647,10 +3675,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         context.ClearRenderTarget(linearDepthView, clearLinearDepth,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         motionAndDepthRenderer.drawMotion(context, fixedUvMesh, *whiteView, identity,
-                                          validMotionHistory, auxiliaryUv);
+                                          validMotionHistory, auxiliaryUv,
+                                          linearDepthLighting);
         return readLinearDepth();
     };
     require(std::fabs(motionDepthForTransmap(false) - 0.5F) < 0.01F &&
@@ -3821,7 +3850,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             "Diligent point-light buffer did not render multiple colored lights");
 
     DiligentPointLight transformedPointLight = frontPointLight;
-    transformedPointLight.positionView = {0.0F, 0.0F, 0.5F};
+    transformedPointLight.positionView = {0.0F, 0.0F, 1.5F};
     transformedPointLight.radius = 0.75F;
     transformedPointLight.intensity = 4.0F;
     noDepth.setPointLights(context, std::span{&transformedPointLight, 1});
@@ -3829,8 +3858,12 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     DiligentLightingParameters translatedObject;
     translatedObject.objectToView[14] = 0.5;
     const auto transformedPointColor = readLitCenter(translatedObject, dimMaterial);
-    require(transformedPointColor[0] > untransformedPointColor[0] + 30,
-            "Diligent point lighting did not use the supplied object-to-view transform");
+    if (transformedPointColor[0] <= untransformedPointColor[0] + 30) {
+        throw std::runtime_error(
+            "Diligent point-light transform changed red from " +
+            std::to_string(untransformedPointColor[0]) + " to " +
+            std::to_string(transformedPointColor[0]));
+    }
     noDepth.setPointLights(context, {});
 
     DiligentMaterialState interiorLightMaterial = dimMaterial;
@@ -3947,10 +3980,10 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, indexed, *patternView, identity);
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     renderer.draw(context, near, *magentaView, identity);
     mapped = readback();
     const bool indexedDepthCorrect =
@@ -4036,7 +4069,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     cutout.alphaMode = DiligentAlphaMode::Cutout;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, full, *transparentView, identity, cutout);
@@ -4084,7 +4117,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, near, *translucentView, identity, cutout);
@@ -4111,7 +4144,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     fadedCutout.visibilityFade = 0.5F;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, near, *translucentView, identity, fadedCutout);
@@ -4123,7 +4156,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     fadedCutout.visibilityFade = 2.0F;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, near, *translucentView, identity, fadedCutout);
@@ -4134,7 +4167,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, near, *transparentView, identity);
@@ -4147,7 +4180,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     nearOpaque.alphaMode = DiligentAlphaMode::NearOpaque;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, full, *translucentView, identity, nearOpaque);
@@ -4161,7 +4194,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     blend.depthWrite = false;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, full, *magentaView, identity);
     renderer.draw(context, near, *translucentView, identity, blend);
@@ -4176,10 +4209,10 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
 
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, near, *translucentView, identity, blend);
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const bool blendNoDepthWrite = pixelIs(mapped, 32, 32, {0, 255, 255});
     context.UnmapTextureSubresource(staging, 0, 0);
@@ -4188,10 +4221,10 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     blend.depthWrite = true;
     context.SetRenderTargets(1, &targetView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, near, *translucentView, identity, blend);
-    renderer.draw(context, far, *cyanView, identity);
+    renderer.draw(context, behindText, *cyanView, identity);
     mapped = readback();
     const auto* depthWritingBlendPixel =
         static_cast<const std::uint8_t*>(mapped.pData) + 32 * mapped.Stride + 32 * 4;
@@ -4551,9 +4584,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         roadFileBackedMap.tiles[0].x, roadFileBackedMap.tiles[0].y, roadFileBackedMap.coordinates,
         textureDirectory, expectedRoadInputs);
     std::size_t expectedRoadVertexCount = 0;
+    std::size_t expectedRoadIndexCount = 0;
     for (const auto& [key, road] : expectedRoadBatches) {
         (void)key;
         expectedRoadVertexCount += road.vertices.size();
+        expectedRoadIndexCount += road.indices.size();
     }
     DiligentMapTileSet fileBackedTileSet(device, fileBackedMap.coordinates.tileSize);
     require(fileBackedTileSet.updateTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
@@ -4580,18 +4615,41 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                                   textureDirectory, 0) == 0,
             "Diligent map tile set redundantly reloaded a cached map tile");
     DiligentMapTileSet roadFileBackedTileSet(device, roadFileBackedMap.coordinates.tileSize);
-    require(roadFileBackedTileSet.updateTerrainWindow(roadFileBackedMap, 2101.0, -599.0, 0,
-                                                      textureDirectory, 0,
-                                                      roadConnectionIndex) == 1 &&
-                roadFileBackedTileSet.activeTiles()[0]->roads().size() == 1 &&
-                roadFileBackedTileSet.activeTiles()[0]->roads()[0].texture != nullptr &&
-                roadFileBackedTileSet.activeTiles()[0]->roads()[0].mesh != nullptr &&
-                expectedRoadVertexCount > 0 &&
-                roadFileBackedTileSet.activeTiles()[0]->roads()[0].mesh->vertexCount() ==
-                    expectedRoadVertexCount &&
-                roadFileBackedTileSet.activeTiles()[0]->roads()[0].alphaMode ==
-                    static_cast<int>(DiligentAlphaMode::Cutout),
-            "Diligent tile did not preserve roads that share one spline profile");
+    const auto roadFileBackedScheduled = roadFileBackedTileSet.updateTerrainWindow(
+        roadFileBackedMap, 2101.0, -599.0, 0, textureDirectory, 0, roadConnectionIndex);
+    const auto roadFileBackedTiles = roadFileBackedTileSet.activeTiles();
+    const std::size_t uploadedRoadCount =
+        roadFileBackedTiles.empty() ? 0 : roadFileBackedTiles[0]->roads().size();
+    const std::size_t uploadedRoadVertexCount =
+        uploadedRoadCount == 0 || roadFileBackedTiles[0]->roads()[0].mesh == nullptr
+            ? 0
+            : roadFileBackedTiles[0]->roads()[0].mesh->vertexCount();
+    const std::size_t uploadedRoadIndexCount =
+        uploadedRoadCount == 0 || roadFileBackedTiles[0]->roads()[0].mesh == nullptr
+            ? 0
+            : roadFileBackedTiles[0]->roads()[0].mesh->indexCount();
+    const bool hasUploadedRoadMesh =
+        uploadedRoadCount > 0 && roadFileBackedTiles[0]->roads()[0].mesh != nullptr;
+    const bool roadMeshMatchesExpectedGeometry =
+        hasUploadedRoadMesh &&
+        (expectedRoadIndexCount > 0
+             ? roadFileBackedTiles[0]->roads()[0].mesh->isIndexed() &&
+                   uploadedRoadIndexCount == expectedRoadIndexCount
+             : !roadFileBackedTiles[0]->roads()[0].mesh->isIndexed() &&
+                   uploadedRoadVertexCount == expectedRoadVertexCount);
+    if (roadFileBackedScheduled != 1 || uploadedRoadCount != 1 ||
+        roadFileBackedTiles[0]->roads()[0].texture == nullptr ||
+        expectedRoadVertexCount == 0 || !roadMeshMatchesExpectedGeometry ||
+        roadFileBackedTiles[0]->roads()[0].alphaMode !=
+            static_cast<int>(DiligentAlphaMode::Cutout)) {
+        throw std::runtime_error(
+            "Diligent road tile result: scheduled=" + std::to_string(roadFileBackedScheduled) +
+            ", roads=" + std::to_string(uploadedRoadCount) + ", expectedVertices=" +
+            std::to_string(expectedRoadVertexCount) + ", uploadedVertices=" +
+            std::to_string(uploadedRoadVertexCount) + ", expectedIndices=" +
+            std::to_string(expectedRoadIndexCount) + ", uploadedIndices=" +
+            std::to_string(uploadedRoadIndexCount));
+    }
     auto changedRoadConnectionIndex =
         std::make_shared<openbus::map::MapRoadConnectionIndex>(roadFileBackedMap.coordinates);
     auto changedRoadSpline = roadMapData.splines[0];

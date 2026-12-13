@@ -261,14 +261,14 @@ void verifyDiligentColorPresent(Diligent::IRenderDevice& device,
                                             DiligentMultisampling{samples});
         const Matrix4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         const std::array<PrimitiveVertex, 3> red = {{
-            {-0.4F, -0.5F, -0.5F, 1, 0, 0},
-            {0.4F, -0.5F, -0.5F, 1, 0, 0},
-            {0.0F, 0.5F, -0.5F, 1, 0, 0},
+            {-0.4F, -0.5F, 0.75F, 1, 0, 0},
+            {0.4F, -0.5F, 0.75F, 1, 0, 0},
+            {0.0F, 0.5F, 0.75F, 1, 0, 0},
         }};
         const std::array<ModelVertex, 3> blueVertices = {{
-            {-0.8F, -0.8F, 0.5F, 0, 0, 0, 0, 0, 1},
-            {0.8F, -0.8F, 0.5F, 0, 0, 0, 0, 0, 1},
-            {0.0F, 0.8F, 0.5F, 0, 0, 0, 0, 0, 1},
+            {-0.8F, -0.8F, 0.25F, 0, 0, 0, 0, 0, 1},
+            {0.8F, -0.8F, 0.25F, 0, 0, 0, 0, 0, 1},
+            {0.0F, 0.8F, 0.25F, 0, 0, 0, 0, 0, 1},
         }};
         DiligentTexturedMesh blueMesh(device, blueVertices);
         DiligentTexture2D blue(device, Image{1, 1, {0, 0, 255, 255}});

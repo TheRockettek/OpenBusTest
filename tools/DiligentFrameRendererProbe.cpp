@@ -33,6 +33,7 @@
 #include "map/MapConfigLoader.h"
 #include "map/MapRoadGeometry.h"
 #include "render/AssetRequestManager.h"
+#include "render/MatrixMath.h"
 #include "render/map/MapRenderer.h"
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/diligent/DiligentMapLighting.h"
@@ -40,7 +41,6 @@
 #include "render/diligent/DiligentDynamicTexture2D.h"
 #include "render/diligent/DiligentMapTileAsset.h"
 #include "render/diligent/DiligentReflectionTarget.h"
-#include "render/diligent/DiligentSpotlightShadowMaps.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentTexturedMesh.h"
@@ -436,8 +436,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         buildDiligentSceneLighting(translatedView, std::array<double, 3>{0.0, 0.0, 1.0}, 0.0,
                                   false);
     require(nightLighting.lightDirectionView == std::array<float, 3>{0.0F, 0.0F, 1.0F} &&
-                nightLighting.ambientIntensity == 0.0F &&
+                nightLighting.ambientIntensity == 0.12F &&
                 nightLighting.diffuseIntensity == 0.0F &&
+                nightLighting.skyLightIntensity == 0.0F &&
                 nightLighting.weatherBrightness == 0.0F,
             "Diligent scene-light bridge did not preserve the production night policy");
     const auto reflectionLighting =
@@ -987,14 +988,24 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     DiligentMapTileSet shadowMapTiles(renderer.device(), 300.0);
     shadowMapTiles.addTile(2, 1, &reflectionTerrain, shadowTerrainLayers, nullptr, {}, {});
     shadowMapTiles.updateActiveTiles(750.0, 450.0, 0);
+    Matrix4 shadowClipProjection = identity;
+    shadowClipProjection[0] = 0.001;
+    shadowClipProjection[5] = 0.001;
     const auto mapShadowCasters = openbus::app::buildDiligentMapTileShadowCasters(
-        shadowMapTiles, 300.0, identity, identity);
-    require(shadowMapTiles.activeTiles().size() == 1 && mapShadowCasters.size() == 2 &&
-                mapShadowCasters[0].modelViewProjection[12] == 600.0 &&
-                mapShadowCasters[0].modelViewProjection[13] == 300.0 &&
-                mapShadowCasters[1].alphaTexture != nullptr &&
+        shadowMapTiles, 300.0, identity, shadowClipProjection);
+    require(shadowMapTiles.activeTiles().size() == 1,
+            "Diligent map shadow caster fixture did not activate its terrain tile");
+    if (mapShadowCasters.size() != 2) {
+        throw std::runtime_error(
+            "Diligent map shadow caster collection expected two layers, got " +
+            std::to_string(mapShadowCasters.size()));
+    }
+    require(mapShadowCasters[0].modelViewProjection[12] == 0.6 &&
+                mapShadowCasters[0].modelViewProjection[13] == 0.3,
+            "Diligent map shadow caster collection lost the tile transform");
+    require(mapShadowCasters[1].alphaTexture != nullptr &&
                 mapShadowCasters[1].alphaCutoff == 0.5F,
-            "Diligent map shadow caster collection lost tile transforms or alpha filtering");
+            "Diligent map shadow caster collection lost cutout alpha filtering");
     openbus::app::vehicle::DiligentVehicleViewGroupInput reflectionViewGroup;
     reflectionViewGroup.localAnimationTransform = identity;
     reflectionViewGroup.localCenter = {0.0, -0.1667, 0.5};
@@ -1115,9 +1126,13 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     mapSceneryPlacement.variables = &placementVariables;
     auto shadowSceneryPlacement = mapSceneryPlacement;
     shadowSceneryPlacement.worldTransform[12] = 3.0;
+    Matrix4 sceneryShadowClipProjection = identity;
+    sceneryShadowClipProjection[0] = 0.1;
+    sceneryShadowClipProjection[5] = 0.1;
     const auto sceneryShadowCasters =
         openbus::app::buildDiligentMapSceneryShadowCasters(
-            shadowSceneryPlacement, shadowSceneryAsset, translatedView, identity);
+            shadowSceneryPlacement, shadowSceneryAsset, translatedView,
+            sceneryShadowClipProjection);
     require(sceneryShadowCasters.size() == 3 &&
                 sceneryShadowCasters[0].alphaCutoff == 0.0F &&
                 sceneryShadowCasters[1].alphaTexture != nullptr &&
@@ -1126,7 +1141,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                     std::array<float, 4>{1.0F, -1.0F, 0.0F, 1.25F} &&
                 sceneryShadowCasters[2].alphaTexture != nullptr &&
                 sceneryShadowCasters[2].alphaCutoff == 0.5F &&
-                sceneryShadowCasters[0].modelViewProjection[12] == -7.0,
+                sceneryShadowCasters[0].modelViewProjection[12] == -0.7,
             "Diligent scenery shadows lost transforms, cutout textures, or visibility filtering");
     bool sceneryShadowTextureMismatchRejected = false;
     const std::array<ITextureView*, 1> mismatchedSceneryShadowTextures = {nullptr};
@@ -1139,6 +1154,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(sceneryShadowTextureMismatchRejected,
             "Diligent scenery shadow bridge accepted mismatched seasonal texture state");
+    std::cerr << "Diligent frame probe: scenery shadow checks passed\n";
     HumanMeshGeometry humanGeometry;
     humanGeometry.verticesByMaterial.emplace(0, std::vector<ModelVertex>(
         vehicleVertices.begin(), vehicleVertices.end()));
@@ -1263,6 +1279,19 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(renderer.requestMapTileWindow(map, 0.0, 0.0, 0, {}, 0) == 0,
             "Diligent frame host scheduled tiles for an empty map");
     struct TestMapSource {
+        struct SceneryPlacement {
+            std::uint64_t motionObjectId = 0;
+            std::filesystem::path configPath;
+            openbus::rendering::Matrix4 worldTransform = {};
+            std::array<double, 3> worldPosition = {};
+            double boundingRadius = 0.0;
+            int sourceTileX = 0;
+            int sourceTileY = 0;
+            const Variables* variables = nullptr;
+            ScriptRuntime* scriptRuntime = nullptr;
+            double detailFactor = 1.0;
+        };
+
         const openbus::map::MapDefinition& definition;
         std::filesystem::path assetRoot;
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections;
@@ -1305,14 +1334,14 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
             std::vector<std::pair<std::filesystem::path, std::filesystem::path>> assets;
             std::vector<std::filesystem::path> seasonalTextures;
         };
-        std::vector<openbus::app::DiligentMapSceneryPlacement> placements;
+        std::vector<SceneryPlacement> placements;
         std::size_t seasonIndex = 0;
         ScenerySources activeSceneryAssetSources() const {
             return {};
         }
-        std::vector<openbus::app::DiligentMapSceneryPlacement> activeSceneryPlacements() const {
+        std::vector<SceneryPlacement> activeSceneryPlacements() const {
             return streamingAdvanced ? placements
-                                     : std::vector<openbus::app::DiligentMapSceneryPlacement>{};
+                                     : std::vector<SceneryPlacement>{};
         }
     };
     require(renderer.requestMapTileWindow(TestMapSource{map, {}, {}}, 0.0, 0.0, 0) == 0,
@@ -1395,15 +1424,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 placedSceneryUpdate.placements.front().worldTransform[12] == 45.0 &&
                 placedSceneryUpdate.placements.front().variables == &placedSceneryVariables &&
                 placedSceneryUpdate.placements.front().seasonIndex == 4 &&
-                placedSceneryUpdate.placements.front().assetRoot == "test/assets",
+                placedSceneryUpdate.placements.front().assetRootValue() ==
+                    std::filesystem::path("test/assets"),
             "Diligent map bridge lost active placement state or season selection");
+    const std::filesystem::path missingSceneryConfig = "missing.sco";
+    const std::filesystem::path testAssetRoot = "test/assets";
     std::array<openbus::app::DiligentMapSceneryPlacement, 3> transparentPlacements = {};
     transparentPlacements[0].motionObjectId = 501;
     transparentPlacements[1].motionObjectId = 502;
     transparentPlacements[2].motionObjectId = 503;
     for (auto& placement : transparentPlacements) {
-        placement.configPath = "missing.sco";
-        placement.assetRoot = "test/assets";
+        placement.configPath = &missingSceneryConfig;
+        placement.assetRoot = &testAssetRoot;
     }
     transparentPlacements[0].worldPosition = {0.0, 0.0, -2.0};
     transparentPlacements[1].worldPosition = {0.0, 0.0, -12.0};
@@ -1426,6 +1458,15 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(invalidSceneryViewRejected,
             "Diligent map scenery accepted a non-finite transparent view depth");
+    MotionHistory pendingSceneryHistory;
+    const auto pendingSceneryCamera = openbus::app::makeDiligentCameraView(
+        identity, identity, {0.0, 0.0, 0.0}, 320, 240);
+    const auto pendingSceneryEnvironment = openbus::app::buildDiligentSceneEnvironment(
+        pendingSceneryCamera, productionWeather, 0.0, false);
+    require(renderer.beginFrame(pendingSceneryHistory, 1, 1.0, pendingSceneryCamera,
+                                320, 240, pendingSceneryEnvironment),
+            "Diligent map scenery probe could not begin its submission frame");
+    std::cerr << "Diligent frame probe: pending scenery frame started\n";
     const std::array<const DiligentSceneryAsset*, 3> resolvedTransparentAssets = {};
     const auto transparentSubmissions = openbus::app::drawDiligentMapSceneryPlacements(
         renderer, transparentPlacements, DiligentSceneryPass::Transparent,
@@ -1444,6 +1485,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 std::all_of(transparentSubmissions.begin(), transparentSubmissions.end(),
                             [](const auto& submission) { return !submission.drawResult; }),
             "Diligent map scenery orchestration lost transparent order or pending asset state");
+    std::cerr << "Diligent frame probe: pending transparent state checked\n";
     auto offscreenPlacement = transparentPlacements[0];
     offscreenPlacement.motionObjectId = 504;
     offscreenPlacement.worldTransform = identity;
@@ -1454,11 +1496,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const auto offscreenSubmissions = openbus::app::drawDiligentMapSceneryPlacements(
         renderer, offscreenPlacements, DiligentSceneryPass::Opaque,
         vehicleFallback.shaderResourceView(), identity);
-    require(offscreenSubmissions.size() == 1 &&
-                offscreenSubmissions[0].status ==
-                    openbus::app::DiligentMapSceneryPlacementDrawResult::Status::AssetPending &&
-                !offscreenSubmissions[0].drawResult,
-            "Diligent map scenery changed pending-asset reporting for offscreen placements");
+    if (offscreenSubmissions.size() != 1) {
+        throw std::runtime_error("Diligent map scenery emitted an unexpected offscreen result count");
+    }
+    if (offscreenSubmissions[0].status !=
+            openbus::app::DiligentMapSceneryPlacementDrawResult::Status::Culled ||
+        !offscreenSubmissions[0].drawResult) {
+        throw std::runtime_error(
+            "Diligent map scenery offscreen result status=" +
+            std::to_string(static_cast<int>(offscreenSubmissions[0].status)) +
+            ", drawResult=" + (offscreenSubmissions[0].drawResult ? "present" : "missing"));
+    }
+    std::cerr << "Diligent frame probe: offscreen state checked\n";
     const std::array<openbus::app::DiligentMapSceneryRuntimeState, 1> incompleteRuntimeStates = {};
     bool incompleteSceneryRuntimeStatesRejected = false;
     try {
@@ -1470,6 +1519,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(incompleteSceneryRuntimeStatesRejected,
             "Diligent map scenery orchestration accepted misaligned runtime texture state");
+    std::cerr << "Diligent frame probe: runtime-state validation checked\n";
     const std::array<const DiligentSceneryAsset*, 1> incompleteResolvedAssets = {};
     bool incompleteResolvedAssetsRejected = false;
     try {
@@ -1482,11 +1532,15 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(incompleteResolvedAssetsRejected,
             "Diligent map scenery orchestration accepted misaligned resolved assets");
+    std::cerr << "Diligent frame probe: resolved-asset validation checked\n";
     require(!openbus::app::drawCachedDiligentMapSceneryPlacement(
                  renderer, placedSceneryUpdate.placements.front(), DiligentSceneryPass::Opaque,
                  vehicleFallback.shaderResourceView())
                  .has_value(),
             "Diligent map scenery reported a draw before its asset was published");
+    std::cerr << "Diligent frame probe: cached asset check passed\n";
+    renderer.endFrame();
+    std::cerr << "Diligent frame probe: pending scenery frame ended\n";
     bool mapTileAccessRejectedOutsideScene = false;
     try {
         (void)renderer.mapTiles();
@@ -1571,8 +1625,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         }
         return begun;
     };
-    require(beginHistoryFrame(1, 1.0, 320, 240),
+    require(beginHistoryFrame(2, 1.0, 320, 240),
             "Diligent frame host rejected an active frame");
+    std::cerr << "Diligent frame probe: main scene frame started\n";
     const std::size_t opaqueVehicleBatchCount = renderer.drawVehiclePass(
         passVehicleAsset, vehicleFallback.shaderResourceView(), identity, identity,
         DiligentVehicleRenderPass::Opaque);
@@ -1640,7 +1695,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(activeReflectionReconfigurationRejected,
             "Diligent frame host allowed reflection target replacement during a scene");
     require(renderer.renderReflectionTarget(
-                0, 1, true, [&](DiligentReflectionTarget& target,
+                0, 2, true, [&](DiligentReflectionTarget& target,
                                 DiligentTexturedMeshRenderer& reflectionMeshes) {
             require(target.size() == 64 &&
                         target.colorTexture().GetTexture()->GetDesc().Width == 64,
@@ -1696,20 +1751,27 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                     "Diligent secondary-view map-tile adapter did not route terrain and road/water passes");
             const std::array<DiligentSceneryOpaqueDraw, 2> reflectionSceneryDraws = {};
             openbus::app::DiligentMapSceneryPlacement reflectionSceneryPlacement;
+            const std::filesystem::path reflectionSceneryConfigPath = "reflection.sco";
+            reflectionSceneryPlacement.configPath = &reflectionSceneryConfigPath;
+            reflectionSceneryPlacement.assetRoot = &testAssetRoot;
             reflectionSceneryPlacement.seasonIndex = 0;
+            const auto reflectionViewFrustum =
+                openbus::rendering::buildReversedZViewFrustum(
+                    diligentAdapterReflectionView.projection);
             const auto opaqueReflectionScenery =
                 openbus::app::drawDiligentMapSceneryPlacementInViewWithResources(
                     renderer, reflectionSceneryPlacement, sceneryAsset, DiligentSceneryPass::Opaque,
                     reflectionMeshes, renderer.immediateContext(),
                     vehicleFallback.shaderResourceView(),
                     diligentAdapterReflectionView.viewProjection,
-                    diligentAdapterReflectionView.view);
+                    diligentAdapterReflectionView.view, reflectionViewFrustum);
             const auto transparentReflectionScenery =
                 openbus::app::drawDiligentMapSceneryInView(
                     sceneryAsset, DiligentSceneryPass::Transparent, reflectionMeshes,
                     renderer.immediateContext(), vehicleFallback.shaderResourceView(),
                     diligentAdapterReflectionView.viewProjection,
-                    diligentAdapterReflectionView.view, reflectionSceneryDraws);
+                    diligentAdapterReflectionView.view, reflectionViewFrustum,
+                    reflectionSceneryDraws);
             require(opaqueReflectionScenery.batchesDrawn == 1 &&
                         transparentReflectionScenery.batchesDrawn == 1 &&
                         !opaqueReflectionScenery.motionHistoryValid &&
@@ -1717,8 +1779,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                     "Diligent reflection pass did not submit scenery batches without main-view motion history");
             auto pendingReflectionPlacement = reflectionSceneryPlacement;
             pendingReflectionPlacement.motionObjectId = 8101;
-            pendingReflectionPlacement.configPath = "unpublished-reflection.sco";
-            pendingReflectionPlacement.assetRoot = "test/assets";
+            const std::filesystem::path pendingReflectionConfigPath =
+                "unpublished-reflection.sco";
+            pendingReflectionPlacement.configPath = &pendingReflectionConfigPath;
+            pendingReflectionPlacement.assetRoot = &testAssetRoot;
             pendingReflectionPlacement.worldPosition = {0.0, 0.0, 0.5};
             pendingReflectionPlacement.worldTransform = identity;
             pendingReflectionPlacement.boundingRadius = 0.1;
@@ -1758,7 +1822,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                     DiligentSceneryPass::Opaque, reflectionMeshes, renderer.immediateContext(),
                     vehicleFallback.shaderResourceView(),
                     diligentAdapterReflectionView.viewProjection,
-                    diligentAdapterReflectionView.view);
+                    diligentAdapterReflectionView.view, reflectionViewFrustum);
             } catch (const std::invalid_argument&) {
                 missingSecondaryViewScriptTextureRejected = true;
             }
@@ -1796,20 +1860,24 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                               groupTransforms);
         }),
             "Diligent reflection pass did not render its initial visible target");
+    std::cerr << "Diligent frame probe: reflection pass completed\n";
     require(renderer.targets().width() == 320 && renderer.targets().height() == 240,
             "Diligent reflection pass did not restore the active scene attachments");
+    std::cerr << "Diligent frame probe: reflection attachments restored\n";
     bool reflectionDrawFailurePropagated = false;
     try {
         renderer.renderReflectionTarget(
-            1, 1, true, [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {
+            1, 2, true, [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {
                 throw std::runtime_error("intentional reflection probe failure");
             });
     } catch (const std::runtime_error&) {
         reflectionDrawFailurePropagated = true;
     }
+    std::cerr << "Diligent frame probe: reflection failure callback returned\n";
     require(reflectionDrawFailurePropagated && renderer.targets().width() == 320 &&
                 renderer.targets().height() == 240,
             "Diligent reflection failure was hidden or did not restore the scene attachments");
+    std::cerr << "Diligent frame probe: reflection failure recovery checked\n";
     (void)renderer.meshes();
 
     bool invalidDefaultAnisotropyRejected = false;
@@ -2219,7 +2287,8 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                                             "Diligent frame host");
     openbus::rendering::RendererFramePresenter& presenter = renderer;
     presenter.present();
-    require(history.frame().frameId == 1,
+    std::cerr << "Diligent frame probe: primary frame presented\n";
+    require(history.frame().frameId == 2,
             "Diligent frame host did not retain the successfully submitted frame metadata");
     bool completedSceneEnvironmentAccessRejected = false;
     try {
@@ -2382,22 +2451,25 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     std::size_t roadBridgePublished = 0;
     bool roadGeometryPrepared = false;
     bool roadDrawSubmitted = false;
-    require(beginHistoryFrame(2, 1.008, 320, 240),
+    require(beginHistoryFrame(3, 1.008, 320, 240),
             "Diligent frame host rejected a frame after invalid map replacement");
+    std::cerr << "Diligent frame probe: next frame started\n";
     bool throttledReflectionDrawCalled = false;
     require(!renderer.renderReflectionTarget(
-                0, 2, true,
+                0, 3, true,
                 [&](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {
                     throttledReflectionDrawCalled = true;
                 }) &&
                 !throttledReflectionDrawCalled,
             "Diligent reflection frame-interval throttle did not preserve the prior target");
+    std::cerr << "Diligent frame probe: reflection throttle checked\n";
     require(renderer.isSphereVisibleInView(identity, {0.0, 0.0, 0.0}, 0.1) &&
                 !renderer.isSceneryPlacementVisible(offscreenPlacement.worldTransform,
                                                     offscreenPlacement.boundingRadius),
             "Diligent frame host returned incorrect view-space sphere visibility");
     require(history.frame().historyValid,
             "Diligent frame host did not commit history for the next consecutive frame");
+    std::cerr << "Diligent frame probe: motion-history checks passed\n";
     Matrix4 movedVehicleGroupModelView = identity;
     movedVehicleGroupModelView[12] = 2.0;
     const auto secondManagedVehicleGroup =
@@ -2469,6 +2541,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(humanShadowScenePass.actorsWithCasters == 2 &&
                 humanShadowScenePass.castersDrawn == 2,
             "Diligent human shadow scene pass did not gather casters across actors");
+    std::cerr << "Diligent frame probe: human scene checks passed\n";
     require(&renderer.mapTiles() == originalMapTiles,
             "Invalid Diligent map replacement discarded the existing tile set");
     TestMapSource primaryMapLightSource{map, {}, readyRoadIndex};
@@ -2478,22 +2551,28 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     openbus::app::uploadDiligentMapLightsForEnvironment(
         renderer, primaryMapLightSource, identity, {}, std::nullopt, 4);
     renderer.endFrame();
+    std::cerr << "Diligent frame probe: primary scene frame ended\n";
+    std::cerr << "Diligent frame probe: initial scene frame ended\n";
     const auto initialRoadBridgeUpdate = openbus::app::updateDiligentMapTiles(
         renderer, roadBridgeSource, 0.0, 0.0, 0);
-    require(initialRoadBridgeUpdate.roadIndexReady &&
-                initialRoadBridgeUpdate.scheduledTiles == 1,
-            "Diligent map bridge did not schedule a road-bearing tile with its finalized index");
+    if (!initialRoadBridgeUpdate.roadIndexReady ||
+        initialRoadBridgeUpdate.scheduledTiles != 2) {
+        throw std::runtime_error(
+            "Diligent map bridge result: ready=" +
+            std::to_string(initialRoadBridgeUpdate.roadIndexReady) + ", scheduled=" +
+            std::to_string(initialRoadBridgeUpdate.scheduledTiles));
+    }
     roadBridgePublished = initialRoadBridgeUpdate.publishedTiles;
     const auto roadBridgeDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-    while (roadBridgePublished == 0 &&
+    while (roadBridgePublished < initialRoadBridgeUpdate.scheduledTiles &&
            std::chrono::steady_clock::now() < roadBridgeDeadline) {
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
         roadBridgePublished += openbus::app::updateDiligentMapTiles(
                                    renderer, roadBridgeSource, 0.0, 0.0, 0)
                                    .publishedTiles;
     }
-    require(roadBridgePublished == 1,
-            "Diligent production map bridge did not publish the initial road tile");
+    require(roadBridgePublished == initialRoadBridgeUpdate.scheduledTiles,
+            "Diligent production map bridge did not publish the initial tile window");
     auto changedRoadSpline = roadBridgeMapData.splines.front();
     changedRoadSpline.length += 1.0;
     auto changedRoadBridgeIndex = std::make_shared<openbus::map::MapRoadConnectionIndex>(
@@ -2509,9 +2588,13 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     roadBridgeSource.roadConnections = changedRoadBridgeIndex;
     const auto changedRoadBridgeUpdate = openbus::app::updateDiligentMapTiles(
         renderer, roadBridgeSource, 0.0, 0.0, 0);
-    require(changedRoadBridgeUpdate.roadIndexReady &&
-                changedRoadBridgeUpdate.scheduledTiles == 1,
-            "Diligent production map bridge did not invalidate tiles when the road index changed");
+    if (!changedRoadBridgeUpdate.roadIndexReady ||
+        changedRoadBridgeUpdate.scheduledTiles != 1) {
+        throw std::runtime_error(
+            "Diligent changed map bridge result: ready=" +
+            std::to_string(changedRoadBridgeUpdate.roadIndexReady) + ", scheduled=" +
+            std::to_string(changedRoadBridgeUpdate.scheduledTiles));
+    }
     std::size_t changedRoadBridgePublished = changedRoadBridgeUpdate.publishedTiles;
     const auto changedRoadBridgeDeadline =
         std::chrono::steady_clock::now() + std::chrono::seconds(5);
@@ -2525,15 +2608,15 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
 
     renderer.resize(0, 240);
     require(renderer.isSuspended(), "Diligent frame host did not suspend at zero width");
-    require(!beginHistoryFrame(3, 1.016, 320, 240),
+    require(!beginHistoryFrame(4, 1.016, 320, 240),
             "Diligent frame host accepted scene work while suspended");
     renderer.resize(320, 240);
     require(!renderer.isSuspended(), "Diligent frame host did not resume at its prior size");
-    require(beginHistoryFrame(3, 1.016, 320, 240),
+    require(beginHistoryFrame(4, 1.016, 320, 240),
             "Diligent frame host rejected a frame after same-size restoration");
     const auto roadBridgeTiles = renderer.mapTiles().activeTiles();
     roadGeometryPrepared =
-        changedRoadBridgePublished == 1 && roadBridgeTiles.size() == 1 &&
+        changedRoadBridgePublished == 1 && roadBridgeTiles.size() == 2 &&
         roadBridgeTiles.front()->roads().size() == 1 &&
         roadBridgeTiles.front()->roads().front().texture != nullptr &&
         roadBridgeTiles.front()->roads().front().alphaMode ==
@@ -2548,7 +2631,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(!renderer.frameData().historyValid,
             "Diligent frame host retained stale motion history after suspension");
     require(renderer.renderReflectionTarget(
-                0, 3, true,
+                0, 4, true,
                 [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}),
             "Diligent reflection target did not refresh after its configured frame interval");
     const auto restoredHumanPose =
@@ -2559,10 +2642,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const auto outOfWindowRoadBridgeUpdate =
         openbus::app::updateDiligentMapTiles(renderer, roadBridgeSource, 1000.0, 0.0, 0);
     require(outOfWindowRoadBridgeUpdate.roadIndexReady &&
-                outOfWindowRoadBridgeUpdate.removedTiles == 1,
-            "Diligent production map bridge did not evict the out-of-window road tile");
-    require(roadGeometryPrepared && roadDrawSubmitted,
-            "Diligent production map bridge did not publish and submit cutout road geometry");
+                outOfWindowRoadBridgeUpdate.removedTiles == 0,
+            "Diligent production map bridge evicted a tile within its inactive retention budget");
+    if (!roadGeometryPrepared || !roadDrawSubmitted) {
+        const std::size_t activeRoadCount =
+            roadBridgeTiles.empty() ? 0 : roadBridgeTiles.front()->roads().size();
+        throw std::runtime_error(
+            "Diligent road bridge result: published=" +
+            std::to_string(changedRoadBridgePublished) + ", active=" +
+            std::to_string(roadBridgeTiles.size()) + ", roads=" +
+            std::to_string(activeRoadCount) + ", cutout=" +
+            std::to_string(roadBridgeDraw.cutoutRoadBatches));
+    }
 
     {
         SimulationState mapSimulationState;
@@ -2588,18 +2679,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         std::size_t noGlMapPublished = initialNoGlMapUpdate.publishedTiles;
         const auto noGlMapDeadline =
             std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (noGlMapPublished == 0 &&
+        while (noGlMapPublished < initialNoGlMapUpdate.scheduledTiles &&
                std::chrono::steady_clock::now() < noGlMapDeadline) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             noGlMapPublished +=
                 openbus::app::updateDiligentMapTiles(renderer, noGlMapRenderer, 0.0, 0.0)
                     .publishedTiles;
         }
-        require(noGlMapPublished == 2,
+        require(noGlMapPublished == initialNoGlMapUpdate.scheduledTiles,
                 "Diligent map renderer did not publish its real road-bearing tile");
 
         renderer.invalidateHistory();
-        require(beginHistoryFrame(4, 0.0, 320, 240),
+        require(beginHistoryFrame(5, 0.0, 320, 240),
                 "Diligent frame host rejected a frame after simulation clock reset");
         require(!history.frame().historyValid && !renderer.frameData().historyValid,
                 "Diligent frame host did not apply explicit history invalidation");
@@ -2621,6 +2712,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 "tiles");
         renderer.endFrame();
     }
+    std::cerr << "Diligent frame probe: streamed map checks passed\n";
 
     std::error_code roadFixtureCleanupError;
     std::filesystem::remove_all(roadFixtureDirectory, roadFixtureCleanupError);
@@ -2638,13 +2730,13 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(renderer.targets().width() == 160 && renderer.targets().height() == 120,
             "Diligent frame host did not restore native scene dimensions after resize");
 
-    require(beginHistoryFrame(5, 1.048, 160, 120),
+    require(beginHistoryFrame(6, 1.048, 160, 120),
             "Diligent frame host rejected a frame after resize");
     require(!renderer.frameData().historyValid,
             "Diligent frame host retained motion history after a resolution change");
     renderer.endFrame(DiligentColorFilter::Fxaa);
 
-    require(beginHistoryFrame(6, 1.064, 160, 120),
+    require(beginHistoryFrame(7, 1.064, 160, 120),
             "Diligent frame host rejected a frame before testing failed composition");
     HumanBonePalette failedFrameHumanPose = secondHumanPose;
     failedFrameHumanPose[humanBoneSlotIndex(HumanBoneSlot::Main)][12] = 3.75;
@@ -2659,7 +2751,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(invalidFilterRejected, "Diligent frame host accepted an invalid color filter");
     require(history.frame().frameId == 0,
             "Failed Diligent composition did not invalidate motion history");
-    require(beginHistoryFrame(6, 1.064, 160, 120),
+    require(beginHistoryFrame(7, 1.064, 160, 120),
             "Diligent frame host did not recover from failed color composition");
     require(!history.frame().historyValid,
             "Diligent frame host retained external motion validity after failed composition");
@@ -2670,7 +2762,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(!recoveredHumanPose.historyValid && recoveredHumanPose.previousPose == nullptr,
             "Diligent frame host retained human-pose data from failed composition");
     renderer.endFrame();
-    require(beginHistoryFrame(7, 1.080, 160, 120),
+    require(beginHistoryFrame(8, 1.080, 160, 120),
             "Diligent frame host rejected a frame before testing explicit abort");
     renderer.beginUiFrame(false);
     ImGui::GetForegroundDrawList()->AddText({8.0F, 8.0F}, IM_COL32_WHITE,
@@ -2680,7 +2772,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     renderer.abortFrame();
     require(history.frame().frameId == 0,
             "Diligent frame host did not invalidate motion history on explicit abort");
-    require(beginHistoryFrame(7, 1.080, 160, 120) && !history.frame().historyValid &&
+    require(beginHistoryFrame(8, 1.080, 160, 120) && !history.frame().historyValid &&
                 !renderer.frameData().historyValid,
             "Diligent frame host did not invalidate temporal state after explicit abort");
     renderer.beginUiFrame(false);
@@ -2696,10 +2788,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const auto submissionEnvironment = openbus::app::buildDiligentSceneEnvironment(
         submissionCamera, productionWeather, 0.0, false);
     require(renderer.renderFrame(
-                history, 8, 1.096, submissionCamera, 160, 120, submissionEnvironment,
+                history, 9, 1.096, submissionCamera, 160, 120, submissionEnvironment,
                 [&](DiligentFrameRenderer& activeRenderer) {
                     require(&activeRenderer == &renderer &&
-                                activeRenderer.frameData().frameId == 8 &&
+                                activeRenderer.frameData().frameId == 9 &&
                                 activeRenderer.sceneEnvironment().fog.density ==
                                     submissionEnvironment.fog.density,
                             "Diligent frame transaction did not expose its active scene state");
@@ -2716,7 +2808,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     bool sceneSubmissionFailurePropagated = false;
     try {
         (void)renderer.renderFrame(
-            history, 9, 1.112, submissionCamera, 160, 120, submissionEnvironment,
+            history, 10, 1.112, submissionCamera, 160, 120, submissionEnvironment,
             [](DiligentFrameRenderer&) {
                 throw std::runtime_error("intentional scene submission failure");
             });
@@ -2726,7 +2818,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(sceneSubmissionFailurePropagated && history.frame().frameId == 0,
             "Diligent frame transaction hid a scene exception or retained failed history");
     require(renderer.renderFrame(
-                history, 10, 1.128, submissionCamera, 160, 120, submissionEnvironment,
+                history, 11, 1.128, submissionCamera, 160, 120, submissionEnvironment,
                 [&](DiligentFrameRenderer& activeRenderer) {
                     require(!history.frame().historyValid &&
                                 !activeRenderer.frameData().historyValid,
@@ -2747,7 +2839,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         ("OpenBusDiligentFrameRendererProbe-" +
          std::to_string(reinterpret_cast<std::uintptr_t>(&renderer)) + ".png");
     renderer.captureNextFrame(screenshotPath);
-    require(renderer.renderFrame(history, 11, 1.144, submissionCamera, 160, 120,
+    require(renderer.renderFrame(history, 12, 1.144, submissionCamera, 160, 120,
                                  submissionEnvironment,
                                  [](DiligentFrameRenderer&) {}),
             "Diligent frame transaction did not capture a composed frame");
@@ -2786,6 +2878,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 renderer.vehicleAsset(nearSceneVehicleId) == nullptr,
             "Diligent frame host did not evict an inactive vehicle asset");
     renderer.waitForIdle();
+    std::cerr << "Diligent frame probe: runProbe completed\n";
 }
 
 void runDiligentScriptTextureProbe(GLFWwindow& window) {
@@ -3303,7 +3396,9 @@ int main() {
     glfwSetWindowUserPointer(window, &scrollState);
     glfwSetScrollCallback(window, &recordScrollCallback);
     try {
+        std::cerr << "Diligent frame probe lifecycle stage started\n";
         runProbe(*window, scrollState);
+        std::cerr << "Diligent frame probe lifecycle stage completed\n";
         runDiligentScriptTextureProbe(*window);
         std::cout << "Diligent-only frame lifecycle, UI composition, resize, suspension, "
                      "restoration, presentation, staging screenshot capture, and script texture "

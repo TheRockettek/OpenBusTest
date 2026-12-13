@@ -197,7 +197,9 @@ int main(int argc, char** argv) {
     const std::filesystem::path unsupportedPath = root / "unsupported.bus";
     {
         std::ofstream output(unsupportedPath);
-        output << "[model]\nmodel.cfg\n";
+        output << "[model]\nmodel.cfg\n"
+                  "[friendlyname_inv]\nMercedes-Benz\nCitaro E400 inverse\nNight blue\n"
+                  "[couple_front]\ntrailer.bus\nTRUE\n";
         for (const std::string& keyword : unsupportedKeywords) {
             output << '[' << keyword << "]\n";
             output << "payload\n";
@@ -225,11 +227,44 @@ int main(int argc, char** argv) {
                 return entry.keyword == "unknown_probe_keyword" &&
                        entry.message == "unknown vehicle keyword";
             });
+        const std::array<std::string, 3> expectedInverseFriendlyName = {
+            "Mercedes-Benz", "Citaro E400 inverse", "Night blue"};
+        const std::array<std::string, 2> expectedFrontCouplingPayload = {"trailer.bus", "TRUE"};
         if (unsupported.diagnostics.hasErrors() || unknown == unsupported.diagnostics.entries.end() ||
-            unsupported.rollingResistanceForceNewtons != 1250.0) {
+            unsupported.rollingResistanceForceNewtons != 1250.0 ||
+            !unsupported.inverseFriendlyName ||
+            *unsupported.inverseFriendlyName != expectedInverseFriendlyName ||
+            !unsupported.frontCouplingPayload ||
+            *unsupported.frontCouplingPayload != expectedFrontCouplingPayload) {
             std::cerr << "Unsupported vehicle records disrupted later supported directives\n";
             return 1;
         }
+    }
+    const std::filesystem::path malformedMetadataPath = root / "malformed_metadata.bus";
+    {
+        std::ofstream output(malformedMetadataPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[friendlyname_inv]\n"
+                  "[rollwiderstand]\n1450\n"
+                  "[couple_front]\ntrailer.bus\n"
+                  "[ai_deltaheight]\n0.25\n";
+    }
+    const VehicleConfig malformedMetadata =
+        loadVehicleConfig(malformedMetadataPath, VehicleFileKind::Bus, false);
+    bool inversePayloadError = false;
+    bool couplingPayloadError = false;
+    for (const ConfigurationDiagnostic& diagnostic : malformedMetadata.diagnostics.entries) {
+        if (diagnostic.severity != ConfigurationDiagnostic::Severity::Error) {
+            continue;
+        }
+        inversePayloadError |= diagnostic.keyword == "friendlyname_inv";
+        couplingPayloadError |= diagnostic.keyword == "couple_front";
+    }
+    if (!inversePayloadError || !couplingPayloadError ||
+        malformedMetadata.rollingResistanceForceNewtons != 1450.0 ||
+        !malformedMetadata.hasAiDeltaHeight || malformedMetadata.frontCouplingPayload) {
+        std::cerr << "Malformed metadata records consumed a following vehicle directive\n";
+        return 1;
     }
     const std::filesystem::path couplingPointsPath = root / "coupling_points.bus";
     {

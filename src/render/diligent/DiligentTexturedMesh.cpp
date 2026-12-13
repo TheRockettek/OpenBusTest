@@ -813,7 +813,8 @@ float4 shade(PixelInput input)
     float3 emissionRestore = saturate(EmissionParameters.rgb);
     float3 restoreColor = emissionRestore + lightmapRestore * (1.0 - emissionRestore);
     surface.rgb = lerp(directionalColor, diffuseReflectance, restoreColor);
-    if (!useTextTexture && PointLightParameters.y != 0)
+    if (!useTextTexture && LightDiffuseParameters.w > 0.0 &&
+        any(SpecularParameters.rgb > 0.0))
     {
         float viewLength = length(input.ViewPosition);
         float3 viewDirection = viewLength > 0.000001
@@ -843,6 +844,13 @@ float4 shade(PixelInput input)
             surface.rgb += SpecularParameters.rgb * LightDiffuseParameters.rgb *
                            (specular * LightDiffuseParameters.w * directionalShadow);
         }
+    }
+    if (!useTextTexture && PointLightParameters.y != 0)
+    {
+        float viewLength = length(input.ViewPosition);
+        float3 viewDirection = viewLength > 0.000001
+                                   ? -input.ViewPosition / viewLength
+                                   : float3(0.0, 0.0, 1.0);
     }
     float3 localLightReflectance = diffuseReflectance;
     float3 localLightContribution = float3(0.0, 0.0, 0.0);
@@ -997,13 +1005,7 @@ DepthPixelOutput mainDepth(PixelInput input)
     output.LinearDepth = max(-input.ViewPosition.z, 0.0);
     return output;
 }
-struct MotionPixelOutput
-{
-    float4 Color : SV_TARGET0;
-    float2 Motion : SV_TARGET1;
-    float Validity : SV_TARGET2;
-};
-void computeMotion(PixelInput input, out float2 motion, out float validity)
+bool computeMotion(PixelInput input, out float2 motion)
 {
     bool previousPositionValid =
         input.Motion.x > 0.5 && input.PreviousClipPosition.w > 0.000001 &&
@@ -1018,13 +1020,33 @@ void computeMotion(PixelInput input, out float2 motion, out float validity)
     motion = previousPositionValid
                  ? (previousNdc - currentNdc) * (input.Viewport.zw * 0.5)
                  : float2(0.0, 0.0);
-    validity = previousPositionValid ? 1.0 : 0.0;
+    return previousPositionValid;
 }
+struct MotionPixelOutput
+{
+    float4 Color : SV_TARGET0;
+    float2 Motion : SV_TARGET1;
+    float Validity : SV_TARGET2;
+};
 MotionPixelOutput mainMotion(PixelInput input)
 {
     MotionPixelOutput output;
     output.Color = shade(input);
-    computeMotion(input, output.Motion, output.Validity);
+    const bool validHistory =
+        input.Motion.x > 0.5 && input.PreviousClipPosition.w > 0.000001 &&
+        input.CurrentClipPosition.w > 0.000001;
+    const float2 previousNdc =
+        validHistory ? input.PreviousClipPosition.xy / input.PreviousClipPosition.w
+                     : float2(0.0, 0.0);
+    const float2 currentNdc =
+        validHistory ? input.CurrentClipPosition.xy / input.CurrentClipPosition.w
+                     : float2(0.0, 0.0);
+    output.Motion =
+        validHistory ? (previousNdc - currentNdc) * (input.Viewport.zw * 0.5)
+                     : float2(0.0, 0.0);
+    output.Validity =
+        input.Motion.x * step(0.0000011, input.PreviousClipPosition.w) *
+        step(0.0000011, input.CurrentClipPosition.w);
     return output;
 }
 struct MotionDepthPixelOutput
@@ -1038,7 +1060,7 @@ MotionDepthPixelOutput mainMotionDepth(PixelInput input)
 {
     MotionDepthPixelOutput output;
     output.Color = shade(input);
-    computeMotion(input, output.Motion, output.Validity);
+    output.Validity = computeMotion(input, output.Motion) ? 1.0 : 0.0;
     output.LinearDepth = max(-input.ViewPosition.z, 0.0);
     return output;
 }

@@ -70,19 +70,19 @@ void verifyDiligentPrimitiveRendering(Diligent::IRenderDevice& device,
     context.SetRenderTargets(1, &colorView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     const float clear[] = {0, 0, 0, 1};
     context.ClearRenderTarget(colorView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0f, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0f, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
 
     DiligentPrimitiveRenderer renderer(device, colorDesc.Format, depthDesc.Format);
     const std::array<PrimitiveVertex, 3> nearTriangle = {{
-        {-0.4f, -0.5f, -0.5f, 1, 0, 0},
-        {0.4f, -0.5f, -0.5f, 1, 0, 0},
-        {0.0f, 0.5f, -0.5f, 1, 0, 0},
+        {-0.4f, -0.5f, 0.5f, 1, 0, 0},
+        {0.4f, -0.5f, 0.5f, 1, 0, 0},
+        {0.0f, 0.5f, 0.5f, 1, 0, 0},
     }};
     const std::array<PrimitiveVertex, 3> farTriangle = {{
-        {-0.8f, -0.8f, 0.5f, 0, 0, 1},
-        {0.8f, -0.8f, 0.5f, 0, 0, 1},
-        {0.0f, 0.8f, 0.5f, 0, 0, 1},
+        {-0.8f, -0.8f, -0.5f, 0, 0, 1},
+        {0.8f, -0.8f, -0.5f, 0, 0, 1},
+        {0.0f, 0.8f, -0.5f, 0, 0, 1},
     }};
     const Matrix4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     Matrix4 translated = identity;
@@ -223,7 +223,7 @@ void verifyDiligentPrimitiveRendering(Diligent::IRenderDevice& device,
                 return static_cast<float>(
                     (components[axis] - (minimum[axis] + maximum[axis]) * 0.5) * 1.6 / extent);
             };
-            vertices.push_back({project(axes[0]), project(axes[1]), 0.0f, 0.0f, 1.0f, 0.0f});
+            vertices.push_back({project(axes[0]), project(axes[1]), 0.5f, 0.0f, 1.0f, 0.0f});
             float u = 0.0f;
             float v = 0.0f;
             if (index.texCoord > 0 &&
@@ -233,14 +233,14 @@ void verifyDiligentPrimitiveRendering(Diligent::IRenderDevice& device,
                 v = static_cast<float>(1.0 - uv.v);
                 ++textureCoordinateCount;
             }
-            texturedVertices.push_back({project(axes[0]), project(axes[1]), 0.0f, u, v,
+            texturedVertices.push_back({project(axes[0]), project(axes[1]), 0.5f, u, v,
                                         0.0f, 0.0f, 0.0f, 1.0f});
         }
     }
 
     context.SetRenderTargets(1, &colorView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(colorView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0f, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0f, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.draw(context, vertices, identity, identity);
     context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
@@ -289,7 +289,7 @@ void verifyDiligentPrimitiveRendering(Diligent::IRenderDevice& device,
     DiligentTexturedMeshRenderer texturedRenderer(device, colorDesc.Format, depthDesc.Format);
     context.SetRenderTargets(1, &colorView, depthView, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     context.ClearRenderTarget(colorView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0f, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0f, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     texturedRenderer.draw(context, texturedMesh, *textureView, identity);
     context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);

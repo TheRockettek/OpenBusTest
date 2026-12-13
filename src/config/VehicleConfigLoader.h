@@ -108,6 +108,7 @@ struct VehicleConfig {
     std::string friendlyManufacturer;
     std::string friendlyVehicleName;
     std::string friendlyDefaultPaint;
+    std::optional<std::array<std::string, 3>> inverseFriendlyName;
     std::string description;
     std::optional<int> vehicleType;
     std::filesystem::path modelPath;
@@ -129,6 +130,7 @@ struct VehicleConfig {
     bool hasAiDeltaHeight = false;
     double inverseMinimumTurnRadius = 0.0;
     bool hasInverseMinimumTurnRadius = false;
+    std::optional<std::array<std::string, 2>> frontCouplingPayload;
     std::optional<std::array<double, 3>> frontCouplingPoint;
     std::optional<std::array<double, 3>> rearCouplingPoint;
     std::optional<VehicleCouplingCharacter> frontCouplingCharacter;

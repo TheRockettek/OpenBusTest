@@ -729,6 +729,12 @@ for alignment is not mistaken for supporting it.
   non-negative view indexes and labels, including repeated entries. The
   player timetable UI now offers selectors that jump to the associated driver
   cameras; native schedule/ticket panel behavior remains unimplemented.
+- [~] `[friendlyname_inv]` and `[couple_front]` payloads are consumed and
+  retained as metadata so later records stay synchronized. Native
+  lookup/selection and front-coupling runtime behavior are not implemented;
+  do not treat this parser support as feature parity. `OpenBusVehicleConfigProbe`
+  verifies both payloads are retained verbatim, malformed records do not
+  consume following keywords, and later supported records still parse.
 - [~] `[cog]` coordinates are retained and its positive z value supplies the
   physics CG height when `[schwerpunkt]` is absent. `[schwerpunkt]` takes
   precedence regardless of record order, with a warning if heights disagree;
@@ -1286,6 +1292,10 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   their timetable routes and pause outside active tiles. The startup pool
   remains the hard capacity; validate long-distance streaming and population
   refill in-game.
+  Focused validation during the compatibility audit passed 15/15 AI-traffic,
+  worker, junction, queue, and articulated-traffic probes in the existing
+  Windows x64 Ninja build. These checks do not establish native density
+  semantics, actor-retirement parity, or a matched OMSI result.
   When no complete timetable match exists, a route following at least two
   consecutive entries from the timetable's first checkpoint may use an
   explicitly logged, itinerary-inaccurate prefix fallback. It stops at the
@@ -1467,15 +1477,32 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   cover the reservation logic. Weekday schedules derive their starting
   weekday from the map
   system calendar (`Day`, `Month`, `Year`, and `DayOfYear`); the date and time
-  variables advance with elapsed simulation time. Verify native units,
-  interpolation, and time-of-day policy before treating the behavior as
-  OMSI-compatible.
+  variables advance with elapsed simulation time. Native road/passenger
+  interpolation and bounded target consumers are now traced statically; verify
+  second-value units, endpoint-flag defaults, empty/malformed behavior,
+  update cadence, factor semantics, and time-of-day policy before treating the
+  behavior as OMSI-compatible. Native `unsched_trafficdens.txt` schedules and
+  their weekday/Saturday/Sunday classes are also traced. Native mask default
+  and first-populated-class ordering are established; compare these with
+  OpenBus's specificity rule. Exact-date holiday edge cases, group-factor
+  effects, and final actor counts remain open.
 
 #### Remaining AI traffic implementation
 
 The entries above describe current behavior and its test coverage. These are
 the outstanding implementation and validation tasks:
 
+- [ ] Add OpenBus handling for the native global AI settings
+  `[AIPriorityScheduled]` and `[useLowAIList]`. They currently have no parser,
+  stored state, or setting-specific probe. The priority is numeric, defaults
+  to one, is checked against an upper bound of 255, and bounds ordered schedule
+  priority buckets; the low-list setting is a presence-only marker. The
+  installed corpus contains low-list and Chrono-updated variants, while
+  OpenBus's main AI-list load reads `ailists.cfg` and does not select low-list
+  variants. Native source-file scope, absent-marker defaults, and complete
+  fallback/error semantics still need resolution before implementation. Do
+  not treat route-rule `[trafficdensity]` or the supported unscheduled density
+  loader as equivalent to either setting.
 - [~] **Complete scheduled bus routes:** complete timetable matches are now
   preferred over partial itinerary matches. Cotterell startup has queued
   endpoint buses for line 12, U28, and one complete U18 route; other trips
@@ -1583,8 +1610,10 @@ the outstanding implementation and validation tasks:
   current use for actor lane offsets and passenger-side placement,
   `[backgroundimage]`, `[mapcam]`, `[moneysystem]`, `[ticketpack]`,
   `[repair_time_min]`, `[years]`, `[realyearoffset]`, `[standarddepot]`,
-  `[addseason]`, `[trafficdensity_road]`, and `[trafficdensity_passenger]` beyond the
-  provisional population multiplier above.
+  `[addseason]`, `[trafficdensity_road]`, and `[trafficdensity_passenger]` beyond
+  the provisional population-target scaling described in the compatibility
+  findings. Match density factors, curve validation/endpoints and missing-data
+  behavior to OMSI, and establish the complete actor lifecycle.
 - [~] Spline `skewStart`/`skewEnd` fields now drive a provisional longitudinal
   shear in rendered/collision road geometry. Verify the assumed units and
   formula against OMSI before treating it as compatible. `.sli`

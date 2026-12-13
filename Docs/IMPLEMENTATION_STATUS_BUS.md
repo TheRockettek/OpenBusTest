@@ -8,6 +8,8 @@ Scope: the vehicle `.bus` file, its model CFG, and the passenger-cabin/path file
 | --- | --- | --- |
 | `[fixed]`, `[scriptshare]` | Not implemented | BUS-level fixed/static selection and shared-script semantics are not applied. |
 | `[view_schedule]`, `[view_ticketselling]` | Partial | Parameterless markers retain the preceding driver-camera index; labelled index records and repeated entries are also retained. Runtime schedule/ticket view selection is not implemented. |
+| `[friendlyname_inv]` | Parsed only | Its three strings are retained separately; native lookup and selection behavior is not implemented. |
+| `[couple_front]` | Parsed only | Its two payload strings are retained verbatim; native front-coupling behavior is not implemented. |
 | `[cog]` | Partial | Its z coordinate supplies the physics height when `[schwerpunkt]` is absent. OpenBus gives `[schwerpunkt]` precedence and warns on disagreement; nonzero x/y offsets are retained and warned about but not applied. Native precedence is unverified. |
 | `[rollwiderstand]` | Active subset | A non-negative authored force in newtons opposes longitudinal motion; negative values are rejected, and when absent the previous mass-scaled OpenBus fallback is retained. Native OMSI physics parity remains unverified. |
 | `[rot_pnt_long]` | Partial | When `[inv_min_turnradius]` is present, the authored longitudinal point sets the steering-joint limit using its distance from the steerable axle (minimum 1 m; angle clamped to 10-60 degrees). Without it, the existing wheelbase-derived limit is preserved. Native parity remains unverified. |
@@ -19,6 +21,15 @@ Scope: the vehicle `.bus` file, its model CFG, and the passenger-cabin/path file
 | `[contact_shoe]`, `[rail_body_osc]` | Out of scope | Recognized with explicit diagnostics; rail/trolley contact and body-oscillation behavior are not applied. |
 | `[sound_ai]` | Partial | AI vehicle initialization selects the authored AI sound bank and falls back to `[sound]` when absent. AI ambient/spatial playback parity remains unverified. See [audio status](IMPLEMENTATION_STATUS_AUDIO.md). |
 | `[registration_automatic]`, `[registration_free]`, `[kmcounter_init]` | Partial | Registration selection/number seeding exist. `[registration_automatic]` accepts both a presence-only form and an optional explicit prefix. `OPENBUS_ODOMETER_MODE` selects `global` (default, shared across all models), `vehicle` (raw distance per `.bus` path), or `vehicle-default` (per-model raw distance plus `[kmcounter_init]`). Raw counters start at zero; fleet numbers and registrations do not affect them. Version-3 persistence keeps global and model counters separately; version-2 mileage is retained, while version-1 identity-based counters reset on migration. Full OMSI selection UI parity remains incomplete. |
+
+The native `[ai_brakeperformance]` record provides five floating-point values,
+defaulting to `1.6`, `0.6`, `0.3`, `0.2`, and `0.0`. Static tracing shows that
+the first three feed a conditional AI calculation, with an alternate path
+using only the first; the remaining two enter separate state-update paths.
+OpenBus currently reports this record as unsupported and applies none of the
+values. Their units, precise behavioral meanings, and quantitative impact are
+not established, so this finding does not define a safe equivalence or tuning
+rule.
 
 Other BUS gaps include the complete configurable input map and vehicle-family-specific view systems. The player runtime currently dispatches physical W/A/S/D transitions to scripts rather than implementing every OMSI input-context record.
 

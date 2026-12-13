@@ -12,6 +12,11 @@ This table summarizes the current implementation, not complete OMSI parity.
 Parser probes establish only the parser behavior they exercise; they do not
 prove end-to-end rendering or runtime semantics.
 
+For the feature-by-feature native comparison, intentional AI/lighting
+divergences, and validation blockers, see the
+[OMSI compatibility matrix](Docs/OMSI_COMPATIBILITY_MATRIX.md). It separates
+OpenBus regression evidence from actual native-parity evidence.
+
 For repeatable in-game scenario setup, runtime diagnostics, and screenshots, see
 the [opt-in game control HTTP API](Docs/GAME_CONTROL_HTTP_API.md).
 

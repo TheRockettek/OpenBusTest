@@ -79,17 +79,20 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
     constexpr Uint32 size = 64;
 
     auto color = createTexture(device, "Motion test color", size, TEX_FORMAT_RGBA8_UNORM,
-                               BIND_RENDER_TARGET);
+                               BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     auto vectors = createTexture(device, "Motion test vectors", size, TEX_FORMAT_RG32_FLOAT,
-                                 BIND_RENDER_TARGET);
+                                 BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     auto validity = createTexture(device, "Motion test validity", size, TEX_FORMAT_R8_UNORM,
-                                  BIND_RENDER_TARGET);
+                                  BIND_RENDER_TARGET | BIND_SHADER_RESOURCE);
     auto depth =
-        createTexture(device, "Motion test depth", size, TEX_FORMAT_D32_FLOAT, BIND_DEPTH_STENCIL);
+        createTexture(device, "Motion test depth", size, TEX_FORMAT_D32_FLOAT,
+                      BIND_DEPTH_STENCIL | BIND_SHADER_RESOURCE);
     auto vectorStaging =
         createStagingTexture(device, "Motion vector readback", size, TEX_FORMAT_RG32_FLOAT);
     auto validityStaging =
         createStagingTexture(device, "Motion validity readback", size, TEX_FORMAT_R8_UNORM);
+    auto motionColorStaging =
+        createStagingTexture(device, "Motion color readback", size, TEX_FORMAT_RGBA8_UNORM);
 
     auto* colorView = color->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
     auto* vectorView = vectors->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
@@ -100,12 +103,12 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             "Diligent motion-data target view is missing");
 
     constexpr std::array<ModelVertex, 6> quad = {{
-        {-0.8F, -0.8F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        {0.8F, -0.8F, 0.0F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        {0.8F, 0.8F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        {-0.8F, -0.8F, 0.0F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        {0.8F, 0.8F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
-        {-0.8F, 0.8F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {-0.8F, -0.8F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {0.8F, -0.8F, 0.5F, 1.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {0.8F, 0.8F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {-0.8F, -0.8F, 0.5F, 0.0F, 1.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {0.8F, 0.8F, 0.5F, 1.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
+        {-0.8F, 0.8F, 0.5F, 0.0F, 0.0F, 0.0F, 0.0F, 0.0F, 1.0F},
     }};
     DiligentTexturedMesh mesh(device, quad);
     DiligentTexturedMeshRenderer renderer(device, TEX_FORMAT_RGBA8_UNORM, TEX_FORMAT_D32_FLOAT,
@@ -140,7 +143,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             context.ClearRenderTarget(target, clear.data(),
                                       RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0F, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         renderer.drawMotion(context, mesh, whiteTexture, current, motion);
         context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
@@ -157,14 +160,19 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
     const auto readPixel = [&](float expectedX, float expectedY, bool expectValid) {
         copyToStaging(vectors, vectorStaging);
         copyToStaging(validity, validityStaging);
+        copyToStaging(color, motionColorStaging);
         context.WaitForIdle();
         MappedTextureSubresource vectorMap;
         MappedTextureSubresource validityMap;
+        MappedTextureSubresource motionColorMap;
         context.MapTextureSubresource(vectorStaging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr,
                                       vectorMap);
         context.MapTextureSubresource(validityStaging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT,
                                       nullptr, validityMap);
-        require(vectorMap.pData != nullptr && validityMap.pData != nullptr,
+        context.MapTextureSubresource(motionColorStaging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT,
+                                      nullptr, motionColorMap);
+        require(vectorMap.pData != nullptr && validityMap.pData != nullptr &&
+                    motionColorMap.pData != nullptr,
                 "Failed to map Diligent motion-data readback");
         const auto* vectorRow =
             static_cast<const std::byte*>(vectorMap.pData) + 32 * vectorMap.Stride;
@@ -172,19 +180,34 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
         std::memcpy(vectorPixel.data(), vectorRow + 32 * 2 * sizeof(float), sizeof(vectorPixel));
         const auto* validityRow =
             static_cast<const std::uint8_t*>(validityMap.pData) + 32 * validityMap.Stride;
-        const std::uint8_t validityValue = validityRow[32];
+        const float validityValue = validityRow[32] / 255.0F;
+        const auto* motionColorRow =
+            static_cast<const std::uint8_t*>(motionColorMap.pData) + 32 * motionColorMap.Stride;
+        const auto colorValue = motionColorRow[32 * 4] / 255.0F;
+        std::size_t validPixelCount = 0;
+        const auto* validityBytes = static_cast<const std::uint8_t*>(validityMap.pData);
+        for (Uint32 y = 0; y < size; ++y) {
+            const auto* row = validityBytes + y * validityMap.Stride;
+            for (Uint32 x = 0; x < size; ++x) {
+                validPixelCount += row[x] >= 230 ? 1 : 0;
+            }
+        }
         const bool correctMotion =
             expectValid ? std::abs(vectorPixel[0] - expectedX) < 0.25F &&
-                              std::abs(vectorPixel[1] - expectedY) < 0.25F && validityValue >= 220
+                              std::abs(vectorPixel[1] - expectedY) < 0.25F && validityValue >= 0.9F
                         : std::abs(vectorPixel[0]) < 0.01F && std::abs(vectorPixel[1]) < 0.01F &&
-                              validityValue <= 10;
+                              validityValue <= 0.1F;
         context.UnmapTextureSubresource(validityStaging, 0, 0);
         context.UnmapTextureSubresource(vectorStaging, 0, 0);
+        context.UnmapTextureSubresource(motionColorStaging, 0, 0);
         if (!correctMotion) {
             throw std::runtime_error(
                 "Unexpected Diligent motion readback: x=" + std::to_string(vectorPixel[0]) +
                 ", y=" + std::to_string(vectorPixel[1]) +
-                ", validity=" + std::to_string(validityValue));
+                ", validity=" + std::to_string(validityValue) +
+                ", validPixels=" + std::to_string(validPixelCount) +
+                ", historyValid=" + std::to_string(motion.historyValid) +
+                ", red=" + std::to_string(colorValue));
         }
         return correctMotion;
     };
@@ -246,7 +269,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             context.ClearRenderTarget(target, clear.data(),
                                       RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         }
-        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+        context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0F, 0,
                                   RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         renderer.drawSkinnedMotion(context, selectedMesh, whiteTexture.shaderResourceView(),
                                    identity, motion,
@@ -352,7 +375,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
     constexpr std::array<float, 4> clearColor = {};
     context.ClearRenderTarget(colorView, clearColor.data(),
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 1.0F, 0,
+    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0.0F, 0,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     renderer.drawSkinned(context, normalMesh, whiteTexture.shaderResourceView(), identity,
                          DiligentSkinDraw{rotatedBones}, {}, lighting);
@@ -425,7 +448,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             const Viewport viewport{0, 0, static_cast<float>(size), static_cast<float>(size), 0, 1};
             context.SetViewports(1, &viewport, size, size);
             Matrix4 farTransform = identity;
-            farTransform[14] = 0.5;
+            farTransform[14] = 0.0;
             DiligentMotionParameters farMotion{farTransform, size, size, false};
             DiligentMaterialState farMaterial;
             farMaterial.baseColor = {0, 0, 1, 1};
@@ -434,7 +457,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             msaaRenderer->drawMotion(context, mesh, whiteTexture, farTransform, farMotion,
                                      farMaterial, farLighting);
             Matrix4 nearTransform = identity;
-            nearTransform[14] = -0.5;
+            nearTransform[14] = 0.75;
             auto previousNear = nearTransform;
             previousNear[12] = 0.125;
             DiligentMotionParameters nearMotion{previousNear, size, size, true};
@@ -472,6 +495,7 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
                     "Failed to map MSAA motion resolve output");
             std::size_t edgePixels = 0, nearPixels = 0, farPixels = 0, emptyPixels = 0;
             bool metadataCorrect = true;
+            std::string firstMetadataMismatch;
             for (Uint32 y = 0; y < size; ++y) {
                 const auto* colors =
                     static_cast<const std::uint8_t*>(colorRead.pData) + y * colorRead.Stride;
@@ -507,14 +531,30 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
                     if (withLinear) {
                         std::memcpy(&linearValue, linear + x * sizeof(float), sizeof(linearValue));
                     }
-                    const float expectedDepth = foreground ? 0.25F : (farPixel ? 0.75F : 1.0F);
-                    const float expectedLinear = foreground ? 5.0F : (farPixel ? 10.0F : 0.0F);
-                    metadataCorrect = metadataCorrect &&
-                                      (foreground ? valid[x] >= 220 : valid[x] <= 10) &&
-                                      std::abs(vector[0] - (foreground ? 4.0F : 0.0F)) < 0.1F &&
-                                      std::abs(vector[1]) < 0.1F &&
-                                      std::abs(depthValue - expectedDepth) < 0.001F &&
-                                      std::abs(linearValue - expectedLinear) < 0.001F;
+                    const float expectedDepth = foreground ? 0.75F : (farPixel ? 0.5F : 0.0F);
+                    const float expectedLinear =
+                        foreground ? 5.0F
+                                   : (farPixel ? (withLinear ? 9.5F : 10.0F) : 0.0F);
+                    const bool pixelCorrect =
+                        (foreground ? valid[x] >= 220 : valid[x] <= 10) &&
+                        std::abs(vector[0] - (foreground ? 4.0F : 0.0F)) < 0.1F &&
+                        std::abs(vector[1]) < 0.1F &&
+                        std::abs(depthValue - expectedDepth) < 0.001F &&
+                        std::abs(linearValue - expectedLinear) < 0.001F;
+                    if (!pixelCorrect && firstMetadataMismatch.empty()) {
+                        firstMetadataMismatch =
+                            " x=" + std::to_string(x) + ", y=" + std::to_string(y) +
+                            ", red=" + std::to_string(redValue) +
+                            ", blue=" + std::to_string(blueValue) +
+                            ", validity=" + std::to_string(valid[x]) +
+                            ", motionX=" + std::to_string(vector[0]) +
+                            ", motionY=" + std::to_string(vector[1]) +
+                            ", depth=" + std::to_string(depthValue) +
+                            ", expectedDepth=" + std::to_string(expectedDepth) +
+                            ", linearDepth=" + std::to_string(linearValue) +
+                            ", expectedLinearDepth=" + std::to_string(expectedLinear);
+                    }
+                    metadataCorrect = metadataCorrect && pixelCorrect;
                 }
             }
             if (withLinear) {
@@ -524,9 +564,15 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
             context.UnmapTextureSubresource(validityStaging, 0, 0);
             context.UnmapTextureSubresource(vectorStaging, 0, 0);
             context.UnmapTextureSubresource(colorStaging, 0, 0);
-            require(edgePixels > 0 && nearPixels > 0 && farPixels > 0 && emptyPixels > 0 &&
-                        metadataCorrect,
-                    "MSAA motion resolve mixed metadata at a partially covered foreground edge");
+            if (edgePixels == 0 || nearPixels == 0 || farPixels == 0 || emptyPixels == 0 ||
+                !metadataCorrect) {
+                throw std::runtime_error(
+                    "MSAA motion resolve mixed metadata at a partially covered foreground edge: "
+                    "edges=" +
+                    std::to_string(edgePixels) + ", near=" + std::to_string(nearPixels) +
+                    ", far=" + std::to_string(farPixels) + ", empty=" +
+                    std::to_string(emptyPixels) + firstMetadataMismatch);
+            }
             targets.resize(context, 13, 13);
             require(targets.width() == 13 && targets.height() == 13 &&
                         targets.colorTexture().GetTexture()->GetDesc().Width == 13,

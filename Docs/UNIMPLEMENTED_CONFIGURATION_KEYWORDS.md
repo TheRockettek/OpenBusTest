@@ -50,6 +50,8 @@ and [scenery status](IMPLEMENTATION_STATUS_SCENERY.md) for full limitations.
 | --- | --- | --- |
 | `[fixed]`, `[scriptshare]` | Not implemented | BUS-level fixed/static selection and shared-script semantics are not applied. |
 | `[view_schedule]`, `[view_ticketselling]` | Partial | Camera markers and labelled view indexes are retained, including repeated entries; runtime selection behavior remains unimplemented and is diagnosed. |
+| `[friendlyname_inv]` | Parsed only | Its three strings are retained separately; native lookup and selection behavior is not implemented. |
+| `[couple_front]` | Parsed only | Its two payload strings are retained verbatim; native front-coupling behavior is not implemented. |
 | `[cog]` | Pending Validation | Its z coordinate supplies the CG height when `[schwerpunkt]` is absent. `[schwerpunkt]` takes precedence with a warning on disagreement; nonzero x/y offsets are retained and warned about but not applied. Native precedence remains unverified. |
 | `[rollwiderstand]`, `[ai_deltaheight]`, `[sound_ai]` | Pending Validation | Working subsets exist; native physics, placement, and AI audio parity remain unverified. |
 | `[rot_pnt_long]` | Pending Validation | With `[inv_min_turnradius]`, the coordinate affects the steering-joint limit using the distance from the steerable axle (minimum 1 m; angle clamped to 10-60 degrees); absent values preserve the wheelbase fallback. Native parity remains unverified. |
@@ -161,6 +163,40 @@ reported configuration context; no semantics or aliases are inferred:
 | `[pos_x]`, `[pos_y]`, `[dir_x]`, `[dir_y]`, `[up_x]`, `[up_y]` in scenery-object attachments | Not implemented | Attachment operations are not applied; coordinate and direction semantics remain unverified. |
 | `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
 | `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |
+
+### Native AI-list settings not implemented
+
+The static compatibility audit identified these native AI-list settings, but
+OpenBus currently has no parser, stored state, runtime use, or focused probe
+for either:
+
+| Setting | Native behavior established so far | OpenBus status |
+|---|---|---|
+| `[AIPriorityScheduled]` | Defaults to one, is checked against an upper bound of 255 before storage as a byte, and bounds an ordered pass over schedule-record priority bytes. The native writer emits a numeric value; the record schema and all allocation effects remain unresolved. | **Not implemented** |
+| `[useLowAIList]` | A presence-only marker enables low-list preference; the native writer emits it only when the stored flag is enabled. Selection then checks available standard or low AI-list variants in the observed precedence order. Missing-marker defaults and all fallback/error cases remain unresolved. | **Not implemented** |
+
+OpenBus's main map AI-list load reads `ailists.cfg`; its separate Chrono path
+can parse a supplied update list. Neither path selects low-list variants using
+`[useLowAIList]`, and the scheduled-priority setting has no equivalent
+runtime input. The installed OMSI corpus contains both low and Chrono-updated
+AI-list files, so these unsupported inputs are exercised by real map content.
+
+These AI-list settings are input-compatibility gaps, not part of the
+intentional difference in AI route-choice or motion algorithms. OpenBus route-
+rule `[trafficdensity]` and its unscheduled-density loader are separate from
+the global curves. The global `[trafficdensity_road]` and
+`[trafficdensity_passenger]` sections are parsed and applied to fixed-base
+road/human population targets, with human changes managed through a
+preallocated actor pool. This is only a partial analogue: there is no
+`[AIPassFactor]` input or native passenger group/state association and
+seat-reservation behavior, and curve validation, endpoint policy, and
+missing-data behavior are not fully matched. Native `unsched_trafficdens.txt`
+and OpenBus's same-named input both represent group-specific density schedules;
+the weekday/Saturday/Sunday classes align, but OpenBus does not apply the
+native exact-date holiday override. Native parsing preserves the first
+populated curve per class, while OpenBus selects the most-specific matching
+mask; this static difference is documented, but schedule-order fixtures and
+downstream group-factor/actor-count effects still need validation.
 
 Other warnings in that process included repeated empty `[matl_transmap]`
 records, map timetable-origin diagnostics, and a small set of missing
