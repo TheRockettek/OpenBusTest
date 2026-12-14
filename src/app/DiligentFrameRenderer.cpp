@@ -28,6 +28,7 @@
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/DeviceContext.h>
+#include <Graphics/GraphicsEngine/interface/Query.h>
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>
 #include <Graphics/GraphicsEngine/interface/Texture.h>
 #include <Graphics/GraphicsEngine/interface/TextureView.h>
@@ -185,6 +186,9 @@ struct DiligentFrameRenderer::Impl {
     };
 
     DiligentVulkanFrame frame;
+    Diligent::RefCntAutoPtr<Diligent::IQuery> benchmarkDurationQuery;
+    bool benchmarkDurationQueryActive = false;
+    bool benchmarkDurationQueryPending = false;
     DiligentMultisamplingSelection multisamplingSelection;
     std::unique_ptr<DiligentTexture2D> fallbackTexture;
     DiligentSceneFrame scene;
@@ -561,6 +565,54 @@ Diligent::IRenderDevice& DiligentFrameRenderer::device() const noexcept {
 
 Diligent::IDeviceContext& DiligentFrameRenderer::immediateContext() const noexcept {
     return impl_->frame.immediateContext();
+}
+
+bool DiligentFrameRenderer::supportsGpuFrameTiming() const noexcept {
+    return device().GetDeviceInfo().Features.DurationQueries ==
+           Diligent::DEVICE_FEATURE_STATE_ENABLED;
+}
+
+void DiligentFrameRenderer::beginGpuFrameTiming() {
+    if (!supportsGpuFrameTiming()) {
+        throw std::runtime_error("Diligent duration queries are unavailable on this device");
+    }
+    if (impl_->benchmarkDurationQueryActive || impl_->benchmarkDurationQueryPending) {
+        throw std::logic_error("A Diligent GPU frame-timing query is already active or pending");
+    }
+    if (!impl_->benchmarkDurationQuery) {
+        const Diligent::QueryDesc description{Diligent::QUERY_TYPE_DURATION};
+        device().CreateQuery(description, &impl_->benchmarkDurationQuery);
+        if (!impl_->benchmarkDurationQuery) {
+            throw std::runtime_error("Could not create a Diligent GPU duration query");
+        }
+    }
+    immediateContext().BeginQuery(impl_->benchmarkDurationQuery);
+    impl_->benchmarkDurationQueryActive = true;
+}
+
+void DiligentFrameRenderer::endGpuFrameTiming() {
+    if (!impl_->benchmarkDurationQueryActive) {
+        throw std::logic_error("No Diligent GPU frame-timing query is active");
+    }
+    immediateContext().EndQuery(impl_->benchmarkDurationQuery);
+    impl_->benchmarkDurationQueryActive = false;
+    impl_->benchmarkDurationQueryPending = true;
+}
+
+double DiligentFrameRenderer::consumeGpuFrameTimeMilliseconds() {
+    if (!impl_->benchmarkDurationQueryPending) {
+        throw std::logic_error("No Diligent GPU frame-timing result is pending");
+    }
+    immediateContext().WaitForIdle();
+    Diligent::QueryDataDuration result{};
+    if (!impl_->benchmarkDurationQuery->GetData(&result, sizeof(result), true)) {
+        throw std::runtime_error("Diligent GPU duration query did not produce a result");
+    }
+    if (result.Frequency == 0) {
+        throw std::runtime_error("Diligent GPU duration query returned a zero frequency");
+    }
+    impl_->benchmarkDurationQueryPending = false;
+    return static_cast<double>(result.Duration) * 1000.0 / static_cast<double>(result.Frequency);
 }
 
 Diligent::Uint32 DiligentFrameRenderer::maximumAnisotropy() const noexcept {

@@ -6,6 +6,8 @@
 namespace openbus {
 
 inline constexpr double MAX_CLOUD_BASE_ABOVE_GROUND_METERS = 10000000.0;
+// Pause-menu, control API, and METAR changes use this simulation-time blend duration.
+inline constexpr double WEATHER_TRANSITION_DURATION_SECONDS = 30.0;
 
 enum class WeatherCloudType {
     Cumulus1,

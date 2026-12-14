@@ -1,6 +1,7 @@
 // Per-frame input polling, camera control and driver input accessors.
 
 #include "app/RenderLoopInternal.h"
+#include "app/RenderLoopInputPolicy.h"
 #include "app/SteamPresence.h"
 #include "render/RendererFramePresenter.h"
 
@@ -146,7 +147,7 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     const bool weatherWasPending = weatherSelection_.pending();
     const auto metarWeather = weatherSelection_.poll();
     if (metarWeather) {
-        SetWeather(*metarWeather);
+        TransitionWeather(*metarWeather);
         weatherUiMessage_ = weatherSelection_.status();
         weatherUiError_ = false;
         gameLog.Log(weatherUiMessage_);
@@ -168,15 +169,17 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     }
     const bool uiWantsKeyboard = imguiEnabled_ && ImGui::GetIO().WantCaptureKeyboard;
     const bool uiWantsText = imguiEnabled_ && ImGui::GetIO().WantTextInput;
-    const bool keyboardAvailable =
-        !imguiEnabled_ || !uiWantsKeyboard || pauseMenuOpen_ || debugMenuOpen_;
-    const bool gameKeyboardAvailable = !imguiEnabled_ || (!uiWantsKeyboard && !uiWantsText);
+    const bool keyboardAvailable = openbus::app::input::applicationKeyboardAvailable(
+        imguiEnabled_, uiWantsKeyboard, pauseMenuOpen_, debugMenuOpen_);
+    const bool gameKeyboardAvailable =
+        openbus::app::input::gameplayKeyboardAvailable(imguiEnabled_, uiWantsKeyboard, uiWantsText);
     const VehicleKeyBinding* pauseToggleBinding = openbus::input::findGameKeyBinding("sim_pause");
     const int pauseToggleKey =
         pauseToggleBinding != nullptr ? pauseToggleBinding->key : GLFW_KEY_UNKNOWN;
     const bool gameKeyboardCaptured = !gameKeyboardAvailable;
-    gameMouseInputCaptured_ = (imguiEnabled_ && ImGui::GetIO().WantCaptureMouse) ||
-                              (busOverridesEditorOpen_ && busOverridesWorldGizmoDragging_);
+    gameMouseInputCaptured_ = openbus::app::input::gameplayMouseCaptured(
+        imguiEnabled_, imguiEnabled_ && ImGui::GetIO().WantCaptureMouse,
+        busOverridesEditorOpen_ && busOverridesWorldGizmoDragging_);
     if (gameKeyboardCaptured && !gameKeyboardInputCaptured_ && playerVehicle_ != nullptr &&
         playerVehicle_->scripts) {
         const auto& bindings = vehicleKeyBindings();

@@ -181,9 +181,10 @@ neighboring files.
   preserving frame timing, simulation updates, menu/game state transitions, and error reporting.
   Remove the old OpenGL draw implementation and OpenGL ImGui backend from the production target;
   shared renderer/build dependencies remain to be separated.
-- [ ] Keep startup/menu controls working with the Diligent ImGui path. The current startup UI and
-  normal UI use the Diligent frame host when one is supplied, including UI-only menu frames; live
-  controls and input/settings parity remain unvalidated.
+- [~] Keep startup/menu controls working with the Diligent ImGui path. The current startup UI and
+  normal UI use the Diligent frame host when one is supplied, including UI-only menu frames. A
+  game-independent input-policy probe covers keyboard/text/mouse capture, pause/debug-menu keyboard
+  availability, and world-gizmo capture; live controls and input/settings parity remain unvalidated.
 
 **Done when:** the normal game can start, resize/suspend, render a frame, and shut down using only
 the Diligent backend, with no OpenGL context required.
@@ -580,8 +581,11 @@ composition matches the selected production graphics settings.
   FXAA/SMAA/off composition-filter changes. MSAA sample-count changes require a renderer restart.
 - [ ] Integrate any additional production post-processing effects.
 - [x] Persist Diligent temporal debug-view selection with graphics preferences.
-- [ ] Verify window/input behavior when the renderer owns no OpenGL context and while rendering is
-  suspended at zero drawable size.
+- [x] Verify window/input behavior when the renderer owns no OpenGL context and while rendering is
+  suspended at zero drawable size. `OpenBusDiligentFrameRendererProbe` asserts the GLFW window uses
+  `GLFW_NO_API`, exercises Diligent frame submission through zero-size suspension and restoration,
+  and checks scroll-callback chaining and cursor-policy state. Live device and window-manager
+  behavior beyond the hidden-window probe remains part of end-to-end validation.
 
 ### 8. Parity and supported-device validation
 

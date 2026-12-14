@@ -73,6 +73,7 @@ openbus_add_probe(OpenBusGameControlApiProbe GameControlApiProbe.cpp
     LIBS openbus_control openbus_http_headers openbus_json_headers Threads::Threads)
 openbus_add_probe(OpenBusSolarLightingProbe SolarLightingProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherEnvironmentProbe WeatherEnvironmentProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusWeatherTransitionProbe WeatherTransitionProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherSelectionProbe WeatherSelectionProbe.cpp LIBS openbus_core
     ARGS "${OPENBUS_SOURCE_ROOT}/metar/metar_station_details.csv")
 openbus_add_probe(OpenBusActiveMetarStationsProbe ActiveMetarStationsProbe.cpp LIBS openbus_core)
@@ -127,6 +128,9 @@ openbus_add_probe(OpenBusScopedSwapIntervalProbe ScopedSwapIntervalProbe.cpp LIB
 openbus_add_probe(OpenBusMousePickGeometryProbe MousePickGeometryProbe.cpp LIBS openbus_input)
 openbus_add_probe(OpenBusVehicleInputBindingsProbe VehicleInputBindingsProbe.cpp
     LIBS openbus_input)
+openbus_add_probe(OpenBusRenderLoopInputPolicyProbe RenderLoopInputPolicyProbe.cpp
+    LIBS openbus_core)
+target_include_directories(OpenBusRenderLoopInputPolicyProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 
 # Assets
 openbus_add_probe(OpenBusObjLoaderProbe ObjLoaderProbe.cpp LIBS openbus_assets)
@@ -200,6 +204,15 @@ openbus_add_probe(OpenBusMapWaterGeometryProbe MapWaterGeometryProbe.cpp LIBS op
 openbus_add_probe(OpenBusMapSurfaceGeometryProbe MapSurfaceGeometryProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusMapSceneryPlacementProbe MapSceneryPlacementProbe.cpp
     LIBS openbus_map)
+add_executable(OpenBusMapModelPositioningValidationProbe
+    MapModelPositioningValidationProbe.cpp
+    "${PROJECT_SOURCE_DIR}/tools/MapModelPositioningValidation.cpp"
+)
+target_include_directories(OpenBusMapModelPositioningValidationProbe PRIVATE
+    "${PROJECT_SOURCE_DIR}/tools")
+target_link_libraries(OpenBusMapModelPositioningValidationProbe PRIVATE openbus_map)
+add_test(NAME OpenBusMapModelPositioningValidationProbe
+    COMMAND OpenBusMapModelPositioningValidationProbe)
 openbus_add_probe(OpenBusSceneryMaterialRuntimeProbe SceneryMaterialRuntimeProbe.cpp
     LIBS openbus_map)
 openbus_add_probe(OpenBusMapCollisionBuilderProbe MapCollisionBuilderProbe.cpp LIBS openbus_map)

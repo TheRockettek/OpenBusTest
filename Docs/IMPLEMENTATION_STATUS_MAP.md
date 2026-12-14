@@ -4,11 +4,20 @@ Scope: `global.cfg`, tile `tile_<x>_<y>.map` records, terrain/ground-texture adj
 
 ## Real-world coordinate layout
 
-Plain maps retain the 300 m grid. `[worldcoordinates]` maps use zoom-16 Web Mercator
-rows counted north from the equator, with row-edge width
-`(40075016.69 / 65536) / cosh(2 * pi * row / 65536)` metres. A tile's authored
-horizontal span is the mean of its lower/upper edge widths; its height is the
-upper edge width.
+Plain maps retain the 300 m grid. For `[worldcoordinates]` maps, OpenBus currently
+uses the approximation `(40075016.69 / 65536) / cosh(2 * pi * row / 65536)` for
+row-edge width. A bounded decompilation trace instead shows the native tile helper
+computing `(40075016.69 / 65536) * cos(atan(exp(2 * pi * row / 65536)) - pi / 2)`;
+the tile-loader input normalization and row-plus-one edge lookup are statically
+traced, but the absolute world origin and runtime geographic interpretation are
+not. The traced angle formula maps finite inputs into (-90, 0) degrees, unlike
+the conventional inverse-Mercator expression; a different coordinate convention
+or an additional transform remains possible. The formulas differ materially,
+and substituting the traced helper directly breaks the existing Bristol
+cross-row road-join probe. Keep the current
+approximation until its coordinate frame is reconciled against OMSI runtime
+behavior. A tile's authored horizontal span is the mean of its lower/upper edge
+widths; its height is the upper edge width.
 
 OpenBus uses the median tile row's mean width for a continuous, map-specific
 runtime grid. Each tile's authored horizontal coordinates and mesh geometry are
@@ -32,6 +41,50 @@ avoid losing road-edge detail at large northings. Nearby reciprocal road endpoin
 still share a seam frame, reconciling small authored/projection discrepancies.
 `OpenBusMapCoordinatesProbe` covers Bristol cross-row joins, projected traffic/scenery,
 attachments, terrain/water, collision, inverse conversion, and GPU vertex precision.
+
+## Scenery model vertical-position check
+
+`OpenBusMapModelPositionCheck <OMSI-root>` scans direct child directories of
+`Maps`; add `--map <map-directory>` to check one map or
+`--terrain-tolerance <meters>` to adjust the warning threshold. The check is
+game-independent and uses the map placement, terrain, first-LOD O3D geometry,
+and authored spline elevation data. In addition to terrain clearance, it
+compares model vertices with nearby sampled spline centerlines: surfaces with
+at least five nearby vertices and at least three (or 5% of those vertices)
+within 1 m vertically are reported as `SPLINE_ALIGNED`. This prevents raised
+roads and junctions that agree with the authored road elevation from being
+reported as floating merely because they are above terrain. It is evidence of
+alignment, not proof of the rendered mesh or native behavior. Remaining
+terrain-clearance above the configured threshold is reported as potentially
+floating; clearance below its negative is potentially buried. Terrain-hole
+directives, missing assets, or unavailable visual geometry remain inconclusive
+when no spline match resolves the placement. A terrain-hole result is not a
+claim that the hole should be rendered or that the model is misplaced; native
+terrain-hole behavior is not implemented.
+
+The Berlin-Spandau scan identifies a likely height-mode mismatch in
+`Kreuz_MC`: an `Einm_Brunb_Whv` placement has authored Z 33.2, its SCO has no
+`[absheight]`, and sampled ground at its origin is 33.2 m. The current
+terrain-relative transform therefore places the origin at 66.4 m, with decoded
+surface vertices about 33.3 m above terrain and 33.3 m above nearby spline
+elevations. Its vertices do not align with any spline within the checker's
+12 m horizontal search radius. The representative
+`Kreuz_RUE` `Einm_Bahnstr_Bahnstr` has `[absheight]`; its mesh clearance is
+approximately -0.15 to +0.13 m. It also declares `[terrainhole]`, so terrain
+clearance alone cannot establish its rendered appearance. No runtime
+height-mode behavior is changed until the intended native semantics and
+asset-authored coordinate convention are established.
+
+The completed scan of 48 installed map directories checked 69,832 surface
+placements: 40,384 were spline-aligned, 27,700 were terrain-aligned, 1,223
+remain potentially floating, 62 potentially buried, and 427 cross terrain
+relief. Another 21 placements were inconclusive due to terrain-hole directives,
+14 lacked terrain samples, and one lacked visual geometry. Twenty-four maps
+had incomplete positioning inputs; Vienna_2005_Line_24A has no `[map]` tile
+records. The remaining floating candidates include 155 in Berlin-Spandau,
+including the cited `Kreuz_MC` placements. These are diagnostic candidates,
+not confirmed visual defects, and the scan exits nonzero when findings or
+incomplete inputs remain.
 
 ## Partial or unimplemented global/map records
 

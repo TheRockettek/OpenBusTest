@@ -912,6 +912,9 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::TextWrapped("%s", weatherPresetError_.c_str());
             ImGui::PopStyleColor();
         }
+        ImGui::TextDisabled(
+            "Numeric weather values blend over 30 seconds; precipitation and cloud types switch "
+            "at the end.");
         if (ImGui::Button("Reload presets"))
             weatherPresetsLoaded_ = false;
         if (!weatherPresets_.empty()) {
@@ -936,7 +939,7 @@ void RenderLoop::drawPauseMenuUi() {
             try {
                 const auto loaded = openbus::config::loadWeatherPreset(
                     weatherPresets_[selectedWeatherPreset_].path);
-                SetWeather(loaded.weather);
+                TransitionWeather(loaded.weather);
                 simulationState_.sharedVariables().seedRoadWeatherFromPreset();
                 weatherSelection_.discardPending();
                 weatherUiMessage_ =
@@ -980,7 +983,7 @@ void RenderLoop::drawPauseMenuUi() {
                 openbus::drawCustomWeatherEditor(customWeatherDraft_, customWeatherError_);
             if (action == openbus::CustomWeatherAction::Apply) {
                 try {
-                    SetWeather(openbus::customWeatherFromDraft(customWeatherDraft_));
+                    TransitionWeather(openbus::customWeatherFromDraft(customWeatherDraft_));
                     weatherSelection_.discardPending();
                     weatherUiMessage_ = "Applied custom weather.";
                     weatherUiError_ = false;
@@ -1032,7 +1035,7 @@ void RenderLoop::drawPauseMenuUi() {
                 auto weather = simulationState_.sharedVariables().weather();
                 weather.fogTopAboveGroundMeters =
                     useFogHeight ? std::optional<double>{fogHeight} : std::nullopt;
-                SetWeather(weather);
+                TransitionWeather(weather);
                 weatherUiMessage_ = "Fog layer updated for the current weather.";
                 weatherUiError_ = false;
                 gameLog.Log(weatherUiMessage_);

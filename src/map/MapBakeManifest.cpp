@@ -230,6 +230,16 @@ std::array<std::byte, 32> hashFile(const std::filesystem::path& path, std::uint6
     return hash.finish();
 }
 
+std::string dependencyKeyIdentity(std::string key) {
+#ifdef _WIN32
+    std::replace(key.begin(), key.end(), '\\', '/');
+    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
+        return static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);
+    });
+#endif
+    return key;
+}
+
 void validateManifest(const MapBakeManifest& manifest) {
     if (manifest.schemaVersion != kManifestVersion) {
         throw std::invalid_argument("Unsupported map bake manifest version");
@@ -247,10 +257,18 @@ void validateManifest(const MapBakeManifest& manifest) {
         }
     }
     std::string previousKey;
+    std::set<std::string> dependencyKeyIdentities;
     for (const MapBakeDependency& dependency : manifest.dependencies) {
         if (dependency.key.empty() || dependency.key.size() > kMaximumStringSize ||
             dependency.key.find('\0') != std::string::npos ||
             (!previousKey.empty() && dependency.key <= previousKey)) {
+            throw std::invalid_argument(
+                "Map bake manifest dependencies must have unique sorted keys");
+        }
+        if (!dependencyKeyIdentities.insert(dependencyKeyIdentity(dependency.key)).second) {
+#ifdef _WIN32
+            throw std::invalid_argument("Map bake manifest dependency keys collide on Windows");
+#endif
             throw std::invalid_argument(
                 "Map bake manifest dependencies must have unique sorted keys");
         }
@@ -261,11 +279,33 @@ void validateManifest(const MapBakeManifest& manifest) {
 bool isWithin(const std::filesystem::path& path, const std::filesystem::path& root,
               std::filesystem::path& relative) {
     relative = path.lexically_relative(root);
-    if (relative.empty() || relative.is_absolute()) {
-        return false;
+    if (!relative.empty() && !relative.is_absolute() &&
+        std::none_of(relative.begin(), relative.end(),
+                     [](const auto& component) { return component == ".."; })) {
+        return true;
     }
-    return std::none_of(relative.begin(), relative.end(),
-                        [](const auto& component) { return component == ".."; });
+#ifdef _WIN32
+    std::vector<std::filesystem::path> components;
+    std::filesystem::path candidate = path;
+    while (!candidate.empty() && candidate != candidate.root_path()) {
+        std::error_code error;
+        if (std::filesystem::equivalent(candidate, root, error) && !error) {
+            relative.clear();
+            for (auto component = components.rbegin(); component != components.rend();
+                 ++component) {
+                relative /= *component;
+            }
+            return !relative.empty();
+        }
+        const auto filename = candidate.filename();
+        if (filename.empty()) {
+            break;
+        }
+        components.push_back(filename);
+        candidate = candidate.parent_path();
+    }
+#endif
+    return false;
 }
 
 std::string sourceKey(std::string prefix, const std::filesystem::path& relative) {
@@ -293,7 +333,8 @@ MapBakeManifest buildMapBakeManifest(std::string mapKey,
     std::set<std::string> keys;
     for (const MapBakeSourceFile& source : sourceFiles) {
         if (source.key.empty() || source.key.size() > kMaximumStringSize ||
-            source.key.find('\0') != std::string::npos || !keys.insert(source.key).second) {
+            source.key.find('\0') != std::string::npos ||
+            !keys.insert(dependencyKeyIdentity(source.key)).second) {
             throw std::invalid_argument("Invalid or duplicate map bake source key");
         }
         if (!std::filesystem::is_regular_file(source.path)) {

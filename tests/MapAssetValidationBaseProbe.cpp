@@ -1,17 +1,39 @@
 #include "MapAssetValidationProbeSupport.h"
 
+#include <string_view>
+
 namespace openbus::map_asset_probe {
+namespace {
+
+void writeUtf16(const std::filesystem::path& path, std::u16string_view content, bool littleEndian) {
+    std::filesystem::create_directories(path.parent_path());
+    std::ofstream output(path, std::ios::binary);
+    const std::array<char, 2> bom{static_cast<char>(littleEndian ? 0xFF : 0xFE),
+                                  static_cast<char>(littleEndian ? 0xFE : 0xFF)};
+    output.write(bom.data(), static_cast<std::streamsize>(bom.size()));
+    for (const char16_t codeUnit : content) {
+        const auto low = static_cast<char>(static_cast<unsigned int>(codeUnit) & 0xFFU);
+        const auto high = static_cast<char>(static_cast<unsigned int>(codeUnit) >> 8U);
+        const std::array<char, 2> bytes =
+            littleEndian ? std::array<char, 2>{low, high} : std::array<char, 2>{high, low};
+        output.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+    }
+    if (!output) {
+        throw std::runtime_error("could not write UTF-16 fixture");
+    }
+}
+
+} // namespace
 
 openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& root) {
     using namespace openbus::map_asset_probe_detail;
     const auto map = root / "Maps" / "Fixture";
-    write(map / "global.cfg",
-          "[name]\nFixture\n[map]\n0\n0\ntile_0_0.map\n"
-          "[map]\n1\n0\ntile_1_0.map\n"
-          "[map]\n2\n0\ntile_2_0.map\n"
-          "[ticketpack]\nTicketPacks\\missing.otp\n"
-          "[moneysystem]\nMoney\\missing.cfg\n"
-          "[groundtex]\nTexture\\grass.bmp\nTexture\\missing.bmp\n0\n1\n60\n");
+    write(map / "global.cfg", "[name]\nFixture\n[map]\n0\n0\ntile_0_0.map\n"
+                              "[map]\n1\n0\ntile_1_0.map\n"
+                              "[map]\n2\n0\ntile_2_0.map\n"
+                              "[ticketpack]\nTicketPacks\\missing.otp\n"
+                              "[moneysystem]\nMoney\\missing.cfg\n"
+                              "[groundtex]\nTexture\\grass.bmp\nTexture\\missing.bmp\n0\n1\n60\n");
     write(map / "timeline.prt.cfg", "opaque timeline companion\n");
     write(map / "laststn.osn", "opaque station companion\n");
     write(map / "laststn.osn.owt", "opaque station weather companion\n");
@@ -24,6 +46,33 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(map / "custom" / "opaque" / "nested-resource.dat",
           "nested unclassified map-root fixture\n");
     write(map / "Holidays_2025.txt", "opaque holiday companion\n");
+    write(map / "Holidays.txt", "[holiday]\n20260105\nFixture holiday\n"
+                                "[holiday]\nnot-a-date\nMalformed holiday\n"
+                                "[holidays]\n20260106\n20260108\nRange holiday\n");
+    write(map / "car_use" / "supported-fields.ocu", "[valid]\n20260101\n20261231\n[line]\n92\n"
+                                                    "[onlytypes]\nVehicles\\Fixture.bus\n[end]\n");
+    write(map / "car_use" / "malformed-date.ocu", "[valid]\n2026023x\n20261231\n[line]\n92\n"
+                                                  "[type_tour]\nVehicles\\Fixture.bus\n[end]\n");
+    write(map / "global_ENG.dsc", "[friendlyname]\nFixture\n[description]\nFixture "
+                                  "description\nSecond description line\n[end]\n");
+    write(map / "Chrono" / "0100_Fixture" / "Chrono_ENG.dsc",
+          "[name]\nWinter\n[description]\nWinter description\n[end]\n"
+          "[future_description]\nOpaque data\n");
+    write(map / "malformed_FRA.dsc", "[name]\nBroken\n[description]\n");
+    const auto emptyDescription = map / "empty-description.dsc";
+    write(emptyDescription, "[name]\nEmpty description\n[description]\n[end]\n");
+    write(map / "malformed_ITA.dsc",
+          "Unexpected preamble\n[friendlyname]\n   \n[description]\nItalian description\n[end]\n");
+    const auto utf16Description = map / "Chrono" / "0100_Fixture" / "Chrono_HUN.dsc";
+    writeUtf16(utf16Description,
+               u"[name]\r\nÉszaki\r\n[description]\r\nÁtépítés 🚍\r\n[end]\r\n"
+               u"[future_hungarian]\r\nOpaque data\r\n",
+               true);
+    const auto utf16BeDescription = map / "global_FRA.dsc";
+    writeUtf16(utf16BeDescription, u"[name]\r\nNom\r\n[description]\r\nDescription\r\n[end]\r\n",
+               false);
+    const auto invalidUtf16Description = map / "invalid-encoding.dsc";
+    write(invalidUtf16Description, std::string("\xFF\xFE[", 3));
     write(map / "environment" / "sky.cfg",
           "[sky_textures]\nsky\\day.bmp\nsky\\missing-evening.bmp\n");
     write(map / "environment" / "clouds.cfg",
@@ -33,19 +82,15 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(root / "Texture" / "sky" / "day.bmp", onePixelBmp());
     write(root / "Texture" / "clouds" / "fixture.bmp", onePixelBmp());
     write(map / "TicketPacks" / "missing.otp", "[ticketpack]\n0.5\n");
-    write(map / "TTData" / "SplineCheck.ttp",
-          "[trip]\nSplineCheck\nDestination\nLine\n"
-          "[station]\n19003\n0\nStop\n0\n0\n0\n0\n0\n"
-          "[future_timetable_section]\nFuture payload\n");
-    write(map / "TTData" / "SplineCheck.ttr",
-          "[track_entry]\n1\n0\n1\n1\n10\n0\n"
-          "[track_entry]\n5\n0\n1\n2\n10\n0\n"
-          "[track_entry]\n999\n0\n1\n2\n10\n0\n"
-          "[future_track_section]\nFuture payload\n");
-    write(map / "TTData" / "Busstops.cfg",
-          "[future_bus_stop_section]\nFuture payload\n");
-    write(map / "TTData" / "StnLinks.cfg",
-          "[future_station_link_section]\nFuture payload\n");
+    write(map / "TTData" / "SplineCheck.ttp", "[trip]\nSplineCheck\nDestination\nLine\n"
+                                              "[station]\n19003\n0\nStop\n0\n0\n0\n0\n0\n"
+                                              "[future_timetable_section]\nFuture payload\n");
+    write(map / "TTData" / "SplineCheck.ttr", "[track_entry]\n1\n0\n1\n1\n10\n0\n"
+                                              "[track_entry]\n5\n0\n1\n2\n10\n0\n"
+                                              "[track_entry]\n999\n0\n1\n2\n10\n0\n"
+                                              "[future_track_section]\nFuture payload\n");
+    write(map / "TTData" / "Busstops.cfg", "[future_bus_stop_section]\nFuture payload\n");
+    write(map / "TTData" / "StnLinks.cfg", "[future_station_link_section]\nFuture payload\n");
     write(map / "tile_0_0.map",
           "Fixture tile\n[version]\n14\n[terrain]\n"
           "[spline]\n0\nSplines\\road.sli\n1\n0\n0\n0\n0\n0\n0\n"
@@ -88,8 +133,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[stringvarnamelist]\n1\nscript\\missing-strings.txt\n"
           "[constfile]\n3\nscript\\good-const.txt\nscript\\missing-const.txt\n"
           "script\\bad-const.txt\n[passengercabin]\ncabin.cfg\n");
-    write(root / "Scenery" / "cabin.cfg",
-          "[passpos]\n-0.2\n-1.5\n0\n0\n185\n");
+    write(root / "Scenery" / "cabin.cfg", "[passpos]\n-0.2\n-1.5\n0\n0\n185\n");
     std::filesystem::create_directories(root / "Scenery" / "directory.sco");
     write(root / "Scenery" / "script" / "good.osc", "{macro:init}\n{end}\n");
     std::filesystem::create_directories(root / "Scenery" / "script" / "directory.osc");
@@ -106,8 +150,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[model]\nmodel\\scene.cfg\n[passengercabin]\nmissing-cabin.cfg\n");
     write(root / "Scenery" / "invalid-cabin.sco",
           "[model]\nmodel\\scene.cfg\n[passengercabin]\ninvalid-cabin.cfg\n");
-    write(root / "Scenery" / "invalid-cabin.cfg",
-          "[passpos]\nnot-a-number\n-1.5\n0\n0\n185\n");
+    write(root / "Scenery" / "invalid-cabin.cfg", "[passpos]\nnot-a-number\n-1.5\n0\n0\n185\n");
     write(root / "Scenery" / "valid-collision.sco", "[collision_mesh]\nvalid-collision.o3d\n");
     write(root / "Scenery" / "broken-collision.sco", "[collision_mesh]\nbroken-inline.o3d\n");
     write(root / "Scenery" / "collision-external.sco", "[model]\nmodel\\collision.cfg\n");
@@ -136,8 +179,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
             "shared car-park reader changed comment, BOM, filtering or weighting behavior");
     require(openbus::map::carparkListIndex({}).value() == 0 &&
                 openbus::map::carparkListIndex({"2"}).value() == 2 &&
-                !openbus::map::carparkListIndex({"-1"}) &&
-                !openbus::map::carparkListIndex({"2x"}),
+                !openbus::map::carparkListIndex({"-1"}) && !openbus::map::carparkListIndex({"2x"}),
             "car-park list selector parsing changed");
     write(root / "Scenery" / "model" / "collision.cfg",
           "[collision_mesh]\nShared\\globalonly.o3d\n"
@@ -147,12 +189,10 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[collision_mesh]\ndirectory-collision.o3d\n");
     write(root / "Scenery" / "model" / "valid-collision.o3d", o3dMesh());
     std::filesystem::create_directories(root / "Scenery" / "model" / "directory-mesh.o3d");
-    std::filesystem::create_directories(root / "Scenery" / "model" /
-                                        "directory-texture.bmp");
+    std::filesystem::create_directories(root / "Scenery" / "model" / "directory-texture.bmp");
     write(root / "Scenery" / "model" / "broken-inline.o3d", "invalid");
     write(root / "Scenery" / "model" / "bad-index.o3d", o3dMesh(9));
-    std::filesystem::create_directories(root / "Scenery" / "model" /
-                                        "directory-collision.o3d");
+    std::filesystem::create_directories(root / "Scenery" / "model" / "directory-collision.o3d");
     write(root / "Shared" / "globalonly.o3d", o3dMesh());
     write(map / "MapAssets" / "localonly.o3d", o3dMesh());
     write(root / "Scenery" / "model" / "scene.cfg",
@@ -179,8 +219,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(root / "Scenery" / "texture" / "present.dds", onePixelBmp());
     write(root / "Scenery" / "texture" / "Summer" / "present.dds", onePixelBmp());
     write(root / "Scenery" / "texture" / "WinterSnow" / "present.dds", "invalid image");
-    std::filesystem::create_directories(root / "Scenery" / "texture" / "Winter" /
-                                        "present.dds");
+    std::filesystem::create_directories(root / "Scenery" / "texture" / "Winter" / "present.dds");
     write(root / "Scenery" / "texture" / "broken.bmp", "invalid image");
     write(root / "Splines" / "road.sli",
           "[texture]\nmissing-road.bmp\n[texture]\nsub\\present.bmp\n"
@@ -200,11 +239,9 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                "Vehicles\\car\\directory-model.ovh\n[end]\n"
                                "[aigroup_depot]\nDepot\nHof\n[aigroup_depot_typgroup_2]\n"
                                "Vehicles\\missing-depot.bus\n[end]\n");
-    write(root / "Trains" / "base-fixture.zug",
-          "Vehicles\\missing-base-train-car.ovh\n0\n"
-          "[future_train_section]\nFuture payload\n");
-    write(root / "Trains" / "base-fixture-bare.zug",
-          "Vehicles\\missing-bare-train-car.ovh\n0\n");
+    write(root / "Trains" / "base-fixture.zug", "Vehicles\\missing-base-train-car.ovh\n0\n"
+                                                "[future_train_section]\nFuture payload\n");
+    write(root / "Trains" / "base-fixture-bare.zug", "Vehicles\\missing-bare-train-car.ovh\n0\n");
     write(root / "Vehicles" / "car" / "car.ovh",
           "[model]\nmodel\\car.cfg\n[sound]\nsound\\sound.cfg\n"
           "[sound_ai]\nsound\\missing.cfg\n"
@@ -223,20 +260,16 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[next_stepsound]\ninvalid-index\n[stepsoundpack]\n1\ndirectory-step.wav\n");
     write(root / "Sounds" / "Passengers" / "present-step.wav", pcmWav());
     write(root / "Sounds" / "Passengers" / "broken-step.wav", "not a WAV file");
-    std::filesystem::create_directories(root / "Sounds" / "Passengers" /
-                                        "directory-step.wav");
+    std::filesystem::create_directories(root / "Sounds" / "Passengers" / "directory-step.wav");
     write(root / "Vehicles" / "car" / "car2.ovh",
           "[model]\nmodel\\car.cfg\n[sound]\nsound\\sound.cfg\n"
           "[sound_ai]\nsound\\directory.cfg\n"
           "[passengercabin]\nmodel\\missing-cabin.cfg\n"
           "[paths]\nmodel\\missing-paths.cfg\n"
           "[couple_back]\nabsent-trailer.ovh\nfalse\n");
-    std::filesystem::create_directories(root / "Vehicles" / "car" / "sound" /
-                                        "directory.cfg");
-    write(root / "Vehicles" / "car" / "directory-model.ovh",
-          "[model]\nmodel\\directory.cfg\n");
-    std::filesystem::create_directories(root / "Vehicles" / "car" / "model" /
-                                        "directory.cfg");
+    std::filesystem::create_directories(root / "Vehicles" / "car" / "sound" / "directory.cfg");
+    write(root / "Vehicles" / "car" / "directory-model.ovh", "[model]\nmodel\\directory.cfg\n");
+    std::filesystem::create_directories(root / "Vehicles" / "car" / "model" / "directory.cfg");
     write(root / "Vehicles" / "car" / "model" / "invalid-cabin.cfg",
           "[passpos]\nnot-a-number\n-1.5\n0\n0\n185\n");
     write(root / "Vehicles" / "car" / "trailer.ovh",
@@ -265,11 +298,9 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[collision_mesh]\ndirectory-collision.o3d\n");
     write(root / "Vehicles" / "car" / "model" / "vehicle.obj",
           "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
-    write(root / "Vehicles" / "car" / "texture" / "nested" / "existing-NIGHT.dds",
-          onePixelBmp());
+    write(root / "Vehicles" / "car" / "texture" / "nested" / "existing-NIGHT.dds", onePixelBmp());
     write(root / "Vehicles" / "car" / "texture" / "broken-vehicle.bmp", "invalid image");
-    write(root / "Vehicles" / "car" / "model" / "good.obj",
-          "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+    write(root / "Vehicles" / "car" / "model" / "good.obj", "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
     write(root / "Vehicles" / "car" / "model" / "empty.obj", "v 0 0 0\n");
     write(root / "Vehicles" / "car" / "model" / "invalid-index.obj",
           "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 4\n");
@@ -284,8 +315,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(root / "Vehicles" / "embedded" / "model" / "embedded.cfg",
           "[mesh]\nembedded.x\n[mesh]\nembedded.obj\n[mesh]\nsource-o3d.o3d\n"
           "[mesh]\noverridden.x\n[matl]\nplaceholder.bmp\n0\n[usescripttexture]\n0\n");
-    write(root / "Vehicles" / "embedded" / "model" / "embedded.x",
-          xMesh("missing-vehicle-x.bmp"));
+    write(root / "Vehicles" / "embedded" / "model" / "embedded.x", xMesh("missing-vehicle-x.bmp"));
     write(root / "Vehicles" / "embedded" / "model" / "overridden.x",
           xMesh("overridden-vehicle-source.bmp"));
     write(root / "Vehicles" / "embedded" / "model" / "source-o3d.o3d",
@@ -343,22 +373,18 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "-<DISABLED>-\n[sound]\nignored.wav\n-<ENABLED>-\n");
     write(root / "Vehicles" / "car" / "sound" / "good.wav", pcmWav());
     write(root / "Vehicles" / "car" / "sound" / "broken.wav", "not a WAV file");
-    std::filesystem::create_directories(root / "Vehicles" / "car" / "sound" /
-                                        "directory.wav");
+    std::filesystem::create_directories(root / "Vehicles" / "car" / "sound" / "directory.wav");
     write(map / "humans.txt",
           "Humans\\missing.hum\nHumans\\person\\person.hum\nnot-a-human-reference\n"
           "Humans\\person\\directory-model.hum\n");
     write(root / "Humans" / "person" / "person.hum",
           "[model]\nmodel\\person.cfg\n[future_human_keyword]\nopaque value\n");
-    write(root / "Humans" / "person" / "directory-model.hum",
-          "[model]\nmodel\\directory.cfg\n");
-    std::filesystem::create_directories(root / "Humans" / "person" / "model" /
-                                        "directory.cfg");
+    write(root / "Humans" / "person" / "directory-model.hum", "[model]\nmodel\\directory.cfg\n");
+    std::filesystem::create_directories(root / "Humans" / "person" / "model" / "directory.cfg");
     write(root / "Humans" / "person" / "model" / "person.cfg",
           "[mesh]\nmissing-person.o3d\n[matl]\nmissing-person.bmp\n0\n");
-    write(map / "drivers.txt",
-          "Humans\\missing-driver.hum\nHumans\\person\\missing-model.hum\n"
-          "not-a-driver-reference\n");
+    write(map / "drivers.txt", "Humans\\missing-driver.hum\nHumans\\person\\missing-model.hum\n"
+                               "not-a-driver-reference\n");
     write(root / "Humans" / "person" / "missing-model.hum", "[model]\nmodel\\absent.cfg\n");
 
     std::vector<openbus::map::MapAssetValidationProgress> progressUpdates;
@@ -370,17 +396,17 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(!progressUpdates.empty() &&
                 progressUpdates.back().phase ==
                     "Complete (dependency coverage remains incomplete)" &&
-                std::any_of(progressUpdates.begin(), progressUpdates.end(), [](const auto& p) {
-                    return p.phase == "Checking base tiles" && p.completed == p.total;
-                }),
+                std::any_of(progressUpdates.begin(), progressUpdates.end(),
+                            [](const auto& p) {
+                                return p.phase == "Checking base tiles" && p.completed == p.total;
+                            }),
             "validation progress did not report tile completion and final status");
     require(!report.complete, "partial scan must not certify the map");
     require(report.tilesScanned == 1, "expected one readable tile");
     const auto containsSource = [&](const std::filesystem::path& path) {
-        return std::any_of(report.sourceFiles.begin(), report.sourceFiles.end(),
-                           [&](const auto& source) {
-                               return std::filesystem::equivalent(source, path);
-                           });
+        return std::any_of(
+            report.sourceFiles.begin(), report.sourceFiles.end(),
+            [&](const auto& source) { return std::filesystem::equivalent(source, path); });
     };
     require(containsSource(map / "global.cfg"), "source inventory omitted global.cfg");
     require(containsSource(map / "unclassified-local.dat") &&
@@ -400,6 +426,136 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                            map / "custom" / "opaque" / "nested-resource.dat";
                             }),
             "nested unclassified map-root file was not inventoried as unsupported");
+    const auto supportedOcu = map / "car_use" / "supported-fields.ocu";
+    const auto malformedOcu = map / "car_use" / "malformed-date.ocu";
+    require(containsSource(supportedOcu) && containsSource(malformedOcu) &&
+                std::none_of(report.findings.begin(), report.findings.end(),
+                             [&](const auto& finding) {
+                                 return finding.category == "unclassified map file" &&
+                                        (finding.source == supportedOcu ||
+                                         finding.source == malformedOcu);
+                             }),
+            "recognized OCU files were not moved from opaque inventory to car-use validation");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "unsupported section" &&
+                                   finding.source == supportedOcu &&
+                                   finding.reference == "onlytypes" && finding.unsupported;
+                        }) &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [&](const auto& finding) {
+                                return finding.category == "unsupported section" &&
+                                       finding.source == malformedOcu &&
+                                       finding.reference == "type_tour" && finding.unsupported;
+                            }),
+            "unverified OCU tour/type payloads were not explicitly reported");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "car-use config" &&
+                                   finding.source == malformedOcu &&
+                                   finding.detail.find("eight digits") != std::string::npos;
+                        }) &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [&](const auto& finding) {
+                                return finding.category == "unsupported car-use behavior" &&
+                                       finding.source == malformedOcu && finding.unsupported;
+                            }),
+            "OCU date-token errors or unsupported runtime behavior were not reported");
+    const auto globalDescription = map / "global_ENG.dsc";
+    const auto chronoDescription = map / "Chrono" / "0100_Fixture" / "Chrono_ENG.dsc";
+    const auto malformedDescription = map / "malformed_FRA.dsc";
+    const auto malformedNameDescription = map / "malformed_ITA.dsc";
+    require(containsSource(globalDescription) && containsSource(chronoDescription) &&
+                containsSource(malformedDescription) && containsSource(malformedNameDescription) &&
+                containsSource(emptyDescription) && containsSource(utf16Description) &&
+                containsSource(utf16BeDescription) && containsSource(invalidUtf16Description) &&
+                std::none_of(report.findings.begin(), report.findings.end(),
+                             [&](const auto& finding) {
+                                 return finding.category == "unclassified map file" &&
+                                        (finding.source == globalDescription ||
+                                         finding.source == chronoDescription ||
+                                         finding.source == malformedDescription ||
+                                         finding.source == malformedNameDescription ||
+                                         finding.source == emptyDescription ||
+                                         finding.source == utf16Description ||
+                                         finding.source == utf16BeDescription ||
+                                         finding.source == invalidUtf16Description);
+                             }),
+            "recognized map-description files were left as opaque map files");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "unsupported section" &&
+                                   finding.source == chronoDescription &&
+                                   finding.reference == "future_description" && finding.unsupported;
+                        }),
+            "unrecognized description sections were not reported as unsupported");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "unsupported section" &&
+                                   finding.source == utf16Description &&
+                                   finding.reference == "future_hungarian" && finding.unsupported;
+                        }) &&
+                std::none_of(report.findings.begin(), report.findings.end(),
+                             [&](const auto& finding) {
+                                 return finding.category == "map description" &&
+                                        (finding.source == utf16Description ||
+                                         finding.source == utf16BeDescription) &&
+                                        finding.detail.find("Unexpected value outside") !=
+                                            std::string::npos;
+                             }),
+            "UTF-16LE description sections were not decoded before parsing");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "unsupported map description" &&
+                                   finding.source == utf16BeDescription && finding.unsupported;
+                        }),
+            "UTF-16BE description sections were not decoded before parsing");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "map description" &&
+                                   finding.source == invalidUtf16Description &&
+                                   finding.detail.find("invalid UTF-16") != std::string::npos;
+                        }),
+            "invalid UTF-16 encoding was not reported explicitly");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "unsupported map description" &&
+                                   finding.source == globalDescription && finding.unsupported;
+                        }),
+            "unverified description runtime effects were not kept explicitly unsupported");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "map description" &&
+                                   finding.source == malformedDescription &&
+                                   finding.detail.find("missing [end]") != std::string::npos;
+                        }),
+            "malformed map-description sections were not diagnosed");
+    require(std::none_of(report.findings.begin(), report.findings.end(),
+                         [&](const auto& finding) {
+                             return finding.category == "map description" &&
+                                    finding.source == emptyDescription;
+                         }) &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [&](const auto& finding) {
+                                return finding.category == "unsupported map description" &&
+                                       finding.source == emptyDescription && finding.unsupported;
+                            }),
+            "empty description text was treated as malformed or as verified runtime behavior");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "map description" &&
+                                   finding.source == malformedNameDescription &&
+                                   finding.detail.find("expected a value before [description]") !=
+                                       std::string::npos;
+                        }) &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [&](const auto& finding) {
+                                return finding.category == "map description" &&
+                                       finding.source == malformedNameDescription &&
+                                       finding.detail.find("Unexpected value outside") !=
+                                           std::string::npos;
+                            }),
+            "malformed display-name sections or stray text were not diagnosed");
     require(containsSource(map / "environment" / "sky.cfg") &&
                 containsSource(map / "environment" / "clouds.cfg"),
             "source inventory omitted environment configuration inputs");
@@ -411,31 +567,54 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [&](const auto& finding) {
                             return finding.category == "ground texture" &&
                                    finding.reference == "Texture\\grass.bmp" &&
-                                   finding.detail.find("could not be decoded") !=
-                                       std::string::npos;
+                                   finding.detail.find("could not be decoded") != std::string::npos;
                         }),
             "existing but undecodable ground texture was not reported");
-    for (const auto* filename : {"timeline.prt.cfg", "laststn.osn", "laststn.osn.owt",
-                                 "laststn.osn_event.dds", "signalroutes.cfg",
-                                 "registrations.txt", "Holidays_2025.txt"}) {
+    for (const auto* filename :
+         {"timeline.prt.cfg", "laststn.osn", "laststn.osn.owt", "laststn.osn_event.dds",
+          "signalroutes.cfg", "registrations.txt", "Holidays_2025.txt"}) {
         const auto path = map / filename;
-        require(containsSource(path) &&
-                    std::any_of(report.findings.begin(), report.findings.end(),
-                                [&](const auto& finding) {
-                                    return finding.unsupported &&
-                                           finding.category == "unsupported map companion" &&
-                                           finding.source == path;
-                                }),
+        require(containsSource(path) && std::any_of(report.findings.begin(), report.findings.end(),
+                                                    [&](const auto& finding) {
+                                                        return finding.unsupported &&
+                                                               finding.category ==
+                                                                   "unsupported map companion" &&
+                                                               finding.source == path;
+                                                    }),
                 "opaque map-root companion was not inventoried and reported");
     }
+    const auto holidaysPath = map / "Holidays.txt";
+    require(containsSource(holidaysPath) &&
+                std::none_of(report.findings.begin(), report.findings.end(),
+                             [&](const auto& finding) {
+                                 return finding.category == "unsupported map companion" &&
+                                        finding.source == holidaysPath;
+                             }),
+            "runtime-parsed Holidays.txt was still classified as unsupported");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "holiday" &&
+                                   finding.source == holidaysPath &&
+                                   finding.reference == "holiday" &&
+                                   finding.detail.find("valid YYYYMMDD date") != std::string::npos;
+                        }),
+            "Holidays.txt parser warning was not reported by dependency validation");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "holiday" &&
+                                   finding.source == holidaysPath &&
+                                   finding.reference == "holidays" &&
+                                   finding.detail.find("native density effect is unverified") !=
+                                       std::string::npos;
+                        }),
+            "unverified holiday range semantics were not retained as a validation warning");
     require(std::count_if(report.findings.begin(), report.findings.end(),
-                         [](const auto& finding) {
-                             return finding.category == "map companion" &&
-                                    (finding.reference == "laststn.osn_directory.dds" ||
-                                     finding.reference == "Holidays_directory.txt") &&
-                                    finding.detail.find("not a regular file") !=
-                                        std::string::npos;
-                         }) == 2,
+                          [](const auto& finding) {
+                              return finding.category == "map companion" &&
+                                     (finding.reference == "laststn.osn_directory.dds" ||
+                                      finding.reference == "Holidays_directory.txt") &&
+                                     finding.detail.find("not a regular file") != std::string::npos;
+                          }) == 2,
             "wildcard-discovered companion directories were silently skipped");
     require(containsSource(map / "tile_0_0.map.prt") &&
                 std::any_of(report.findings.begin(), report.findings.end(),
@@ -450,8 +629,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                             [&](const auto& finding) {
                                 return finding.unsupported &&
                                        finding.category == "unsupported tile sidecar" &&
-                                       finding.source ==
-                                           map / "tile_0_0.map.terrain_0.rdy" &&
+                                       finding.source == map / "tile_0_0.map.terrain_0.rdy" &&
                                        finding.detail.find("payload is not interpreted") !=
                                            std::string::npos;
                             }),
@@ -469,8 +647,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(std::count_if(report.findings.begin(), report.findings.end(),
                           [&](const auto& finding) {
                               return finding.category == "passenger cabin" &&
-                                     finding.source ==
-                                         root / "Scenery" / "second.sco" &&
+                                     finding.source == root / "Scenery" / "second.sco" &&
                                      finding.reference.find("missing-cabin.cfg") !=
                                          std::string::npos;
                           }) == 1,
@@ -485,8 +662,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(!std::any_of(report.findings.begin(), report.findings.end(),
                          [&](const auto& finding) {
                              return finding.category == "object" &&
-                                    finding.source ==
-                                        root / "Scenery" / "invalid-cabin.sco" &&
+                                    finding.source == root / "Scenery" / "invalid-cabin.sco" &&
                                     finding.detail == "expected numeric values";
                          }),
             "passenger-cabin parser error was duplicated as a scenery-object error");
@@ -497,10 +673,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 std::any_of(report.findings.begin(), report.findings.end(),
                             [](const auto& finding) {
                                 return finding.category == "seasonal scenery texture" &&
-                                       finding.reference.find("Winter") !=
-                                           std::string::npos &&
-                                       finding.reference.find("present.dds") !=
-                                           std::string::npos &&
+                                       finding.reference.find("Winter") != std::string::npos &&
+                                       finding.reference.find("present.dds") != std::string::npos &&
                                        finding.detail.find("not a regular file") !=
                                            std::string::npos;
                             }),
@@ -524,33 +698,31 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         }),
             "unsupported timetable sections were not reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
-                                        [&](const auto& finding) {
-                                            return finding.unsupported &&
-                                                   finding.category == "unsupported section" &&
-                                                   finding.source == map / "TTData" &&
-                                                   finding.reference == "future_track_section";
-                                        }),
-                            "unsupported timetable track sections were not reported");
+                        [&](const auto& finding) {
+                            return finding.unsupported &&
+                                   finding.category == "unsupported section" &&
+                                   finding.source == map / "TTData" &&
+                                   finding.reference == "future_track_section";
+                        }),
+            "unsupported timetable track sections were not reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
-                                        [&](const auto& finding) {
-                                            return finding.unsupported &&
-                                                   finding.category == "unsupported section" &&
-                                                   finding.source == map / "TTData" &&
-                                                   finding.reference == "future_bus_stop_section";
-                                        }) &&
-                                std::any_of(report.findings.begin(), report.findings.end(),
-                                            [&](const auto& finding) {
-                                                return finding.unsupported &&
-                                                       finding.category == "unsupported section" &&
-                                                       finding.source == map / "TTData" &&
-                                                       finding.reference ==
-                                                           "future_station_link_section";
-                                            }),
-                            "unsupported bus-stop or station-link sections were not reported");
+                        [&](const auto& finding) {
+                            return finding.unsupported &&
+                                   finding.category == "unsupported section" &&
+                                   finding.source == map / "TTData" &&
+                                   finding.reference == "future_bus_stop_section";
+                        }) &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [&](const auto& finding) {
+                                return finding.unsupported &&
+                                       finding.category == "unsupported section" &&
+                                       finding.source == map / "TTData" &&
+                                       finding.reference == "future_station_link_section";
+                            }),
+            "unsupported bus-stop or station-link sections were not reported");
     require(containsSource(root / "Splines" / "sub" / "texture" / "present.bmp"),
             "source inventory omitted a spline texture");
-    require(containsSource(root / "Vehicles" / "ctc" /
-                           openbus::pathFromUtf8("p\xc3\xa4int.cti")),
+    require(containsSource(root / "Vehicles" / "ctc" / openbus::pathFromUtf8("p\xc3\xa4int.cti")),
             "source inventory omitted a CTI appearance file");
     require(containsSource(root / "Vehicles" / "ctc" / "empty.cti"),
             "source inventory omitted an empty but scanned CTI file");
@@ -567,24 +739,16 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     const auto manifestSources =
         openbus::map::makeMapBakeSourceFiles(report.sourceFiles, map, root);
     const auto hasManifestKey = [&](std::string expected) {
-        std::transform(expected.begin(), expected.end(), expected.begin(),
-                       [](unsigned char ch) {
-                           return static_cast<char>(ch >= 'A' && ch <= 'Z'
-                                                        ? ch + ('a' - 'A')
-                                                        : ch);
-                       });
-        return std::any_of(manifestSources.begin(), manifestSources.end(),
-                           [&](const auto& source) {
-                               std::string key = source.key;
-                               std::transform(key.begin(), key.end(), key.begin(),
-                                              [](unsigned char ch) {
-                                                  return static_cast<char>(
-                                                      ch >= 'A' && ch <= 'Z'
-                                                          ? ch + ('a' - 'A')
-                                                          : ch);
-                                              });
-                               return key == expected;
-                           });
+        std::transform(expected.begin(), expected.end(), expected.begin(), [](unsigned char ch) {
+            return static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);
+        });
+        return std::any_of(manifestSources.begin(), manifestSources.end(), [&](const auto& source) {
+            std::string key = source.key;
+            std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) {
+                return static_cast<char>(ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch);
+            });
+            return key == expected;
+        });
     };
     require(hasManifestKey("map/global.cfg") && hasManifestKey("map/tile_0_0.map") &&
                 hasManifestKey("omsi/scenery/present.sco") &&
@@ -602,8 +766,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                    finding.source == map / "tile_2_0.map";
                         }),
             "malformed tile failure not reported");
-    require(hasFinding(report, "terrain", "tile_0_0.map.terrain"),
-            "missing terrain not reported");
+    require(hasFinding(report, "terrain", "tile_0_0.map.terrain"), "missing terrain not reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
                         [&](const auto& finding) {
                             return finding.category == "timetable track" &&
@@ -613,8 +776,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 std::none_of(report.findings.begin(), report.findings.end(),
                              [](const auto& finding) {
                                  return finding.category == "timetable track" &&
-                                        (finding.reference == "1" ||
-                                         finding.reference == "5");
+                                        (finding.reference == "1" || finding.reference == "5");
                              }),
             "missing timetable track ID was not reported or a present placement ID was rejected");
     require(hasFinding(report, "object", "missing.sco"), "missing object not reported");
@@ -622,8 +784,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [&](const auto& finding) {
                             return finding.category == "object" &&
                                    finding.reference == "Scenery\\directory.sco" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "referenced directories must be distinguished from missing object files");
     require(!hasFinding(report, "object", "caf\xc3\xa9.sco"),
@@ -638,8 +799,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "parked object" &&
                                    finding.reference == "Scenery\\directory-parked.sco" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "car-park entries pointing to directories were reported as missing scenery");
     require(hasFinding(report, "park list", "parklist_p_3.txt") &&
@@ -665,12 +825,11 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(!hasFinding(report, "object", "PRESENT.sco"), "case-insensitive lookup failed");
     require(hasFinding(report, "model", "absent.cfg"), "missing model not reported");
     const auto hasDirectoryModelFinding = [&](const std::filesystem::path& source) {
-        return std::any_of(report.findings.begin(), report.findings.end(),
-                           [&](const auto& finding) {
-                               return finding.category == "model" && finding.source == source &&
-                                      finding.detail.find("not a regular file") !=
-                                          std::string::npos;
-                           });
+        return std::any_of(
+            report.findings.begin(), report.findings.end(), [&](const auto& finding) {
+                return finding.category == "model" && finding.source == source &&
+                       finding.detail.find("not a regular file") != std::string::npos;
+            });
     };
     require(hasDirectoryModelFinding(root / "Scenery" / "external-directory.sco"),
             "scenery model directory was not distinguished from a missing file");
@@ -683,12 +842,10 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "mesh" &&
                                    finding.reference == "directory-mesh.o3d" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "model mesh directory was reported as missing");
-    require(hasFinding(report, "mesh", "missing-editor.x"),
-            "editor-only object mesh not checked");
+    require(hasFinding(report, "mesh", "missing-editor.x"), "editor-only object mesh not checked");
     require(hasFinding(report, "collision mesh", "missing-collision.o3d"),
             "missing collision mesh not reported");
     require(!hasFinding(report, "collision mesh", "valid-collision.o3d") &&
@@ -703,8 +860,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                           [](const auto& finding) {
                               return finding.category == "collision mesh" &&
                                      finding.reference == "directory-collision.o3d" &&
-                                     finding.detail.find("not a regular file") !=
-                                         std::string::npos;
+                                     finding.detail.find("not a regular file") != std::string::npos;
                           }) == 2,
             "scenery and vehicle collision-mesh directories were not identified explicitly");
     require(std::count_if(report.findings.begin(), report.findings.end(),
@@ -721,8 +877,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "model texture" &&
                                    finding.reference == "directory-texture.bmp" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "scenery texture directory was reported as missing");
     require(!hasFinding(report, "model texture", "present.bmp"),
@@ -754,8 +909,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "script" &&
                                    finding.reference == "script\\directory.osc" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "script directory was not distinguished from a missing file");
     require(hasFinding(report, "variable list", "missing-vars.txt") &&
@@ -770,8 +924,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "variable list" &&
                                    finding.reference == "script\\directory-vars.txt" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "variable-list directory was not distinguished from a missing file");
     require(!hasFinding(report, "variable list", "GOOD-vars.txt") &&
@@ -788,24 +941,22 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
             "existing script definitions or duplicate open diagnostics were reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
                         [](const auto& finding) {
-                            return finding.category == "object" &&
-                                   finding.reference == "const" &&
+                            return finding.category == "object" && finding.reference == "const" &&
                                    finding.detail.find("numeric value") != std::string::npos;
                         }),
             "constant-file parse error was suppressed");
     require(std::any_of(report.findings.begin(), report.findings.end(),
                         [&](const auto& finding) {
                             return finding.category == "variable list" &&
-                                   std::filesystem::equivalent(
-                                       finding.source, root / "Scenery" / "present.sco") &&
+                                   std::filesystem::equivalent(finding.source,
+                                                               root / "Scenery" / "present.sco") &&
                                    finding.reference == "script\\missing-vars.txt";
                         }) &&
                 std::any_of(report.findings.begin(), report.findings.end(),
                             [&](const auto& finding) {
                                 return finding.category == "constant file" &&
-                                       std::filesystem::equivalent(finding.source,
-                                                                   root / "Vehicles" / "car" /
-                                                                       "car.ovh") &&
+                                       std::filesystem::equivalent(
+                                           finding.source, root / "Vehicles" / "car" / "car.ovh") &&
                                        finding.reference == "script\\missing-vehicle-const.txt";
                             }),
             "script definition finding lost its source or authored path");
@@ -847,23 +998,23 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     std::filesystem::create_directories(root / "Money" / "coin-directory.o3d");
     const auto currencyDirectoryReport =
         openbus::map::validateMapAssets(currencyDirectoryMap, root);
-    require(std::any_of(currencyDirectoryReport.findings.begin(),
-                        currencyDirectoryReport.findings.end(), [&](const auto& finding) {
-                            return finding.category == "currency model" &&
-                                   finding.source == root / "Money" / "currency.cfg" &&
-                                   finding.reference == "coin-directory.o3d" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
-                        }) &&
-                std::any_of(currencyDirectoryReport.findings.begin(),
-                            currencyDirectoryReport.findings.end(), [&](const auto& finding) {
-                                return finding.category == "ticket pack" &&
-                                       finding.reference.find("directory.otp") !=
-                                           std::string::npos &&
-                                       finding.detail.find("not a regular file") !=
-                                           std::string::npos;
-                            }),
-            "currency model and ticket-pack directories were not distinguished from missing files");
+    require(
+        std::any_of(currencyDirectoryReport.findings.begin(),
+                    currencyDirectoryReport.findings.end(),
+                    [&](const auto& finding) {
+                        return finding.category == "currency model" &&
+                               finding.source == root / "Money" / "currency.cfg" &&
+                               finding.reference == "coin-directory.o3d" &&
+                               finding.detail.find("not a regular file") != std::string::npos;
+                    }) &&
+            std::any_of(currencyDirectoryReport.findings.begin(),
+                        currencyDirectoryReport.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "ticket pack" &&
+                                   finding.reference.find("directory.otp") != std::string::npos &&
+                                   finding.detail.find("not a regular file") != std::string::npos;
+                        }),
+        "currency model and ticket-pack directories were not distinguished from missing files");
     require(std::none_of(report.findings.begin(), report.findings.end(),
                          [](const auto& finding) {
                              return finding.category == "ground texture" &&
@@ -900,30 +1051,27 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 !hasFinding(report, "vehicle texture", "generated-placeholder.bmp") &&
                 !hasFinding(report, "vehicle texture", "unused-environment.bmp"),
             "vehicle texture fallback or generated texture handling failed");
-    require(
-        hasFinding(report, "vehicle repaint texture", "missing-ctc-texture.bmp") &&
-        std::any_of(report.findings.begin(), report.findings.end(),
-                    [](const auto& finding) {
-                        return finding.category == "vehicle repaint texture" &&
-                               finding.reference.find("directory-repaint.bmp") !=
-                                   std::string::npos &&
-                               finding.detail.find("not a regular file") !=
-                                   std::string::npos;
-                    }) &&
-        !hasFinding(report, "vehicle repaint texture", "pr\xc3\xa4sent-repaint.bmp") &&
-            !hasFinding(report, "vehicle repaint texture", "compressed-repaint.bmp") &&
-            !hasFinding(report, "vehicle repaint texture", "compressed-repaint.dds") &&
-            hasFinding(report, "vehicle repaint texture", "broken-repaint.bmp") &&
-            !hasFinding(report, "vehicle repaint texture", "missing-unused-ctc-texture.bmp"),
-        "CTI repaint textures were not checked against declared model slots");
-     require(std::any_of(report.findings.begin(), report.findings.end(),
+    require(hasFinding(report, "vehicle repaint texture", "missing-ctc-texture.bmp") &&
+                std::any_of(report.findings.begin(), report.findings.end(),
+                            [](const auto& finding) {
+                                return finding.category == "vehicle repaint texture" &&
+                                       finding.reference.find("directory-repaint.bmp") !=
+                                           std::string::npos &&
+                                       finding.detail.find("not a regular file") !=
+                                           std::string::npos;
+                            }) &&
+                !hasFinding(report, "vehicle repaint texture", "pr\xc3\xa4sent-repaint.bmp") &&
+                !hasFinding(report, "vehicle repaint texture", "compressed-repaint.bmp") &&
+                !hasFinding(report, "vehicle repaint texture", "compressed-repaint.dds") &&
+                hasFinding(report, "vehicle repaint texture", "broken-repaint.bmp") &&
+                !hasFinding(report, "vehicle repaint texture", "missing-unused-ctc-texture.bmp"),
+            "CTI repaint textures were not checked against declared model slots");
+    require(std::any_of(report.findings.begin(), report.findings.end(),
                         [&](const auto& finding) {
                             return finding.category == "vehicle appearance" &&
                                    finding.source == root / "Vehicles" / "ctc" / "ctc.ovh" &&
-                                   finding.reference.find("directory.cti") !=
-                                       std::string::npos &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.reference.find("directory.cti") != std::string::npos &&
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "non-file CTI appearance path was silently skipped");
     require(hasFinding(report, "vehicle texture", "missing-vehicle-x.bmp") &&
@@ -949,10 +1097,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                      finding.reference == "missing-alpha-vehicle.bmp";
                           }) == 1,
             "shared vehicle model texture finding was duplicated");
-    write(root / "Vehicles" / "car" / "texture" / "missing-alpha-vehicle.dds",
-          onePixelBmp());
-    write(root / "Vehicles" / "embedded" / "texture" / "missing-vehicle-x.dds",
-          onePixelBmp());
+    write(root / "Vehicles" / "car" / "texture" / "missing-alpha-vehicle.dds", onePixelBmp());
+    write(root / "Vehicles" / "embedded" / "texture" / "missing-vehicle-x.dds", onePixelBmp());
     write(root / "Vehicles" / "ctc" / "texture" / "repaint-source.bmp", onePixelBmp());
     write(root / "Scenery" / "script" / "missing-vars.txt", "installed\n");
     const auto refreshedReport = openbus::map::validateMapAssets(map, root);
@@ -995,10 +1141,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [&](const auto& finding) {
                             return finding.category == "vehicle resource" &&
                                    finding.source == root / "Vehicles" / "car" / "car2.ovh" &&
-                                   finding.reference.find("directory.cfg") !=
-                                       std::string::npos &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.reference.find("directory.cfg") != std::string::npos &&
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "vehicle sound configuration directory was not distinguished from a missing file");
     for (const std::string reference : {"missing-numbers.org", "missing-registrations.org"}) {
@@ -1006,16 +1150,14 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                               [&](const auto& finding) {
                                   return finding.category == "vehicle resource" &&
                                          finding.source == root / "Vehicles" / "car" / "car.ovh" &&
-                                         finding.reference.find(reference) !=
-                                             std::string::npos;
+                                         finding.reference.find(reference) != std::string::npos;
                               }) == 1 &&
                     !std::any_of(report.findings.begin(), report.findings.end(),
                                  [&](const auto& finding) {
                                      return finding.category != "vehicle resource" &&
                                             finding.source ==
                                                 root / "Vehicles" / "car" / "car.ovh" &&
-                                            finding.detail.find(reference) !=
-                                                std::string::npos;
+                                            finding.detail.find(reference) != std::string::npos;
                                  }),
                 "missing vehicle registration resource was not reported once");
     }
@@ -1023,9 +1165,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 std::any_of(report.findings.begin(), report.findings.end(),
                             [&](const auto& finding) {
                                 return finding.category == "passenger cabin" &&
-                                       finding.source ==
-                                           root / "Vehicles" / "car" / "model" /
-                                               "invalid-cabin.cfg" &&
+                                       finding.source == root / "Vehicles" / "car" / "model" /
+                                                             "invalid-cabin.cfg" &&
                                        finding.detail.find("(line 1)") != std::string::npos;
                             }),
             "vehicle passenger-cabin config or its parser error was not inventoried");
@@ -1033,8 +1174,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 std::count_if(report.findings.begin(), report.findings.end(),
                               [&](const auto& finding) {
                                   return finding.category == "passenger cabin" &&
-                                         finding.source ==
-                                             root / "Vehicles" / "car" / "car2.ovh" &&
+                                         finding.source == root / "Vehicles" / "car" / "car2.ovh" &&
                                          finding.reference.find("missing-cabin.cfg") !=
                                              std::string::npos;
                               }) == 1,
@@ -1056,8 +1196,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                 !std::any_of(report.findings.begin(), report.findings.end(),
                              [&](const auto& finding) {
                                  return finding.category != "passenger paths" &&
-                                        finding.source ==
-                                            root / "Vehicles" / "car" / "car.ovh" &&
+                                        finding.source == root / "Vehicles" / "car" / "car.ovh" &&
                                         finding.detail.find("sound-pack index") !=
                                             std::string::npos;
                              }),
@@ -1065,8 +1204,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(std::count_if(report.findings.begin(), report.findings.end(),
                           [&](const auto& finding) {
                               return finding.category == "passenger paths" &&
-                                     finding.source ==
-                                         root / "Vehicles" / "car" / "car2.ovh" &&
+                                     finding.source == root / "Vehicles" / "car" / "car2.ovh" &&
                                      finding.reference.find("missing-paths.cfg") !=
                                          std::string::npos;
                           }) == 1,
@@ -1078,12 +1216,10 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "sound" &&
                                    finding.reference == "directory.wav" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "sound configuration directory reference was reported as missing");
-    require(hasFinding(report, "sound", "broken.wav"),
-            "undecodable sound file was not reported");
+    require(hasFinding(report, "sound", "broken.wav"), "undecodable sound file was not reported");
     require(!hasFinding(report, "step sound", "present-step.wav"),
             "present passenger step sound was reported missing");
     require(hasFinding(report, "step sound", "missing-step.wav"),
@@ -1092,8 +1228,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                         [](const auto& finding) {
                             return finding.category == "step sound" &&
                                    finding.reference == "directory-step.wav" &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "passenger step-sound directory reference was reported as missing");
     require(hasFinding(report, "step sound", "broken-step.wav"),
@@ -1105,8 +1240,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(std::any_of(report.findings.begin(), report.findings.end(),
                         [](const auto& finding) {
                             return finding.category == "sound configuration" &&
-                                   finding.detail.find("dynamic or missing") !=
-                                       std::string::npos;
+                                   finding.detail.find("dynamic or missing") != std::string::npos;
                         }),
             "blank dynamic sound entry was not reported as uncertain");
     require(std::count_if(report.findings.begin(), report.findings.end(),
@@ -1125,8 +1259,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                        root / "Vehicles" / "car" / "sound" / "sound.cfg" &&
                                    finding.reference == "future_sound_keyword" &&
                                    finding.detail.find("asset references in this directive "
-                                                       "are not checked") !=
-                                       std::string::npos;
+                                                       "are not checked") != std::string::npos;
                         }),
             "unsupported sound-config keywords were not reported");
     require(std::count_if(report.findings.begin(), report.findings.end(),
@@ -1156,8 +1289,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
                                        finding.reference == "not-a-driver-reference";
                             }),
             "non-path entries in human and driver lists were silently ignored");
-    require(hasFinding(report, "mesh", "missing-person.o3d"),
-            "missing human mesh not reported");
+    require(hasFinding(report, "mesh", "missing-person.o3d"), "missing human mesh not reported");
     require(hasFinding(report, "model texture", "missing-person.bmp"),
             "missing human material texture not reported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
@@ -1194,8 +1326,7 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(root / "Scenery" / "model" / "unsupported.o3d", o3dMesh());
     write(root / "Vehicles" / "hofcheck" / "bus.bus",
           "[model]\nmodel\\check.cfg\n[future_vehicle_keyword]\nopaque value\n");
-    write(root / "Vehicles" / "hofcheck" / "model" / "check.cfg",
-          "[mesh]\ncheck.o3d\n");
+    write(root / "Vehicles" / "hofcheck" / "model" / "check.cfg", "[mesh]\ncheck.o3d\n");
     write(root / "Vehicles" / "hofcheck" / "model" / "check.o3d", o3dMesh());
     write(root / "Vehicles" / "hofcheck" / "expected.hof",
           "[name]\nExpectedHof\n[future_hof_section]\nFuture payload\n");
@@ -1208,11 +1339,9 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(std::any_of(aiDepotReport.findings.begin(), aiDepotReport.findings.end(),
                         [&](const auto& finding) {
                             return finding.category == "vehicle depot" &&
-                                   finding.source == root / "Vehicles" / "hofcheck" /
-                                                        "bus.bus" &&
+                                   finding.source == root / "Vehicles" / "hofcheck" / "bus.bus" &&
                                    finding.reference.ends_with("directory.hof") &&
-                                   finding.detail.find("not a regular file") !=
-                                       std::string::npos;
+                                   finding.detail.find("not a regular file") != std::string::npos;
                         }),
             "non-file HOF path was silently skipped during AI depot validation");
     require(std::any_of(aiDepotReport.findings.begin(), aiDepotReport.findings.end(),

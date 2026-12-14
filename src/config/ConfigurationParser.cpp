@@ -5,10 +5,14 @@
 #include "core/Utf8Path.h"
 #include "core/Utf8Text.h"
 
+#include <array>
 #include <charconv>
 #include <cctype>
 #include <cmath>
+#include <cstdint>
+#include <iterator>
 #include <mutex>
+#include <string_view>
 #include <system_error>
 #include <unordered_set>
 
@@ -21,6 +25,46 @@ std::mutex unhandledTagMutex;
 std::unordered_set<std::string> loggedUnhandledTags;
 std::mutex tagStatusMutex;
 std::unordered_set<std::string> loggedTagStatuses;
+
+bool decodeUtf16(std::string_view bytes, bool littleEndian, std::string& output) {
+    if (bytes.size() % 2 != 0) {
+        return false;
+    }
+
+    output.clear();
+    output.reserve(bytes.size());
+    const auto readCodeUnit = [&](std::size_t offset) {
+        const auto first = static_cast<std::uint8_t>(bytes[offset]);
+        const auto second = static_cast<std::uint8_t>(bytes[offset + 1]);
+        return static_cast<std::uint16_t>(littleEndian
+                                              ? first | (static_cast<std::uint16_t>(second) << 8U)
+                                              : (static_cast<std::uint16_t>(first) << 8U) | second);
+    };
+
+    for (std::size_t offset = 0; offset < bytes.size(); offset += 2) {
+        const std::uint16_t first = readCodeUnit(offset);
+        std::uint32_t codePoint = first;
+        if (first >= 0xD800U && first <= 0xDBFFU) {
+            if (offset + 3 >= bytes.size()) {
+                return false;
+            }
+            const std::uint16_t second = readCodeUnit(offset + 2);
+            if (second < 0xDC00U || second > 0xDFFFU) {
+                return false;
+            }
+            codePoint = 0x10000U + ((static_cast<std::uint32_t>(first) - 0xD800U) << 10U) +
+                        (static_cast<std::uint32_t>(second) - 0xDC00U);
+            offset += 2;
+        } else if (first >= 0xDC00U && first <= 0xDFFFU) {
+            return false;
+        }
+        if (codePoint == 0) {
+            return false;
+        }
+        openbus::appendUtf8(output, codePoint);
+    }
+    return true;
+}
 } // namespace
 
 std::string trim(const std::string& value) {
@@ -193,13 +237,51 @@ std::string Line::keyword() const {
 
 Reader::Reader(const std::filesystem::path& path) {
     openbus::rendering::TraceScope trace("filesystem", "ConfigurationParser.Reader.open");
-    input_.open(path);
+    input_.open(path, std::ios::binary);
+    if (!input_.is_open()) {
+        errorMessage_ = "Could not open configuration file";
+        return;
+    }
+
+    std::array<char, 2> bom{};
+    input_.read(bom.data(), static_cast<std::streamsize>(bom.size()));
+    if (input_.gcount() == static_cast<std::streamsize>(bom.size()) &&
+        ((static_cast<unsigned char>(bom[0]) == 0xFFU &&
+          static_cast<unsigned char>(bom[1]) == 0xFEU) ||
+         (static_cast<unsigned char>(bom[0]) == 0xFEU &&
+          static_cast<unsigned char>(bom[1]) == 0xFFU))) {
+        const bool littleEndian = static_cast<unsigned char>(bom[0]) == 0xFFU;
+        const std::string encoded =
+            std::string(std::istreambuf_iterator<char>{input_}, std::istreambuf_iterator<char>{});
+        std::string decoded;
+        if (!decodeUtf16(encoded, littleEndian, decoded)) {
+            errorMessage_ = "Configuration file contains invalid UTF-16 data";
+            input_.close();
+            return;
+        }
+        decodedInput_.str(std::move(decoded));
+        stream_ = &decodedInput_;
+        return;
+    }
+
+    input_.clear();
+    input_.seekg(0, std::ios::beg);
+    if (!input_) {
+        errorMessage_ = "Could not read configuration file";
+    }
 }
 
 Reader::Reader(std::istream& input) : stream_(&input) {}
 
 bool Reader::isOpen() const {
+    if (!errorMessage_.empty()) {
+        return false;
+    }
     return stream_ != nullptr ? static_cast<bool>(*stream_) : input_.is_open();
+}
+
+const std::string& Reader::errorMessage() const noexcept {
+    return errorMessage_;
 }
 
 bool Reader::readRaw(Line& line, bool skipBlank) {

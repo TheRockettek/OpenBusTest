@@ -2331,6 +2331,7 @@ int main() {
                         positiveEnvironmentInt("OPENBUS_BENCHMARK_PHASE_REPEATS", 5, 100);
                     const int readyTimeoutSeconds =
                         positiveEnvironmentInt("OPENBUS_BENCHMARK_READY_TIMEOUT", 180, 3600);
+                    bool captureGpuFrameTime = false;
                     const auto renderBenchmarkFrame = [&](RenderBenchmarkPhase phase,
                                                           int frameInPhase, int framesInPhase) {
                         openbus::rendering::TraceScope frameTrace("frame", "main");
@@ -2362,7 +2363,13 @@ int main() {
                                                std::to_string(collisionTileCount) + ".");
                             reportedCollisionTileCount = collisionTileCount;
                         }
+                        if (captureGpuFrameTime) {
+                            renderer.beginBenchmarkGpuFrameTiming();
+                        }
                         renderer.draw(*simulation, *world);
+                        if (captureGpuFrameTime) {
+                            renderer.endBenchmarkGpuFrameTiming();
+                        }
                         renderer.endFrame();
                     };
 
@@ -2454,6 +2461,39 @@ int main() {
                                       << " p50_ms=" << frameSummary.p50Milliseconds
                                       << " p95_ms=" << frameSummary.p95Milliseconds
                                       << " p99_ms=" << frameSummary.p99Milliseconds << '\n';
+                        }
+                    }
+                    const bool gpuTimingRequested = openbus::rendering::parseEnabledFlag(
+                        openbus::getEnvironment("OPENBUS_BENCHMARK_GPU_TIMING"));
+                    if (!gpuTimingRequested) {
+                        std::cout << "BENCHMARK_GPU_TIMING=disabled\n";
+                    } else if (!renderer.benchmarkGpuTimingSupported()) {
+                        std::cout << "BENCHMARK_GPU_TIMING=unsupported\n";
+                        applicationLog.Warning(
+                            "GPU benchmark timing was requested, but duration queries are "
+                            "unavailable on this device");
+                    } else {
+                        const int gpuSamples =
+                            positiveEnvironmentInt("OPENBUS_BENCHMARK_GPU_SAMPLES", 30, 1000);
+                        std::cout << "BENCHMARK_GPU_TIMING=duration_query\n";
+                        std::cout << "BENCHMARK_GPU_SAMPLES_PER_PHASE=" << gpuSamples << '\n';
+                        for (const RenderBenchmarkPhase phase : phases) {
+                            openbus::app::RenderBenchmarkStats gpuFrameStats;
+                            gpuFrameStats.reserve(static_cast<std::size_t>(gpuSamples));
+                            for (int sample = 0; sample < gpuSamples; ++sample) {
+                                captureGpuFrameTime = true;
+                                renderBenchmarkFrame(phase, sample, gpuSamples);
+                                captureGpuFrameTime = false;
+                                gpuFrameStats.addFrame(
+                                    renderer.consumeBenchmarkGpuFrameTimeMilliseconds());
+                            }
+                            const auto gpuSummary = gpuFrameStats.summary();
+                            std::cout
+                                << "BENCHMARK_GPU_FRAME_STATS phase=" << benchmarkPhaseName(phase)
+                                << " samples=" << gpuSummary.frameCount
+                                << " p50_ms=" << gpuSummary.p50Milliseconds
+                                << " p95_ms=" << gpuSummary.p95Milliseconds
+                                << " p99_ms=" << gpuSummary.p99Milliseconds << '\n';
                         }
                     }
                     std::cout << "BENCHMARK_CLICK_TARGET="
@@ -2575,7 +2615,7 @@ int main() {
                                             } else if constexpr (
                                                 std::is_same_v<
                                                     Request, openbus::app::ControlWeatherRequest>) {
-                                                renderer.SetWeather(request.weather);
+                                                renderer.TransitionWeather(request.weather);
                                                 if (request.sunAltitudeDegrees.has_value()) {
                                                     renderer.SetSunAltitude(
                                                         *request.sunAltitudeDegrees);

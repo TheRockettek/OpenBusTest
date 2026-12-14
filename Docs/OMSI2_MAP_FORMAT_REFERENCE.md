@@ -56,6 +56,11 @@ records commonly point outside the map directory to shared OMSI assets.
 | `timeline.prt.cfg` | Root file observed in Grande Porto with 15 Chrono paths and a trailing data block. It is not in the merger's registered parser/copy set; its schema is unknown here. |
 | `laststn.osn`, `laststn.osn.owt`, `laststn.osn_*.dds` | Opaque companion files observed in the map folder, rather than tile geometry. They are outside the merger's registered parser/copy set; their schema and runtime role are unknown here. |
 
+OpenBus currently parses the exact map-root `Holidays.txt` path for exact-date
+holiday records and reports date-range records as warnings. This describes the
+current OpenBus parser, not verified OMSI density behavior; differently named
+`Holidays*.txt` companions remain opaque to the runtime.
+
 The current OpenBus manifest inventories numeric-suffix `.dds` sidecar paths
 per listed tile and preserves the suffix text verbatim. Rendering decodes
 8-bit alpha-only DDS masks and binds valid suffixes to corresponding non-base
@@ -107,9 +112,15 @@ Observed in Grande Porto 2022:
 - Sampled `ailists.cfg`, timetable files, and Chrono `.cfg` / `.dsc` files have
   no BOM and use CRLF. Many are ASCII-only, so their exact legacy encoding
   cannot be determined from those bytes alone.
+- An installed Grundorf `Chrono_HUN.dsc` uses BOM-marked UTF-16 little-endian
+  with CRLF, so descriptor encoding varies across maps and languages.
 - `GrandePorto2022.hof` contains non-ASCII bytes and is not strict UTF-8; its
   precise code page was not established.
 - Binary tile adjuncts must not be passed through a text decoder.
+
+OpenBus's path-based configuration reader accepts BOM-marked UTF-16LE/BE in
+addition to UTF-8 and Windows-1252. This parser capability does not establish
+that every OMSI descriptor encoding or descriptor field has been understood.
 
 The merger uses different decoding policies by parser: UTF-16 for global and
 Chrono tile text; UTF-16 with an ASCII fallback for ordinary tiles; an encoding
@@ -363,9 +374,11 @@ masks apply hourly curves to the capped aggregate road population, startup
 pool composition, and dynamic per-group active targets. The fixed pool can
 constrain large group-proportion changes; the initial weekday comes from the
 host calendar because no map simulation-date source is available.
-Overtaking/lane changes are not implemented. Continuous path-rule density
-factors remain relative route-selection weights rather than native
-density-category targets.
+Overtaking/lane changes are not implemented. Available decompilation evidence
+does not establish the native lane-change policy or the runtime consumer and
+precedence of `overtaking_prohib`, so the parsed prohibition cannot yet drive a
+validated safe-pass decision. Continuous path-rule density factors remain
+relative route-selection weights rather than native density-category targets.
 
 IDs and nonzero `id_previous` / `id_next` values are offset during a merge by
 the merger. The literal zero connection values are preserved for ordinary
@@ -552,6 +565,11 @@ Grande Porto has 15 event directories. `Chrono.cfg` samples contain
 description sample contains `[name]`, `[description]`, and `[end]`. Do not assume
 the merger validates these files: at the pinned v1.3 source, `Chrono.cfg` and
 language descriptors are registered for copying, not parsed into typed fields.
+OpenBus's asset validator checks the observed `[name]`/`[friendlyname]`,
+`[description]`, and `[end]` structure, but keeps localization behavior, runtime
+effects, and unknown sections explicitly unsupported. Berlin-Spandau contains
+empty `[description]` bodies followed by `[end]`; OpenBus does not classify an
+empty body as malformed, which does not establish its native runtime effect.
 
 The merger discovers `Chrono/*/` directories, reads tile overrides matching
 tiles in `global.cfg`, and scans event `TTData/` similarly to standard

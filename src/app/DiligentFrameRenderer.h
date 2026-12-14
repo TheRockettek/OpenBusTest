@@ -103,6 +103,10 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
 
     [[nodiscard]] Diligent::IRenderDevice& device() const noexcept;
     [[nodiscard]] Diligent::IDeviceContext& immediateContext() const noexcept;
+    [[nodiscard]] bool supportsGpuFrameTiming() const noexcept;
+    void beginGpuFrameTiming();
+    void endGpuFrameTiming();
+    [[nodiscard]] double consumeGpuFrameTimeMilliseconds();
     [[nodiscard]] Diligent::ITextureView& fallbackTexture() const;
     [[nodiscard]] Diligent::Uint32 maximumAnisotropy() const noexcept;
     // Reconfiguration is outside scene submission; a changed configuration invalidates prior

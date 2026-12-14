@@ -101,17 +101,24 @@ void run() {
                            });
             return key;
         };
-        require(mappedSources.size() == 2 &&
-                    mappedKey(0) == "map/global.cfg" &&
+        require(mappedSources.size() == 2 && mappedKey(0) == "map/global.cfg" &&
                     mappedKey(1) == "omsi/splines/road.sli",
                 "source paths were not mapped to stable, sorted logical keys");
+
+#ifdef _WIN32
+        const auto caseVariantSources = openbus::map::makeMapBakeSourceFiles(
+            {root / "map" / "GLOBAL.CFG", root / "omsi" / "splines" / "ROAD.SLI"}, root / "mAP",
+            root / "oMSi");
+        require(caseVariantSources.size() == 2 && caseVariantSources[0].key == "map/global.cfg" &&
+                    caseVariantSources[1].key == "omsi/splines/road.sli",
+                "case-variant Windows paths did not retain stable rooted dependency keys");
+#endif
 
         write(splineProfile, "[texture]\nchanged.bmp\n");
         write(root / "Map" / "tile_0_0.map", "[version]\n14\n");
         const auto changed = openbus::map::buildMapBakeManifest(
-            "Fixture", {{"format", "static-v2"}}, {sourceFiles[1], sourceFiles[0],
-                                                   {"map/tile_0_0.map",
-                                                    root / "Map" / "tile_0_0.map"}});
+            "Fixture", {{"format", "static-v2"}},
+            {sourceFiles[1], sourceFiles[0], {"map/tile_0_0.map", root / "Map" / "tile_0_0.map"}});
         const auto differences =
             openbus::map::compareMapBakeManifests(manifest, changed);
         require(std::find(differences.begin(), differences.end(),
@@ -167,6 +174,15 @@ void run() {
                     "Fixture", {}, {{ "duplicate", mapConfig }, {"duplicate", splineProfile}});
             },
             "duplicate source keys were silently accepted");
+#ifdef _WIN32
+        requireThrows(
+            [&] {
+                (void)openbus::map::buildMapBakeManifest(
+                    "Fixture", {},
+                    {{"map/global.cfg", splineProfile}, {"map\\global.cfg", mapConfig}});
+            },
+            "case-variant Windows dependency keys were silently accepted");
+#endif
         write(root / "outside.cfg", "outside");
         requireThrows(
             [&] {

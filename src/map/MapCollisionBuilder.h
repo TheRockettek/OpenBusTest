@@ -31,15 +31,45 @@ struct MapSceneryCollisionObject {
     int mapObjectId = 0;
     int sourceTileX = 0;
     int sourceTileY = 0;
+    std::string assetPath;
     MapSceneryPose pose;
     double worldZ = 0.0;
     double minX = 0.0;
     double minY = 0.0;
     double maxX = 0.0;
     double maxY = 0.0;
+    bool surface = false;
+    bool absoluteHeight = false;
+    bool terrainHoleDirectivePresent = false;
     std::optional<SceneryPoleCrashConfiguration> poleCrash;
     std::array<double, 6> localBounds = {};
     std::vector<std::shared_ptr<openbus::rendering::ParsedObj>> meshes;
+    std::vector<std::shared_ptr<openbus::rendering::ParsedObj>> modelMeshes;
+};
+
+struct MapSceneryTileLoadFailure {
+    int tileX = 0;
+    int tileY = 0;
+    std::string detail;
+};
+
+struct MapSceneryPositioningIssue {
+    int mapObjectId = 0;
+    int sourceTileX = 0;
+    int sourceTileY = 0;
+    std::string assetPath;
+    std::string detail;
+};
+
+struct MapSplineHeightSample {
+    double x = 0.0;
+    double y = 0.0;
+    double z = 0.0;
+};
+
+struct MapSceneryCollisionIndexOptions {
+    bool collectPositioningGeometry = false;
+    bool collectSplineHeightSamples = false;
 };
 
 // Parsed once for streamed collision tiles. Large scenery meshes (bridges and custom
@@ -47,10 +77,14 @@ struct MapSceneryCollisionObject {
 struct MapSceneryCollisionIndex {
     std::vector<MapSceneryCollisionObject> objects;
     std::unordered_map<std::uint64_t, std::vector<std::size_t>> objectsByTile;
+    std::vector<MapSceneryTileLoadFailure> tileLoadFailures;
+    std::vector<MapSceneryPositioningIssue> positioningIssues;
+    std::vector<MapSplineHeightSample> splineHeightSamples;
 };
 
 std::shared_ptr<const MapSceneryCollisionIndex>
-buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::path& omsiRoot);
+buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::path& omsiRoot,
+                              MapSceneryCollisionIndexOptions options = {});
 
 // Builds map collision from road-profile strips and SCO/model scenery throughout the selected
 // map. Scenery prefers authored [collision_mesh], then non-degenerate [boundingbox], then first-LOD

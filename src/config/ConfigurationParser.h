@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -20,10 +21,13 @@ struct Line {
 
 class Reader {
   public:
+    // Path input accepts UTF-8, Windows-1252, and BOM-marked UTF-16.
     explicit Reader(const std::filesystem::path& path);
     explicit Reader(std::istream& input);
 
     bool isOpen() const;
+    // Returns the reason path input could not be opened or decoded.
+    [[nodiscard]] const std::string& errorMessage() const noexcept;
     bool next(Line& line);
     bool nextIncludingBlank(Line& line);
     void pushBack(Line line);
@@ -39,7 +43,9 @@ class Reader {
     bool readRaw(Line& line, bool skipBlank = true);
 
     std::ifstream input_;
+    std::istringstream decodedInput_;
     std::istream* stream_ = nullptr;
+    std::string errorMessage_;
     std::size_t nextLineNumber_ = 0;
     bool disabled_ = false;
     bool hasPushback_ = false;

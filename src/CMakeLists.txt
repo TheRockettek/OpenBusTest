@@ -165,6 +165,11 @@ openbus_add_module(openbus_physics
 openbus_add_module(openbus_map
     SOURCES
         map/MapAssetValidation.cpp
+        map/MapAssetValidationCarUse.cpp
+        map/MapAssetValidationCompanions.cpp
+        map/MapAssetValidationDescriptions.cpp
+        map/MapAssetValidationReferences.cpp
+        map/MapAssetValidationTextures.cpp
         map/MapBakeArchive.cpp
         map/MapBakeMapIndex.cpp
         map/MapBakeManifest.cpp

@@ -15,6 +15,13 @@ set_tests_properties(OpenBusConfigAudit.texture-surface.invalid PROPERTIES WILL_
 add_executable(OpenBusMapAssetCheck map_asset_check.cpp)
 target_link_libraries(OpenBusMapAssetCheck PRIVATE openbus_map)
 
+add_executable(OpenBusMapModelPositionCheck
+    map_model_position_check.cpp
+    MapModelPositioningValidation.cpp
+)
+target_link_libraries(OpenBusMapModelPositionCheck PRIVATE openbus_map)
+target_include_directories(OpenBusMapModelPositionCheck PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+
 add_executable(obj_bundle obj_bundle.cpp)
 target_link_libraries(obj_bundle PRIVATE openbus_assets)
 

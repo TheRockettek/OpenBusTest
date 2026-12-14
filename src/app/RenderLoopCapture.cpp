@@ -114,6 +114,55 @@ RenderBenchmarkInput RenderLoop::setBenchmarkFrame(RenderBenchmarkPhase phase, i
     return input;
 }
 
+bool RenderLoop::benchmarkGpuTimingSupported() const noexcept {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    const auto* diligentRenderer =
+        dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    return diligentRenderer != nullptr && diligentRenderer->supportsGpuFrameTiming();
+#else
+    return false;
+#endif
+}
+
+void RenderLoop::beginBenchmarkGpuFrameTiming() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    diligentRenderer->beginGpuFrameTiming();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+void RenderLoop::endBenchmarkGpuFrameTiming() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    diligentRenderer->endGpuFrameTiming();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+double RenderLoop::consumeBenchmarkGpuFrameTimeMilliseconds() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    return diligentRenderer->consumeGpuFrameTimeMilliseconds();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
 bool RenderLoop::benchmarkClickTargetFound() const {
     return benchmarkClickTargetFound_;
 }

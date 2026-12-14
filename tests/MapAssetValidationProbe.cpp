@@ -1,5 +1,8 @@
 #include "MapAssetValidationProbeSupport.h"
 
+#include <map>
+#include <vector>
+
 namespace openbus::map_asset_probe {
 
 void verifyCancellation(const std::filesystem::path& root) {
@@ -53,9 +56,7 @@ void verifyCancellation(const std::filesystem::path& root) {
     require(tileCancelled.cancelled && !tileCancelled.complete && !tileCompletionReported,
             "cancellation during tile asset checks returned a complete-looking report");
     require(std::any_of(tileCancelled.sourceFiles.begin(), tileCancelled.sourceFiles.end(),
-                        [&](const auto& source) {
-                            return source.filename() == "scene.cfg";
-                        }),
+                        [&](const auto& source) { return source.filename() == "scene.cfg"; }),
             "cancellation during nested model validation did not retain discovered dependencies");
 }
 
@@ -74,8 +75,43 @@ void run() {
 
 } // namespace openbus::map_asset_probe
 
-int main() {
+namespace {
+
+void runMapAudit(const std::filesystem::path& mapDirectory, const std::filesystem::path& omsiRoot) {
+    const auto report = openbus::map::validateMapAssets(mapDirectory, omsiRoot);
+    std::map<std::string, std::vector<const openbus::map::MapAssetFinding*>> findingsByCategory;
+    for (const auto& finding : report.findings) {
+        findingsByCategory[finding.category].push_back(&finding);
+    }
+
+    std::cout << "map=" << openbus::pathToUtf8(mapDirectory) << '\n'
+              << "complete=" << std::boolalpha << report.complete
+              << " cancelled=" << report.cancelled << " tiles=" << report.tilesScanned
+              << " chronoTiles=" << report.chronoTilesScanned
+              << " sources=" << report.sourceFiles.size() << " findings=" << report.findings.size()
+              << '\n';
+    for (const auto& [category, findings] : findingsByCategory) {
+        std::cout << '[' << category << "] count=" << findings.size() << '\n';
+        for (std::size_t index = 0; index < std::min<std::size_t>(findings.size(), 3); ++index) {
+            const auto& finding = *findings[index];
+            std::cout << "  " << openbus::pathToUtf8(finding.source) << " | " << finding.reference
+                      << " | " << finding.detail << '\n';
+        }
+    }
+}
+
+} // namespace
+
+int main(int argc, char** argv) {
     try {
+        if (argc == 4 && std::string_view(argv[1]) == "--audit") {
+            runMapAudit(openbus::pathFromUtf8(argv[2]), openbus::pathFromUtf8(argv[3]));
+            return 0;
+        }
+        if (argc != 1) {
+            throw std::invalid_argument(
+                "usage: OpenBusMapAssetValidationProbe [--audit <map-directory> <omsi-root>]");
+        }
         openbus::map_asset_probe::run();
         return 0;
     } catch (const std::exception& error) {

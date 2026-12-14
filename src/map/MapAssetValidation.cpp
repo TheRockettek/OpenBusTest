@@ -1,4 +1,5 @@
 #include "map/MapAssetValidation.h"
+#include "map/MapAssetValidationInternal.h"
 
 #include "assets/O3DLoader.h"
 #include "assets/ObjLoader.h"
@@ -43,140 +44,20 @@
 namespace openbus::map {
 namespace {
 
+using detail::assetPath;
+using detail::cacheKey;
+using detail::checkGroundTextureSidecarIssues;
+using detail::checkGroundTextureSidecars;
+using detail::checkMapCarUseFiles;
+using detail::checkMapWaterTextures;
+using detail::checkReference;
+using detail::checkTileLightmap;
+using detail::chronoFilenameKey;
+using detail::findAsset;
+using detail::recordExistingSourceFile;
+using detail::recordSourceFile;
+
 struct MapAssetValidationCancelled {};
-
-std::filesystem::path assetPath(const std::string& reference) {
-    std::string normalized = reference;
-    std::replace(normalized.begin(), normalized.end(), '\\', '/');
-    return openbus::pathFromUtf8(normalized);
-}
-
-std::string cacheKey(const std::filesystem::path& path) {
-    std::string key = pathToUtf8(std::filesystem::absolute(path).lexically_normal());
-#ifdef _WIN32
-    std::transform(key.begin(), key.end(), key.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-#endif
-    return key;
-}
-
-void recordSourceFile(MapAssetValidationReport& report, const std::filesystem::path& path) {
-    if (!path.empty()) {
-        report.sourceFiles.push_back(std::filesystem::absolute(path).lexically_normal());
-    }
-}
-
-void recordExistingSourceFile(MapAssetValidationReport& report, const std::filesystem::path& path) {
-    openbus::rendering::TraceScope trace("filesystem",
-                                         "MapAssetValidation.recordExistingSourceFile");
-    if (path.empty()) {
-        return;
-    }
-
-    std::error_code statusError;
-    const bool exists = std::filesystem::exists(path, statusError);
-    if (statusError) {
-        report.findings.push_back({"map input", path, pathToUtf8(path),
-                                   "Could not inspect source path: " + statusError.message()});
-        return;
-    }
-    if (!exists) {
-        return;
-    }
-
-    const bool regularFile = std::filesystem::is_regular_file(path, statusError);
-    if (statusError) {
-        report.findings.push_back({"map input", path, pathToUtf8(path),
-                                   "Could not inspect source path: " + statusError.message()});
-    } else if (!regularFile) {
-        report.findings.push_back(
-            {"map input", path, pathToUtf8(path), "Source path exists but is not a regular file"});
-    } else {
-        recordSourceFile(report, path);
-    }
-}
-
-std::filesystem::path findAsset(const std::vector<std::filesystem::path>& roots,
-                                const std::string& reference, bool texture = false,
-                                bool strictAccess = false,
-                                MapAssetValidationReport* report = nullptr) {
-    openbus::rendering::TraceScope trace("filesystem", "MapAssetValidation.findAsset");
-    const auto relative = assetPath(reference);
-    for (const auto& root : roots) {
-        const auto candidate = root / relative;
-        const auto resolved = texture ? assets::resolveTexturePath(candidate)
-                                      : assets::resolveCaseInsensitivePath(candidate, strictAccess);
-        if (std::filesystem::is_regular_file(resolved)) {
-            if (report) {
-                recordSourceFile(*report, resolved);
-            }
-            return resolved;
-        }
-    }
-    return {};
-}
-
-void checkReference(MapAssetValidationReport& report, const std::string& category,
-                    const std::filesystem::path& source, const std::string& reference,
-                    const std::vector<std::filesystem::path>& roots, bool texture = false) {
-    if (reference.empty()) {
-        return;
-    }
-
-    std::filesystem::path resolved;
-    try {
-        resolved = findAsset(roots, reference, texture, false, &report);
-    } catch (const std::filesystem::filesystem_error& error) {
-        report.findings.push_back(
-            {category, source, reference,
-             "Could not inspect referenced file: " + std::string(error.what())});
-        return;
-    }
-    if (resolved.empty()) {
-        const auto relative = assetPath(reference);
-        for (const auto& root : roots) {
-            const auto candidate = root / relative;
-            std::error_code statusError;
-            const bool exists = std::filesystem::exists(candidate, statusError);
-            if (statusError) {
-                report.findings.push_back(
-                    {category, source, reference,
-                     "Could not inspect referenced path: " + statusError.message()});
-                return;
-            }
-            if (!exists) {
-                continue;
-            }
-            const bool regularFile = std::filesystem::is_regular_file(candidate, statusError);
-            if (statusError) {
-                report.findings.push_back(
-                    {category, source, reference,
-                     "Could not inspect referenced path: " + statusError.message()});
-                return;
-            }
-            if (!regularFile) {
-                report.findings.push_back(
-                    {category, source, reference,
-                     "Referenced path exists but is not a regular file: " + pathToUtf8(candidate)});
-                return;
-            }
-        }
-        report.findings.push_back({category, source, reference, "Referenced file was not found"});
-    } else if (texture) {
-        try {
-            rendering::Image image;
-            if (!rendering::TextureLoader::readImage(resolved, image)) {
-                report.findings.push_back(
-                    {category, source, reference,
-                     "Resolved texture could not be decoded as an image: " + pathToUtf8(resolved)});
-            }
-        } catch (const std::exception& error) {
-            report.findings.push_back({category, source, reference,
-                                       "Could not decode resolved texture " + pathToUtf8(resolved) +
-                                           ": " + error.what()});
-        }
-    }
-}
 
 void appendDiagnostic(MapAssetValidationReport& report, const std::string& category,
                       const std::filesystem::path& source,
@@ -1820,38 +1701,6 @@ void checkUnsupportedTileSidecar(MapAssetValidationReport& report,
     }
 }
 
-void checkTileLightmap(MapAssetValidationReport& report, const std::filesystem::path& tilePath,
-                       const std::filesystem::path& lightmapPath) {
-    std::error_code statusError;
-    const bool exists = std::filesystem::exists(lightmapPath, statusError);
-    if (statusError) {
-        report.findings.push_back({"lightmap", tilePath, pathToUtf8(lightmapPath),
-                                   "Could not inspect tile lightmap: " + statusError.message()});
-        return;
-    }
-    if (!exists) {
-        return;
-    }
-    if (!std::filesystem::is_regular_file(lightmapPath, statusError)) {
-        report.findings.push_back({"lightmap", tilePath, pathToUtf8(lightmapPath),
-                                   statusError
-                                       ? "Could not inspect tile lightmap: " + statusError.message()
-                                       : "Tile lightmap is not a regular file"});
-        return;
-    }
-
-    recordSourceFile(report, lightmapPath);
-    try {
-        rendering::Image lightmap;
-        if (!rendering::TextureLoader::readImage(lightmapPath, lightmap)) {
-            report.findings.push_back({"lightmap", tilePath, pathToUtf8(lightmapPath),
-                                       "Tile lightmap could not be decoded as an image"});
-        }
-    } catch (const std::exception& error) {
-        report.findings.push_back({"lightmap", tilePath, pathToUtf8(lightmapPath), error.what()});
-    }
-}
-
 void checkMissingTileSidecar(MapAssetValidationReport& report,
                              const std::filesystem::path& tilePath,
                              const std::filesystem::path& sidecarPath,
@@ -1880,84 +1729,6 @@ void checkMissingTileSidecar(MapAssetValidationReport& report,
     } else {
         report.findings.push_back({category, tilePath, pathToUtf8(sidecarPath),
                                    "Sidecar file was not available during map discovery"});
-    }
-}
-
-void checkOptionalMapWaterTexture(MapAssetValidationReport& report,
-                                  const std::filesystem::path& mapRoot,
-                                  const std::string& filename) {
-    const auto requestedPath = mapRoot / "texture" / filename;
-    std::filesystem::path resolvedPath;
-    try {
-        resolvedPath = assets::resolveCaseInsensitivePath(requestedPath, true);
-    } catch (const std::filesystem::filesystem_error& error) {
-        report.findings.push_back(
-            {"water texture", mapRoot / "global.cfg", filename,
-             "Could not inspect map water texture: " + std::string(error.what())});
-        return;
-    }
-
-    std::error_code statusError;
-    const bool exists = std::filesystem::exists(resolvedPath, statusError);
-    if (statusError) {
-        report.findings.push_back(
-            {"water texture", mapRoot / "global.cfg", filename,
-             "Could not inspect map water texture: " + statusError.message()});
-        return;
-    }
-    if (!exists) {
-        return;
-    }
-    if (!std::filesystem::is_regular_file(resolvedPath, statusError)) {
-        report.findings.push_back(
-            {"water texture", mapRoot / "global.cfg", filename,
-             statusError ? "Could not inspect map water texture: " + statusError.message()
-                         : "Map water texture is not a regular file"});
-        return;
-    }
-
-    recordSourceFile(report, resolvedPath);
-    try {
-        rendering::Image image;
-        if (!rendering::TextureLoader::readImage(resolvedPath, image)) {
-            report.findings.push_back({"water texture", mapRoot / "global.cfg", filename,
-                                       "Map water texture could not be decoded as an image"});
-        }
-    } catch (const std::exception& error) {
-        report.findings.push_back(
-            {"water texture", mapRoot / "global.cfg", filename, error.what()});
-    }
-}
-
-void checkMapWaterTextures(MapAssetValidationReport& report, const std::filesystem::path& mapRoot) {
-    for (const auto* filename : {"water.tga", "water_bump.bmp", "water_envmap.bmp"}) {
-        checkOptionalMapWaterTexture(report, mapRoot, filename);
-    }
-}
-
-void checkGroundTextureSidecars(MapAssetValidationReport& report,
-                                const std::filesystem::path& tilePath,
-                                const std::vector<MapGroundTextureSidecar>& sidecars,
-                                std::size_t groundTextureCount) {
-    for (const auto& sidecar : sidecars) {
-        recordSourceFile(report, sidecar.path);
-        if (!resolveMapGroundTextureSidecarIndex(sidecar.ordinalSuffix, groundTextureCount)) {
-            report.findings.push_back(
-                {"ground texture sidecar", tilePath, pathToUtf8(sidecar.path),
-                 "Sidecar suffix does not resolve to a configured non-base ground-texture layer"});
-            continue;
-        }
-        try {
-            rendering::Image image;
-            if (!rendering::TextureLoader::readImage(sidecar.path, image)) {
-                report.findings.push_back(
-                    {"ground texture sidecar", tilePath, pathToUtf8(sidecar.path),
-                     "Ground-texture sidecar could not be decoded as an image"});
-            }
-        } catch (const std::exception& error) {
-            report.findings.push_back(
-                {"ground texture sidecar", tilePath, pathToUtf8(sidecar.path), error.what()});
-        }
     }
 }
 
@@ -2040,87 +1811,6 @@ void checkTile(MapAssetValidationReport& report, const MapTileReference& referen
     }
 }
 
-std::string chronoFilenameKey(const std::filesystem::path& path) {
-    std::string name = pathToUtf8(path.filename());
-    std::transform(name.begin(), name.end(), name.begin(),
-                   [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
-    return name;
-}
-
-void checkGroundTextureSidecarIssues(MapAssetValidationReport& report,
-                                     const std::filesystem::path& tilePath,
-                                     const std::vector<MapGroundTextureSidecarIssue>& issues) {
-    const std::string tileFilename = chronoFilenameKey(tilePath);
-    for (const auto& issue : issues) {
-        if (issue.tileFilename == tileFilename) {
-            report.findings.push_back(
-                {"ground texture sidecar", tilePath, pathToUtf8(issue.path), issue.detail});
-        }
-    }
-}
-
-void checkOpaqueMapCompanion(MapAssetValidationReport& report, const std::filesystem::path& path) {
-    try {
-        if (!std::filesystem::exists(path)) {
-            return;
-        }
-        if (!std::filesystem::is_regular_file(path)) {
-            report.findings.push_back(
-                {"map companion", path, pathToUtf8(path), "Map companion is not a regular file"});
-            return;
-        }
-        recordSourceFile(report, path);
-        report.findings.push_back(
-            {"unsupported map companion",
-             path,
-             pathToUtf8(path.filename()),
-             "This companion file is inventoried, but its format or runtime role is not "
-             "interpreted",
-             {},
-             true});
-    } catch (const std::exception& error) {
-        report.findings.push_back({"map companion", path, pathToUtf8(path), error.what()});
-    }
-}
-
-void checkOpaqueMapCompanions(MapAssetValidationReport& report,
-                              const std::filesystem::path& mapRoot) {
-    for (const auto* filename : {"timeline.prt.cfg", "laststn.osn", "laststn.osn.owt",
-                                 "signalroutes.cfg", "registrations.txt"}) {
-        checkOpaqueMapCompanion(report, mapRoot / filename);
-    }
-
-    try {
-        for (const auto& entry : std::filesystem::directory_iterator(mapRoot)) {
-            const std::string filename = chronoFilenameKey(entry.path());
-            const std::string extension = chronoFilenameKey(entry.path().extension());
-            if (!((filename.starts_with("laststn.osn_") && extension == ".dds") ||
-                  (filename.starts_with("holidays") && extension == ".txt"))) {
-                continue;
-            }
-            std::error_code statusError;
-            const bool regularFile = entry.is_regular_file(statusError);
-            if (statusError) {
-                report.findings.push_back(
-                    {"map companion", entry.path(), pathToUtf8(entry.path().filename()),
-                     "Could not inspect map companion: " + statusError.message()});
-            } else if (regularFile) {
-                checkOpaqueMapCompanion(report, entry.path());
-            } else {
-                report.findings.push_back({"map companion", entry.path(),
-                                           pathToUtf8(entry.path().filename()),
-                                           "Map companion is not a regular file"});
-            }
-        }
-    } catch (const std::exception& error) {
-        report.findings.push_back(
-            {"map companion",
-             mapRoot,
-             {},
-             "Could not inspect map-root companion files: " + std::string(error.what())});
-    }
-}
-
 void checkUnclassifiedDirectoryFiles(
     MapAssetValidationReport& report, const std::filesystem::path& directory,
     const std::string& category, const std::string& location,
@@ -2180,14 +1870,18 @@ void checkUnclassifiedDirectoryFiles(
                 });
             if (!alreadyInventoried && !alreadyReported) {
                 recordSourceFile(report, entry.path());
-                report.findings.push_back(
-                    {category,
-                     entry.path(),
-                     pathToUtf8(entry.path().filename()),
-                     location + " file is inventoried, but its format or runtime role is not "
-                                "interpreted",
-                     {},
-                     true});
+                if (chronoFilenameKey(entry.path().extension()) == ".dsc") {
+                    detail::checkMapDescriptionFile(report, entry.path());
+                } else {
+                    report.findings.push_back(
+                        {category,
+                         entry.path(),
+                         pathToUtf8(entry.path().filename()),
+                         location + " file is inventoried, but its format or runtime role is not "
+                                    "interpreted",
+                         {},
+                         true});
+                }
             }
         }
     } catch (const std::filesystem::filesystem_error& error) {
@@ -3144,11 +2838,13 @@ MapAssetValidationReport validateMapAssets(const std::filesystem::path& mapDirec
                                      "unsched_trafficdens.txt", "drivers.txt", "humans.txt"}) {
             recordExistingSourceFile(report, map.rootPath / filename);
         }
-        checkOpaqueMapCompanions(report, map.rootPath);
+        recordExistingSourceFile(report, map.rootPath / "Holidays.txt");
+        detail::checkOpaqueMapCompanions(report, map.rootPath);
         for (const auto* filename : {"sky.cfg", "clouds.cfg"}) {
             recordExistingSourceFile(report, map.rootPath / "environment" / filename);
         }
         recordTimetableSources(report, map.rootPath / "TTData");
+        checkMapCarUseFiles(report, map.rootPath);
         constexpr std::string_view missingTile = "listed map tile does not exist: ";
         for (const auto& diagnostic : map.diagnostics.entries) {
             if (diagnostic.keyword == "map" && diagnostic.message.starts_with(missingTile)) {
@@ -3167,6 +2863,8 @@ MapAssetValidationReport validateMapAssets(const std::filesystem::path& mapDirec
                                                : " (line " + std::to_string(diagnostic.line) + ")"),
                      {},
                      true});
+            } else if (diagnostic.keyword == "holiday" || diagnostic.keyword == "holidays") {
+                appendDiagnostic(report, "holiday", map.rootPath / "Holidays.txt", diagnostic);
             } else if (diagnostic.severity == ConfigurationDiagnostic::Severity::Error) {
                 report.findings.push_back(
                     {"map", mapDirectory / "global.cfg", diagnostic.keyword, diagnostic.message});

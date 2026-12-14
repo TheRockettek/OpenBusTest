@@ -179,6 +179,11 @@ class RenderLoop {
     std::array<int, 2> framebufferSize() const;
     RenderBenchmarkInput setBenchmarkFrame(RenderBenchmarkPhase phase, int frameInPhase,
                                            int phaseFrameCount);
+    [[nodiscard]] bool benchmarkGpuTimingSupported() const noexcept;
+    // Bracket scene drawing inside beginFrame/endFrame; consuming a sample waits for the GPU.
+    void beginBenchmarkGpuFrameTiming();
+    void endBenchmarkGpuFrameTiming();
+    [[nodiscard]] double consumeBenchmarkGpuFrameTimeMilliseconds();
     bool benchmarkClickTargetFound() const;
     Vehicle* AddVehicle(const std::filesystem::path& vehicleConfigPath,
                         const std::filesystem::path& modelConfigPath,
@@ -271,6 +276,8 @@ class RenderLoop {
     void SetWeather(int precipitationType, double precipitationRate, double temperatureCelsius,
                     double absoluteHumidityGramsPerCubicMeter);
     void SetWeather(const openbus::WeatherState& weather);
+    // Use for runtime requests; SetWeather remains immediate for startup configuration.
+    void TransitionWeather(const openbus::WeatherState& weather);
     openbus::WeatherState currentWeather() const;
     void EnableMetarRefresh(const std::string& station,
                             const openbus::WeatherState& initialWeather);

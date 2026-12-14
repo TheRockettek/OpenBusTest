@@ -218,6 +218,10 @@ void RenderLoop::SetWeather(const openbus::WeatherState& weather) {
     simulationState_.sharedVariables().setWeather(weather);
 }
 
+void RenderLoop::TransitionWeather(const openbus::WeatherState& weather) {
+    simulationState_.sharedVariables().transitionWeather(weather);
+}
+
 openbus::WeatherState RenderLoop::currentWeather() const {
     return simulationState_.sharedVariables().weather();
 }

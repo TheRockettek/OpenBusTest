@@ -73,11 +73,16 @@ class SystemVariables : public Variables {
     void setWeather(int type, double rate, double temperatureCelsius,
                     double absoluteHumidityGramsPerCubicMeter);
     void setWeather(const openbus::WeatherState& weather);
+    // Blends numeric observations; discrete types and preset metadata change at completion.
+    // Optional numeric observations blend only when both states provide a value.
+    void transitionWeather(const openbus::WeatherState& weather,
+                           double durationSeconds = openbus::WEATHER_TRANSITION_DURATION_SECONDS);
     openbus::WeatherState weather() const;
     const openbus::RoadWeatherConditions& roadWeather() const {
         return roadWeather_;
     }
     void resetRoadWeather();
+    // Defers preset surface seeding until an active weather transition completes.
     void seedRoadWeatherFromPreset();
     void advanceRoadWeather(double elapsedSeconds);
     void applySurfaceWeatherAction(openbus::SurfaceWeatherAction action);
@@ -120,7 +125,14 @@ class SystemVariables : public Variables {
     int clockStartMonth_ = 0;
     int clockStartDay_ = 0;
     double clockStartTimeSeconds_ = 0.0;
+    void publishWeatherState();
     openbus::WeatherState weather_;
+    openbus::WeatherState weatherTransitionStart_;
+    openbus::WeatherState weatherTransitionTarget_;
+    double weatherTransitionElapsedSeconds_ = 0.0;
+    double weatherTransitionDurationSeconds_ = 0.0;
+    bool weatherTransitionActive_ = false;
+    bool seedPresetRoadWeatherAtTransitionEnd_ = false;
     openbus::RoadWeatherConditions roadWeather_;
     std::optional<double> solarLatitude_;
     std::optional<double> solarAltitudeOverride_;

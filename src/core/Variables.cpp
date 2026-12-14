@@ -20,6 +20,69 @@ std::uint64_t nextStringIdentity() {
 
 } // namespace
 
+namespace {
+
+std::optional<double> interpolateOptionalWeatherValue(const std::optional<double>& from,
+                                                      const std::optional<double>& to,
+                                                      double amount) {
+    if (from && to) {
+        return *from + (*to - *from) * amount;
+    }
+    return amount < 1.0 ? from : to;
+}
+
+std::optional<double> interpolateWindDirection(const std::optional<double>& from,
+                                               const std::optional<double>& to, double amount) {
+    if (!from || !to) {
+        return amount < 1.0 ? from : to;
+    }
+    const double delta = std::remainder(*to - *from, 360.0);
+    double direction = std::fmod(*from + delta * amount, 360.0);
+    if (direction < 0.0) {
+        direction += 360.0;
+    }
+    return direction;
+}
+
+openbus::WeatherState interpolateWeather(const openbus::WeatherState& from,
+                                         const openbus::WeatherState& to, double amount) {
+    const bool complete = amount >= 1.0;
+    openbus::WeatherState result = from;
+    result.precipitationType = complete ? to.precipitationType : from.precipitationType;
+    result.precipitationRate =
+        from.precipitationRate + (to.precipitationRate - from.precipitationRate) * amount;
+    result.temperatureCelsius =
+        from.temperatureCelsius + (to.temperatureCelsius - from.temperatureCelsius) * amount;
+    result.absoluteHumidityGramsPerCubicMeter =
+        from.absoluteHumidityGramsPerCubicMeter +
+        (to.absoluteHumidityGramsPerCubicMeter - from.absoluteHumidityGramsPerCubicMeter) * amount;
+    result.visibilityMeters =
+        interpolateOptionalWeatherValue(from.visibilityMeters, to.visibilityMeters, amount);
+    result.brightness = interpolateOptionalWeatherValue(from.brightness, to.brightness, amount);
+    result.windDirectionDegrees =
+        interpolateWindDirection(from.windDirectionDegrees, to.windDirectionDegrees, amount);
+    result.windSpeedMetersPerSecond = interpolateOptionalWeatherValue(
+        from.windSpeedMetersPerSecond, to.windSpeedMetersPerSecond, amount);
+    result.cloudBaseAboveGroundMeters = interpolateOptionalWeatherValue(
+        from.cloudBaseAboveGroundMeters, to.cloudBaseAboveGroundMeters, amount);
+    result.fogTopAboveGroundMeters = interpolateOptionalWeatherValue(
+        from.fogTopAboveGroundMeters, to.fogTopAboveGroundMeters, amount);
+    result.cloudType = complete ? to.cloudType : from.cloudType;
+    result.atmosphericPressureHectopascals = interpolateOptionalWeatherValue(
+        from.atmosphericPressureHectopascals, to.atmosphericPressureHectopascals, amount);
+    if (complete) {
+        result.omsiFogHeight = to.omsiFogHeight;
+        result.omsiPrecipitationParameters = to.omsiPrecipitationParameters;
+        result.omsiGroundWetness = to.omsiGroundWetness;
+        result.omsiSnow = to.omsiSnow;
+        result.omsiSnowOnRoad = to.omsiSnowOnRoad;
+    }
+    openbus::validateWeatherState(result);
+    return result;
+}
+
+} // namespace
+
 Variables::Variables(ScriptObjectKind objectKind)
     : objectKind_(objectKind), stringIdentity_(nextStringIdentity()) {}
 
@@ -320,11 +383,42 @@ void SystemVariables::setWeather(int type, double rate, double temperatureCelsiu
 void SystemVariables::setWeather(const openbus::WeatherState& weather) {
     openbus::validateWeatherState(weather);
     weather_ = weather;
+    weatherTransitionStart_ = weather;
+    weatherTransitionTarget_ = weather;
+    weatherTransitionElapsedSeconds_ = 0.0;
+    weatherTransitionDurationSeconds_ = 0.0;
+    weatherTransitionActive_ = false;
+    seedPresetRoadWeatherAtTransitionEnd_ = false;
+    publishWeatherState();
+}
+
+void SystemVariables::transitionWeather(const openbus::WeatherState& target,
+                                        double durationSeconds) {
+    openbus::validateWeatherState(target);
+    if (!std::isfinite(durationSeconds) || durationSeconds < 0.0) {
+        throw std::invalid_argument("Weather transition duration must be finite and non-negative");
+    }
+    if (durationSeconds == 0.0) {
+        setWeather(target);
+        return;
+    }
+    const openbus::WeatherState current = weather();
+    seedPresetRoadWeatherAtTransitionEnd_ = false;
+    weatherTransitionStart_ = current;
+    weatherTransitionTarget_ = target;
+    weatherTransitionElapsedSeconds_ = 0.0;
+    weatherTransitionDurationSeconds_ = durationSeconds;
+    weatherTransitionActive_ = true;
+    weather_ = weatherTransitionStart_;
+    publishWeatherState();
+}
+
+void SystemVariables::publishWeatherState() {
     setValues({
-        {"preciptype", static_cast<float>(weather.precipitationType)},
-        {"preciprate", static_cast<float>(weather.precipitationRate)},
-        {"weather_temperature", static_cast<float>(weather.temperatureCelsius)},
-        {"weather_abshum", static_cast<float>(weather.absoluteHumidityGramsPerCubicMeter)},
+        {"preciptype", static_cast<float>(weather_.precipitationType)},
+        {"preciprate", static_cast<float>(weather_.precipitationRate)},
+        {"weather_temperature", static_cast<float>(weather_.temperatureCelsius)},
+        {"weather_abshum", static_cast<float>(weather_.absoluteHumidityGramsPerCubicMeter)},
     });
 }
 
@@ -347,11 +441,53 @@ void SystemVariables::resetRoadWeather() {
 }
 
 void SystemVariables::seedRoadWeatherFromPreset() {
+    if (weatherTransitionActive_) {
+        seedPresetRoadWeatherAtTransitionEnd_ = true;
+        return;
+    }
     roadWeather_ = openbus::roadWeatherFromPreset(weather());
 }
 
 void SystemVariables::advanceRoadWeather(double elapsedSeconds) {
-    openbus::advanceRoadWeather(roadWeather_, weather(), elapsedSeconds);
+    if (!std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
+        throw std::invalid_argument("Road weather elapsed time must be finite and non-negative");
+    }
+    if (!weatherTransitionActive_ || elapsedSeconds == 0.0) {
+        openbus::advanceRoadWeather(roadWeather_, weather(), elapsedSeconds);
+        return;
+    }
+
+    double remainingSeconds = elapsedSeconds;
+    while (weatherTransitionActive_ && remainingSeconds > 0.0) {
+        const double transitionRemaining =
+            weatherTransitionDurationSeconds_ - weatherTransitionElapsedSeconds_;
+        const double stepSeconds = std::min(remainingSeconds, transitionRemaining);
+        const double midpointElapsed = weatherTransitionElapsedSeconds_ + stepSeconds * 0.5;
+        const auto midpointWeather =
+            interpolateWeather(weatherTransitionStart_, weatherTransitionTarget_,
+                               midpointElapsed / weatherTransitionDurationSeconds_);
+        openbus::advanceRoadWeather(roadWeather_, midpointWeather, stepSeconds);
+
+        weatherTransitionElapsedSeconds_ += stepSeconds;
+        remainingSeconds -= stepSeconds;
+        const bool complete = stepSeconds >= transitionRemaining;
+        weather_ = interpolateWeather(
+            weatherTransitionStart_, weatherTransitionTarget_,
+            complete ? 1.0 : weatherTransitionElapsedSeconds_ / weatherTransitionDurationSeconds_);
+        if (complete) {
+            const bool seedPreset = seedPresetRoadWeatherAtTransitionEnd_;
+            setWeather(weatherTransitionTarget_);
+            if (seedPreset) {
+                seedRoadWeatherFromPreset();
+            }
+        } else {
+            publishWeatherState();
+        }
+    }
+
+    if (remainingSeconds > 0.0) {
+        openbus::advanceRoadWeather(roadWeather_, weather(), remainingSeconds);
+    }
 }
 
 void SystemVariables::applySurfaceWeatherAction(openbus::SurfaceWeatherAction action) {

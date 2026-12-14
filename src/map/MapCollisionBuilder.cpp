@@ -665,6 +665,7 @@ struct SceneryCollisionDefinition {
     bool onlyEditor = false;
     bool surface = false;
     bool absoluteHeight = false;
+    bool terrainHoleDirectivePresent = false;
     std::optional<std::array<double, 6>> boundingBox;
     std::optional<SceneryPoleCrashConfiguration> poleCrash;
 };
@@ -681,6 +682,16 @@ SceneryCollisionDefinition readSceneryCollisionDefinition(const std::filesystem:
     definition.onlyEditor = scenery.onlyEditor;
     definition.surface = scenery.surface;
     definition.absoluteHeight = scenery.absoluteHeight;
+    definition.terrainHoleDirectivePresent =
+        std::any_of(scenery.diagnostics.entries.begin(), scenery.diagnostics.entries.end(),
+                    [](const ConfigurationDiagnostic& diagnostic) {
+                        std::string keyword = diagnostic.keyword;
+                        std::transform(keyword.begin(), keyword.end(), keyword.begin(),
+                                       [](unsigned char value) {
+                                           return static_cast<char>(std::tolower(value));
+                                       });
+                        return keyword == "terrainhole";
+                    });
     definition.poleCrash = scenery.poleCrash;
     if (scenery.hasBoundingBox) {
         definition.boundingBox = scenery.boundingBox;
@@ -764,7 +775,8 @@ SceneryCollisionDefinition readSceneryCollisionDefinition(const std::filesystem:
 } // namespace
 
 std::shared_ptr<const MapSceneryCollisionIndex>
-buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::path& omsiRoot) {
+buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::path& omsiRoot,
+                              MapSceneryCollisionIndexOptions options) {
     openbus::rendering::TraceScope trace("map_collision",
                                          "MapCollisionBuilder.buildMapSceneryCollisionIndex");
     struct ConfigCollision {
@@ -776,6 +788,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         bool onlyEditor = false;
         bool surface = false;
         bool absoluteHeight = false;
+        bool terrainHoleDirectivePresent = false;
         std::optional<SceneryPoleCrashConfiguration> poleCrash;
     };
     auto index = std::make_shared<MapSceneryCollisionIndex>();
@@ -824,6 +837,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
             collision.onlyEditor = definition.onlyEditor;
             collision.surface = definition.surface;
             collision.absoluteHeight = definition.absoluteHeight;
+            collision.terrainHoleDirectivePresent = definition.terrainHoleDirectivePresent;
             collision.poleCrash = definition.poleCrash;
             if (definition.boundingBox.has_value() && (*definition.boundingBox)[0] > 0.0 &&
                 (*definition.boundingBox)[1] > 0.0 && (*definition.boundingBox)[2] > 0.0) {
@@ -848,7 +862,8 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         MapTileData loadedTile;
         try {
             loadedTile = loadMapTile(tileReference);
-        } catch (const std::exception&) {
+        } catch (const std::exception& error) {
+            index->tileLoadFailures.push_back({tileReference.x, tileReference.y, error.what()});
             continue;
         }
         CollisionTile content;
@@ -858,6 +873,28 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         content.attachedObjects = std::move(loadedTile.attachedObjects);
         content.splines = std::move(loadedTile.splines);
         content.splineAttachments = std::move(loadedTile.splineAttachments);
+        if (options.collectSplineHeightSamples) {
+            for (const MapSplinePlacement& spline : content.splines) {
+                if (!spline.geometryValid) {
+                    continue;
+                }
+                const double startX =
+                    static_cast<double>(content.x) * map.coordinates.tileSize + spline.localX;
+                const double startY =
+                    static_cast<double>(content.y) * map.coordinates.tileSize + spline.localY;
+                const std::vector<MapSplineSample> centerline = tessellateMapSpline(
+                    startX, startY, spline.rotationDegrees, spline.length, spline.radius);
+                for (const MapSplineSample& sample : centerline) {
+                    const double elevation = mapSplineElevation(
+                        spline.elevation, spline.length, spline.gradientStart, spline.gradientEnd,
+                        spline.elevated ? std::optional<double>(spline.heightDelta) : std::nullopt,
+                        sample.distance);
+                    if (std::isfinite(elevation)) {
+                        index->splineHeightSamples.push_back({sample.x, sample.y, elevation});
+                    }
+                }
+            }
+        }
         mapContentTiles.push_back(std::move(content));
     }
 
@@ -1129,14 +1166,25 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
     }
 
     for (const CollisionPlacement& placement : placements) {
+        const auto addPositioningIssue = [&](const std::string& detail) {
+            if (options.collectPositioningGeometry) {
+                index->positioningIssues.push_back({placement.mapObjectId, placement.sourceTileX,
+                                                    placement.sourceTileY, placement.assetPath,
+                                                    detail});
+            }
+        };
         const ConfigCollision* config = collisionConfigForAsset(placement.assetPath);
         if (config == nullptr) {
+            addPositioningIssue("scenery-object configuration was not found");
             continue;
         }
         const ConfigCollision& collision = *config;
         if ((collision.noCollision && !collision.surface) || collision.onlyEditor ||
             (collision.paths.empty() && collision.modelGeometryPaths.empty() &&
              !collision.boundingBoxMesh)) {
+            if (collision.surface && !collision.onlyEditor) {
+                addPositioningIssue("surface placement has no supported model geometry");
+            }
             continue;
         }
 
@@ -1144,7 +1192,11 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         object.mapObjectId = placement.mapObjectId;
         object.sourceTileX = placement.sourceTileX;
         object.sourceTileY = placement.sourceTileY;
+        object.assetPath = placement.assetPath;
         object.pose = placement.pose;
+        object.surface = collision.surface;
+        object.absoluteHeight = collision.absoluteHeight;
+        object.terrainHoleDirectivePresent = collision.terrainHoleDirectivePresent;
         object.poleCrash = collision.poleCrash;
         object.worldZ = placement.pose.z;
         object.minX = object.minY = std::numeric_limits<double>::max();
@@ -1190,6 +1242,28 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
                 addMesh(mesh->second, bounds->second);
             }
         };
+        const auto addModelMeshesForPositioning = [&] {
+            if (!options.collectPositioningGeometry || !collision.surface) {
+                return;
+            }
+            for (const std::filesystem::path& meshPath : collision.modelGeometryPaths) {
+                const std::string meshKey = meshPath.lexically_normal().generic_string();
+                auto mesh = meshCache.find(meshKey);
+                if (mesh == meshCache.end()) {
+                    try {
+                        mesh = meshCache
+                                   .emplace(meshKey, openbus::rendering::O3DLoader::parse(meshPath))
+                                   .first;
+                    } catch (const std::exception&) {
+                        mesh = meshCache.emplace(meshKey, nullptr).first;
+                    }
+                }
+                if (mesh->second && !mesh->second->positions.empty()) {
+                    object.modelMeshes.push_back(mesh->second);
+                }
+            }
+        };
+        addModelMeshesForPositioning();
         addMeshesFromPaths(collision.paths);
         if (object.meshes.empty()) {
             if (collision.boundingBoxMesh) {
@@ -1199,6 +1273,9 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
             }
         }
         if (object.meshes.empty()) {
+            if (collision.surface) {
+                addPositioningIssue("surface geometry could not be decoded");
+            }
             continue;
         }
         const std::size_t objectIndex = index->objects.size();

@@ -38,10 +38,9 @@ BusConfiguration twoAxleConfiguration() {
     configuration.collisionOffsetZ = 0.8;
     configuration.centerOfGravityHeight = 1.3;
     configuration.momentOfInertia = {300.0, 80.0, 300.0};
-    configuration.axles = {{3.2921, 2.4, 2.4, 1.85, 0.9565, 240000.0, 90000.0,
-                            20000.0, true, false},
-                           {-3.0008, 2.45, 2.45, 1.25, 0.9565, 280000.0, 116000.0,
-                            20000.0, false, true}};
+    configuration.axles = {
+        {3.2921, 2.4, 2.4, 1.85, 0.9565, 240000.0, 90000.0, 20000.0, true, false},
+        {-3.0008, 2.45, 2.45, 1.25, 0.9565, 280000.0, 116000.0, 20000.0, false, true}};
     return configuration;
 }
 
@@ -62,27 +61,20 @@ BusConfiguration threeAxleConfiguration() {
     configuration.collisionOffsetZ = 1.4;
     configuration.centerOfGravityHeight = 0.9;
     configuration.inverseMinimumTurnRadius = 0.13;
-    configuration.axles = {{4.05, 2.402, 2.402, 1.734, 0.951, 308000.0, 82000.0,
-                            20000.0, true, false},
-                           {-1.733, 2.402, 2.402, 1.18, 0.951, 314000.0, 115000.0,
-                            20000.0, false, true},
-                           {-3.406, 2.402, 2.402, 1.18, 0.951, 179000.0, 73000.0,
-                            20000.0, false, false}};
+    configuration.axles = {
+        {4.05, 2.402, 2.402, 1.734, 0.951, 308000.0, 82000.0, 20000.0, true, false},
+        {-1.733, 2.402, 2.402, 1.18, 0.951, 314000.0, 115000.0, 20000.0, false, true},
+        {-3.406, 2.402, 2.402, 1.18, 0.951, 179000.0, 73000.0, 20000.0, false, false}};
     return configuration;
 }
 
 std::vector<TestBump> makeBumps() {
     constexpr double roadCenterY = -72.0;
-        return {{25.0, roadCenterY, 2.5, 144.0, 0.10},
-            {33.0, roadCenterY, 2.5, 144.0, 0.14},
-            {41.0, roadCenterY, 2.5, 144.0, 0.08},
-            {36.0, roadCenterY + 1.1, 1.8, 1.6, 0.12},
-            {40.0, roadCenterY - 1.1, 1.8, 1.6, 0.16},
-            {44.0, roadCenterY + 1.1, 1.8, 1.6, 0.10},
-            {55.0, roadCenterY, 2.5, 144.0, 0.12},
-            {62.0, roadCenterY, 2.5, 144.0, 0.10},
-            {110.0, roadCenterY, 2.5, 144.0, 0.12},
-            {114.0, roadCenterY, 2.5, 144.0, 0.16},
+    return {{25.0, roadCenterY, 2.5, 144.0, 0.10},     {33.0, roadCenterY, 2.5, 144.0, 0.14},
+            {41.0, roadCenterY, 2.5, 144.0, 0.08},     {36.0, roadCenterY + 1.1, 1.8, 1.6, 0.12},
+            {40.0, roadCenterY - 1.1, 1.8, 1.6, 0.16}, {44.0, roadCenterY + 1.1, 1.8, 1.6, 0.10},
+            {55.0, roadCenterY, 2.5, 144.0, 0.12},     {62.0, roadCenterY, 2.5, 144.0, 0.10},
+            {110.0, roadCenterY, 2.5, 144.0, 0.12},    {114.0, roadCenterY, 2.5, 144.0, 0.16},
             {118.0, roadCenterY, 2.5, 144.0, 0.10}};
 }
 
@@ -106,11 +98,10 @@ TerrainCollisionGrid makeTerrain(int tileX = 0, int tileY = -1) {
             for (const TestBump& bump : bumps) {
                 const double xWeight =
                     std::max(0.0, 1.0 - std::abs(x - bump.centerX) / (bump.length * 0.5));
-                const double yWeight = bump.width >= tileSize
-                                           ? 1.0
-                                           : std::max(0.0, 1.0 -
-                                                               std::abs(y - bump.centerY) /
-                                                                   (bump.width * 0.5));
+                const double yWeight =
+                    bump.width >= tileSize
+                        ? 1.0
+                        : std::max(0.0, 1.0 - std::abs(y - bump.centerY) / (bump.width * 0.5));
                 height = std::max(height, bump.height * xWeight * yWeight);
             }
             terrain.heights.push_back(static_cast<float>(height));
@@ -150,23 +141,21 @@ double wheelRenderCenterError(const BodyPose& chassis, const BodyPose& wheel) {
     const double deltaY = wheel.position[1] - chassis.position[1];
     const double deltaZ = wheel.position[2] - chassis.position[2];
     const std::array<double, 3> expectedCenter = {
-        chassis.rotation[0] * deltaX + chassis.rotation[3] * deltaY +
-            chassis.rotation[6] * deltaZ,
-        chassis.rotation[1] * deltaX + chassis.rotation[4] * deltaY +
-            chassis.rotation[7] * deltaZ,
-        chassis.rotation[2] * deltaX + chassis.rotation[5] * deltaY +
-            chassis.rotation[8] * deltaZ + 0.35,
+        chassis.rotation[0] * deltaX + chassis.rotation[3] * deltaY + chassis.rotation[6] * deltaZ,
+        chassis.rotation[1] * deltaX + chassis.rotation[4] * deltaY + chassis.rotation[7] * deltaZ,
+        chassis.rotation[2] * deltaX + chassis.rotation[5] * deltaY + chassis.rotation[8] * deltaZ +
+            0.35,
     };
     constexpr std::array<double, 3> modelCenter = {0.13, -0.87, 0.41};
     constexpr double modelOffsetZ = -0.35;
     const openbus::rendering::Matrix4 transform =
         openbus::rendering::makeOdeWheelAnimationTransform(chassis, wheel, modelCenter,
-                                                            modelOffsetZ);
+                                                           modelOffsetZ);
     const std::array<double, 4> renderedCenter = openbus::rendering::transformPoint(
         transform, {modelCenter[0], modelCenter[1], modelCenter[2], 1.0});
-    return std::hypot(std::hypot(renderedCenter[0] - expectedCenter[0],
-                                 renderedCenter[1] - expectedCenter[1]),
-                      renderedCenter[2] - expectedCenter[2]);
+    return std::hypot(
+        std::hypot(renderedCenter[0] - expectedCenter[0], renderedCenter[1] - expectedCenter[1]),
+        renderedCenter[2] - expectedCenter[2]);
 }
 
 double rotationDelta(const BodyPose& previous, const BodyPose& current) {
@@ -194,6 +183,7 @@ struct StressMetrics {
     double maximumWheelRenderCenterError = 0.0;
     double maximumStraightPairDifference = 0.0;
     double speedAtHighSpeedBump = 0.0;
+    int highSpeedBumpSteeringReversals = 0;
     double speedAtBrakeStart = 0.0;
     double speedAfterBraking = 0.0;
     double finalX = 0.0;
@@ -206,7 +196,8 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
                    StressMetrics& metrics) {
     const BusConfiguration alignmentConfiguration = configuration;
     World simulationWorld(0.0, {makeTerrain()});
-    BusSimulation simulation(simulationWorld, std::move(configuration), VehiclePlacement{{15.0, -72.0, 0.0}, 0.0}, 60.0, 8);
+    BusSimulation simulation(simulationWorld, std::move(configuration),
+                             VehiclePlacement{{15.0, -72.0, 0.0}, 0.0}, 60.0, 8);
     constexpr double fixedStep = 1.0 / 60.0;
     BodyPose previousChassis = simulation.chassisPose();
     std::vector<BodyPose> previousWheels;
@@ -237,6 +228,7 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
 
     bool sawBrakingPhase = false;
     int previousSteeringCommand = 0;
+    int previousBumpSteeringCommand = 0;
     int steeringReversals = 0;
     int brakingSteps = 0;
     for (int step = 0; step < 1800; ++step) {
@@ -244,11 +236,18 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
         double throttle = 1.0;
         double steering = 0.0;
         double brake = 0.0;
-        if (x >= 95.0 && x < 105.0) {
+        if (x >= 52.0 && x < 60.0) {
+            steering = (step / 6) % 2 == 0 ? 0.35 : -0.35;
+            const int steeringCommand = steering > 0.0 ? 1 : -1;
+            if (previousBumpSteeringCommand != 0 &&
+                steeringCommand != previousBumpSteeringCommand) {
+                ++metrics.highSpeedBumpSteeringReversals;
+            }
+            previousBumpSteeringCommand = steeringCommand;
+        } else if (x >= 95.0 && x < 105.0) {
             steering = (step / 15) % 2 == 0 ? 1.0 : -1.0;
             const int steeringCommand = steering > 0.0 ? 1 : -1;
-            if (previousSteeringCommand != 0 &&
-                steeringCommand != previousSteeringCommand) {
+            if (previousSteeringCommand != 0 && steeringCommand != previousSteeringCommand) {
                 ++steeringReversals;
             }
             previousSteeringCommand = steeringCommand;
@@ -268,11 +267,11 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
             std::cerr << name << ": non-finite chassis pose or speed\n";
             return false;
         }
-        const double chassisSpeed = std::hypot(
-            std::hypot(chassis.position[0] - previousChassis.position[0],
-                       chassis.position[1] - previousChassis.position[1]),
-            chassis.position[2] - previousChassis.position[2]) /
-                                   fixedStep;
+        const double chassisSpeed =
+            std::hypot(std::hypot(chassis.position[0] - previousChassis.position[0],
+                                  chassis.position[1] - previousChassis.position[1]),
+                       chassis.position[2] - previousChassis.position[2]) /
+            fixedStep;
         const double chassisAngularSpeed = rotationDelta(previousChassis, chassis) / fixedStep;
         if (!std::isfinite(chassisSpeed) || !std::isfinite(chassisAngularSpeed)) {
             std::cerr << name << ": non-finite derived chassis velocity\n";
@@ -313,8 +312,8 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
             metrics.maximumSuspensionTravel =
                 std::max(metrics.maximumSuspensionTravel, suspensionTravel);
             std::array<double, 2> localWheelPosition = {};
-            const double pivotError = wheelPivotError(alignmentConfiguration, chassis, pose, wheel,
-                                                      &localWheelPosition);
+            const double pivotError =
+                wheelPivotError(alignmentConfiguration, chassis, pose, wheel, &localWheelPosition);
             if (pivotError > metrics.maximumWheelPivotError) {
                 metrics.maximumWheelPivotError = pivotError;
                 metrics.maximumWheelPivotLocalPosition = localWheelPosition;
@@ -335,9 +334,9 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
 
         if (x < 30.0) {
             for (std::size_t axle = 0; axle < simulation.axleCount(); ++axle) {
-                const double difference = std::abs(
-                    simulation.wheelSuspensionSliderTravel(axle * 2) -
-                    simulation.wheelSuspensionSliderTravel(axle * 2 + 1));
+                const double difference =
+                    std::abs(simulation.wheelSuspensionSliderTravel(axle * 2) -
+                             simulation.wheelSuspensionSliderTravel(axle * 2 + 1));
                 metrics.maximumStraightPairDifference =
                     std::max(metrics.maximumStraightPairDifference, difference);
             }
@@ -374,13 +373,14 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
               << " maxWheelRenderCenterError=" << metrics.maximumWheelRenderCenterError
               << " straightPairDifference=" << metrics.maximumStraightPairDifference
               << " speedAtBump=" << metrics.speedAtHighSpeedBump
+              << " bumpSteeringReversals=" << metrics.highSpeedBumpSteeringReversals
               << " finalPosition=" << metrics.finalX << ',' << metrics.finalY << ','
               << metrics.finalZ << " finalPlanarSpeed=" << metrics.finalPlanarSpeed
               << " brake=" << metrics.speedAtBrakeStart << "->" << metrics.speedAfterBraking
               << '\n';
 
-    if (steeringReversals == 0 || !sawBrakingPhase || brakingSteps < 240 ||
-        metrics.maximumPitch < 0.001 || metrics.maximumRoll < 0.001 ||
+    if (steeringReversals == 0 || metrics.highSpeedBumpSteeringReversals == 0 || !sawBrakingPhase ||
+        brakingSteps < 240 || metrics.maximumPitch < 0.001 || metrics.maximumRoll < 0.001 ||
         metrics.maximumSuspensionTravel < 0.01 || metrics.settledWheelPivotError > 0.02 ||
         metrics.maximumChassisSpeed > 45.0 || metrics.maximumChassisAngularSpeed > 2.5 ||
         metrics.maximumWheelSpeed > 60.0 || metrics.maximumWheelAngularSpeed > 120.0 ||
@@ -397,7 +397,7 @@ bool runStressCase(const std::string& name, BusConfiguration configuration,
 
 bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
     constexpr double tolerance = 1.0e-9;
-    const std::array<double, 18> firstValues = {
+    const std::array<double, 19> firstValues = {
         first.maximumChassisSpeed,
         first.maximumChassisAngularSpeed,
         first.maximumWheelSpeed,
@@ -410,6 +410,7 @@ bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
         first.maximumWheelRenderCenterError,
         first.maximumStraightPairDifference,
         first.speedAtHighSpeedBump,
+        static_cast<double>(first.highSpeedBumpSteeringReversals),
         first.speedAtBrakeStart,
         first.speedAfterBraking,
         first.finalX,
@@ -417,7 +418,7 @@ bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
         first.finalZ,
         first.finalPlanarSpeed,
     };
-    const std::array<double, firstValues.size()> secondValues = {
+    const std::array<double, 19> secondValues = {
         second.maximumChassisSpeed,
         second.maximumChassisAngularSpeed,
         second.maximumWheelSpeed,
@@ -430,6 +431,7 @@ bool sameMetrics(const StressMetrics& first, const StressMetrics& second) {
         second.maximumWheelRenderCenterError,
         second.maximumStraightPairDifference,
         second.speedAtHighSpeedBump,
+        static_cast<double>(second.highSpeedBumpSteeringReversals),
         second.speedAtBrakeStart,
         second.speedAfterBraking,
         second.finalX,
@@ -449,11 +451,9 @@ bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, d
                       double placementX = 15.0, int tileX = 0, int tileY = -1) {
     const BusConfiguration alignmentConfiguration = configuration;
     World world(0.0, {makeTerrain(tileX, tileY)});
-    BusSimulation simulation(world, std::move(configuration),
-                             VehiclePlacement{{tileX * 144.0 + placementX,
-                                               tileY * 144.0 + 72.0, 0.0},
-                                              0.0},
-                             60.0, 8);
+    BusSimulation simulation(
+        world, std::move(configuration),
+        VehiclePlacement{{tileX * 144.0 + placementX, tileY * 144.0 + 72.0, 0.0}, 0.0}, 60.0, 8);
     if (std::abs(simulation.positionX() - (tileX * 144.0 + placementX)) > 1.0e-6 ||
         std::abs(simulation.positionY() - (tileY * 144.0 + 72.0)) > 1.0e-6) {
         std::cerr << name << ": simulation did not preserve world-space placement\n";
@@ -496,21 +496,17 @@ bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, d
         maximumChassisAngularDrift =
             std::max(maximumChassisAngularDrift, rotationDelta(initialChassis, chassis));
         for (std::size_t wheel = 0; wheel < simulation.wheelCount(); ++wheel) {
-            maximumSuspensionDrift =
-                std::max(maximumSuspensionDrift,
-                         std::abs(simulation.wheelSuspensionSliderTravel(wheel) -
-                                  initialSuspensionTravel[wheel]));
-            maximumWheelSpin =
-                std::max(maximumWheelSpin,
-                         std::abs(simulation.wheelRotation(wheel) - initialWheelRotation[wheel]));
+            maximumSuspensionDrift = std::max(
+                maximumSuspensionDrift, std::abs(simulation.wheelSuspensionSliderTravel(wheel) -
+                                                 initialSuspensionTravel[wheel]));
+            maximumWheelSpin = std::max(maximumWheelSpin, std::abs(simulation.wheelRotation(wheel) -
+                                                                   initialWheelRotation[wheel]));
             maximumSteeringDrift =
-                std::max(maximumSteeringDrift,
-                         std::abs(simulation.wheelSteeringAngle(wheel) -
-                                  initialSteeringAngle[wheel]));
-            maximumWheelPivotError =
-                std::max(maximumWheelPivotError,
-                wheelPivotError(alignmentConfiguration, chassis,
-                                simulation.wheelPose(wheel), wheel));
+                std::max(maximumSteeringDrift, std::abs(simulation.wheelSteeringAngle(wheel) -
+                                                        initialSteeringAngle[wheel]));
+            maximumWheelPivotError = std::max(maximumWheelPivotError,
+                                              wheelPivotError(alignmentConfiguration, chassis,
+                                                              simulation.wheelPose(wheel), wheel));
         }
     }
     std::cout << name << " idleChassisHorizontalDrift=" << maximumChassisHorizontalDrift
@@ -522,8 +518,7 @@ bool runIdleWheelCase(const std::string& name, BusConfiguration configuration, d
               << " idleWheelPivotError=" << maximumWheelPivotError << '\n';
     if (maximumChassisHorizontalDrift > 0.1 || maximumChassisVerticalDrift > 0.02 ||
         maximumChassisAngularDrift > 0.02 || maximumSuspensionDrift > 0.02 ||
-        maximumWheelSpin > 0.1 ||
-        maximumSteeringDrift > 0.02 || maximumWheelPivotError > 0.05) {
+        maximumWheelSpin > 0.1 || maximumSteeringDrift > 0.02 || maximumWheelPivotError > 0.05) {
         std::cerr << name << ": wheel animation drifted while stationary\n";
         return false;
     }
@@ -558,10 +553,10 @@ int main(int argc, char** argv) {
         !runIdleWheelCase("three-axle-free-idle", threeAxleConfiguration(), 0.0) ||
         !runIdleWheelCase("two-axle-inclined-braked-idle", twoAxleConfiguration(), 1.0, 30.0) ||
         !runIdleWheelCase("three-axle-inclined-braked-idle", threeAxleConfiguration(), 1.0, 30.0) ||
-        !runIdleWheelCase("two-axle-large-world-idle", twoAxleConfiguration(), 1.0, 30.0,
-                          87832, 23733) ||
-        !runIdleWheelCase("three-axle-large-world-idle", threeAxleConfiguration(), 1.0, 30.0,
-                          87832, 23733)) {
+        !runIdleWheelCase("two-axle-large-world-idle", twoAxleConfiguration(), 1.0, 30.0, 87832,
+                          23733) ||
+        !runIdleWheelCase("three-axle-large-world-idle", threeAxleConfiguration(), 1.0, 30.0, 87832,
+                          23733)) {
         return 1;
     }
     StressMetrics twoAxleMetrics;
@@ -571,8 +566,7 @@ int main(int argc, char** argv) {
     if (!runStressCase("two-axle", twoAxleConfiguration(), twoAxleMetrics) ||
         !runStressCase("three-axle", threeAxleConfiguration(), threeAxleMetrics) ||
         !runStressCase("two-axle-repeat", twoAxleConfiguration(), repeatedTwoAxleMetrics) ||
-        !runStressCase("three-axle-repeat", threeAxleConfiguration(),
-                       repeatedThreeAxleMetrics)) {
+        !runStressCase("three-axle-repeat", threeAxleConfiguration(), repeatedThreeAxleMetrics)) {
         return 1;
     }
     if (!sameMetrics(twoAxleMetrics, repeatedTwoAxleMetrics) ||

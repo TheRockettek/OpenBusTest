@@ -3396,6 +3396,8 @@ int main() {
     glfwSetWindowUserPointer(window, &scrollState);
     glfwSetScrollCallback(window, &recordScrollCallback);
     try {
+        require(glfwGetWindowAttrib(window, GLFW_CLIENT_API) == GLFW_NO_API,
+                "Diligent frame renderer probe created a window with an OpenGL client API");
         std::cerr << "Diligent frame probe lifecycle stage started\n";
         runProbe(*window, scrollState);
         std::cerr << "Diligent frame probe lifecycle stage completed\n";

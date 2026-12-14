@@ -35,8 +35,34 @@ verified OMSI parity:
   across cascade boundaries, cull casters per cascade, and reuse submission
   state during incremental refresh. Low/Medium/High presets select 1024/2048/
   4096 texels per cascade; refresh work is bounded per frame. Camera,
-  preference, scene-lighting and map-scenery probes pass. Live GPU frame-time,
-  dense-scene visual transitions and native parity remain unverified.
+  preference, scene-lighting and map-scenery probes pass. The camera probe also
+  verifies all split-frustum corners remain inside each cascade for vertical,
+  horizontal, and oblique sun directions, four supported shadow resolutions,
+  and both device NDC depth conventions. It also checks rejection of singular
+  or non-finite views, non-finite projections/camera parameters/sun directions,
+  degenerate projection scales, unsupported resolutions/depth conventions,
+  and non-finite cascade-blend inputs. The benchmark optionally collects
+  per-frame Diligent duration queries in a separate pass with
+  `OPENBUS_BENCHMARK_GPU_TIMING=1`; device support is reported explicitly, and
+  query completion waits occur outside CPU frame-time measurements. A
+  Berlin-Spandau/MAN_DL05 run at 1280x720, Medium shadows and VSync off collected
+  40 GPU samples per phase in one run with shadows on and one with them off.
+  Median GPU milliseconds (on/off) were baseline 1.93/1.80, camera cycle
+  2.88/2.61, third-person zoom 7.17/7.24, driving controls 7.16/7.20, and
+  dashboard interaction 3.34/3.14. These single-run differences are small
+  relative to observed tail variability (camera-cycle p95 was about 11.1 ms in
+  both runs), so they do not establish a reliable shadow GPU cost or benefit.
+  Dense-scene visual transitions and native parity remain unverified. A
+  controlled
+  Berlin-Spandau/MAN_DL05 benchmark used 360 measured frames per phase, medium
+  2048-shadow quality, and VSync off, with two runs each for shadows on/off.
+  The on-minus-off phase median deltas ranged from -0.07 to +0.53 ms, comparable
+  to same-setting run variation; this benchmark measures host wall-clock frame
+  time rather than GPU timestamp execution, so it does not establish shadow GPU
+  cost. Paired Berlin-Spandau captures with shadows on/off were mostly
+  byte-identical; the largest changed-pixel fraction was 0.0531% in the front
+  view and differences were localized. This does not demonstrate a clear
+  dense-scene shadow transition or native parity.
 - [~] Establish a validated shared weather snapshot with explicit units and
   optional unknown observations. Precipitation, temperature and absolute
   humidity are published to the existing system variables; the additional
@@ -44,8 +70,15 @@ verified OMSI parity:
   optional manual brightness drives surface lighting and nightmaps, and the
   optional cloud style, base and wind drive a procedural GPU layer. Other
   observations are not yet consumed by the renderer or physics. Runtime weather
-  can be edited in the pause menu; transitions and per-vehicle exposure remain
-  incomplete.
+  can be edited in the pause menu. Numeric weather values blend over 30 seconds
+  of simulation time when changed through the pause menu, control API, or METAR
+  refresh; precipitation/cloud types and retained preset metadata switch at
+  completion, while optional observations blend only when both states provide
+  values. `OpenBusWeatherTransitionProbe` covers midpoint interpolation,
+  shortest-path wind direction, unknown optional observations, retargeting,
+  immediate assignment, invalid inputs, and deferred/cancelled preset surface
+  seeding. All 167 registered CTest cases pass, with one intentional
+  environment-dependent skip. Per-vehicle exposure remains incomplete.
 - [~] Add user-defined weather configuration and a METAR adapter. Specify
   station selection, report age, refresh, timeouts, offline behavior, units,
   missing/variable observations and error reporting; test parsing independently
@@ -287,14 +320,17 @@ verified OMSI parity:
 
 - [~] High-speed bump stability: local-axis damping, softened contact response,
   and steering-rate damping are implemented. A deterministic stress probe now
-  exercises bump traversal, steering reversals, braking, and fast wheel contact
-  with two- and three-axle configurations; broader solver/contact tuning
-  remains.
+  exercises bump traversal, steering reversals during the high-speed bump,
+  braking, and fast wheel contact with two- and three-axle configurations.
+  Each layout reverses steering six times during the bump window at 12.3 m/s or
+  faster while remaining within the existing finite-pose, angular-speed,
+  suspension-travel, wheel-pivot, and braking bounds; broader solver/contact
+  tuning remains.
 - [~] The wheel/static contact defaults use the more compliant settings, and
   the deterministic stress probe passes for both axle configurations (maximum
-  chassis angular speed 0.297 rad/s; suspension travel 0.268 m or less). The
-  probe now repeats each axle scenario and checks that all reported metrics
-  match within 1e-9. Further solver tuning is blocked on a validated
+  chassis angular speed 0.275 rad/s; suspension travel 0.208 m or less). The
+  probe repeats each axle scenario and checks that all reported metrics match
+  within 1e-9. Further solver tuning is blocked on a validated
   vehicle/reference envelope; the probe alone does not establish native OMSI
   parity. Do not accept visual smoothness alone as proof of stability.
 - [~] Articulated flags, coupling points, and front-coupling character data are
@@ -1425,9 +1461,18 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   other deletes are reported and skipped. Cross-tile references, overlapping-
   event precedence, and native visual/runtime parity remain unverified.
   Global identity/description, version, background/map-camera data, marker
-  flags, seasons, and traffic-density records are retained as metadata, but
-  fields such as `[worldcoordinates]` have no runtime effect. Timetable/HOF and
-  AI-list state have partial runtime support, as described below. Unsupported
+  flags, seasons, and traffic-density records are retained as metadata;
+  `[worldcoordinates]` also selects the OpenBus tile transform described above,
+  while its native absolute origin and geographic interpretation remain
+  unverified. The traced native row-width helper differs from the current
+  symmetric `cosh` approximation. Direct substitution made
+  `OpenBusMapCoordinatesProbe` fail its Bristol cross-row road-join assertion;
+  after restoring the approximation, the probe passes. The traced angle formula
+  maps finite inputs into (-90, 0) degrees, unlike conventional inverse
+  Mercator; the tile coordinate frame or a missing transform is unresolved.
+  Defer changing the runtime mapping until reconciled against OMSI behavior.
+  Timetable/HOF and AI-list state have partial runtime support, as described
+  below. Unsupported
   `global.cfg` and tile sections retain
   their raw payload lines with source line numbers; their runtime semantics
   remain unimplemented.
@@ -1789,8 +1834,11 @@ the outstanding implementation and validation tasks:
   the driving runtime does not yet resolve and apply them to lane-change
   decisions. Current geometry cannot distinguish an adjacent lane from a side
   road, opposing carriageway, or grade-separated path, so no merge/pass decision
-  can be validated. Keep current behavior; do not infer opposing-lane passes or
-  add lane-change behavior until those semantics are represented and verified.
+  can be validated. Available decompilation evidence also does not establish
+  the native lane-change policy or the runtime consumer and precedence of
+  `overtaking_prohib`; parsing the keyword alone is not enough to validate a
+  safe pass. Keep current behavior; do not infer opposing-lane passes or add
+  lane-change behavior until those semantics are represented and verified.
 - [~] Extend swept-footprint handling to articulated vehicles. Player type-1
   physics coupling and scheduled-AI route-following rear sections are active,
   and AI collision sweeps/spawn clearance test both body OBBs along the route.
@@ -2019,6 +2067,20 @@ the outstanding implementation and validation tasks:
   precedence and visual parity remain unverified.
 ### Map asset validation and baking
 
+- [~] Validate surface-model vertical placement without launching the game.
+  `OpenBusMapModelPositionCheck` scans every map directory beneath the OMSI
+  root (or one selected map), compares decoded first-LOD O3D vertices with
+  terrain and nearby authored spline heights, and reports spline-aligned
+  surfaces separately from potential floating/buried candidates. The completed
+  48-map scan checked 69,832 surface placements; 40,384 were spline-aligned,
+  27,700 terrain-aligned, 1,223 remain potentially floating, and 62 potentially
+  buried. Twenty-four maps had incomplete positioning inputs. Berlin-Spandau
+  still has 155 floating candidates; `Kreuz_MC` examples have authored Z
+  32.7–33.2, no `[absheight]`, and about 32–33 m clearance after the
+  terrain-relative transform, also about 28–33 m above nearby spline
+  elevations. This strongly suggests a height-mode/source-coordinate mismatch,
+  but native semantics are not confirmed and runtime placement was not changed.
+  `[terrainhole]` behavior and visual validation remain unresolved.
 - [~] Add reusable dependency validation before baking. The experimental
   `OpenBusMapAssetCheck` reports missing base-map tiles, terrain and water
   sidecars, placed SCOs,
@@ -2259,7 +2321,10 @@ the outstanding implementation and validation tasks:
   fingerprints explicitly supplied source files with SHA-256 and compares
   dependency/settings changes. The archive writer can append chunks and copy
   stream payloads with bounded memory, then atomically publish a finished
-  archive. The asset validator also exposes a
+  archive. Dependency-key generation accepts case-variant Windows path aliases
+  and retains stable rooted keys; manifest validation also rejects dependency
+  keys that collide after Windows path/case normalization. The manifest probe
+  covers both contracts. The asset validator also exposes a
   deduplicated but explicitly incomplete inventory of map inputs and resolved
   assets, and these paths can now be mapped to stable rooted manifest keys.
   Tile and Chrono source files remain in the inventory even when their
@@ -2275,9 +2340,38 @@ the outstanding implementation and validation tasks:
   The documented `timeline.prt.cfg`, `laststn.osn`, `laststn.osn.owt`, and
   `laststn.osn_*.dds` map-root companions are likewise inventoried and reported
   as unsupported rather than being silently omitted. The same applies to
-  `signalroutes.cfg`, `registrations.txt`, and `Holidays*.txt`.
+  `signalroutes.cfg`, `registrations.txt`, and non-runtime holiday companions
+  such as `Holidays_2025.txt`. The canonical `Holidays.txt` is inventoried and
+  validated with the runtime holiday parser; parser warnings are included in
+  the report. Range-based holiday density behavior remains explicitly
+  unverified.
   Scanned vehicle appearance and depot side files are included so additions and
   removals are visible, but no complete map dependency set feeds a builder yet.
+  Date-gated `.ocu` files under `car_use` are now inventoried and checked for
+  their decomp-confirmed `[valid]` date prefix and `[line]` field; tour/type
+  payloads remain unsupported and no runtime car-use selection is claimed.
+  A Berlin-Spandau asset audit recognized all nine `.ocu` files and reduced
+  unclassified map-root findings from 28 to 19 while keeping OCU behavior
+  explicitly unsupported.
+  Map-description `.dsc` files are now inventoried and structurally recognize
+  the observed `[name]`/`[friendlyname]`, `[description]`, and `[end]` sections;
+  BOM-marked UTF-16LE and UTF-16BE input is decoded before line parsing, based
+  on installed Hungarian `.dsc` files; invalid UTF-16 is reported explicitly.
+  No native semantics are claimed because corresponding decompilation evidence
+  is unavailable. The Berlin-Spandau audit scanned 558 descriptions across 329
+  base and 253 Chrono tiles, reporting no map-description parser findings and
+  125 unsupported runtime-description findings after empty `[description]`
+  bodies with `[end]` were no longer treated as malformed. The scan remains
+  incomplete (`complete=false`) with 6,590 findings overall.
+  A second audit of Grundorf exercised its 10 descriptions across 19 base and
+  one Chrono tile. After UTF-16 decoding, it reports no map-description parser
+  findings, 10 unsupported runtime-description findings, and 162 total
+  findings; the scan remains incomplete. Bad Karlstein contains no `.dsc`
+  files and did not add description-parser coverage. Unknown sections stay
+  explicitly unsupported. The synthetic probe covers both name tags, multiline
+  descriptions, missing/empty sections, stray text, UTF-16 byte orders,
+  supplementary characters, malformed encoding, and continued unsupported
+  status for unverified runtime effects.
   Complete dependency discovery, map-data serialization, compression, and
   runtime integration are still missing.
   Next, complete and verify the source dependency closure before implementing
