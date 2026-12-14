@@ -272,6 +272,12 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
             }
             ImGui::EndCombo();
         }
+        if (selectedDefinition && !selectedDefinition->metadata.description.empty()) {
+            ImGui::TextUnformatted("Map description");
+            ImGui::BeginChild("Map description content", ImVec2(0.0F, 72.0F), true);
+            ImGui::TextWrapped("%s", selectedDefinition->metadata.description.c_str());
+            ImGui::EndChild();
+        }
         ImGui::SameLine();
         ImGui::BeginDisabled(assetValidationRequest.valid());
         if (ImGui::Button("Check assets")) {

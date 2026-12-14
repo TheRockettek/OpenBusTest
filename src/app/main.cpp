@@ -124,10 +124,12 @@ double nonnegativeEnvironmentDouble(const char* name, double fallback, double ma
 std::size_t
 maximumMapTrafficPopulation(std::size_t basePopulation,
                             const std::vector<openbus::map::MapTrafficDensityPoint>& schedule,
-                            double densityMultiplier) {
+                            double densityMultiplier, double factorPercent = 100.0) {
     const auto populationForDensity = [&](std::optional<double> density) {
-        return openbus::map::mapTrafficPopulationForDensity(basePopulation, density.value_or(1.0) *
-                                                                                densityMultiplier);
+        const std::optional<double> scaledDensity =
+            openbus::map::mapScaleTrafficDensityByPercent(density, factorPercent);
+        return openbus::map::mapTrafficPopulationForDensity(
+            basePopulation, scaledDensity.value_or(1.0) * densityMultiplier);
     };
     const std::size_t fallback = populationForDensity(std::nullopt);
     if (schedule.empty() || !std::isfinite(schedule.front().hour) || schedule.front().hour < 0.0 ||
@@ -135,14 +137,14 @@ maximumMapTrafficPopulation(std::size_t basePopulation,
         return fallback;
     }
     const std::optional<double> firstDensity =
-        openbus::map::mapTrafficDensityAtHour(schedule, schedule.front().hour);
+        openbus::map::mapGlobalTrafficDensityAtHour(schedule, schedule.front().hour);
     if (!firstDensity.has_value()) {
         return fallback;
     }
     std::size_t maximum = populationForDensity(firstDensity);
     for (const openbus::map::MapTrafficDensityPoint& point : schedule) {
         const std::optional<double> density =
-            openbus::map::mapTrafficDensityAtHour(schedule, point.hour);
+            openbus::map::mapGlobalTrafficDensityAtHour(schedule, point.hour);
         if (!density.has_value()) {
             return maximum;
         }
@@ -953,8 +955,6 @@ int main() {
                     mapCalendarYear * 10000 + mapCalendarMonth * 100 + mapCalendarDay);
                 applicationLog.Log("Active Chrono map tile overrides: " +
                                    std::to_string(chronoTileCount));
-                int mapAiStartWeekdayIndex = static_cast<int>(
-                    std::chrono::weekday{std::chrono::sys_days{mapCalendarDate}}.c_encoding());
                 double mapAiStartSimulationTime = 0.0;
                 const std::size_t terrainSidecars = static_cast<std::size_t>(
                     std::count_if(mapDefinition.tiles.begin(), mapDefinition.tiles.end(),
@@ -1434,18 +1434,22 @@ int main() {
                     applicationLog.Log(
                         "Map-driven AI traffic is disabled by OPENBUS_MAP_AI_COUNT=0.");
                 } else {
-                    const int startWeekdayMask =
-                        openbus::map::mapTrafficWeekdayMaskAtElapsedSeconds(mapAiStartWeekdayIndex,
-                                                                            mapAiStartHour, 0.0);
+                    const int startDensityDayClassMask =
+                        openbus::map::mapAiTrafficDensityDayClassMaskAtElapsedSeconds(
+                            mapDefinition.aiTraffic, mapCalendarYear, mapCalendarMonth,
+                            mapCalendarDay, mapAiStartHour, 0.0);
                     const std::optional<double> groupDensity =
                         openbus::map::mapAiRoadTrafficDensityAtHour(
                             mapDefinition.aiTraffic, availableAiRoadVehicles, mapAiStartHour,
-                            startWeekdayMask);
-                    const std::optional<double> configuredDensity =
+                            startDensityDayClassMask);
+                    const std::optional<double> sampledDensity =
                         groupDensity.has_value()
                             ? groupDensity
-                            : openbus::map::mapTrafficDensityAtHour(
+                            : openbus::map::mapGlobalTrafficDensityAtHour(
                                   mapDefinition.aiTraffic.roadDensity, mapAiStartHour);
+                    const std::optional<double> configuredDensity =
+                        openbus::map::mapScaleTrafficDensityByPercent(
+                            sampledDensity, mapDefinition.metadata.aiMaxCountRandomPercent);
                     const double roadDensity =
                         configuredDensity.value_or(1.0) * mapTrafficDensityMultiplier;
                     const std::size_t targetRoadVehicleCount = mapTrafficPopulationForTestDensity(
@@ -1459,7 +1463,8 @@ int main() {
                                 ? openbus::map::mapAiMaximumRoadTrafficPoolByGroup(
                                       mapDefinition.aiTraffic, availableAiRoadVehicles,
                                       static_cast<std::size_t>(mapAiBaseCount),
-                                      mapTrafficDensityMultiplier)
+                                      mapTrafficDensityMultiplier *
+                                          (mapDefinition.metadata.aiMaxCountRandomPercent / 100.0))
                                 : std::vector<openbus::map::MapAiRoadTrafficGroupPopulation>{};
                     std::size_t roadVehiclePoolCount = 0;
                     if (hasGroupDensitySchedule) {
@@ -1469,7 +1474,8 @@ int main() {
                     } else {
                         roadVehiclePoolCount = maximumMapTrafficPopulation(
                             static_cast<std::size_t>(mapAiBaseCount),
-                            mapDefinition.aiTraffic.roadDensity, mapTrafficDensityMultiplier);
+                            mapDefinition.aiTraffic.roadDensity, mapTrafficDensityMultiplier,
+                            mapDefinition.metadata.aiMaxCountRandomPercent);
                     }
                     const std::vector<openbus::map::MapAiRoadVehicle> aiRoadVehicles =
                         openbus::map::mapAiRoadVehiclesForPool(mapDefinition.aiTraffic);
@@ -1699,6 +1705,7 @@ int main() {
                         "startup", "main.prepareScheduledBusTraffic");
                     renderer.RegisterPlayerTimetableRoutes(mapDefinition.aiTraffic,
                                                            scheduledHumanScale);
+                    renderer.RegisterAiRailTraffic(mapDefinition.aiTraffic);
                     if (mapAiBusPoolCount != 0) {
                         std::vector<std::string> aiBusConfigurations =
                             openbus::map::mapAiBusAssetPaths(mapDefinition.aiTraffic);
@@ -1845,19 +1852,58 @@ int main() {
                                     " with a complete timetable match.");
                             }
                         }
-                        eligibleTimetableRoutes = matchedBusRoutes.size();
                         const std::size_t busPoolLimit = mapAiBusPoolCount;
                         std::vector<std::size_t> departureCounts;
+                        std::vector<int> routePriorities;
+                        std::vector<std::vector<double>> eligibleDeparturesByRoute;
+                        std::vector<std::vector<int>> eligibleProfilesByRoute;
                         departureCounts.reserve(matchedBusRoutes.size());
+                        routePriorities.reserve(matchedBusRoutes.size());
+                        eligibleDeparturesByRoute.reserve(matchedBusRoutes.size());
+                        eligibleProfilesByRoute.reserve(matchedBusRoutes.size());
                         for (const MatchedBusRoute& matchedRoute : matchedBusRoutes) {
                             const auto& timetable =
                                 mapDefinition.aiTraffic
                                     .timetableRoutes[matchedRoute.routeStart.timetableRouteIndex];
-                            departureCounts.push_back(timetable.scheduledDepartureMinutes.size());
+                            if (timetable.scheduledDepartureProfileIndices.size() !=
+                                    timetable.scheduledDepartureMinutes.size() ||
+                                timetable.scheduledDeparturePriorities.size() !=
+                                    timetable.scheduledDepartureMinutes.size()) {
+                                throw std::logic_error("Timetable departures, profiles, and "
+                                                       "priorities are not aligned");
+                            }
+                            const std::vector<std::size_t> eligibleDepartureIndices =
+                                openbus::map::mapTrafficScheduledDepartureIndices(
+                                    timetable.scheduledDeparturePriorities,
+                                    mapDefinition.metadata.aiPriorityScheduled);
+                            std::vector<double> eligibleDepartures;
+                            std::vector<int> eligibleProfiles;
+                            int routePriority = 0;
+                            eligibleDepartures.reserve(eligibleDepartureIndices.size());
+                            eligibleProfiles.reserve(eligibleDepartureIndices.size());
+                            for (const std::size_t departureIndex : eligibleDepartureIndices) {
+                                eligibleDepartures.push_back(
+                                    timetable.scheduledDepartureMinutes[departureIndex]);
+                                eligibleProfiles.push_back(
+                                    timetable.scheduledDepartureProfileIndices[departureIndex]);
+                                if (routePriority == 0 ||
+                                    timetable.scheduledDeparturePriorities[departureIndex] <
+                                        routePriority) {
+                                    routePriority =
+                                        timetable.scheduledDeparturePriorities[departureIndex];
+                                }
+                            }
+                            departureCounts.push_back(eligibleDepartures.size());
+                            routePriorities.push_back(routePriority);
+                            eligibleDeparturesByRoute.push_back(std::move(eligibleDepartures));
+                            eligibleProfilesByRoute.push_back(std::move(eligibleProfiles));
                         }
+                        eligibleTimetableRoutes = static_cast<std::size_t>(std::count_if(
+                            departureCounts.begin(), departureCounts.end(),
+                            [](std::size_t departureCount) { return departureCount > 0; }));
                         const std::vector<std::size_t> busesPerRoute =
-                            openbus::map::mapTrafficAllocateScheduledBuses(departureCounts,
-                                                                           busPoolLimit);
+                            openbus::map::mapTrafficAllocateScheduledBuses(
+                                departureCounts, routePriorities, busPoolLimit);
                         const std::vector<openbus::map::MapTrafficPassengerStop> noPassengerStops;
                         for (std::size_t routeIndex = 0; routeIndex < matchedBusRoutes.size();
                              ++routeIndex) {
@@ -1908,20 +1954,15 @@ int main() {
                                     : passengerStops;
                             const auto departurePartitions =
                                 openbus::map::mapTrafficPartitionScheduledDepartures(
-                                    timetable.scheduledDepartureMinutes, busesPerRoute[routeIndex]);
-                            if (timetable.scheduledDepartureProfileIndices.size() !=
-                                timetable.scheduledDepartureMinutes.size()) {
-                                throw std::logic_error(
-                                    "Timetable departure profile indices are not aligned");
-                            }
+                                    eligibleDeparturesByRoute[routeIndex],
+                                    busesPerRoute[routeIndex]);
                             std::vector<std::vector<int>> profilePartitions(
                                 departurePartitions.size());
                             for (std::size_t departureIndex = 0;
-                                 departureIndex < timetable.scheduledDepartureProfileIndices.size();
+                                 departureIndex < eligibleProfilesByRoute[routeIndex].size();
                                  ++departureIndex) {
                                 profilePartitions[departureIndex % profilePartitions.size()]
-                                    .push_back(
-                                        timetable.scheduledDepartureProfileIndices[departureIndex]);
+                                    .push_back(eligibleProfilesByRoute[routeIndex][departureIndex]);
                             }
                             const auto sharedTimetableProfiles = std::make_shared<
                                 const std::vector<openbus::map::MapAiTimetableProfile>>(
@@ -1980,18 +2021,25 @@ int main() {
                             }
                         }
                         if (eligibleTimetableRoutes == 0) {
-                            std::string routeSearchSummary =
-                                "Map AI buses not spawned: no timetable trip with station data "
-                                "maps to "
-                                "a feasible route of at least two road splines from an endpoint. "
-                                "Searched " +
-                                std::to_string(feasibleRoutesExamined) +
-                                " feasible endpoint routes; " +
-                                std::to_string(sharedTimetableSplineIds) +
-                                " distinct spline IDs overlap with timetable paths; the longest "
-                                "ordered "
-                                "contiguous match was " +
-                                std::to_string(longestCommonOrderedRun) + " spline IDs.";
+                            std::string routeSearchSummary;
+                            if (!matchedBusRoutes.empty()) {
+                                routeSearchSummary =
+                                    "Map AI buses not spawned: no scheduled departures on "
+                                    "matched routes have a priority from 1 through " +
+                                    std::to_string(mapDefinition.metadata.aiPriorityScheduled) +
+                                    ".";
+                            } else {
+                                routeSearchSummary =
+                                    "Map AI buses not spawned: no timetable trip with station "
+                                    "data maps to a feasible route of at least two road splines "
+                                    "from an endpoint. Searched " +
+                                    std::to_string(feasibleRoutesExamined) +
+                                    " feasible endpoint routes; " +
+                                    std::to_string(sharedTimetableSplineIds) +
+                                    " distinct spline IDs overlap with timetable paths; the "
+                                    "longest ordered contiguous match was " +
+                                    std::to_string(longestCommonOrderedRun) + " spline IDs.";
+                            }
                             if (!bestOverlapTimetableLine.empty()) {
                                 routeSearchSummary +=
                                     " Best overlap: line '" + bestOverlapTimetableLine + "' to '" +
@@ -2064,14 +2112,18 @@ int main() {
                         "Map human traffic not spawned: humans.txt contains no .hum model paths.");
                 } else {
                     const std::optional<double> configuredDensity =
-                        openbus::map::mapTrafficDensityAtHour(
+                        openbus::map::mapGlobalTrafficDensityAtHour(
                             mapDefinition.aiTraffic.passengerDensity, mapAiStartHour);
+                    const std::optional<double> passengerDensity =
+                        openbus::map::mapScaleTrafficDensityByPercent(
+                            configuredDensity, mapDefinition.metadata.aiPassengerFactorPercent);
                     const std::size_t targetHumanCount = mapTrafficPopulationForTestDensity(
-                        static_cast<std::size_t>(mapHumanBaseCount), configuredDensity,
+                        static_cast<std::size_t>(mapHumanBaseCount), passengerDensity,
                         mapTrafficDensityMultiplier);
                     const std::size_t humanPoolCount = maximumMapTrafficPopulation(
                         static_cast<std::size_t>(mapHumanBaseCount),
-                        mapDefinition.aiTraffic.passengerDensity, mapTrafficDensityMultiplier);
+                        mapDefinition.aiTraffic.passengerDensity, mapTrafficDensityMultiplier,
+                        mapDefinition.metadata.aiPassengerFactorPercent);
                     const std::vector<int> humanSplineIds =
                         renderer.trafficSplineIds(openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN);
                     struct HumanModel {
@@ -2189,32 +2241,38 @@ int main() {
                 humanTrafficTrace.finish();
 
                 std::optional<int> lastTrafficPopulationMinute;
-                std::optional<int> lastTrafficPopulationWeekdayMask;
+                std::optional<int> lastTrafficPopulationDayClassMask;
                 const auto updateMapTrafficPopulation = [&] {
                     const double elapsedSinceMapClockChange =
                         std::max(0.0, simulation->simulationTime() - mapAiStartSimulationTime);
                     const double trafficHour = openbus::map::mapTrafficHourAtElapsedSeconds(
                         mapAiStartHour, elapsedSinceMapClockChange);
-                    const int trafficWeekdayMask =
-                        openbus::map::mapTrafficWeekdayMaskAtElapsedSeconds(
-                            mapAiStartWeekdayIndex, mapAiStartHour, elapsedSinceMapClockChange);
+                    const int trafficDayClassMask =
+                        openbus::map::mapAiTrafficDensityDayClassMaskAtElapsedSeconds(
+                            mapDefinition.aiTraffic, mapCalendarYear, mapCalendarMonth,
+                            mapCalendarDay, mapAiStartHour, elapsedSinceMapClockChange);
                     const int trafficMinute = static_cast<int>(std::floor(trafficHour * 60.0));
                     if (lastTrafficPopulationMinute == trafficMinute &&
-                        lastTrafficPopulationWeekdayMask == trafficWeekdayMask) {
+                        lastTrafficPopulationDayClassMask == trafficDayClassMask) {
                         return;
                     }
                     const std::optional<double> groupDensity =
                         openbus::map::mapAiRoadTrafficDensityAtHour(
                             mapDefinition.aiTraffic, availableAiRoadVehicles, trafficHour,
-                            trafficWeekdayMask);
-                    const std::optional<double> roadDensity =
+                            trafficDayClassMask);
+                    const std::optional<double> sampledRoadDensity =
                         groupDensity.has_value()
                             ? groupDensity
-                            : openbus::map::mapTrafficDensityAtHour(
+                            : openbus::map::mapGlobalTrafficDensityAtHour(
                                   mapDefinition.aiTraffic.roadDensity, trafficHour);
+                    const std::optional<double> roadDensity =
+                        openbus::map::mapScaleTrafficDensityByPercent(
+                            sampledRoadDensity, mapDefinition.metadata.aiMaxCountRandomPercent);
                     const std::optional<double> passengerDensity =
-                        openbus::map::mapTrafficDensityAtHour(
-                            mapDefinition.aiTraffic.passengerDensity, trafficHour);
+                        openbus::map::mapScaleTrafficDensityByPercent(
+                            openbus::map::mapGlobalTrafficDensityAtHour(
+                                mapDefinition.aiTraffic.passengerDensity, trafficHour),
+                            mapDefinition.metadata.aiPassengerFactorPercent);
                     const std::size_t targetRoadVehicleCount = mapTrafficPopulationForTestDensity(
                         static_cast<std::size_t>(mapAiBaseCount), roadDensity,
                         mapTrafficDensityMultiplier);
@@ -2223,14 +2281,14 @@ int main() {
                         groupDensity.has_value()
                             ? openbus::map::mapAiRoadTrafficPopulationByGroup(
                                   mapDefinition.aiTraffic, targetRoadVehicleCount, trafficHour,
-                                  trafficWeekdayMask)
+                                  trafficDayClassMask)
                             : std::vector<openbus::map::MapAiRoadTrafficGroupPopulation>{},
                         groupDensity.has_value());
                     renderer.SetHumanTrafficPopulation(mapTrafficPopulationForTestDensity(
                         static_cast<std::size_t>(mapHumanBaseCount), passengerDensity,
                         mapTrafficDensityMultiplier));
                     lastTrafficPopulationMinute = trafficMinute;
-                    lastTrafficPopulationWeekdayMask = trafficWeekdayMask;
+                    lastTrafficPopulationDayClassMask = trafficDayClassMask;
                 };
                 const auto applyMapCalendarRequest = [&](const MapCalendarRequest& request) {
                     const double simulationTime = simulation->simulationTime();
@@ -2241,16 +2299,10 @@ int main() {
                     mapCalendarYear = static_cast<int>(mapCalendar.get("year"));
                     mapCalendarMonth = static_cast<int>(mapCalendar.get("month"));
                     mapCalendarDay = static_cast<int>(mapCalendar.get("day"));
-                    const std::chrono::year_month_day date{
-                        std::chrono::year{mapCalendarYear},
-                        std::chrono::month{static_cast<unsigned>(mapCalendarMonth)},
-                        std::chrono::day{static_cast<unsigned>(mapCalendarDay)}};
                     mapAiStartHour = request.timeSeconds / 3600.0;
-                    mapAiStartWeekdayIndex = static_cast<int>(
-                        std::chrono::weekday{std::chrono::sys_days{date}}.c_encoding());
                     mapAiStartSimulationTime = simulationTime;
                     lastTrafficPopulationMinute.reset();
-                    lastTrafficPopulationWeekdayMask.reset();
+                    lastTrafficPopulationDayClassMask.reset();
                     updateMapTrafficPopulation();
                 };
                 const auto rebaseMapClockAfterSimulationReplacement =
@@ -2259,15 +2311,9 @@ int main() {
                         renderer.ResetMapClockEpoch(previousSimulationTime, simulationTime);
                         const MapCalendarRequest current = renderer.currentMapCalendar();
                         mapAiStartHour = current.timeSeconds / 3600.0;
-                        const std::chrono::year_month_day date{
-                            std::chrono::year{current.year},
-                            std::chrono::month{static_cast<unsigned>(current.month)},
-                            std::chrono::day{static_cast<unsigned>(current.day)}};
-                        mapAiStartWeekdayIndex = static_cast<int>(
-                            std::chrono::weekday{std::chrono::sys_days{date}}.c_encoding());
                         mapAiStartSimulationTime = simulationTime;
                         lastTrafficPopulationMinute.reset();
-                        lastTrafficPopulationWeekdayMask.reset();
+                        lastTrafficPopulationDayClassMask.reset();
                         updateMapTrafficPopulation();
                     };
                 applicationLog.Log("Map traffic clock starts at " + std::to_string(mapAiStartHour) +
@@ -2717,6 +2763,19 @@ int main() {
                             rebaseMapClockAfterSimulationReplacement(previousSimulationTime);
                             reportedCollisionTileCount = collisionStreamer->loadedTileCount();
                             applicationLog.Log("Player bus removed; returned to on-foot mode.");
+                        }
+                        if (const std::optional<SpawnTramRequest> tramRequest =
+                                renderer.consumeSpawnTramRequest();
+                            tramRequest.has_value() && playerVehicle == nullptr &&
+                            mapBusVehicle == nullptr) {
+                            try {
+                                renderer.SpawnPlayerTram(tramRequest->configurationPath);
+                                applicationLog.Log("Spawned player tram from " +
+                                                   tramRequest->configurationPath);
+                            } catch (const std::exception& error) {
+                                applicationLog.Error("Unable to spawn player tram: " +
+                                                     std::string(error.what()));
+                            }
                         }
                         if (const std::optional<SpawnBusRequest> spawnRequest =
                                 renderer.consumeSpawnBusRequest();

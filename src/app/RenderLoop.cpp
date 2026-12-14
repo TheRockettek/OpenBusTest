@@ -392,7 +392,17 @@ void RenderLoop::ResetForStartupMenu() {
     trafficFleet_.vehicles.clear();
     trafficFleet_ = {};
     controlCablePairingWarningsLogged_.clear();
+    mapTrafficDriverWarningsLogged_.clear();
     SetPlayerVehicle(nullptr);
+    playerTramVehicle_ = nullptr;
+    playerTramMotion_.reset();
+    playerTramConfiguration_.reset();
+    playerTramDriving_ = false;
+    playerTramError_.clear();
+    tramConfigurationPathInput_.fill('\0');
+    railTrafficTrains_.clear();
+    pendingRailTrainAssetPaths_.clear();
+    railTrafficRegistrationPending_ = false;
     vehicles_.clear();
     humanTrafficActors_.clear();
     alightedPassengers_.clear();
@@ -464,6 +474,7 @@ void RenderLoop::ResetForStartupMenu() {
     authoredPassengerObjectCount_ = 0;
     playerPassengerServiceEnabled_ = true;
     spawnBusRequestPending_ = false;
+    spawnTramRequestPending_ = false;
     enterMapBusRequestPending_ = false;
     leaveMapBusRequestPending_ = false;
     mapBusTeleportRequestPending_.reset();

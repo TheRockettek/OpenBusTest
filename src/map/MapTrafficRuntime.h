@@ -286,6 +286,12 @@ mapTrafficPartitionScheduledDepartures(const std::vector<double>& departureMinut
 std::vector<std::size_t>
 mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts,
                                  std::size_t busPoolLimit);
+std::vector<std::size_t>
+mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts,
+                                 const std::vector<int>& routePriorities, std::size_t busPoolLimit);
+std::vector<std::size_t>
+mapTrafficScheduledDepartureIndices(const std::vector<int>& departurePriorities,
+                                    int maximumPriority);
 
 // Scheduled passengers are scaled independently from the ambient pedestrian cap.
 std::size_t mapScheduledPassengerQueueSize(std::size_t nominalCount, double humanScale,

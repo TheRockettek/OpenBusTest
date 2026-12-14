@@ -101,6 +101,27 @@ void runProbe(const std::filesystem::path& fixture) {
     requireNear(humanPathOffsets.front().heightMeters, -2.0,
                 "path height offset is read from the third path field");
 
+    openbus::map::MapSplineProfile railPathProfile;
+    railPathProfile.paths = {
+        {{"2", "8.1", "6", "2.5", "0"}, {2.0, 8.1, 6.0, 2.5, 0.0}, true, 2},
+        {{"2", "2.9", "6", "2.5", "1"}, {2.0, 2.9, 6.0, 2.5, 1.0}, true, 2},
+        {{"2", "-2.9", "6", "2.5", "0"}, {2.0, -2.9, 6.0, 2.5, 0.0}, true, 2},
+        {{"2", "-8.1", "6", "2.5", "1"}, {2.0, -8.1, 6.0, 2.5, 1.0}, true, 2},
+    };
+    require(mapSplineProfileHasPathType(railPathProfile,
+                                        openbus::map::MAP_SPLINE_PATH_TYPE_RAIL),
+            "rail profile paths use the authored path-type code");
+    const auto railPathOffsets = mapSplineProfilePathOffsets(
+        railPathProfile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL);
+    require(railPathOffsets.size() == 4 && railPathOffsets[0].pathIndex == 0 &&
+                railPathOffsets[3].pathIndex == 3,
+            "rail path offsets preserve authored track order and path indices");
+    requireNear(railPathOffsets[0].lateralMeters, 8.1, "first rail track lateral offset");
+    requireNear(railPathOffsets[0].heightMeters, 6.0, "rail track height offset");
+    require(!railPathOffsets[0].reversed && railPathOffsets[1].reversed &&
+                !railPathOffsets[2].reversed && railPathOffsets[3].reversed,
+            "rail paths retain their authored travel directions");
+
     openbus::map::MapSplineProfile pairedPathProfile;
     pairedPathProfile.paths = {
         {{"0", "-1.9", "0.1", "3.5", "0"}, {0.0, -1.9, 0.1, 3.5, 0.0}, true, 0},

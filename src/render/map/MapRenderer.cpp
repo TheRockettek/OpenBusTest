@@ -742,7 +742,25 @@ MapRenderer::buildTrafficRoute(int splineId, int pathTypeCode) const {
     if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN) {
         return impl_->humanTrafficRouteNetwork.buildRoute(splineId);
     }
+    if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+        return buildRailRoute(splineId);
+    }
     return std::nullopt;
+}
+
+std::optional<openbus::map::MapTrafficRoute>
+MapRenderer::buildRailRoute(int splineId, std::size_t laneSelector, std::size_t routeSeed) const {
+    if (!railTrafficLaneNetworkReady()) {
+        throw std::logic_error("Rail lane network is not ready");
+    }
+    return impl_->railTrafficLaneNetwork.buildRoute(splineId, laneSelector, routeSeed);
+}
+
+std::vector<openbus::map::MapTrafficLaneStart> MapRenderer::railEntryLanes() const {
+    if (!railTrafficLaneNetworkReady()) {
+        throw std::logic_error("Rail lane network is not ready");
+    }
+    return impl_->railTrafficLaneNetwork.entryLanes();
 }
 
 std::vector<int> MapRenderer::trafficSplineIds(int pathTypeCode) const {
@@ -752,11 +770,18 @@ std::vector<int> MapRenderer::trafficSplineIds(int pathTypeCode) const {
     if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN) {
         return impl_->humanTrafficRouteNetwork.splineIds();
     }
+    if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+        return impl_->railTrafficRouteNetwork.splineIds();
+    }
     return {};
 }
 
 bool MapRenderer::humanTrafficLaneNetworkReady() const noexcept {
     return sceneLoader_ && sceneLoader_->humanTrafficLaneNetworkReady();
+}
+
+bool MapRenderer::railTrafficLaneNetworkReady() const noexcept {
+    return sceneLoader_ && sceneLoader_->railTrafficLaneNetworkReady();
 }
 
 std::optional<openbus::map::MapPassengerPedestrianJourney>
@@ -829,6 +854,9 @@ MapRenderer::trafficSplineIdsInTiles(int pathTypeCode,
     if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN) {
         return impl_->humanTrafficRouteNetwork.splineIdsInTiles(tiles);
     }
+    if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+        return impl_->railTrafficRouteNetwork.splineIdsInTiles(tiles);
+    }
     return {};
 }
 
@@ -845,6 +873,9 @@ std::vector<int> MapRenderer::trafficRouteStartSplineIds(int pathTypeCode) const
     if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN) {
         return impl_->humanTrafficRouteNetwork.routeStartSplineIds();
     }
+    if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+        return impl_->railTrafficRouteNetwork.routeStartSplineIds();
+    }
     return {};
 }
 
@@ -856,6 +887,9 @@ MapRenderer::trafficSplineEndpointStatus(int splineId, int pathTypeCode) const {
     if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN) {
         return impl_->humanTrafficRouteNetwork.endpointStatus(splineId);
     }
+    if (pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+        return impl_->railTrafficRouteNetwork.endpointStatus(splineId);
+    }
     return std::nullopt;
 }
 
@@ -865,6 +899,8 @@ MapRenderer::trafficSplinePathOffsets(int splineId, int pathTypeCode) const {
                                   ? &impl_->roadTrafficSplinePathOffsets
                               : pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN
                                   ? &impl_->humanTrafficSplinePathOffsets
+                              : pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL
+                                  ? &impl_->railTrafficSplinePathOffsets
                                   : nullptr;
     if (pathOffsets == nullptr) {
         return {};

@@ -908,8 +908,9 @@ float4 shade(PixelInput input)
     }
     if (NightmapParameters.x > 0.5 && !useTextTexture)
     {
-        float3 nightmap =
-            NightmapTexture.Sample(NightmapTexture_sampler, materialUv).rgb;
+        float3 nightmap = NightmapTexture.Sample(
+                              NightmapTexture_sampler, materialUv * NightmapParameters.zw)
+                              .rgb;
         float coverage = max(max(nightmap.r, nightmap.g), nightmap.b);
         float3 nightColor = nightmap * BaseColor.rgb * vertexColor.rgb;
         surface.rgb = lerp(surface.rgb, nightColor,
@@ -2613,6 +2614,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
     if (!std::all_of(material.baseColor.begin(), material.baseColor.end(), isFinite) ||
         !std::all_of(material.textureScale.begin(), material.textureScale.end(), isFinite) ||
         !std::all_of(material.textureOffset.begin(), material.textureOffset.end(), isFinite) ||
+        !std::all_of(material.nightMapScale.begin(), material.nightMapScale.end(), isFinite) ||
         !std::all_of(material.transMapScale.begin(), material.transMapScale.end(), isFinite) ||
         !std::all_of(material.detailMapScale.begin(), material.detailMapScale.end(), isFinite) ||
         !std::all_of(material.specularColor.begin(), material.specularColor.end(), isFinite) ||
@@ -2789,8 +2791,8 @@ void DiligentTexturedMeshRenderer::drawImpl(
         0.0F,
         material.nightMap != nullptr ? 1.0F : 0.0F,
         material.nightMapStrength,
-        0.0F,
-        0.0F,
+        material.nightMapScale[0],
+        material.nightMapScale[1],
         material.transMap != nullptr ? 1.0F : 0.0F,
         material.transMapScale[0],
         material.transMapScale[1],

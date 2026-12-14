@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace openbus::app {
@@ -27,9 +28,29 @@ struct AutomaticVehicleHofSelection {
     bool selectedForVehicle = false;
 };
 
+struct MapStandardDepotCandidate {
+    std::size_t depotIndex = 0;
+    std::string depotName;
+    std::size_t matchingRouteCount = 0;
+    bool selectedForVehicle = false;
+};
+
+struct MapStandardDepotSelection {
+    std::optional<std::size_t> depotIndex;
+    std::size_t matchingRouteCount = 0;
+    bool selectedForVehicle = false;
+    bool ambiguous = false;
+};
+
 AutomaticVehicleHofSelection
 selectAutomaticVehicleHof(const std::vector<AutomaticVehicleHofCandidate>& vehicleCandidates,
                           const std::optional<AutomaticVehicleHofCandidate>& mapCandidate);
+bool mapStandardDepotNameMatchesHof(std::string_view standardDepotName, std::string_view hofName);
+// Prefers a unique selected-bus HOF, then a unique route-matched HOF among
+// matching names. Ambiguous names must fall back to ordinary auto-matching.
+MapStandardDepotSelection
+selectMapStandardDepotHof(std::string_view standardDepotName,
+                          const std::vector<MapStandardDepotCandidate>& candidates);
 const openbus::config::HofRoute* passengerRouteHofRoute(const PassengerStopRouteState& route,
                                                         const openbus::config::HofData& hof);
 std::string passengerRouteDisplayLine(const PassengerStopRouteState& route,

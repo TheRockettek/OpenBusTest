@@ -188,11 +188,7 @@ int main(int argc, char** argv) {
         output << "[model]\nmodel.cfg\n" << directive;
     };
     const std::vector<std::string> unsupportedKeywords = {
-        "fixed",          "scriptshare",             "rowdy_factor",
-        "boogies",        "ai_brakeperformance",    "ai_veh_type",
-        "sinus",
-        "couple_front_open_for_sound",               "new_attachment",
-        "contact_shoe",   "rail_body_osc",
+        "boogies", "couple_front_open_for_sound", "new_attachment",
     };
     const std::filesystem::path unsupportedPath = root / "unsupported.bus";
     {
@@ -240,6 +236,150 @@ int main(int argc, char** argv) {
             return 1;
         }
     }
+    const std::filesystem::path retainedVehicleMetadataPath = root / "retained_vehicle_metadata.bus";
+    {
+        std::ofstream output(retainedVehicleMetadataPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[fixed]\n"
+                  "[scriptshare]\n"
+                  "[rowdy_factor]\n0.25\n0.75\n"
+                  "[sinus]\n1.0\n2.0\n3.0\n"
+                  "[rail_body_osc]\n1.0\n2.0\n3.0\n4.0\n5.0\n6.0\n7.0\n"
+                  "[contact_shoe]\n0\n1.0\n2.0\n3.0\n4.0\n255\n"
+                  "[rollwiderstand]\n1250\n";
+    }
+    const VehicleConfig retainedVehicleMetadata =
+        loadVehicleConfig(retainedVehicleMetadataPath, VehicleFileKind::Bus, false);
+    const std::array<double, 2> expectedRowdyFactor = {0.25, 0.75};
+    const std::array<double, 3> expectedSinusInputs = {1.0, 2.0, 3.0};
+    const std::array<double, 7> expectedRailBodyOscillationInputs = {
+        1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0};
+    const std::array<double, 4> expectedContactShoeNumericValues = {1.0, 2.0, 3.0, 4.0};
+    if (retainedVehicleMetadata.diagnostics.hasErrors() ||
+        !retainedVehicleMetadata.hasFixedMarker ||
+        !retainedVehicleMetadata.hasScriptShareMarker ||
+        retainedVehicleMetadata.rowdyFactorInputs != expectedRowdyFactor ||
+        retainedVehicleMetadata.sinusInputs != expectedSinusInputs ||
+        retainedVehicleMetadata.railBodyOscillationInputs != expectedRailBodyOscillationInputs ||
+        retainedVehicleMetadata.contactShoes.size() != 1 ||
+        retainedVehicleMetadata.contactShoes.front().firstValue != 0 ||
+        retainedVehicleMetadata.contactShoes.front().numericValues !=
+            expectedContactShoeNumericValues ||
+        retainedVehicleMetadata.contactShoes.front().lastValue != 255 ||
+        retainedVehicleMetadata.rollingResistanceForceNewtons != 1250.0) {
+        std::cerr << "Vehicle metadata keywords were not retained or disrupted later records\n";
+        return 1;
+    }
+    const std::filesystem::path invalidContactShoePath = root / "invalid_contact_shoe.bus";
+    {
+        std::ofstream output(invalidContactShoePath);
+        output << "[model]\nmodel.cfg\n"
+                  "[contact_shoe]\n0\n1.0\n2.0\n3.0\n4.0\n256\n"
+                  "[rollwiderstand]\n1400\n";
+    }
+    const VehicleConfig invalidContactShoe =
+        loadVehicleConfig(invalidContactShoePath, VehicleFileKind::Bus, false);
+    const bool contactShoeRangeRejected = std::any_of(
+        invalidContactShoe.diagnostics.entries.begin(),
+        invalidContactShoe.diagnostics.entries.end(),
+        [](const ConfigurationDiagnostic& diagnostic) {
+            return diagnostic.keyword == "contact_shoe" &&
+                   diagnostic.severity == ConfigurationDiagnostic::Severity::Error;
+        });
+    if (!contactShoeRangeRejected || !invalidContactShoe.contactShoes.empty() ||
+        invalidContactShoe.rollingResistanceForceNewtons != 1400.0) {
+        std::cerr << "Invalid contact-shoe byte range was not rejected cleanly\n";
+        return 1;
+    }
+    const std::filesystem::path disabledRecordsPath = root / "disabled_records.bus";
+    {
+        std::ofstream output(disabledRecordsPath);
+        output << "[model]\nmodel.cfg\n"
+                  "-<DISABLED>-\n"
+                  "[ai_brakeperformance]\n1.0\n"
+                  "[unknown_disabled_keyword]\nignored\n"
+                  "-<ENABLED>-\n"
+                  "[rollwiderstand]\n1350\n";
+    }
+    const VehicleConfig disabledRecords =
+        loadVehicleConfig(disabledRecordsPath, VehicleFileKind::Bus, false);
+    if (disabledRecords.diagnostics.hasErrors() || disabledRecords.hasAiBrakePerformance ||
+        disabledRecords.rollingResistanceForceNewtons != 1350.0 ||
+        std::any_of(disabledRecords.diagnostics.entries.begin(),
+                    disabledRecords.diagnostics.entries.end(),
+                    [](const ConfigurationDiagnostic& diagnostic) {
+                        return diagnostic.keyword == "unknown_disabled_keyword";
+                    })) {
+        std::cerr << "Disabled vehicle records were not skipped through the enabled marker\n";
+        return 1;
+    }
+    const std::filesystem::path caseSensitiveKeywordPath = root / "case_sensitive_keyword.bus";
+    {
+        std::ofstream output(caseSensitiveKeywordPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[ROLLWIDERSTAND]\n9999\n"
+                  "[rollwiderstand]\n1250\n";
+    }
+    const VehicleConfig caseSensitiveKeyword =
+        loadVehicleConfig(caseSensitiveKeywordPath, VehicleFileKind::Bus, false);
+    const bool uppercaseKeywordWasUnknown =
+        std::any_of(caseSensitiveKeyword.diagnostics.entries.begin(),
+                    caseSensitiveKeyword.diagnostics.entries.end(),
+                    [](const ConfigurationDiagnostic& diagnostic) {
+                        return diagnostic.keyword == "ROLLWIDERSTAND" &&
+                               diagnostic.message == "unknown vehicle keyword";
+                    });
+    if (caseSensitiveKeyword.diagnostics.hasErrors() || !uppercaseKeywordWasUnknown ||
+        caseSensitiveKeyword.rollingResistanceForceNewtons != 1250.0) {
+        std::cerr << "Vehicle keyword matching did not preserve native case sensitivity\n";
+        return 1;
+    }
+    const std::filesystem::path caseSensitivePayloadPath = root / "case_sensitive_payload.bus";
+    {
+        std::ofstream output(caseSensitivePayloadPath);
+        output << "[model]\nmodel.cfg\n[couple_back]\ntrailer.bus\nTRUE\n";
+    }
+    const VehicleConfig caseSensitivePayload =
+        loadVehicleConfig(caseSensitivePayloadPath, VehicleFileKind::Bus, false);
+    if (!caseSensitivePayload.diagnostics.hasErrors() ||
+        caseSensitivePayload.rearCouplingReference) {
+        std::cerr << "Coupling flag matching did not preserve native case sensitivity\n";
+        return 1;
+    }
+    const std::filesystem::path caseSensitiveDescriptionPath =
+        root / "case_sensitive_description.bus";
+    {
+        std::ofstream output(caseSensitiveDescriptionPath);
+        output << "[model]\nmodel.cfg\n[description]\nDescription\n[END]\n";
+    }
+    const VehicleConfig caseSensitiveDescription =
+        loadVehicleConfig(caseSensitiveDescriptionPath, VehicleFileKind::Bus, false);
+    const bool uppercaseDescriptionEndWasRejected = std::any_of(
+        caseSensitiveDescription.diagnostics.entries.begin(),
+        caseSensitiveDescription.diagnostics.entries.end(),
+        [](const ConfigurationDiagnostic& diagnostic) {
+            return diagnostic.keyword == "description" && diagnostic.message == "missing [end]";
+        });
+    if (!uppercaseDescriptionEndWasRejected) {
+        std::cerr << "Description termination did not preserve native case sensitivity\n";
+        return 1;
+    }
+    const std::filesystem::path aiMetadataPath = root / "ai_metadata.bus";
+    {
+        std::ofstream output(aiMetadataPath);
+        output << "[model]\nmodel.cfg\n"
+                  "[ai_brakeperformance]\n1.7\n0.7\n0.4\n0.3\n0.1\n"
+                  "[ai_veh_type]\n255\n"
+                  "[rollwiderstand]\n1375\n";
+    }
+    const VehicleConfig aiMetadata = loadVehicleConfig(aiMetadataPath, VehicleFileKind::Bus, false);
+    const std::array<double, 5> expectedAiBrakePerformance = {1.7, 0.7, 0.4, 0.3, 0.1};
+    if (aiMetadata.diagnostics.hasErrors() || !aiMetadata.hasAiBrakePerformance ||
+        aiMetadata.aiBrakePerformance != expectedAiBrakePerformance ||
+        aiMetadata.aiVehicleType != 255 || aiMetadata.rollingResistanceForceNewtons != 1375.0) {
+        std::cerr << "AI vehicle parameters were not retained without disrupting later records\n";
+        return 1;
+    }
     const std::filesystem::path malformedMetadataPath = root / "malformed_metadata.bus";
     {
         std::ofstream output(malformedMetadataPath);
@@ -247,20 +387,28 @@ int main(int argc, char** argv) {
                   "[friendlyname_inv]\n"
                   "[rollwiderstand]\n1450\n"
                   "[couple_front]\ntrailer.bus\n"
+                  "[ai_brakeperformance]\n1.0\n0.6\n"
+                  "[ai_veh_type]\n256\n"
                   "[ai_deltaheight]\n0.25\n";
     }
     const VehicleConfig malformedMetadata =
         loadVehicleConfig(malformedMetadataPath, VehicleFileKind::Bus, false);
     bool inversePayloadError = false;
     bool couplingPayloadError = false;
+    bool brakePerformancePayloadError = false;
+    bool aiVehicleTypePayloadError = false;
     for (const ConfigurationDiagnostic& diagnostic : malformedMetadata.diagnostics.entries) {
         if (diagnostic.severity != ConfigurationDiagnostic::Severity::Error) {
             continue;
         }
         inversePayloadError |= diagnostic.keyword == "friendlyname_inv";
         couplingPayloadError |= diagnostic.keyword == "couple_front";
+        brakePerformancePayloadError |= diagnostic.keyword == "ai_brakeperformance";
+        aiVehicleTypePayloadError |= diagnostic.keyword == "ai_veh_type";
     }
-    if (!inversePayloadError || !couplingPayloadError ||
+    if (!inversePayloadError || !couplingPayloadError || !brakePerformancePayloadError ||
+        !aiVehicleTypePayloadError || malformedMetadata.hasAiBrakePerformance ||
+        malformedMetadata.aiVehicleType ||
         malformedMetadata.rollingResistanceForceNewtons != 1450.0 ||
         !malformedMetadata.hasAiDeltaHeight || malformedMetadata.frontCouplingPayload) {
         std::cerr << "Malformed metadata records consumed a following vehicle directive\n";
@@ -372,9 +520,17 @@ int main(int argc, char** argv) {
     }
     const VehicleConfig duplicateControlCable =
         loadVehicleConfig(duplicateControlCablePath, VehicleFileKind::Bus, false);
-    if (!duplicateControlCable.diagnostics.hasErrors() ||
-        duplicateControlCable.frontControlCables.size() != 1) {
-        std::cerr << "Duplicate control-cable contact was accepted\n";
+    const bool duplicateCableWarning = std::any_of(
+        duplicateControlCable.diagnostics.entries.begin(),
+        duplicateControlCable.diagnostics.entries.end(),
+        [](const ConfigurationDiagnostic& diagnostic) {
+            return diagnostic.keyword == "control_cable_front" &&
+                   diagnostic.message.find("duplicate side and cable number replaces") == 0;
+        });
+    if (duplicateControlCable.diagnostics.hasErrors() || !duplicateCableWarning ||
+        duplicateControlCable.frontControlCables.size() != 1 ||
+        duplicateControlCable.frontControlCables.front().readVariable != "read_b") {
+        std::cerr << "Duplicate control-cable record did not replace the previous value\n";
         return 1;
     }
     const std::filesystem::path invalidCouplingReferencePath =
@@ -526,8 +682,19 @@ int main(int argc, char** argv) {
                   "achse_maxforce\n80\n"
                   "Dämpferkonstante in kNs/m\n"
                   "achse_daempfer\n20\n"
+                  "Inverse Massenträgheit\n"
+                  "achse_inertia_inv\n0.0075\n"
                   "Ist diese Achse angetrieben?\n"
-                  "achse_antrieb\n1\n";
+                  "achse_antrieb\n1\n"
+                  "[newachse]\n"
+                  "achse_long\n-1.5\n"
+                  "achse_maxwidth\n2.2\n"
+                  "achse_minwidth\n1.7\n"
+                  "achse_raddurchmesser\n0.9\n"
+                  "achse_feder\n300\n"
+                  "achse_maxforce\n80\n"
+                  "achse_daempfer\n20\n"
+                  "achse_antrieb\n0\n";
     axleLabels.close();
     const VehicleConfig axleLabelsConfig =
         loadVehicleConfig(axleLabelsPath, VehicleFileKind::Bus, false);
@@ -592,10 +759,12 @@ int main(int argc, char** argv) {
         std::cerr << "Ticket-sale interaction points without optional animation parents did not parse\n";
         return 1;
     }
-    if (axleLabelsConfig.diagnostics.hasErrors() || axleLabelsConfig.axles.size() != 1 ||
+    if (axleLabelsConfig.diagnostics.hasErrors() || axleLabelsConfig.axles.size() != 2 ||
         axleLabelsConfig.axles.front().position != 1.5 ||
         axleLabelsConfig.axles.front().maxWidth != 2.4 ||
-        axleLabelsConfig.axles.front().driven != true) {
+        axleLabelsConfig.axles.front().driven != true ||
+        axleLabelsConfig.axles.front().inverseInertia != 0.0075 ||
+        axleLabelsConfig.axles.back().inverseInertia != 0.002) {
         std::cerr << "Descriptive axle labels interfered with numeric axle records\n";
         return 1;
     }

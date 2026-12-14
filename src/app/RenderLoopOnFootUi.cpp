@@ -106,8 +106,37 @@ void RenderLoop::drawOnFootUi() {
         }
         ImGui::End();
     }
+    if (playerTramVehicle_ != nullptr && !pauseMenuOpen_) {
+        ImGui::SetNextWindowPos(ImVec2(20.0F, 150.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowBgAlpha(0.82F);
+        ImGui::Begin("Player tram", nullptr,
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse |
+                         ImGuiWindowFlags_NoNav);
+        ImGui::TextUnformatted("W: accelerate | S: brake");
+        if (playerTramMotion_) {
+            ImGui::Text("Speed: %.1f km/h", playerTramMotion_->speedMetersPerSecond * 3.6);
+            ImGui::Text("Route: %.0f / %.0f m", playerTramMotion_->distanceMeters,
+                        playerTramMotion_->route.totalLength);
+        }
+        if (playerTramDriving_) {
+            if (ImGui::Button("Stop tram")) {
+                SetPlayerTramDriving(false);
+            }
+        } else {
+            const bool routeFinished = !playerTramMotion_ || playerTramMotion_->finished;
+            ImGui::BeginDisabled(routeFinished);
+            if (ImGui::Button("Drive tram")) {
+                SetPlayerTramDriving(true);
+            }
+            ImGui::EndDisabled();
+            if (routeFinished) {
+                ImGui::TextUnformatted("The selected rail route has ended.");
+            }
+        }
+        ImGui::End();
+    }
     if (openSpawnPopup_) {
-        ImGui::OpenPopup("Spawn a bus");
+        ImGui::OpenPopup("Spawn a bus or tram");
         openSpawnPopup_ = false;
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
@@ -119,7 +148,7 @@ void RenderLoop::drawOnFootUi() {
                                    viewport->WorkPos.y + viewport->WorkSize.y * 0.5F),
                             ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
     ImGui::SetNextWindowBgAlpha(0.9F);
-    if (!ImGui::BeginPopupModal("Spawn a bus", nullptr,
+    if (!ImGui::BeginPopupModal("Spawn a bus or tram", nullptr,
                                 ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoNav |
                                     ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings)) {
         return;
@@ -258,6 +287,10 @@ void RenderLoop::drawOnFootUi() {
             } else if (mapHofSelectionMode_ == MapHofSelectionMode::Manual &&
                        selectedMapDepotIndex_ < vehicleDepotCatalog_.size()) {
                 currentDepot = depotLabel(vehicleDepotCatalog_[selectedMapDepotIndex_]);
+            } else if (autoMapDepotStandardMatch_ && autoMapDepotIndex_ &&
+                       *autoMapDepotIndex_ < vehicleDepotCatalog_.size()) {
+                currentDepot =
+                    "Map default: " + depotLabel(vehicleDepotCatalog_[*autoMapDepotIndex_]);
             } else if (autoMapDepotIndex_ && *autoMapDepotIndex_ < vehicleDepotCatalog_.size()) {
                 currentDepot = "Auto: " + depotLabel(vehicleDepotCatalog_[*autoMapDepotIndex_]);
             } else if (autoMapDepotEvaluated_) {
@@ -300,7 +333,24 @@ void RenderLoop::drawOnFootUi() {
             if (mapHofSelectionMode_ == MapHofSelectionMode::Automatic) {
                 if (autoMapDepotIndex_ && *autoMapDepotIndex_ < vehicleDepotCatalog_.size()) {
                     const std::string label = depotLabel(vehicleDepotCatalog_[*autoMapDepotIndex_]);
-                    if (autoMapDepotVehicleMatch_) {
+                    if (autoMapDepotStandardMatch_) {
+                        if (passengerNetwork_.routes.empty()) {
+                            ImGui::TextWrapped(
+                                "Selected %s from the map's [standarddepot] setting; this map "
+                                "has no timetable routes to compare.",
+                                label.c_str());
+                        } else if (autoMapDepotMatchedRouteCount_ == 0) {
+                            ImGui::TextWrapped(
+                                "Selected %s from the map's [standarddepot] setting, but it "
+                                "matches no map timetable routes.",
+                                label.c_str());
+                        } else {
+                            ImGui::TextWrapped(
+                                "Selected %s from the map's [standarddepot] setting; it matches "
+                                "%zu map timetable routes.",
+                                label.c_str(), autoMapDepotMatchedRouteCount_);
+                        }
+                    } else if (autoMapDepotVehicleMatch_) {
                         if (passengerNetwork_.routes.empty()) {
                             ImGui::TextWrapped(
                                 "Auto-selected %s from the selected bus folder; this map has no "
@@ -407,7 +457,8 @@ void RenderLoop::drawOnFootUi() {
         }
     }
     ImGui::BeginDisabled(vehicleCatalog_.empty() || !mapVehicleConfig_ ||
-                         mapBusVehicle_ != nullptr || mapEntryPoints_.empty());
+                         mapBusVehicle_ != nullptr || playerTramVehicle_ != nullptr ||
+                         mapEntryPoints_.empty());
     if (ImGui::Button(mapSpawnInBus_ ? "Spawn and enter bus" : "Spawn bus on foot",
                       ImVec2(220.0F, 36.0F))) {
         spawnBusRequestPending_ = true;
@@ -416,6 +467,31 @@ void RenderLoop::drawOnFootUi() {
     if (!spawnBusError_.empty()) {
         ImGui::TextWrapped("Unable to spawn bus: %s", spawnBusError_.c_str());
     }
+    ImGui::Separator();
+    ImGui::TextUnformatted("Player tram route operation");
+    ImGui::SetNextItemWidth(overrideInputWidth);
+    ImGui::InputTextWithHint("Vehicle configuration (.ovh)",
+                             "Relative to Vehicles, e.g. Tram\\Model\\vehicle.ovh",
+                             tramConfigurationPathInput_.data(),
+                             tramConfigurationPathInput_.size());
+    const bool railNetworkReady =
+        mapRenderer_ != nullptr && mapRenderer_->railTrafficLaneNetworkReady();
+    if (!railNetworkReady) {
+        ImGui::TextUnformatted("This map has no ready rail route network.");
+    }
+    ImGui::BeginDisabled(!railNetworkReady || playerTramVehicle_ != nullptr ||
+                         mapBusVehicle_ != nullptr || playerVehicle_ != nullptr ||
+                         tramConfigurationPathInput_[0] == '\0');
+    if (ImGui::Button("Spawn tram on rail")) {
+        spawnTramRequestPending_ = true;
+        ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
+    if (!playerTramError_.empty()) {
+        ImGui::TextWrapped("Unable to spawn tram: %s", playerTramError_.c_str());
+    }
+    ImGui::TextUnformatted(
+        "OpenBus route control only; tram drivetrain and OMSI parity are not implemented.");
     ImGui::TextUnformatted(
         "Use the trip panel at the top of the screen to start a scheduled trip.");
     ImGui::TextUnformatted("WASD: walk | Space: jump | F4: toggle mouse look");

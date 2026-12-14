@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <fstream>
 #include <limits>
+#include <numeric>
 #include <set>
 #include <stdexcept>
 #include <string_view>
@@ -1146,7 +1147,13 @@ std::vector<std::string> loadMapChronoAiTrainAssetPaths(const std::filesystem::p
 }
 
 std::vector<std::string> loadMapTrainVehicleAssetPaths(const std::filesystem::path& trainPath) {
-    return loadMapTrainConsistDefinition(trainPath).vehicleAssetPaths;
+    std::vector<std::string> assetPaths;
+    for (const auto& entry : loadMapTrainConsistDefinition(trainPath).entries) {
+        if (entry.assetPath) {
+            assetPaths.push_back(*entry.assetPath);
+        }
+    }
+    return assetPaths;
 }
 
 MapTrainConsistDefinition loadMapTrainConsistDefinition(const std::filesystem::path& trainPath) {
@@ -1154,14 +1161,49 @@ MapTrainConsistDefinition loadMapTrainConsistDefinition(const std::filesystem::p
     MapTrainConsistDefinition definition;
     for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
         const std::string line = trim(lines[lineIndex]);
+        if (line.empty()) {
+            continue;
+        }
         const std::string section = lowerAscii(line);
-        if (isSectionHeaderLine(line) && section != "[end]") {
-            definition.unsupportedSections.push_back(
-                {section.substr(1, section.size() - 2), lineIndex + 1, {}, trainPath});
+        if (isSectionHeaderLine(line)) {
+            if (section != "[end]") {
+                definition.unsupportedSections.push_back(
+                    {section.substr(1, section.size() - 2), lineIndex + 1, {}, trainPath});
+            }
+            continue;
         }
-        if (const auto path = parseAiVehicleAssetPath(lines[lineIndex])) {
-            definition.vehicleAssetPaths.push_back(*path);
+
+        MapTrainConsistEntry entry;
+        entry.reference = line;
+        entry.assetPath = parseAiVehicleAssetPath(line);
+        entry.sourceLine = lineIndex + 1;
+        std::size_t flagLineIndex = lineIndex + 1;
+        while (flagLineIndex < lines.size() && trim(lines[flagLineIndex]).empty()) {
+            ++flagLineIndex;
         }
+        if (flagLineIndex < lines.size()) {
+            const std::string flag = trim(lines[flagLineIndex]);
+            int parsedFlag = 0;
+            if (detail::parseInteger(flag, parsedFlag)) {
+                if (parsedFlag == 0 || parsedFlag == 1) {
+                    entry.flagValue = parsedFlag;
+                } else {
+                    definition.diagnostics.warning(
+                        flagLineIndex + 1, "train consist",
+                        "expected a 0 or 1 value after the rolling-stock reference");
+                }
+                lineIndex = flagLineIndex;
+            } else {
+                definition.diagnostics.warning(
+                    flagLineIndex + 1, "train consist",
+                    "expected a 0 or 1 value after the rolling-stock reference");
+            }
+        } else {
+            definition.diagnostics.warning(
+                lineIndex + 1, "train consist",
+                "missing 0 or 1 value after the rolling-stock reference");
+        }
+        definition.entries.push_back(std::move(entry));
     }
     return definition;
 }
@@ -1323,6 +1365,8 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
         "[dynhelperactive]",
         "[realrail]",
         "[LHT]",
+        "[useLowAIList]",
+        "[AIPriorityScheduled]",
         "[backgroundimage]",
         "[mapcam]",
         "[moneysystem]",
@@ -1413,6 +1457,40 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
             definition.metadata.hasRealRail = true;
         } else if (section == "[LHT]") {
             definition.metadata.hasLeftHandTraffic = true;
+        } else if (section == "[useLowAIList]") {
+            definition.metadata.useLowAiList = true;
+        } else if (section == "[AIPriorityScheduled]") {
+            const std::string value = readOptionalValue();
+            int priorityLimit = 0;
+            if (!parseInteger(value, priorityLimit) || priorityLimit < 0 || priorityLimit > 255) {
+                definition.diagnostics.warning(
+                    sectionLine + 1, "AIPriorityScheduled",
+                    "expected an integer from 0 through 255; keeping the default of 1");
+            } else {
+                definition.metadata.aiPriorityScheduled = priorityLimit;
+            }
+        } else if (section == "[AIPassFactor]") {
+            const std::string value = readOptionalValue();
+            double factorPercent = 0.0;
+            if (!parseReal(value, factorPercent) || !std::isfinite(factorPercent) ||
+                factorPercent < 0.0) {
+                definition.diagnostics.warning(
+                    sectionLine + 1, "AIPassFactor",
+                    "expected a finite non-negative percentage; keeping the current value");
+            } else {
+                definition.metadata.aiPassengerFactorPercent = factorPercent;
+            }
+        } else if (section == "[AIMaxCountRandom]") {
+            const std::string value = readOptionalValue();
+            double factorPercent = 0.0;
+            if (!parseReal(value, factorPercent) || !std::isfinite(factorPercent) ||
+                factorPercent < 0.0) {
+                definition.diagnostics.warning(
+                    sectionLine + 1, "AIMaxCountRandom",
+                    "expected a finite non-negative percentage; keeping the current value");
+            } else {
+                definition.metadata.aiMaxCountRandomPercent = factorPercent;
+            }
         } else if (section == "[backgroundimage]") {
             readMetadataFields(definition.metadata.backgroundImage, "backgroundimage");
             definition.metadata.hasBackgroundImage = true;
@@ -1658,11 +1736,24 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
                 3.14159265358979323846};
     }
     entryPointTrace.finish();
-    const std::filesystem::path aiListPath = mapDirectory / "ailists.cfg";
+    static constexpr std::array<std::string_view, 4> standardAiListNames = {
+        "ailists.cfg", "ailists_#upd.cfg", "ailists_#low.cfg", "ailists_#low_#upd.cfg"};
+    static constexpr std::array<std::string_view, 4> lowAiListNames = {
+        "ailists_#low.cfg", "ailists_#low_#upd.cfg", "ailists.cfg", "ailists_#upd.cfg"};
+    const auto& aiListNames =
+        definition.metadata.useLowAiList ? lowAiListNames : standardAiListNames;
+    std::filesystem::path aiListPath;
+    for (const std::string_view aiListName : aiListNames) {
+        std::filesystem::path candidate = mapDirectory / std::string(aiListName);
+        if (std::filesystem::is_regular_file(candidate)) {
+            aiListPath = std::move(candidate);
+            break;
+        }
+    }
     mapLog.Log("Manifest parsed: " + std::to_string(definition.tiles.size()) +
                " tiles; loading AI lists and population schedules.");
     openbus::rendering::TraceScope trafficTrace("map", "MapConfigLoader.loadTrafficSchedules");
-    if (std::filesystem::is_regular_file(aiListPath)) {
+    if (!aiListPath.empty()) {
         openbus::rendering::TraceScope aiListTrace("map",
                                                    "MapConfigLoader.loadTrafficSchedules.aiList");
         parseAiListFile(aiListPath, definition.aiTraffic);
@@ -1702,6 +1793,13 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
             "map", "MapConfigLoader.loadTrafficSchedules.unscheduledDensities");
         parseUnscheduledTrafficDensities(unscheduledTrafficDensityPath, definition.aiTraffic,
                                          definition.diagnostics);
+    }
+    const std::filesystem::path holidaysPath = mapDirectory / "Holidays.txt";
+    if (std::filesystem::is_regular_file(holidaysPath)) {
+        openbus::rendering::TraceScope holidaysTrace(
+            "map", "MapConfigLoader.loadTrafficSchedules.holidays");
+        detail::parseMapAiTrafficHolidays(holidaysPath, definition.aiTraffic,
+                                          definition.diagnostics);
     }
     mapLog.Log("Loading AI timetables: " + pathToUtf8(mapDirectory / "TTData"));
     openbus::rendering::TraceScope timetablesTrace(
@@ -1931,8 +2029,11 @@ resolveMapGroundTextureSidecarIndex(std::string_view ordinalSuffix,
     return index == groundTextureCount ? groundTextureCount - 1 : index;
 }
 
-std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule,
-                                              double hour) {
+namespace {
+
+std::optional<double>
+evaluateTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule, double hour,
+                             bool allowDuplicateTimes) {
     if (!std::isfinite(hour) || hour < 0.0 || hour > 24.0) {
         throw std::invalid_argument("Map traffic density lookup hour must be in [0, 24]");
     }
@@ -1944,8 +2045,18 @@ std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensit
         const MapTrafficDensityPoint& point = schedule[index];
         if (!std::isfinite(point.hour) || point.hour < 0.0 || point.hour > 24.0 ||
             !std::isfinite(point.density) || point.density < 0.0 ||
-            (index > 0 && point.hour <= schedule[index - 1].hour)) {
+            (index > 0 && (point.hour < schedule[index - 1].hour ||
+                           (!allowDuplicateTimes && point.hour == schedule[index - 1].hour)))) {
             return std::nullopt;
+        }
+    }
+    if (allowDuplicateTimes) {
+        for (std::size_t index = 1; index < schedule.size(); ++index) {
+            const MapTrafficDensityPoint& leftPoint = schedule[index - 1];
+            const MapTrafficDensityPoint& rightPoint = schedule[index];
+            if (leftPoint.hour == rightPoint.hour && hour == rightPoint.hour) {
+                return std::midpoint(leftPoint.density, rightPoint.density);
+            }
         }
     }
     if (hour <= schedule.front().hour) {
@@ -1962,6 +2073,36 @@ std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensit
     const MapTrafficDensityPoint& rightPoint = *right;
     const double fraction = (hour - leftPoint.hour) / (rightPoint.hour - leftPoint.hour);
     return leftPoint.density + (rightPoint.density - leftPoint.density) * fraction;
+}
+
+} // namespace
+
+std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule,
+                                              double hour) {
+    return evaluateTrafficDensityAtHour(schedule, hour, false);
+}
+
+std::optional<double>
+mapGlobalTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule, double hour) {
+    return evaluateTrafficDensityAtHour(schedule, hour, true);
+}
+
+std::optional<double> mapScaleTrafficDensityByPercent(std::optional<double> density,
+                                                      double factorPercent) {
+    if (!std::isfinite(factorPercent) || factorPercent < 0.0) {
+        throw std::invalid_argument("Map traffic density factor must be finite and non-negative");
+    }
+    if (!density.has_value()) {
+        return std::nullopt;
+    }
+    if (!std::isfinite(*density) || *density < 0.0) {
+        throw std::invalid_argument("Map traffic density must be finite and non-negative");
+    }
+    const double scaledDensity = *density * (factorPercent / 100.0);
+    if (!std::isfinite(scaledDensity)) {
+        throw std::overflow_error("Map traffic density factor exceeds the supported range");
+    }
+    return scaledDensity;
 }
 
 std::size_t mapTrafficPopulationForDensity(std::size_t basePopulation,

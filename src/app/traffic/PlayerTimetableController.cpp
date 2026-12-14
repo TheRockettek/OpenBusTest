@@ -230,6 +230,58 @@ selectAutomaticVehicleHof(const std::vector<AutomaticVehicleHofCandidate>& vehic
     return {};
 }
 
+bool mapStandardDepotNameMatchesHof(std::string_view standardDepotName, std::string_view hofName) {
+    const std::string normalizedStandardDepot = normalizedHofName(std::string(standardDepotName));
+    return !normalizedStandardDepot.empty() &&
+           normalizedStandardDepot == normalizedHofName(std::string(hofName));
+}
+
+MapStandardDepotSelection
+selectMapStandardDepotHof(std::string_view standardDepotName,
+                          const std::vector<MapStandardDepotCandidate>& candidates) {
+    std::vector<const MapStandardDepotCandidate*> matchingCandidates;
+    std::vector<const MapStandardDepotCandidate*> vehicleCandidates;
+    for (const MapStandardDepotCandidate& candidate : candidates) {
+        if (!mapStandardDepotNameMatchesHof(standardDepotName, candidate.depotName)) {
+            continue;
+        }
+        matchingCandidates.push_back(&candidate);
+        if (candidate.selectedForVehicle) {
+            vehicleCandidates.push_back(&candidate);
+        }
+    }
+
+    const auto uniqueBestCandidate = [](const auto& pool) -> const MapStandardDepotCandidate* {
+        if (pool.empty()) {
+            return nullptr;
+        }
+        if (pool.size() == 1) {
+            return pool.front();
+        }
+        const auto best = std::max_element(
+            pool.begin(), pool.end(),
+            [](const MapStandardDepotCandidate* left, const MapStandardDepotCandidate* right) {
+                return left->matchingRouteCount < right->matchingRouteCount;
+            });
+        const std::size_t bestMatchCount = (*best)->matchingRouteCount;
+        const std::size_t bestCount = static_cast<std::size_t>(
+            std::count_if(pool.begin(), pool.end(), [bestMatchCount](const auto* candidate) {
+                return candidate->matchingRouteCount == bestMatchCount;
+            }));
+        return bestMatchCount > 0 && bestCount == 1 ? *best : nullptr;
+    };
+
+    const MapStandardDepotCandidate* selected = uniqueBestCandidate(vehicleCandidates);
+    if (selected == nullptr) {
+        selected = uniqueBestCandidate(matchingCandidates);
+    }
+    if (selected != nullptr) {
+        return {selected->depotIndex, selected->matchingRouteCount, selected->selectedForVehicle,
+                false};
+    }
+    return {std::nullopt, 0, false, matchingCandidates.size() > 1};
+}
+
 std::string passengerRouteDisplayLine(const PassengerStopRouteState& route,
                                       const openbus::config::HofRoute& hofRoute) {
     if (normalizedLine(hofRoute.line) == "xxx" && !route.lineName.empty() &&

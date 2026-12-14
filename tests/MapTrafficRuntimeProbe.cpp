@@ -654,6 +654,16 @@ int main(int argc, char** argv) {
                     std::vector<std::size_t>({0, 1, 0}) &&
                 mapTrafficAllocateScheduledBuses({0, 0}, 4) == std::vector<std::size_t>({0, 0}),
             "scheduled bus pools skip routes without departures and balance eligible route load");
+        require(
+            mapTrafficScheduledDepartureIndices({1, 2, 0, 255}, 2) ==
+                    std::vector<std::size_t>({0, 1}) &&
+                mapTrafficScheduledDepartureIndices({1, 2, 0, 255}, 255) ==
+                    std::vector<std::size_t>({0, 1, 3}) &&
+                mapTrafficScheduledDepartureIndices({1, 2}, 0).empty(),
+            "scheduled priority limits include only nonzero priorities up to the configured cap");
+        require(mapTrafficAllocateScheduledBuses({3, 5, 4}, {2, 1, 1}, 2) ==
+                    std::vector<std::size_t>({0, 1, 1}),
+                "scheduled bus pools allocate the limited first buses by ascending priority");
         MapTrafficActor createdActor = makeMapTrafficActor(
             *route, "Vehicles\\traffic.bus", 8.0, 1.5, true, std::string("Humans\\driver.hum"));
         require(createdActor.modelPath == "Vehicles\\traffic.bus" &&

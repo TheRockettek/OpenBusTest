@@ -12,6 +12,8 @@ namespace openbus::map {
 
 inline constexpr int MAP_SPLINE_PATH_TYPE_ROAD = 0;
 inline constexpr int MAP_SPLINE_PATH_TYPE_HUMAN = 1;
+// Observed in installed rail profiles; native parser/consumer semantics are unconfirmed.
+inline constexpr int MAP_SPLINE_PATH_TYPE_RAIL = 2;
 
 struct MapSplineProfilePoint {
     double lateral = 0.0;

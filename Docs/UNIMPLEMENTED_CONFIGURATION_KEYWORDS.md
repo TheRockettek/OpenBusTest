@@ -48,18 +48,20 @@ and [scenery status](IMPLEMENTATION_STATUS_SCENERY.md) for full limitations.
 
 | Keyword(s) | Status | Details |
 | --- | --- | --- |
-| `[fixed]`, `[scriptshare]` | Not implemented | BUS-level fixed/static selection and shared-script semantics are not applied. |
+| `[fixed]`, `[scriptshare]` | Parsed only | Marker presence is retained; BUS-level fixed/static selection and shared-script semantics are not applied. |
 | `[view_schedule]`, `[view_ticketselling]` | Partial | Camera markers and labelled view indexes are retained, including repeated entries; runtime selection behavior remains unimplemented and is diagnosed. |
 | `[friendlyname_inv]` | Parsed only | Its three strings are retained separately; native lookup and selection behavior is not implemented. |
 | `[couple_front]` | Parsed only | Its two payload strings are retained verbatim; native front-coupling behavior is not implemented. |
 | `[cog]` | Pending Validation | Its z coordinate supplies the CG height when `[schwerpunkt]` is absent. `[schwerpunkt]` takes precedence with a warning on disagreement; nonzero x/y offsets are retained and warned about but not applied. Native precedence remains unverified. |
 | `[rollwiderstand]`, `[ai_deltaheight]`, `[sound_ai]` | Pending Validation | Working subsets exist; native physics, placement, and AI audio parity remain unverified. |
 | `[rot_pnt_long]` | Pending Validation | With `[inv_min_turnradius]`, the coordinate affects the steering-joint limit using the distance from the steerable axle (minimum 1 m; angle clamped to 10-60 degrees); absent values preserve the wheelbase fallback. Native parity remains unverified. |
-| `[rowdy_factor]`, `[boogies]`, `[ai_brakeperformance]`, `[ai_veh_type]`, `[sinus]` | Unsupported | Explicit diagnostics; family-specific behavior is absent. |
-| BUS/vehicle `[fixed]`, `[scriptshare]`, `[new_attachment]` | Out of scope | Explicit diagnostics; fixed selection, shared-script, and vehicle attachment behavior are not applied. |
+| `[rowdy_factor]`, `[sinus]`, `[rail_body_osc]` | Parsed only | Their two, three, and seven numeric inputs are retained respectively; native value transformations and runtime behavior are not implemented. |
+| `[contact_shoe]` | Parsed only | The bounded byte/four-float/byte record is retained; generated script-variable bindings and rail/trolley contact behavior are not implemented. |
+| `[boogies]` | Unsupported | Explicit diagnostics; native parsing is gated by a global setting, and bogie behavior is absent. |
+| `[ai_brakeperformance]`, `[ai_veh_type]` | Parsed only | Values are retained as metadata; family-specific AI behavior is absent. |
+| BUS/vehicle `[new_attachment]` | Out of scope | Explicit diagnostics; vehicle attachment behavior is not applied. |
 | `[coupling_front]`, `[coupling_back]`, `[coupling_front_character]`, `[couple_back]`, `[couple_front_open_for_sound]` | Pending Validation | Type-1 rear sections are automatically spawned for player buses, placed from authored anchors, synchronized in physics, rendered from their ODE pose, and removed/recreated with the lead bus. Scheduled map AI buses also load and render a paired type-1 rear section whose placement follows route bends from the coupling anchors and mirrors basic movement/signaling variables. AI sections remain kinematic and do not use ODE articulation; AI collision sweeps and spawn clearance include the rear footprint, while following/headway and junction-occupancy decisions still use lead-section geometry. The player rear has no independent drive or steering; its physics braking and suspension consume its own section's script variables. Alpha/yaw and beta/pitch axis mapping is an OpenBus interpretation; native parity is unverified. Type 0 truck joints and coupling sounds remain absent, and the `[couple_back]` flag semantics are not implemented. |
 | `[control_cable_front]`, `[control_cable_back]` | Partial | Matching active cables transfer between uniquely referenced, already-loaded vehicles, including a spawned player rear section. Rear physics consumes its section's axle-brake and spring-factor script outputs; no direct cable-to-axle mapping is implemented. |
-| `[contact_shoe]`, `[rail_body_osc]` | Out of scope | Explicit diagnostics; rail/trolley contact and body-oscillation behavior are not applied. |
 | `[registration_automatic]`, `[registration_free]`, `[kmcounter_init]` | Partial | Registration selection/number seeding exist. `[registration_automatic]` accepts presence-only and optional-prefix forms. `OPENBUS_ODOMETER_MODE` supports a global shared counter (default), raw distance per `.bus` model, or per-model distance plus `[kmcounter_init]`. Global and model counters persist separately without fleet/registration identities. Full selection UI parity remains incomplete. |
 
 The complete configurable input map and vehicle-family-specific view systems
@@ -86,22 +88,23 @@ See [BUS and passenger/path status](IMPLEMENTATION_STATUS_BUS.md#passenger-cabin
 | --- | --- | --- |
 | `[groundtex]` and per-tile `.map.<index>.dds` | Pending Validation | Base/detail textures and alpha masks render; seasonal selection and some source-index conventions remain unverified. |
 | Image-adjacent texture CFG `[puddles]`, `[moisture]`, `[surface]`, `[NightMapMode]` | Partial | Night-map modes 0-4 override the scenery material schedule. Puddle/moisture markers and byte-range surface types feed approximate road grip/shading; other surface physics and native schedule variation remain incomplete. |
-| Global metadata such as `[description]`, `[NextIDCode]`, `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]`, `[backgroundimage]`, `[mapcam]`, `[moneysystem]`, `[ticketpack]`, `[repair_time_min]`, `[years]`, `[realyearoffset]`, `[standarddepot]`, and traffic-density records | Partial | Many values are retained or used, but complete native semantics, density units/interpolation, and related rendering/UI behavior are not implemented or verified. |
-| `[aigroup_2]`, `[aigroup_depot]`, traffic groups, `.ttl`, `.ttp`, `.hum` and related AI data | Partial | Supported route/population subsets work; scheduled route coverage, human animation, and several human fields are incomplete. |
+| Global metadata such as `[description]`, `[NextIDCode]`, `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]`, `[AIPriorityScheduled]`, `[backgroundimage]`, `[mapcam]`, `[moneysystem]`, `[ticketpack]`, `[repair_time_min]`, `[years]`, `[realyearoffset]`, `[standarddepot]`, and traffic-density records | Partial | Many values are retained or used, but complete native semantics, density units/interpolation, and related rendering/UI behavior are not implemented or verified. Automatic player HOF selection prefers a usable installed HOF matching `[standarddepot]`, with selected-bus or route-match disambiguation; missing/ambiguous names warn and fall back to existing automatic matching. Manual and no-HOF choices remain available. `[AIPriorityScheduled]` defaults to 1, validates 0..255, and limits scheduled road-bus departures by their aligned `.ttl [priority]`; this does not affect human population. |
+| `[aigroup_2]`, `[aigroup_depot]`, traffic groups, `.ttl`, `.ttp`, `.hum` and related AI data | Partial | Supported route/population subsets work; scheduled bus departures follow the configured priority ceiling and lower-numbered eligible routes get first pool allocations. Exact native scheduling parity, scheduled route coverage, human animation, and several human fields remain incomplete. |
 | Human `[links]`, `[walk_param]`, `[seatheight]`, `[voice]`, `[mass]`, `[age]` | Pending Validation | Pedestrian O3D weights map through the OMSI `-2` to `-14` 13-bone layout. Repeated identical records are deduplicated and distinct named bones bound to the same slot are combined; conflicting duplicate weights invalidate the mesh skin and trigger fallback. Gait remains approximate, and representative native visual parity remains unverified. Seated passenger `[mass]` contributes to player-bus physics at authored seat positions. Human `[seatheight]` applies an inverse vertical correction during seating. Human voice and age behavior remain incomplete. Generic vehicle and scenery skeletal skinning remains unsupported. |
 | `[rule]`, `[kill_rule]` | Partial | Traffic restrictions and density subsets work; overtaking and complete native category/density behavior do not. |
 | `[object]`, `[spline]`, `[spline_h]` | Partial | Supported placement and road subsets work; Chrono overrides, some placement semantics, and full geometry/material parity remain incomplete. |
 | `[splineAttachement]`, `[splineAttachement_repeater]`, `[attachObj]`, `[new_attachment]` | Pending Validation | Basic linked placement/attachment behavior works; unresolved chains, repeater-master lookup, script behavior, and some attachment cases remain unsupported or unverified. |
 | `[varparent]` | Parsed/validated only | Editor references are checked, but scenery script-variable inheritance is not evaluated. |
 | `[spline_terrain_align]`, `[spline_terrain_align_2]` | Provisional / parsed only | The first is an approximation; the second is retained but not applied to geometry. |
-| `[variable_terrain]`, `[variable_terrainlightmap]` | Parsed only | Tile `.map.LM.bmp` lightmaps are sampled on terrain and follow environment brightness. Runtime terrain edits and dynamic lightmap generation remain unimplemented. |
+| `[variable_terrain]`, `[variable_terrainlightmap]` | Parsed only | Runtime terrain edits and dynamic lightmap generation remain unimplemented. Static `.map.LM.bmp` rendering is a separate OpenBus approximation. |
 | Tile `[terrain]` / `.map.terrain` | Partial | Static terrain sidecars render; dynamic terrain variants are not implemented. A tile without its sidecar has no terrain mesh. |
 | `[water]` / `.map.water` | Provisional visual rendering | Sidecar surfaces render as translucent tile-wide quads and low road lanes are excluded; vehicle collision, multiple surfaces per tile, exact material/opacity, and native visual parity are not implemented or verified. |
 | Road-profile `.sli` records `[texture]`, `[matl]`, `[profile]`, `[profilepnt]`, `[path]`, `[halfcantwidth]`, `[heightprofile]` | Pending Validation | Static road-strip rendering, path metadata, and cant handling support subsets. Same-name, zero-index `[matl]` records resolve to the existing profile texture; custom material aliases/indexes and native visual/unit parity remain incomplete or unverified. |
 | Scenery-object `.sco` `[path]` | Partial | Geometry, path type, width, and linked traffic signals are used; the final two numeric fields are read but not used by the runtime. |
 | Chrono `[selobject]`, `[selspline]`, `[delete]`, `[typ]`, `[relabel]` | Partial / not implemented | Source data can be retained, but date selection and variant application are absent. |
 | `[traffic_lights_group]`, `[traffic_light]`, `[phase]`, `[traffic_light_stop]`, `[traffic_light_jump]`, `[use_traffic_light]`, `[approachdist]` | Pending Validation | Fixed-cycle schedules, native-format conditional stops/jumps, selected-time cycle initialization, and request-distance handling exist. Native stop-line fidelity, model lamp animation, and full OMSI parity remain unverified. |
-| `.map.LM.bmp`, `.map.terrain_0.rdy` | Inventoried only | Paths/presence are detected; payloads are not decoded or applied. |
+| `.map.LM.bmp` | OpenBus static terrain-lightmap approximation | Sidecar images are bound to terrain layers with grid-normalized UVs and follow environment brightness; native semantics are unverified. |
+| `.map.terrain_0.rdy` | Inventoried only | Paths/presence are detected; payloads are not decoded or applied. |
 
 See [map status](IMPLEMENTATION_STATUS_MAP.md) for individual behavior and
 validation notes.
@@ -148,7 +151,7 @@ reported configuration context; no semantics or aliases are inferred:
 
 | Keyword(s) / context | Status | Details |
 | --- | --- | --- |
-| `[achse_inertia_inv]` in vehicle axle blocks | Not implemented | The axle subdirective is not applied. |
+| `[achse_inertia_inv]` in vehicle axle blocks | Parsed only | The value and native default are retained; current physics does not consume it. |
 | `[setbone]` in model CFG | Not implemented | Generic model bone bindings are not applied. |
 | `[Warnblinker]` in model animation | Not implemented | The animation operation is not applied. |
 | `[Panellights]` in model animation | Not implemented | The animation operation is not applied. |
@@ -164,22 +167,22 @@ reported configuration context; no semantics or aliases are inferred:
 | `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
 | `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |
 
-### Native AI-list settings not implemented
+### Native AI-list settings
 
-The static compatibility audit identified these native AI-list settings, but
-OpenBus currently has no parser, stored state, runtime use, or focused probe
-for either:
+The static compatibility audit identified these native AI-list settings.
+OpenBus implements low-list selection and a bounded scheduled-road-bus priority
+subset:
 
 | Setting | Native behavior established so far | OpenBus status |
 |---|---|---|
-| `[AIPriorityScheduled]` | Defaults to one, is checked against an upper bound of 255 before storage as a byte, and bounds an ordered pass over schedule-record priority bytes. The native writer emits a numeric value; the record schema and all allocation effects remain unresolved. | **Not implemented** |
-| `[useLowAIList]` | A presence-only marker enables low-list preference; the native writer emits it only when the stored flag is enabled. Selection then checks available standard or low AI-list variants in the observed precedence order. Missing-marker defaults and all fallback/error cases remain unresolved. | **Not implemented** |
+| `[AIPriorityScheduled]` | Defaults to one, is checked against an upper bound of 255 before storage as a byte, and bounds an ordered pass over schedule-record priority bytes. Native `[priority]` parsing writes that byte from `.ttl`; the scheduled pass reaches road-vehicle creation. Human population updates are separate, and no train creation path was established by this trace. | **Active subset**; defaults to 1, validates 0..255, filters scheduled bus departures by `.ttl [priority]`, and gives lower-numbered eligible routes first bus-pool allocations. Exact native allocation and runtime parity remain unverified. |
+| `[useLowAIList]` | A presence-only marker enables low-list preference; the native writer emits it only when the stored flag is enabled. Selection checks available standard or low AI-list variants in the observed precedence order. | **Implemented subset**; marker parsing, four-file precedence, existence fallback, and focused regression coverage are present. Native behavior outside the observed precedence remains unverified. |
 
-OpenBus's main map AI-list load reads `ailists.cfg`; its separate Chrono path
-can parse a supplied update list. Neither path selects low-list variants using
-`[useLowAIList]`, and the scheduled-priority setting has no equivalent
-runtime input. The installed OMSI corpus contains both low and Chrono-updated
-AI-list files, so these unsupported inputs are exercised by real map content.
+OpenBus's main map AI-list load applies `[useLowAIList]` selection; its
+separate Chrono path can parse a supplied update list. The scheduled-priority
+subset applies only to OpenBus scheduled road buses; human population and
+unimplemented train runtime are not affected. The installed OMSI corpus
+contains both low and Chrono-updated AI-list files.
 
 These AI-list settings are input-compatibility gaps, not part of the
 intentional difference in AI route-choice or motion algorithms. OpenBus route-
@@ -187,16 +190,25 @@ rule `[trafficdensity]` and its unscheduled-density loader are separate from
 the global curves. The global `[trafficdensity_road]` and
 `[trafficdensity_passenger]` sections are parsed and applied to fixed-base
 road/human population targets, with human changes managed through a
-preallocated actor pool. This is only a partial analogue: there is no
-`[AIPassFactor]` input or native passenger group/state association and
-seat-reservation behavior, and curve validation, endpoint policy, and
-missing-data behavior are not fully matched. Native `unsched_trafficdens.txt`
+preallocated actor pool. `[AIPassFactor]` now defaults to 100 and scales the
+sampled passenger curve as a percentage for initial and live population targets.
+`[AIMaxCountRandom]` likewise scales the selected road-density sample for
+initial/live target sizing and startup-pool reservation; its absent-tag native
+default is unverified and OpenBus uses a neutral fallback of 100. This is only
+a partial analogue: native passenger group/state association and seat-reservation
+behavior, curve validation, endpoint policy, and missing-data behavior are not
+fully matched. Global road/passenger curves now average the values of adjacent
+points with equal timestamps, matching the traced native behavior. Native `unsched_trafficdens.txt`
 and OpenBus's same-named input both represent group-specific density schedules;
-the weekday/Saturday/Sunday classes align, but OpenBus does not apply the
-native exact-date holiday override. Native parsing preserves the first
-populated curve per class, while OpenBus selects the most-specific matching
-mask; this static difference is documented, but schedule-order fixtures and
-downstream group-factor/actor-count effects still need validation.
+the weekday/Saturday/Sunday classes align. OpenBus reads valid exact-date
+`[holiday]` records from `Holidays.txt` and selects the Sunday class for those
+simulation dates, including date rollover. Date-range `[holidays]` records are
+diagnosed but not applied because their native density effect is unverified.
+OpenBus also ignores points without a preceding `[set_day_of_week]` and
+preserves first-populated-class ordering for overlapping masks.
+`OpenBusMapUnscheduledTrafficDensityProbe` covers omitted masks, explicit mask
+zero, class-specific overlaps, empty curves, exact-date holidays, and date
+rollover. Downstream group-factor/actor-count effects still need validation.
 
 Other warnings in that process included repeated empty `[matl_transmap]`
 records, map timetable-origin diagnostics, and a small set of missing

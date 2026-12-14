@@ -628,10 +628,42 @@ mapTrafficPartitionScheduledDepartures(const std::vector<double>& departureMinut
 std::vector<std::size_t>
 mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts,
                                  std::size_t busPoolLimit) {
+    return mapTrafficAllocateScheduledBuses(
+        departureCounts, std::vector<int>(departureCounts.size(), 1), busPoolLimit);
+}
+
+std::vector<std::size_t>
+mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts,
+                                 const std::vector<int>& routePriorities,
+                                 std::size_t busPoolLimit) {
+    if (departureCounts.size() != routePriorities.size()) {
+        throw std::invalid_argument(trafficInputError(
+            "Scheduled bus route priorities are not aligned with departure counts",
+            "departureCounts=", departureCounts.size(),
+            "routePriorities=", routePriorities.size()));
+    }
+    if (std::any_of(routePriorities.begin(), routePriorities.end(),
+                    [](int priority) { return priority < 0 || priority > 255; })) {
+        throw std::invalid_argument(trafficInputError(
+            "Scheduled bus route priority is outside the supported range", "priorityRange=0..255"));
+    }
+
     std::vector<std::size_t> busesPerRoute(departureCounts.size(), 0);
+    std::vector<std::size_t> routeOrder;
+    routeOrder.reserve(departureCounts.size());
+    for (std::size_t routeIndex = 0; routeIndex < departureCounts.size(); ++routeIndex) {
+        routeOrder.push_back(routeIndex);
+    }
+    std::stable_sort(routeOrder.begin(), routeOrder.end(),
+                     [&](std::size_t left, std::size_t right) {
+                         return routePriorities[left] < routePriorities[right];
+                     });
+
     std::size_t allocatedBuses = 0;
-    for (std::size_t routeIndex = 0;
-         routeIndex < departureCounts.size() && allocatedBuses < busPoolLimit; ++routeIndex) {
+    for (const std::size_t routeIndex : routeOrder) {
+        if (allocatedBuses >= busPoolLimit) {
+            break;
+        }
         if (departureCounts[routeIndex] == 0) {
             continue;
         }
@@ -641,7 +673,7 @@ mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts
     while (allocatedBuses < busPoolLimit) {
         std::size_t bestRoute = departureCounts.size();
         double bestDepartureLoad = 0.0;
-        for (std::size_t routeIndex = 0; routeIndex < departureCounts.size(); ++routeIndex) {
+        for (const std::size_t routeIndex : routeOrder) {
             if (busesPerRoute[routeIndex] >= departureCounts[routeIndex]) {
                 continue;
             }
@@ -659,6 +691,30 @@ mapTrafficAllocateScheduledBuses(const std::vector<std::size_t>& departureCounts
         ++allocatedBuses;
     }
     return busesPerRoute;
+}
+
+std::vector<std::size_t>
+mapTrafficScheduledDepartureIndices(const std::vector<int>& departurePriorities,
+                                    int maximumPriority) {
+    if (maximumPriority < 0 || maximumPriority > 255) {
+        throw std::invalid_argument(
+            trafficInputError("Scheduled AI priority limit is outside the supported range",
+                              "maximumPriority=", maximumPriority, "priorityRange=0..255"));
+    }
+    if (std::any_of(departurePriorities.begin(), departurePriorities.end(),
+                    [](int priority) { return priority < 0 || priority > 255; })) {
+        throw std::invalid_argument(trafficInputError(
+            "Scheduled departure priority is outside the supported range", "priorityRange=0..255"));
+    }
+
+    std::vector<std::size_t> indices;
+    for (std::size_t index = 0; index < departurePriorities.size(); ++index) {
+        const int priority = departurePriorities[index];
+        if (priority != 0 && priority <= maximumPriority) {
+            indices.push_back(index);
+        }
+    }
+    return indices;
 }
 
 MapTrafficActor makeMapTrafficActor(MapTrafficRoute route, std::string modelPath,

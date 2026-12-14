@@ -59,8 +59,10 @@ records commonly point outside the map directory to shared OMSI assets.
 The current OpenBus manifest inventories numeric-suffix `.dds` sidecar paths
 per listed tile and preserves the suffix text verbatim. Rendering decodes
 8-bit alpha-only DDS masks and binds valid suffixes to corresponding non-base
-`[groundtex]` layers. Tile `.map.LM.bmp` and `.map.terrain_0.rdy` paths and
-presence are also inventoried, but their payloads are not decoded or applied.
+`[groundtex]` layers. Static `.map.LM.bmp` images are decoded and applied to
+terrain layers as OpenBus nightmaps with grid-normalized UVs; native use
+semantics are unverified. `.map.terrain_0.rdy` paths and presence are
+inventoried, but their payloads are not decoded or applied.
 
 The map also depends on `Sceneryobjects\...`, `Splines\...`, vehicles,
 textures, and other assets that may live elsewhere under the OMSI installation

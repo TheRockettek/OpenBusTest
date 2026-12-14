@@ -1113,6 +1113,39 @@ limited per update. Supported scenery includes O3D models, external SCO
 of `.sli` road profiles also render. These are not equivalent to full OMSI map
 support; see the [README map scope](README.md#map-runtime-scope) for details.
 
+- [~] Type-2 paths from installed spline profiles and tram-junction scenery
+  now feed a distinct rail route graph, and a tested OpenBus route-motion
+  primitive handles normalized throttle/brake input, open-route stopping, and
+  closed-route wrapping. The app can register one listed `.zug` consist and
+  advance its ordered vehicles together over a sufficiently long route using
+  fixed spacing. An on-foot spawn UI also loads one `.ovh` player tram onto a
+  discovered rail route only when its length fits the tram footprint and
+  clearance. Open-route tram placement and stopping preserve half a vehicle
+  length at each end; throttle is disabled and service braking applied when
+  input is unavailable, while the panel reports speed and route progress.
+  W/S control remains kinematic OpenBus-only behavior with fixed tuning, not a
+  tram drivetrain. The separate AI follower now builds fixed consist spacing
+  from each vehicle's configured length, admits a route only when it fits the
+  full consist, keeps the lead vehicle within the open endpoint, and samples
+  trailing vehicles correctly across closed-route seams. Actual traveled
+  distance feeds wheel animation even across multiple loop laps. A shared
+  vehicle-footprint helper now keeps the tram and AI rail asset checks aligned.
+  `OpenBusRailVehicleRuntimeProbe` covers consist geometry, endpoint lifecycle,
+  closed-loop sampling, and accumulated travel; `OpenBusRailConsistIntegrationProbe`
+  verifies ordered `.zug` parsing through `.ovh` footprints into consist motion
+  and rail-pose-to-vehicle placement conversion. Registration and per-frame
+  rail motion now live in separate translation units.
+  AI rail registration now logs line-specific diagnostics for malformed records
+  and unsupported sections, rejecting that consist instead of partially
+  admitting it.
+  `.zug` flags remain
+  uninterpreted; train scheduling, physical coupling, and player operation of
+  `.zug` consists are not implemented. The available OMSIDecomp checkout
+  contains documentation only and does not establish native train scheduling,
+  flag meaning, or coupling. Native rail path consumption and `[rail_enh]`
+  remain unresolved. These probes are model-level evidence, not
+  end-to-end render or OMSI-parity validation.
+
 #### HK West Kowloon reported regressions
 
 - [~] The Star Ferry terminus road no longer receives an unrelated yellow-line
@@ -1189,9 +1222,11 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   and composite subsequent ground-texture layers per tile.
   `OPENBUS_MAP_GROUNDTEX`
   still provides a uniform preview/debug override. Repeated `[groundtex]` detail
-  images are multiplied over their albedo. Existing tile `.map.LM.bmp` maps
-  render on terrain layers and follow environment brightness; generated
-  variable-terrain lightmaps and seasonal changes remain unsupported.
+  images are multiplied over their albedo. Static `.map.LM.bmp` sidecars are
+  sampled across the full terrain tile with grid-derived UVs and follow
+  environment brightness. This is an OpenBus approximation; native UV and
+  consumer semantics remain unverified. Generated variable-terrain lightmaps
+  and seasonal changes remain unsupported.
 - `[version]`, `[terrain]`, `[object]`, `[spline]`, `[spline_h]`,
   `[splineAttachement]`, and `[splineAttachement_repeater]` have typed parser
   paths. Ordinary objects, road strips, and spline attachments have runtime
@@ -1217,8 +1252,9 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   animated waves, coastline geometry, and OMSI visual parity remain incomplete.
   Water remains visual-only, not collision.
   `[variable_terrain]` and `[variable_terrainlightmap]` marker presence is
-  parsed and reported. Existing `.map.LM.bmp` files render, but runtime terrain
-  edits and dynamic lightmap generation are unsupported.
+  parsed and reported. Static `.map.LM.bmp` sidecars render as per-tile
+  nightmaps using independent grid-normalized UVs; runtime terrain edits and
+  dynamic lightmap generation are unsupported.
   `[varparent]` editor ordinals are retained separately from placement IDs and
   checked against tile `Object Nr.` labels; only the traffic-signal parent
   association is consumed at runtime. `[rule]`/`[kill_rule]` apply the supported
@@ -1250,8 +1286,9 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   validated; the inferred corner ordering is covered by neighboring-tile tests.
   Map-local water albedo, bump, and environment textures are supported, but
   exact OMSI water shading and animation remain unverified.
-  `.map.LM.bmp` paths are inventoried and their images are decoded by asset
-  validation, but they are not rendered. `.map.terrain_0.rdy` files are
+  `.map.LM.bmp` images are decoded and applied to static terrain layers as
+  OpenBus nightmaps with a grid-derived full-tile UV transform; native
+  lightmap-use semantics remain unverified. `.map.terrain_0.rdy` files are
   inventoried and reported as unsupported; their payloads are not decoded or
   rendered.
   Unimplemented bracketed sections in tile files and `global.cfg` now produce
@@ -1432,7 +1469,12 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   and vehicle yielding to pedestrian footprints.
 - [~] Load and render `.hum`-referenced pedestrian models. Configuration,
   mesh parsing, and texture decoding run asynchronously, with Diligent Vulkan uploads on
-  the render thread; AI driver models and native animation remain unimplemented.
+  the render thread. AI road vehicles now render configured `drivers.txt` `.hum`
+  models at the vehicle's configured driver position through the shared human
+  render/shadow passes. `OpenBusAiDriverPlacementProbe` verifies seat
+  transformation, eligibility, and a distinct motion-history key. This seated
+  pose is an OpenBus visual approximation; native driver animation and live-map
+  visual validation remain open.
 - [~] The `.hum` loader reads all 22 numeric coordinates in `[links]`;
   ambient-human gait phase uses the authored `[walk_param]` step length,
   upper-arm beta angle, arm-swing multiplier, hip-sway setting, and
@@ -1482,27 +1524,50 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   second-value units, endpoint-flag defaults, empty/malformed behavior,
   update cadence, factor semantics, and time-of-day policy before treating the
   behavior as OMSI-compatible. Native `unsched_trafficdens.txt` schedules and
-  their weekday/Saturday/Sunday classes are also traced. Native mask default
-  and first-populated-class ordering are established; compare these with
-  OpenBus's specificity rule. Exact-date holiday edge cases, group-factor
-  effects, and final actor counts remain open.
+  their weekday/Saturday/Sunday classes are also traced. OpenBus now ignores
+  density points without a preceding `[set_day_of_week]`; explicit mask 0
+  populates each still-empty class, and the first non-empty matching curve
+  wins per class. `OpenBusMapUnscheduledTrafficDensityProbe` covers omitted
+  masks, the Westcountry3 `Taxi` mask-0-before-mask-2 pattern, overlapping
+  masks that populate separate classes, and empty curves. This resolves the
+  statically identified class-selection mismatch, but no paired runtime
+  actor-count comparison was collected. Adstow has a similar density record
+  but no matching unscheduled vehicle-group declaration. Valid exact-date
+  `[holiday]` records in `Holidays.txt` now select the Sunday density class
+  across simulation-date rollover. Date-range `[holidays]` records are
+  diagnosed but not applied because their native density effect is unverified.
+  Global road/passenger curves now average adjacent values at equal timestamps,
+  matching the static trace. `[AIPassFactor]` now defaults to 100 and scales
+  the sampled passenger curve for initial target sizing, maximum pool sizing,
+  and live target updates. Empty curves retain the existing fallback.
+  Passenger group/state membership and seat-reservation behavior remain
+  incomplete. `[AIMaxCountRandom]` now defaults to 100 and scales the selected
+  road-density sample for initial and live targets and startup-pool sizing.
+  The decomp trace does not establish its absent-tag default; 100 is OpenBus's
+  neutral fallback. Endpoint-flag defaults, other group-factor effects, and
+  final actor counts remain open.
 
 #### Remaining AI traffic implementation
 
 The entries above describe current behavior and its test coverage. These are
 the outstanding implementation and validation tasks:
 
-- [ ] Add OpenBus handling for the native global AI settings
-  `[AIPriorityScheduled]` and `[useLowAIList]`. They currently have no parser,
-  stored state, or setting-specific probe. The priority is numeric, defaults
-  to one, is checked against an upper bound of 255, and bounds ordered schedule
-  priority buckets; the low-list setting is a presence-only marker. The
-  installed corpus contains low-list and Chrono-updated variants, while
-  OpenBus's main AI-list load reads `ailists.cfg` and does not select low-list
-  variants. Native source-file scope, absent-marker defaults, and complete
-  fallback/error semantics still need resolution before implementation. Do
-  not treat route-rule `[trafficdensity]` or the supported unscheduled density
-  loader as equivalent to either setting.
+- [~] Implement and validate the native global AI-list settings
+  `[AIPriorityScheduled]` and `[useLowAIList]`. `global.cfg` parsing stores the
+  presence-only low-list marker and a priority limit defaulting to 1, with
+  validation for 0..255. Base-map AI-list selection uses standard precedence
+  without the marker and low-list-first precedence with it, falling back
+  through the available standard/low and Chrono-updated filenames.
+  `.ttl [priority]` values reach scheduled-bus eligibility and constrained
+  bus-pool allocation; priority 0 is excluded and lower nonzero priorities
+  receive initial pool allocations. The dedicated `OpenBusMapAiSettingsProbe`
+  covers both fallback orders, valid/invalid bounds, departure filtering, and
+  constrained allocation; the existing map-loader and traffic-runtime probes
+  cover the timetable parser and runtime helpers. The native trace establishes
+  an ordered scheduled road-vehicle pass and low-list fallback preference, but
+  not every Chrono/source-file interaction or exact allocation parity. These
+  settings do not govern human population or the separate AI rail follower.
+  Route-rule `[trafficdensity]` and unscheduled density remain separate inputs.
 - [~] **Complete scheduled bus routes:** complete timetable matches are now
   preferred over partial itinerary matches. Cotterell startup has queued
   endpoint buses for line 12, U28, and one complete U18 route; other trips
@@ -1587,8 +1652,11 @@ the outstanding implementation and validation tasks:
 - [~] **Render configured human models:** pedestrians now render the configured
   `.hum` first-LOD meshes instead of primitive proxies. `.hum`/model CFG
   parsing, mesh parsing, and texture decoding are asynchronous; Diligent Vulkan uploads
-  remains on the render thread. Pedestrian skinning uses an approximate gait;
-  native animation parity and AI driver model rendering remain open.
+  remain on the render thread. Pedestrian skinning uses an approximate gait.
+  AI road vehicles render their configured `drivers.txt` `.hum` model, seated
+  at `drivpos` and included in the existing human scene and shadow passes.
+  Driver posture/animation is an OpenBus approximation; native parity and
+  live-map visual validation remain open.
 - [~] **Use remaining `.hum` behavior:** links and walk parameters drive the
   approximate gait, seated passenger mass affects player-bus physics, and
   `[seatheight]` now applies an inverse vertical correction during the seated
@@ -1604,16 +1672,27 @@ the outstanding implementation and validation tasks:
   transitions, and scheduled dispatch. Synthetic probes alone do not establish
   native OMSI parity.
 
-- [ ] Implement or explicitly scope out the remaining runtime effects of
-  retained `global.cfg` settings: `[description]`, `[NextIDCode]`,
+- [~] `[description]` is now shown for the selected map in a bounded, scrollable
+  setup-menu panel; multiline text continues to use the parser's retained
+  contents. Build and map-config probes pass, but visual verification with
+  installed maps remains open.
+- [~] Implement or explicitly scope out the remaining runtime effects of
+  retained `global.cfg` settings: `[NextIDCode]`,
   `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]` beyond its
   current use for actor lane offsets and passenger-side placement,
   `[backgroundimage]`, `[mapcam]`, `[moneysystem]`, `[ticketpack]`,
   `[repair_time_min]`, `[years]`, `[realyearoffset]`, `[standarddepot]`,
   `[addseason]`, `[trafficdensity_road]`, and `[trafficdensity_passenger]` beyond
   the provisional population-target scaling described in the compatibility
-  findings. Match density factors, curve validation/endpoints and missing-data
-  behavior to OMSI, and establish the complete actor lifecycle.
+  findings. Automatic player HOF selection now prefers a usable installed HOF
+  matching `[standarddepot]`; duplicate names prefer a unique selected-bus HOF
+  or route match, and missing/ambiguous names warn before the existing
+  automatic matching fallback. Explicit manual and no-HOF choices are
+  unchanged. `[AIPassFactor]` is now parsed and applied as a percentage to the
+  global passenger curve, including maximum-pool reservation; its group/state
+  factors and seat-reservation behavior remain incomplete. Match road and
+  passenger curve validation/endpoints and missing-data behavior to OMSI, and
+  establish the complete actor lifecycle.
 - [~] Spline `skewStart`/`skewEnd` fields now drive a provisional longitudinal
   shear in rendered/collision road geometry. Verify the assumed units and
   formula against OMSI before treating it as compatible. `.sli`
@@ -1632,9 +1711,10 @@ the outstanding implementation and validation tasks:
   incomplete. `[variable_terrain]`, `[variable_terrainlightmap]`, and
   `[spline_terrain_align_2]` remain unsupported; `[rule]` and `[kill_rule]`
   have partial traffic-rule support.
-  Runtime rendering still does not apply `.map.LM.bmp`; asset validation only
-  verifies that the image decodes. Decode/render `.map.terrain_0.rdy` adjunct
-  data where applicable. The Cotterell run skipped 27 variable-terrain tiles, 27
+  Static `.map.LM.bmp` sidecars now render as terrain nightmaps using full-tile
+  UVs; native semantics and representative visual parity remain open. Decode/
+  render `.map.terrain_0.rdy` adjunct data where applicable. The Cotterell run
+  skipped 27 variable-terrain tiles, 27
   variable-terrain-lightmap tiles, 2,212 `[rule]` records, and 1 `[kill_rule]`.
 - [~] Resolve Chrono map variants: date-selected tile overlays merge with the
   base tile in deterministic config-path order, allowing later active events
@@ -1755,8 +1835,9 @@ the outstanding implementation and validation tasks:
   script-variable inheritance remains distinct and unsupported.
 - [~] Decode `.map.water` sidecars into per-surface four-height records and
   validate corner ordering and textured water rendering. Remaining native water
-  animation/shading, per-tile texture semantics, seasonal ground textures, map lightmaps,
-  and Chrono spline-selector/rule semantics need work. Chrono object selector
+  animation/shading, per-tile texture semantics, seasonal ground textures,
+  native map-lightmap semantics, and Chrono spline-selector/rule semantics need
+  work. Chrono object selector
   delete/type/relabel operations and additive tile records are active; native
   precedence and visual parity remain unverified.
 ### Map asset validation and baking

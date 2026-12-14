@@ -126,6 +126,8 @@ struct DiligentMaterialState {
     // Optional non-owning view; non-black texels overlay self-illumination at this [0, 1] strength.
     Diligent::ITextureView* nightMap = nullptr;
     float nightMapStrength = 1.0F;
+    // Multiplies the material UV after its flip/offset for night-map sampling.
+    std::array<float, 2> nightMapScale = {1.0F, 1.0F};
     // Optional non-owning view; when present, its alpha replaces base-texture alpha.
     Diligent::ITextureView* transMap = nullptr;
     std::array<float, 2> transMapScale = {1.0F, 1.0F};

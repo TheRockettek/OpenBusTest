@@ -103,6 +103,9 @@ MapSceneLoader::~MapSceneLoader() {
     if (pendingHumanTrafficLaneNetworkFinalization_.valid()) {
         pendingHumanTrafficLaneNetworkFinalization_.wait();
     }
+    if (pendingRailTrafficLaneNetworkFinalization_.valid()) {
+        pendingRailTrafficLaneNetworkFinalization_.wait();
+    }
 }
 
 void MapSceneLoader::load(const std::vector<std::pair<int, int>>& initialTileCoordinates,
@@ -235,7 +238,10 @@ bool MapSceneLoader::finishTrafficLaneNetworkPreparation(bool waitForCompletion)
     const bool humanReady =
         finishNetwork(humanTrafficLaneNetworkDirty, pendingHumanTrafficLaneNetworkFinalization_,
                       impl_->humanTrafficLaneNetwork, "human", false);
-    return roadReady && humanReady;
+    const bool railReady =
+        finishNetwork(railTrafficLaneNetworkDirty, pendingRailTrafficLaneNetworkFinalization_,
+                      impl_->railTrafficLaneNetwork, "rail", false);
+    return roadReady && humanReady && railReady;
 }
 
 std::vector<std::string>
@@ -1536,6 +1542,7 @@ void MapSceneLoader::indexMapContent() {
                                                   map.coordinates);
         std::vector<openbus::map::MapSplinePlacement> roadTrafficSplines;
         std::vector<openbus::map::MapSplinePlacement> humanTrafficSplines;
+        std::vector<openbus::map::MapSplinePlacement> railTrafficSplines;
         TraceScope splineTrace("map", "MapSceneLoader.indexMapContent.indexSplines");
         for (const auto& spline : tile.splines) {
             ++splineProfileLookups;
@@ -1609,6 +1616,35 @@ void MapSceneLoader::indexMapContent() {
                             }
                         }
                     }
+                    if (openbus::map::mapSplineProfileHasPathType(
+                            *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL)) {
+                        railTrafficSplines.push_back(spline);
+                        auto pathOffsets = openbus::map::mapSplineProfilePathOffsets(
+                            *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL, spline.mirrored);
+                        impl_->railTrafficSplinePathOffsets[spline.splineId] = pathOffsets;
+                        if (spline.geometryValid && std::isfinite(spline.length) &&
+                            spline.length > 0.0) {
+                            for (const auto& pathOffset : pathOffsets) {
+                                openbus::map::MapTrafficRouteSegment segment;
+                                segment.spline = {spline, tileReference.x, tileReference.y,
+                                                  map.coordinates};
+                                segment.reversed = pathOffset.reversed;
+                                segment.pathLateralMeters = pathOffset.lateralMeters;
+                                segment.pathHeightMeters = pathOffset.heightMeters;
+                                segment.pathRules =
+                                    openbus::map::mapTrafficRulesForPath(spline.rules,
+                                                                        pathOffset.pathIndex);
+                                if (pathOffset.bidirectional) {
+                                    impl_->railTrafficLaneNetwork.addSegment(segment);
+                                    impl_->railTrafficLaneNetwork.addSegment(
+                                        openbus::map::reverseMapTrafficRouteSegment(
+                                            std::move(segment), spline.length));
+                                } else {
+                                    impl_->railTrafficLaneNetwork.addSegment(std::move(segment));
+                                }
+                            }
+                        }
+                    }
                 }
             }
             roadConnections->addSpline(spline, tileReference.x, tileReference.y,
@@ -1630,6 +1666,8 @@ void MapSceneLoader::indexMapContent() {
                                                       tileReference.y, map.coordinates);
         impl_->humanTrafficRouteNetwork.addTileSplines(humanTrafficSplines, tileReference.x,
                                                        tileReference.y, map.coordinates);
+        impl_->railTrafficRouteNetwork.addTileSplines(railTrafficSplines, tileReference.x,
+                                                      tileReference.y, map.coordinates);
         for (const openbus::map::MapSceneryPlacement& object : tile.sceneryObjects) {
             registerObjectId(object.id, MapObjectRecordKind::Scenery, tileName, tileReference.x,
                              tileReference.y);
@@ -1740,16 +1778,18 @@ void MapSceneLoader::indexMapContent() {
     indexSceneryTrafficPathsMapWide();
     attachmentTrace.finish();
     indexSceneryLightsMapWide();
-    gameLog.Log("Map tile index parsed; connecting road and traffic route networks.");
+    gameLog.Log("Map tile index parsed; connecting road, rail, and human route networks.");
     TraceScope finalizeTrace("map", "MapSceneLoader.indexMapContent.finalizeNetworks");
     roadConnections->finalize();
     roadConnectionIndexReady_.store(true, std::memory_order_release);
     impl_->trafficRouteNetwork.finalize();
     impl_->roadTrafficRouteNetwork.finalize();
     impl_->humanTrafficRouteNetwork.finalize();
+    impl_->railTrafficRouteNetwork.finalize();
     finalizeTrace.finish();
     roadTrafficLaneNetworkDirty = true;
     humanTrafficLaneNetworkDirty = true;
+    railTrafficLaneNetworkDirty = true;
     if (submergedTrafficLaneCount > 0) {
         gameLog.Log("Map traffic excluded " + std::to_string(submergedTrafficLaneCount) +
                     " road lanes without 0.25 m of clearance above water.");

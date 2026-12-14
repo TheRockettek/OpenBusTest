@@ -63,13 +63,47 @@ void runFixtureProbe() {
     }
     std::filesystem::create_directories(root);
     try {
+        const std::filesystem::path trainConsistPath = root / "fixture.zug";
+        writeUtf16Le(trainConsistPath, "vehicles\\locomotive.ovh\n\n1\nNamed rail vehicle\n0\n"
+                                       "vehicles\\passenger_car.ovh\n0\n");
+        const auto trainConsist = openbus::map::loadMapTrainConsistDefinition(trainConsistPath);
+        require(trainConsist.entries.size() == 3 &&
+                    trainConsist.entries[0].reference == "vehicles\\locomotive.ovh" &&
+                    trainConsist.entries[0].assetPath ==
+                        std::optional<std::string>{"vehicles\\locomotive.ovh"} &&
+                    trainConsist.entries[0].flagValue == 1 &&
+                    trainConsist.entries[0].sourceLine == 1 &&
+                    trainConsist.entries[1].reference == "Named rail vehicle" &&
+                    !trainConsist.entries[1].assetPath && trainConsist.entries[1].flagValue == 0 &&
+                    openbus::map::loadMapTrainVehicleAssetPaths(trainConsistPath) ==
+                        std::vector<std::string>{"vehicles\\locomotive.ovh",
+                                                 "vehicles\\passenger_car.ovh"} &&
+                    trainConsist.diagnostics.entries.empty(),
+                "train consists preserve ordered references and raw 0/1 values");
+        const std::filesystem::path malformedTrainConsistPath = root / "malformed.zug";
+        writeUtf16Le(malformedTrainConsistPath, "vehicles\\locomotive.ovh\n");
+        const auto malformedTrainConsist =
+            openbus::map::loadMapTrainConsistDefinition(malformedTrainConsistPath);
+        require(malformedTrainConsist.entries.size() == 1 &&
+                    !malformedTrainConsist.entries[0].flagValue &&
+                    malformedTrainConsist.diagnostics.entries.size() == 1,
+                "train consists retain entries and diagnose a missing 0/1 value");
+        const std::filesystem::path invalidTrainFlagPath = root / "invalid-train-flag.zug";
+        writeUtf16Le(invalidTrainFlagPath,
+                     "vehicles\\locomotive.ovh\n2\nvehicles\\passenger_car.ovh\n0\n");
+        const auto invalidTrainFlag =
+            openbus::map::loadMapTrainConsistDefinition(invalidTrainFlagPath);
+        require(invalidTrainFlag.entries.size() == 2 && !invalidTrainFlag.entries[0].flagValue &&
+                    invalidTrainFlag.entries[1].flagValue == 0 &&
+                    invalidTrainFlag.diagnostics.entries.size() == 1,
+                "train consists reject invalid flags without losing following entries");
         const std::filesystem::path groundTextureDirectory = root / "texture" / "map";
         std::filesystem::create_directories(groundTextureDirectory);
         writeUtf16Le(groundTextureDirectory / "terrain-mapped.bmp.cfg", "[terrainmapping]\n");
-        const auto terrainMappedSurface =
-            openbus::config::loadTextureSurfaceConfiguration(
-                groundTextureDirectory / "terrain-mapped.bmp");
-        require(terrainMappedSurface.configFound && terrainMappedSurface.diagnostics.entries.empty(),
+        const auto terrainMappedSurface = openbus::config::loadTextureSurfaceConfiguration(
+            groundTextureDirectory / "terrain-mapped.bmp");
+        require(terrainMappedSurface.configFound &&
+                    terrainMappedSurface.diagnostics.entries.empty(),
                 "known unsupported terrainmapping sections are informational, not warnings");
         for (const std::string& sidecarName :
              {"tile_0_0.map.1.dds", "tile_0_0.map.09.dds", "tile_0_0.map.preview.dds"}) {
@@ -90,12 +124,17 @@ void runFixtureProbe() {
                      "[name]\nFixture map\n[friendlyname]\nFriendly fixture\n"
                      "[description]\nFirst line\n\nSecond line\n[end]\n"
                      "[version]\n14\n[NextIDCode]\n81\n[worldcoordinates]\n"
-                     "[dynhelperactive]\n[realrail]\n[LHT]\n[backgroundimage]\n1\n2\n3\n4\n5\n6\n"
+                     "[dynhelperactive]\n[realrail]\n[AIPriorityScheduled]\n2\n"
+                     "[AIPassFactor]\n50\n[AIPassFactor]\ninvalid\n"
+                     "[AIMaxCountRandom]\n75\n[AIMaxCountRandom]\ninvalid\n[LHT]\n"
+                     "[backgroundimage]\n1\n2\n3\n4\n5\n6\n"
                      "[mapcam]\n0\n1\n2\n3\n4\n5\n6\n7\n[moneysystem]\nMoney.cfg\n"
                      "[ticketpack]\nTickets.otp\n[repair_time_min]\n10\n[years]\n2022\n2023\n"
                      "[realyearoffset]\n0\n[standarddepot]\nDepot\n[startdate]\n20210304\n"
                      "Winter:\n[addseason]\n4\n0\n38\n[trafficdensity_road]\n12\n1\n"
-                     "[trafficdensity_passenger]\n0\n0.2\n[groundtex]\nTexture\\grass.bmp\n"
+                     "[trafficdensity_road]\n12\n3\n"
+                     "[trafficdensity_passenger]\n0\n0.2\n"
+                     "[trafficdensity_passenger]\n0\n0.6\n[groundtex]\nTexture\\grass.bmp\n"
                      "Texture\\detail.bmp\n0\n1\n60\n[groundtex]\n"
                      "Texture\\asphalt.bmp\nTexture\\detail2.bmp\nraw-a\nraw-b\nraw-c\n"
                      "[unknown_global]\n opaque global payload \n\n"
@@ -115,13 +154,12 @@ void runFixtureProbe() {
                      "[ticket]\nAdult\nAdult\n0\n0\n99\n1.0\nAdult ticket\n");
         writeUtf16Le(root / "UnsupportedTickets.otp",
                      "[ticketpack]\n0.5\n[future_ticket_section]\nFuture payload\n");
-        writeUtf16Le(root / "Money.cfg",
-                     "[currency]\n{name of currency}\n{count of decimals}\n"
-                     "[coin]\n{o3d-filename}\n{value}\n"
-                     "[bill]\n{o3d-filename}\n{value}\n"
-                     "[currency]\nCredits\n2\n[coin]\ncoins\\small.o3d\n0.05\n"
-                     "[coin]\ncoins\\large.o3d\n1.00\n"
-                     "[bill]\nnotes\\large.o3d\n5.00\n");
+        writeUtf16Le(root / "Money.cfg", "[currency]\n{name of currency}\n{count of decimals}\n"
+                                         "[coin]\n{o3d-filename}\n{value}\n"
+                                         "[bill]\n{o3d-filename}\n{value}\n"
+                                         "[currency]\nCredits\n2\n[coin]\ncoins\\small.o3d\n0.05\n"
+                                         "[coin]\ncoins\\large.o3d\n1.00\n"
+                                         "[bill]\nnotes\\large.o3d\n5.00\n");
         writeUtf16Le(root / "MalformedMoney.cfg",
                      "[currency]\nCredits\n2\n[coin]\ncoins\\broken.o3d\nnot-a-number\n");
         writeUtf16Le(root / "UnsupportedMoney.cfg",
@@ -177,19 +215,20 @@ void runFixtureProbe() {
                      "[group]\n<aigroup-name>\n0\n[group]\nTrucks\n0\n"
                      "[group]\nNormalCars\n0\n[group]\nCommercials\n0\n"
                      "[group]\nAmbulance\n0\n[group]\nSudden Stop Vehicles\n0\n");
-        writeUtf16Le(root / "unsched_trafficdens.txt",
-                     "[group]\n<aigroup-name>\n<density factor> will be multiplied by map traffic density.\n"
-                     "\n[set_day_of_week]\n0 = all days - else the weekday mask is used.\n"
-                     "\n[trafficdensity]\n<time> (hours)\n<density> (can be greater than 1)\n"
-                     "\n[group]\nNormalCars\n2\n[set_day_of_week]\n0\n"
-                     "[trafficdensity]\n0\n0.3\n[trafficdensity]\n12\n0.3\n"
-                     "[set_day_of_week]\n8\n"
-                     "[set_day_of_week]\n1\n"
-                     "[trafficdensity]\n0\n0.2\n[trafficdensity]\n12\n0.8\n"
-                     "[set_day_of_week]\n4\n[trafficdensity]\n0\n0.1\n"
-                     "[trafficdensity]\n12\n0.1\n[group]\nTrucks\n1\n"
-                     "[set_day_of_week]\n0\n[trafficdensity]\n0\n0.4\n"
-                     "[trafficdensity]\n12\n0.2\n");
+        writeUtf16Le(
+            root / "unsched_trafficdens.txt",
+            "[group]\n<aigroup-name>\n<density factor> will be multiplied by map traffic density.\n"
+            "\n[set_day_of_week]\n0 = all days - else the weekday mask is used.\n"
+            "\n[trafficdensity]\n<time> (hours)\n<density> (can be greater than 1)\n"
+            "\n[group]\nNormalCars\n2\n[set_day_of_week]\n0\n"
+            "[trafficdensity]\n0\n0.3\n[trafficdensity]\n12\n0.3\n"
+            "[set_day_of_week]\n8\n"
+            "[set_day_of_week]\n1\n"
+            "[trafficdensity]\n0\n0.2\n[trafficdensity]\n12\n0.8\n"
+            "[set_day_of_week]\n4\n[trafficdensity]\n0\n0.1\n"
+            "[trafficdensity]\n12\n0.1\n[group]\nTrucks\n1\n"
+            "[set_day_of_week]\n0\n[trafficdensity]\n0\n0.4\n"
+            "[trafficdensity]\n12\n0.2\n");
         writeUtf16Le(root / "drivers.txt", "humans\\drivers\\driver_one.hum\n"
                                            "humans\\custom map\\driver_two.hum\n");
         writeUtf16Le(root / "humans.txt", "humans\\pedestrians\\walker_one.hum\n"
@@ -254,13 +293,14 @@ void runFixtureProbe() {
                      "[trip]\nUnscheduledStops\nDestination\nLine\n"
                      "[station_typ2]\n19004\n[future_timetable_section]\nFuture payload\n");
         {
-            std::ofstream legacyTrip(
-                timetableDirectory / std::filesystem::path(legacyTripStemU8 + u8".ttp"),
-                std::ios::binary);
+            std::ofstream legacyTrip(timetableDirectory /
+                                         std::filesystem::path(legacyTripStemU8 + u8".ttp"),
+                                     std::ios::binary);
             if (!legacyTrip) {
                 throw std::runtime_error("could not create legacy-code-page timetable fixture");
             }
-            legacyTrip << "[trip]\n" << legacyTripStemUtf8 << "\nDestination\nLine\n"
+            legacyTrip << "[trip]\n"
+                       << legacyTripStemUtf8 << "\nDestination\nLine\n"
                        << "[station_typ2]\n15479\n[station_typ2]\n15480\n";
         }
         writeUtf16Le(timetableDirectory / "BusOnly.ttl",
@@ -288,14 +328,14 @@ void runFixtureProbe() {
                      "[track_entry]\n1\n2\n3\n0\n4.5\n0\n"
                      "[track_entry]\n2\n3\n4\n0\n5.5\n0\n");
         writeUtf16Le(timetableDirectory / "Fixture.ttl",
-                     "[newtour]\nDriver\n1\n"
-                     "Dep.: 8:15:0\n[addtrip]\nFixtureTrip\n1\n495.000\n"
+                     "[newtour]\nDriver\n1\nDep.: 8:15:0\n"
+                     "[addtrip]\nFixtureTrip\n1\n495.000\n"
                      "Dep.: 6:45:0\n[addtrip]\nFixtureTrip\n0\n405.000\n"
-                     "[addtrip]\nBroken\n0\n515.000\n");
+                     "[addtrip]\nBroken\n0\n515.000\n[priority]\n2\n");
         writeUtf16Le(timetableDirectory / "TrackFixture.ttl",
                      "[newtour]\nDriver\n1\nDep.: 8:15:0\n"
                      "[addtrip]\nTrackFixture\n0\n495.000\n"
-                     "[addtrip]\nAuthoredStops\n0\n525.000\n");
+                     "[addtrip]\nAuthoredStops\n0\n525.000\n[priority]\n256\n");
         writeUtf16Le(timetableDirectory / "ZZPassengerOnly.ttl",
                      "[newtour]\nPassenger only\n1\n"
                      "[addtrip]\nZZPassengerOnly\n0\n540.000\n");
@@ -313,12 +353,12 @@ void runFixtureProbe() {
                      "[future_course_section]\nFuture payload\n");
         {
             std::ofstream legacyLine(timetableDirectory / "ZZZZLegacyEncoding.ttl",
-                                    std::ios::binary);
+                                     std::ios::binary);
             if (!legacyLine) {
                 throw std::runtime_error("could not create legacy-code-page timetable fixture");
             }
-            legacyLine << "[newtour]\nLegacy encoding\n1\n[addtrip]\n" << legacyTripStem
-                       << "\n0\n555.000\n";
+            legacyLine << "[newtour]\nLegacy encoding\n1\n[addtrip]\n"
+                       << legacyTripStem << "\n0\n555.000\n";
         }
         {
             std::ofstream terrain(root / "tile_0_0.map.terrain", std::ios::binary);
@@ -382,7 +422,7 @@ void runFixtureProbe() {
                     standardAiListDefinition.aiTraffic.trainAssetPaths ==
                         std::vector<std::string>{"trains\\fixture.zug"},
                 "standard [ailist] assets provide road traffic and depot typgroups resolve bus "
-                "indices");
+                "indices; the selected standard list provides map AI assets");
         const std::filesystem::path unicodeMapDirectory =
             root / std::filesystem::path(std::u8string(u8"map-\u00e9"));
         std::filesystem::create_directories(unicodeMapDirectory);
@@ -421,7 +461,8 @@ void runFixtureProbe() {
                     definition.metadata.version == "14" && definition.metadata.nextIdCode == "81" &&
                     definition.metadata.hasWorldCoordinates &&
                     definition.metadata.hasDynamicHelperActive && definition.metadata.hasRealRail &&
-                    definition.metadata.hasLeftHandTraffic,
+                    definition.metadata.hasLeftHandTraffic &&
+                    definition.metadata.aiPriorityScheduled == 2,
                 "global map identity, description, version, and marker metadata captured");
         const std::filesystem::path rightHandTrafficMap = root / "right-hand-traffic";
         std::filesystem::create_directories(rightHandTrafficMap);
@@ -429,8 +470,10 @@ void runFixtureProbe() {
         writeUtf16Le(rightHandTrafficMap / "tile_0_0.map", "");
         const auto rightHandTrafficDefinition =
             openbus::map::loadMapDefinition(rightHandTrafficMap);
-        require(!rightHandTrafficDefinition.metadata.hasLeftHandTraffic,
-                "global.cfg without [LHT] retains the right-hand traffic default");
+        require(!rightHandTrafficDefinition.metadata.hasLeftHandTraffic &&
+                    rightHandTrafficDefinition.metadata.aiPassengerFactorPercent == 100.0 &&
+                    rightHandTrafficDefinition.metadata.aiMaxCountRandomPercent == 100.0,
+                "global.cfg without [LHT] retains neutral defaults for optional density factors");
         require(definition.environment.skyTexturePaths ==
                         std::vector<std::string>{"sky\\day.bmp", "sky\\evening.dds"} &&
                     definition.environment.cloudTypes.size() == 2 &&
@@ -481,49 +524,46 @@ void runFixtureProbe() {
             openbus::map::loadMapCurrencyDefinition(root / "MalformedMoney.cfg");
         const auto unsupportedCurrency =
             openbus::map::loadMapCurrencyDefinition(root / "UnsupportedMoney.cfg");
-        require(ticketPack.tickets.size() == 2 && ticketPack.stamperProbability == 0.1 &&
-                    ticketPack.ticketBuyProbability == 0.75 && ticketPack.chattiness == 0.2 &&
-                    ticketPack.whingeProbability == 0.3 &&
-                    ticketPack.tickets[0].name == "Single Ride" &&
-                    ticketPack.tickets[0].englishName == "Single Ride" &&
-                    ticketPack.tickets[0].displayString == "1.50" &&
-                    ticketPack.tickets[0].value == 1.5 && ticketPack.tickets[0].ageMax == 120.0 &&
-                    ticketPack.tickets[1].name == "Day Pass" &&
-                    ticketPack.tickets[1].ageMin == 16.0 && ticketPack.tickets[1].value == 6.0 &&
-                    legacyTicketPack.ticketBuyProbability == 0.5 &&
-                    legacyTicketPack.tickets.size() == 1 &&
-                    legacyTicketPack.tickets[0].name == "Legacy Ride" &&
-                    legacyTicketPack.tickets[0].value == 2.0 &&
-                    separatedTicketPack.stamperProbability == 0.95 &&
-                    separatedTicketPack.ticketBuyProbability == 0.1 &&
-                    separatedTicketPack.chattiness == 0.3 &&
-                    separatedTicketPack.whingeProbability == 0.0 &&
-                    separatedTicketPack.tickets.size() == 1 &&
-                    separatedTicketPack.tickets[0].name == "Adult" &&
-                    separatedTicketPack.diagnostics.entries.empty() &&
-                    std::any_of(unsupportedTicketPack.diagnostics.entries.begin(),
-                                unsupportedTicketPack.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword == "future_ticket_section" &&
-                                           diagnostic.message ==
-                                               "unsupported ticket-pack section";
-                                }) &&
-                    currency.name == "Credits" &&
-                    currency.mode == "2" && currency.coins.size() == 2 &&
-                    currency.coins[0].modelPath == "coins\\small.o3d" &&
-                    currency.coins[0].value == 0.05 && currency.coins[1].value == 1.0 &&
-                    currency.bills.size() == 1 &&
-                    currency.bills[0].modelPath == "notes\\large.o3d" &&
-                    currency.bills[0].value == 5.0 &&
-                    currency.diagnostics.entries.empty() &&
-                    malformedCurrency.diagnostics.entries.size() == 1 &&
-                    std::any_of(unsupportedCurrency.diagnostics.entries.begin(),
-                                unsupportedCurrency.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword == "future_currency_section" &&
-                                           diagnostic.message == "unsupported currency section";
-                                }),
-                "ticket-pack prices and currency coin denominations are loaded in authored order");
+        require(
+            ticketPack.tickets.size() == 2 && ticketPack.stamperProbability == 0.1 &&
+                ticketPack.ticketBuyProbability == 0.75 && ticketPack.chattiness == 0.2 &&
+                ticketPack.whingeProbability == 0.3 &&
+                ticketPack.tickets[0].name == "Single Ride" &&
+                ticketPack.tickets[0].englishName == "Single Ride" &&
+                ticketPack.tickets[0].displayString == "1.50" &&
+                ticketPack.tickets[0].value == 1.5 && ticketPack.tickets[0].ageMax == 120.0 &&
+                ticketPack.tickets[1].name == "Day Pass" && ticketPack.tickets[1].ageMin == 16.0 &&
+                ticketPack.tickets[1].value == 6.0 &&
+                legacyTicketPack.ticketBuyProbability == 0.5 &&
+                legacyTicketPack.tickets.size() == 1 &&
+                legacyTicketPack.tickets[0].name == "Legacy Ride" &&
+                legacyTicketPack.tickets[0].value == 2.0 &&
+                separatedTicketPack.stamperProbability == 0.95 &&
+                separatedTicketPack.ticketBuyProbability == 0.1 &&
+                separatedTicketPack.chattiness == 0.3 &&
+                separatedTicketPack.whingeProbability == 0.0 &&
+                separatedTicketPack.tickets.size() == 1 &&
+                separatedTicketPack.tickets[0].name == "Adult" &&
+                separatedTicketPack.diagnostics.entries.empty() &&
+                std::any_of(unsupportedTicketPack.diagnostics.entries.begin(),
+                            unsupportedTicketPack.diagnostics.entries.end(),
+                            [](const auto& diagnostic) {
+                                return diagnostic.keyword == "future_ticket_section" &&
+                                       diagnostic.message == "unsupported ticket-pack section";
+                            }) &&
+                currency.name == "Credits" && currency.mode == "2" && currency.coins.size() == 2 &&
+                currency.coins[0].modelPath == "coins\\small.o3d" &&
+                currency.coins[0].value == 0.05 && currency.coins[1].value == 1.0 &&
+                currency.bills.size() == 1 && currency.bills[0].modelPath == "notes\\large.o3d" &&
+                currency.bills[0].value == 5.0 && currency.diagnostics.entries.empty() &&
+                malformedCurrency.diagnostics.entries.size() == 1 &&
+                std::any_of(unsupportedCurrency.diagnostics.entries.begin(),
+                            unsupportedCurrency.diagnostics.entries.end(),
+                            [](const auto& diagnostic) {
+                                return diagnostic.keyword == "future_currency_section" &&
+                                       diagnostic.message == "unsupported currency section";
+                            }),
+            "ticket-pack prices and currency coin denominations are loaded in authored order");
         require(definition.metadata.backgroundImage ==
                         std::array<std::string, 6>{"1", "2", "3", "4", "5", "6"} &&
                     definition.metadata.hasBackgroundImage &&
@@ -537,23 +577,46 @@ void runFixtureProbe() {
                     definition.metadata.realYearOffset == "0" &&
                     definition.metadata.standardDepot == "Depot",
                 "fixed-width and single-value global metadata captured as source text");
-        require(definition.metadata.seasons.size() == 1 &&
-                    definition.metadata.seasons[0].label == "Winter:" &&
-                    definition.metadata.seasons[0].fields ==
-                        std::array<std::string, 3>{"4", "0", "38"} &&
-                    definition.metadata.roadTrafficDensity.size() == 1 &&
-                    definition.metadata.roadTrafficDensity[0] ==
-                        std::array<std::string, 2>{"12", "1"} &&
-                    definition.metadata.passengerTrafficDensity.size() == 1 &&
-                    definition.metadata.passengerTrafficDensity[0] ==
-                        std::array<std::string, 2>{"0", "0.2"} &&
-                    definition.aiTraffic.roadDensity.size() == 1 &&
-                    definition.aiTraffic.roadDensity[0].hour == 12.0 &&
-                    definition.aiTraffic.roadDensity[0].density == 1.0 &&
-                    definition.aiTraffic.passengerDensity.size() == 1 &&
-                    definition.aiTraffic.passengerDensity[0].hour == 0.0 &&
-                    definition.aiTraffic.passengerDensity[0].density == 0.2,
-                "repeated global season and traffic-density records captured");
+        require(
+            definition.metadata.seasons.size() == 1 &&
+                definition.metadata.seasons[0].label == "Winter:" &&
+                definition.metadata.seasons[0].fields ==
+                    std::array<std::string, 3>{"4", "0", "38"} &&
+                definition.metadata.roadTrafficDensity.size() == 2 &&
+                definition.metadata.roadTrafficDensity[0] ==
+                    std::array<std::string, 2>{"12", "1"} &&
+                definition.metadata.roadTrafficDensity[1] ==
+                    std::array<std::string, 2>{"12", "3"} &&
+                definition.metadata.passengerTrafficDensity.size() == 2 &&
+                definition.metadata.passengerTrafficDensity[0] ==
+                    std::array<std::string, 2>{"0", "0.2"} &&
+                definition.metadata.passengerTrafficDensity[1] ==
+                    std::array<std::string, 2>{"0", "0.6"} &&
+                definition.aiTraffic.roadDensity.size() == 2 &&
+                definition.aiTraffic.roadDensity[0].hour == 12.0 &&
+                definition.aiTraffic.roadDensity[0].density == 1.0 &&
+                definition.aiTraffic.roadDensity[1].hour == 12.0 &&
+                definition.aiTraffic.roadDensity[1].density == 3.0 &&
+                openbus::map::mapGlobalTrafficDensityAtHour(definition.aiTraffic.roadDensity,
+                                                            12.0) == 2.0 &&
+                definition.aiTraffic.passengerDensity.size() == 2 &&
+                definition.aiTraffic.passengerDensity[0].hour == 0.0 &&
+                definition.aiTraffic.passengerDensity[0].density == 0.2 &&
+                definition.aiTraffic.passengerDensity[1].hour == 0.0 &&
+                definition.aiTraffic.passengerDensity[1].density == 0.6 &&
+                openbus::map::mapGlobalTrafficDensityAtHour(definition.aiTraffic.passengerDensity,
+                                                            0.0) == 0.4 &&
+                definition.metadata.aiPassengerFactorPercent == 50.0 &&
+                definition.metadata.aiMaxCountRandomPercent == 75.0 &&
+                std::any_of(
+                    definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                    [](const auto& diagnostic) { return diagnostic.keyword == "AIPassFactor"; }) &&
+                std::any_of(definition.diagnostics.entries.begin(),
+                            definition.diagnostics.entries.end(),
+                            [](const auto& diagnostic) {
+                                return diagnostic.keyword == "AIMaxCountRandom";
+                            }),
+            "repeated global season and traffic-density records captured");
         const std::vector<openbus::map::MapTrafficDensityPoint> densitySchedule{
             {0.0, 0.1}, {4.0, 0.0}, {6.0, 1.0}};
         require(std::abs(openbus::map::mapTrafficDensityAtHour(densitySchedule, 2.0).value() -
@@ -565,7 +628,20 @@ void runFixtureProbe() {
         require(
             !openbus::map::mapTrafficDensityAtHour({}, 12.0).has_value() &&
                 !openbus::map::mapTrafficDensityAtHour({{4.0, 0.5}, {4.0, 0.8}}, 4.0).has_value(),
-            "empty and ambiguous density schedules do not return a value");
+            "empty and duplicate-time unscheduled density schedules remain unsupported");
+        const std::vector<openbus::map::MapTrafficDensityPoint> duplicateGlobalDensity{
+            {0.0, 0.1}, {4.0, 0.2}, {4.0, 0.8}, {8.0, 1.0}};
+        require(
+            std::abs(
+                openbus::map::mapGlobalTrafficDensityAtHour(duplicateGlobalDensity, 2.0).value() -
+                0.15) < 1.0e-9 &&
+                std::abs(openbus::map::mapGlobalTrafficDensityAtHour(duplicateGlobalDensity, 4.0)
+                             .value() -
+                         0.5) < 1.0e-9 &&
+                std::abs(openbus::map::mapGlobalTrafficDensityAtHour(duplicateGlobalDensity, 6.0)
+                             .value() -
+                         0.9) < 1.0e-9,
+            "global curves average equal-time points and interpolate on either side");
         require(openbus::map::mapTrafficPopulationForDensity(8, 0.25) == 2 &&
                     openbus::map::mapTrafficPopulationForDensity(8, 0.0) == 0 &&
                     openbus::map::mapTrafficPopulationForDensity(8, 2.0) == 16 &&
@@ -573,6 +649,36 @@ void runFixtureProbe() {
                     openbus::map::mapTrafficPopulationForDensity(0, 1.0) == 0 &&
                     openbus::map::mapTrafficPopulationForDensity(200, 2.0) == 400,
                 "road density scales a base population without a fixed active cap");
+        const std::optional<double> halfPassengerDensity =
+            openbus::map::mapScaleTrafficDensityByPercent(0.5, 50.0);
+        require(halfPassengerDensity == 0.25 &&
+                    openbus::map::mapTrafficPopulationForDensity(40, halfPassengerDensity) == 10 &&
+                    openbus::map::mapScaleTrafficDensityByPercent(
+                        openbus::map::mapGlobalTrafficDensityAtHour(
+                            definition.aiTraffic.passengerDensity, 0.0),
+                        definition.metadata.aiPassengerFactorPercent) == 0.2 &&
+                    openbus::map::mapScaleTrafficDensityByPercent(std::nullopt, 50.0) ==
+                        std::nullopt &&
+                    openbus::map::mapScaleTrafficDensityByPercent(0.5, 100.0) == 0.5,
+                "AIPassFactor scales configured passenger curves without changing missing-data "
+                "fallback");
+        const std::optional<double> scaledRoadDensity =
+            openbus::map::mapScaleTrafficDensityByPercent(
+                openbus::map::mapGlobalTrafficDensityAtHour(definition.aiTraffic.roadDensity, 12.0),
+                definition.metadata.aiMaxCountRandomPercent);
+        require(
+            scaledRoadDensity == 1.5 &&
+                openbus::map::mapTrafficPopulationForDensity(40, scaledRoadDensity) == 60 &&
+                openbus::map::mapScaleTrafficDensityByPercent(std::nullopt, 0.0) == std::nullopt,
+            "AIMaxCountRandom scales sampled global road density and leaves missing data absent");
+        bool invalidPassengerFactorRejected = false;
+        try {
+            static_cast<void>(openbus::map::mapScaleTrafficDensityByPercent(0.5, -1.0));
+        } catch (const std::invalid_argument&) {
+            invalidPassengerFactorRejected = true;
+        }
+        require(invalidPassengerFactorRejected,
+                "passenger density scaling rejects negative factors");
         bool populationOverflowRejected = false;
         try {
             static_cast<void>(openbus::map::mapTrafficPopulationForDensity(
@@ -721,16 +827,17 @@ void runFixtureProbe() {
         }
         const auto invalidSpecificFallbackDensity = openbus::map::mapAiRoadTrafficDensityAtHour(
             invalidSpecificTraffic, roadVehicles, 12.0, 1);
-        require(weekdayGroupDensity.has_value() && std::abs(*weekdayGroupDensity - 0.6) < 1.0e-9 &&
+        require(weekdayGroupDensity.has_value() &&
+                    std::abs(*weekdayGroupDensity - (0.8 / 3.0)) < 1.0e-9 &&
                     weekendGroupDensity.has_value() &&
-                    std::abs(*weekendGroupDensity - (0.4 / 3.0)) < 1.0e-9 &&
+                    std::abs(*weekendGroupDensity - (0.8 / 3.0)) < 1.0e-9 &&
                     saturdayGroupDensity.has_value() &&
                     std::abs(*saturdayGroupDensity - (0.8 / 3.0)) < 1.0e-9 &&
                     maximumGroupDensity.has_value() &&
-                    std::abs(*maximumGroupDensity - 0.6) < 1.0e-9 &&
+                    std::abs(*maximumGroupDensity - (1.0 / 3.0)) < 1.0e-9 &&
                     invalidSpecificFallbackDensity.has_value() &&
                     std::abs(*invalidSpecificFallbackDensity - (1.0 / 3.0)) < 1.0e-9,
-                "group density curves select weekday/weekend masks and average road groups");
+                "group density curves preserve the first populated day class and average groups");
         openbus::map::MapAiTrafficData splitPeakTraffic = definition.aiTraffic;
         for (openbus::map::MapAiTrafficDensityGroup& group :
              splitPeakTraffic.unscheduledTrafficDensityGroups) {
@@ -895,7 +1002,7 @@ void runFixtureProbe() {
                         "groups without a matching density schedule are not selected");
             }
         }
-        require(std::abs(normalCarSelectionWeight - 1.6) < 1.0e-9 &&
+        require(std::abs(normalCarSelectionWeight - 0.6) < 1.0e-9 &&
                     std::abs(truckSelectionWeight - 0.2) < 1.0e-9,
                 "schedule factors weight group selection independent of group size");
         const std::vector<openbus::map::MapAiRoadVehicle> poolRoadVehicles =
@@ -916,18 +1023,19 @@ void runFixtureProbe() {
             openbus::map::mapAiRoadTrafficPopulationByGroup(definition.aiTraffic, 9, 12.0, 1);
         const auto weekendGroupPopulation =
             openbus::map::mapAiRoadTrafficPopulationByGroup(definition.aiTraffic, 10, 12.0, 4);
-        require(
-            std::abs(poolNormalCarWeight - 1.6) < 1.0e-9 &&
-                std::abs(poolTruckWeight - 0.4) < 1.0e-9 && weekdayGroupPopulation.size() == 2 &&
-                weekdayGroupPopulation[0].groupIndex == 0 &&
-                weekdayGroupPopulation[0].populationCount == 1 &&
-                weekdayGroupPopulation[1].groupIndex == 1 &&
-                weekdayGroupPopulation[1].populationCount == 8 &&
-                weekendGroupPopulation.size() == 2 && weekendGroupPopulation[0].groupIndex == 0 &&
-                weekendGroupPopulation[0].populationCount == 5 &&
-                weekendGroupPopulation[1].groupIndex == 1 &&
-                weekendGroupPopulation[1].populationCount == 5,
-            "the pool covers future groups and scheduled population targets rebalance");
+        require(std::abs(poolNormalCarWeight - 0.6) < 1.0e-9 &&
+                    std::abs(poolTruckWeight - 0.4) < 1.0e-9,
+                "the pool covers future groups using the first populated curve");
+        require(weekdayGroupPopulation.size() == 2 && weekdayGroupPopulation[0].groupIndex == 0 &&
+                    weekdayGroupPopulation[0].populationCount == 2 &&
+                    weekdayGroupPopulation[1].groupIndex == 1 &&
+                    weekdayGroupPopulation[1].populationCount == 7,
+                "weekday group populations follow first-populated density weights");
+        require(weekendGroupPopulation.size() == 2 && weekendGroupPopulation[0].groupIndex == 0 &&
+                    weekendGroupPopulation[0].populationCount == 2 &&
+                    weekendGroupPopulation[1].groupIndex == 1 &&
+                    weekendGroupPopulation[1].populationCount == 8,
+                "weekend group populations follow first-populated density weights");
         std::size_t selectedNormalCars = 0;
         std::size_t selectedTrucks = 0;
         for (std::size_t seed = 0; seed < 500; ++seed) {
@@ -1021,74 +1129,66 @@ void runFixtureProbe() {
                          [](const openbus::map::MapAiPassengerTimetable& timetable) {
                              return timetable.timetableKey == "unscheduledstops";
                          });
-        require(definition.aiTraffic.timetableRoutes.size() == 8 &&
-                    fixtureTripRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    fixtureTripRoute->tripName == "FixtureLine" &&
-                    fixtureTripRoute->destinationName == "Town End" &&
-                    fixtureTripRoute->lineName == "12" &&
-                    fixtureTripRoute->stationCount == 1 &&
-                    fixtureTripRoute->stations ==
-                        std::vector<openbus::map::MapAiTimetableRoute::Station>{
-                            {15479, 1, "Main Stop", 0, {"0", "0", "3.5", "5"}, 3.5}} &&
-                    fixtureTripRoute->splineIds ==
-                        std::vector<int>{30273, 30274} &&
-                    fixtureTripRoute->trackEntries ==
-                        std::vector<openbus::map::MapAiTimetableRoute::TrackEntry>{
-                            {30273, 0, 1, 10.0, 2}, {30273, 1, 1, 10.0, 9},
-                            {30274, 0, 0, 10.0, 16}} &&
-                    fixtureTripRoute->scheduledDepartureMinutes ==
-                        std::vector<double>{405.0, 495.0} &&
-                    fixtureTripRoute->scheduledDepartureProfileIndices ==
-                        std::vector<int>{0, 1} &&
-                    fixtureTripRoute->profiles.size() == 2 &&
-                    fixtureTripRoute->profiles[0].name == "Standard" &&
-                    fixtureTripRoute->profiles[0].arrivalOffsetSeconds ==
-                        std::vector<double>{15.0} &&
-                    fixtureTripRoute->profiles[0].departureOffsetSeconds ==
-                        std::vector<double>{30.0} &&
-                    fixtureTripRoute->profiles[1].arrivalOffsetSeconds ==
-                        std::vector<double>{90.0} &&
-                    fixtureTripRoute->profiles[1].departureOffsetSeconds ==
-                        std::vector<double>{120.0} &&
-                    authoredStopsRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    authoredStopsRoute->tripName == "AuthoredStops" &&
-                    authoredStopsRoute->destinationName == "Authored Destination" &&
-                    authoredStopsRoute->lineName.empty() &&
-                    authoredStopsRoute->stationIds == std::vector<int>{19003} &&
-                    authoredStopsRoute->trackEntries.size() == 2 &&
-                    authoredStopsRoute->scheduledDepartureMinutes == std::vector<double>{525.0} &&
-                    legacyEncodingRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    legacyEncodingRoute->tripName == legacyTripStemUtf8 &&
-                    legacyEncodingRoute->scheduledDepartureMinutes == std::vector<double>{555.0} &&
-                    zzPassengerOnlyRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    zzPassengerOnlyRoute->destinationName == "Betriebsfahrt" &&
-                    zzPassengerOnlyRoute->scheduledDepartureMinutes ==
-                        std::vector<double>{540.0} &&
-                    zzzPassengerOnlyRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    zzzPassengerOnlyRoute->destinationName == "zzzpassengeronly" &&
-                    legacyEncodingRoute->lineName == "Line" &&
-                    railNoDestinationRoute != definition.aiTraffic.timetableRoutes.end() &&
-                    railNoDestinationRoute->destinationName == "zzzzrailnodestination" &&
-                    railNoDestinationRoute->stationIds == std::vector<int>{19005} &&
-                    railNoDestinationRoute->trackEntries.size() == 2 &&
-                    railNoDestinationRoute->scheduledDepartureMinutes ==
-                        std::vector<double>{585.0} &&
-                    std::ranges::none_of(
-                        definition.diagnostics.entries, [](const auto& diagnostic) {
-                            return diagnostic.keyword == "passenger_timetable" &&
-                                   diagnostic.message.find("zzzzrailnodestination") !=
-                                       std::string::npos;
-                        }),
-                "timetable routes retain stations, aligned profile selections, and stop times");
+        require(
+            definition.aiTraffic.timetableRoutes.size() == 8 &&
+                fixtureTripRoute != definition.aiTraffic.timetableRoutes.end() &&
+                fixtureTripRoute->tripName == "FixtureLine" &&
+                fixtureTripRoute->destinationName == "Town End" &&
+                fixtureTripRoute->lineName == "12" && fixtureTripRoute->stationCount == 1 &&
+                fixtureTripRoute->stations ==
+                    std::vector<openbus::map::MapAiTimetableRoute::Station>{
+                        {15479, 1, "Main Stop", 0, {"0", "0", "3.5", "5"}, 3.5}} &&
+                fixtureTripRoute->splineIds == std::vector<int>{30273, 30274} &&
+                fixtureTripRoute->trackEntries ==
+                    std::vector<openbus::map::MapAiTimetableRoute::TrackEntry>{
+                        {30273, 0, 1, 10.0, 2}, {30273, 1, 1, 10.0, 9}, {30274, 0, 0, 10.0, 16}} &&
+                fixtureTripRoute->scheduledDepartureMinutes == std::vector<double>{405.0, 495.0} &&
+                fixtureTripRoute->scheduledDepartureProfileIndices == std::vector<int>{0, 1} &&
+                fixtureTripRoute->scheduledDeparturePriorities == std::vector<int>{2, 2} &&
+                fixtureTripRoute->profiles.size() == 2 &&
+                fixtureTripRoute->profiles[0].name == "Standard" &&
+                fixtureTripRoute->profiles[0].arrivalOffsetSeconds == std::vector<double>{15.0} &&
+                fixtureTripRoute->profiles[0].departureOffsetSeconds == std::vector<double>{30.0} &&
+                fixtureTripRoute->profiles[1].arrivalOffsetSeconds == std::vector<double>{90.0} &&
+                fixtureTripRoute->profiles[1].departureOffsetSeconds ==
+                    std::vector<double>{120.0} &&
+                authoredStopsRoute != definition.aiTraffic.timetableRoutes.end() &&
+                authoredStopsRoute->tripName == "AuthoredStops" &&
+                authoredStopsRoute->destinationName == "Authored Destination" &&
+                authoredStopsRoute->lineName.empty() &&
+                authoredStopsRoute->stationIds == std::vector<int>{19003} &&
+                authoredStopsRoute->trackEntries.size() == 2 &&
+                authoredStopsRoute->scheduledDepartureMinutes == std::vector<double>{525.0} &&
+                legacyEncodingRoute != definition.aiTraffic.timetableRoutes.end() &&
+                legacyEncodingRoute->tripName == legacyTripStemUtf8 &&
+                legacyEncodingRoute->scheduledDepartureMinutes == std::vector<double>{555.0} &&
+                zzPassengerOnlyRoute != definition.aiTraffic.timetableRoutes.end() &&
+                zzPassengerOnlyRoute->destinationName == "Betriebsfahrt" &&
+                zzPassengerOnlyRoute->scheduledDepartureMinutes == std::vector<double>{540.0} &&
+                zzzPassengerOnlyRoute != definition.aiTraffic.timetableRoutes.end() &&
+                zzzPassengerOnlyRoute->destinationName == "zzzpassengeronly" &&
+                legacyEncodingRoute->lineName == "Line" &&
+                railNoDestinationRoute != definition.aiTraffic.timetableRoutes.end() &&
+                railNoDestinationRoute->destinationName == "zzzzrailnodestination" &&
+                railNoDestinationRoute->stationIds == std::vector<int>{19005} &&
+                railNoDestinationRoute->trackEntries.size() == 2 &&
+                railNoDestinationRoute->scheduledDepartureMinutes == std::vector<double>{585.0} &&
+                std::ranges::none_of(definition.diagnostics.entries,
+                                     [](const auto& diagnostic) {
+                                         return diagnostic.keyword == "passenger_timetable" &&
+                                                diagnostic.message.find("zzzzrailnodestination") !=
+                                                    std::string::npos;
+                                     }),
+            "timetable routes retain stations, aligned profile selections, and stop times");
         require(unscheduledStopsTimetable != definition.aiTraffic.passengerTimetables.end() &&
                     unscheduledStopsTimetable->stationIds == std::vector<int>{19004} &&
                     unscheduledStopsTimetable->scheduledDepartureMinutes.empty() &&
-                    std::ranges::none_of(
-                        definition.diagnostics.entries, [](const auto& diagnostic) {
-                            return diagnostic.keyword == "passenger_timetable" &&
-                                   diagnostic.message.find("unscheduledstops") !=
-                                       std::string::npos;
-                        }),
+                    std::ranges::none_of(definition.diagnostics.entries,
+                                         [](const auto& diagnostic) {
+                                             return diagnostic.keyword == "passenger_timetable" &&
+                                                    diagnostic.message.find("unscheduledstops") !=
+                                                        std::string::npos;
+                                         }),
                 "unscheduled stops do not require external stop-link resolution");
         const auto trackFixtureRoute =
             std::find_if(definition.aiTraffic.timetableRoutes.begin(),
@@ -1107,9 +1207,17 @@ void runFixtureProbe() {
                             {15479, 0, "Main Stop", 0, {}, std::nullopt},
                             {15480, 1, "Town End", 0, {}, 5.5}} &&
                     trackFixtureRoute->scheduledDepartureMinutes == std::vector<double>{495.0} &&
+                    trackFixtureRoute->scheduledDeparturePriorities == std::vector<int>{1} &&
                     trackFixtureLastStop && trackFixtureLastStop->trackEntryIndex == 1 &&
                     trackFixtureLastStop->offsetMeters == 5.5,
                 "driving routes with station-ID-only trips resolve linked passenger stops");
+        require(std::ranges::any_of(definition.diagnostics.entries,
+                                    [](const auto& entry) {
+                                        return entry.keyword == "priority" &&
+                                               entry.message.find("0 through 255") !=
+                                                   std::string::npos;
+                                    }),
+                "timetable priorities outside the byte range warn and leave the default");
         require(
             definition.aiTraffic.timetableCourses.size() == 7 &&
                 definition.aiTraffic.timetableCourses[0].name == "BusOnly" &&
@@ -1117,6 +1225,7 @@ void runFixtureProbe() {
                 definition.aiTraffic.timetableCourses[0].trips ==
                     std::vector<openbus::map::MapAiTimetableCourseTrip>{{"busonly", 0, 495.0}} &&
                 definition.aiTraffic.timetableCourses[1].name == "Fixture" &&
+                definition.aiTraffic.timetableCourses[1].priorityValues == std::vector<int>{2} &&
                 !definition.aiTraffic.timetableCourses[1].userAllowed &&
                 definition.aiTraffic.timetableCourses[1].trips ==
                     std::vector<openbus::map::MapAiTimetableCourseTrip>{{"fixturetrip", 1, 495.0},
@@ -1144,64 +1253,60 @@ void runFixtureProbe() {
                     std::vector<openbus::map::MapAiTimetableCourseTrip>{
                         {"zzzzrailnodestination", 0, 585.0}},
             "timetable courses retain source order, trip keys, profiles, and departure times");
-        require(std::count_if(
+        require(
+            std::count_if(
+                definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                [](const auto& diagnostic) {
+                    return diagnostic.keyword == "addtrip" &&
+                           diagnostic.message.find("trip file has no station records and "
+                                                   "does not define a supported timetable "
+                                                   "route: Unrouted.ttp") != std::string::npos;
+                }) == 0 &&
+                std::ranges::none_of(definition.diagnostics.entries,
+                                     [](const auto& diagnostic) {
+                                         return diagnostic.keyword == "addtrip" &&
+                                                diagnostic.message.find("missing trip Unrouted") !=
+                                                    std::string::npos;
+                                     }) &&
+                std::ranges::any_of(definition.diagnostics.entries,
+                                    [](const auto& diagnostic) {
+                                        return diagnostic.keyword == "addtrip" &&
+                                               diagnostic.message.find("missing trip AbsentTrip") !=
+                                                   std::string::npos;
+                                    }),
+            "existing unsupported trip files are distinguished from missing trip files");
+        require(
+            std::any_of(
+                definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                [](const auto& diagnostic) {
+                    return diagnostic.keyword == "future_timetable_section" &&
+                           diagnostic.message.starts_with("unsupported timetable section in ");
+                }) &&
+                std::any_of(
                     definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
                     [](const auto& diagnostic) {
-                        return diagnostic.keyword == "addtrip" &&
-                               diagnostic.message.find("trip file has no station records and "
-                                                       "does not define a supported timetable "
-                                                       "route: Unrouted.ttp") !=
-                                   std::string::npos;
-                    }) == 0 &&
-                    std::ranges::none_of(
-                        definition.diagnostics.entries, [](const auto& diagnostic) {
-                            return diagnostic.keyword == "addtrip" &&
-                                   diagnostic.message.find("missing trip Unrouted") !=
-                                       std::string::npos;
-                        }) &&
-                    std::ranges::any_of(
-                        definition.diagnostics.entries, [](const auto& diagnostic) {
-                            return diagnostic.keyword == "addtrip" &&
-                                   diagnostic.message.find("missing trip AbsentTrip") !=
-                                       std::string::npos;
-                        }),
-                "existing unsupported trip files are distinguished from missing trip files");
-        require(std::any_of(definition.diagnostics.entries.begin(),
-                            definition.diagnostics.entries.end(), [](const auto& diagnostic) {
-                                return diagnostic.keyword == "future_timetable_section" &&
-                                       diagnostic.message.starts_with(
-                                           "unsupported timetable section in ");
-                            }) &&
-                    std::any_of(definition.diagnostics.entries.begin(),
-                                definition.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword == "future_course_section" &&
-                                           diagnostic.message.starts_with(
-                                               "unsupported timetable section in ");
-                                }) &&
-                    std::any_of(definition.diagnostics.entries.begin(),
-                                definition.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword == "future_track_section" &&
-                                           diagnostic.message.starts_with(
-                                               "unsupported timetable section in ");
-                                }) &&
-                    std::any_of(definition.diagnostics.entries.begin(),
-                                definition.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword == "future_bus_stop_section" &&
-                                           diagnostic.message.starts_with(
-                                               "unsupported timetable section in ");
-                                }) &&
-                    std::any_of(definition.diagnostics.entries.begin(),
-                                definition.diagnostics.entries.end(),
-                                [](const auto& diagnostic) {
-                                    return diagnostic.keyword ==
-                                               "future_station_link_section" &&
-                                           diagnostic.message.starts_with(
-                                               "unsupported timetable section in ");
-                                }),
-                "unhandled timetable section headers are reported as unsupported");
+                        return diagnostic.keyword == "future_course_section" &&
+                               diagnostic.message.starts_with("unsupported timetable section in ");
+                    }) &&
+                std::any_of(
+                    definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                    [](const auto& diagnostic) {
+                        return diagnostic.keyword == "future_track_section" &&
+                               diagnostic.message.starts_with("unsupported timetable section in ");
+                    }) &&
+                std::any_of(
+                    definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                    [](const auto& diagnostic) {
+                        return diagnostic.keyword == "future_bus_stop_section" &&
+                               diagnostic.message.starts_with("unsupported timetable section in ");
+                    }) &&
+                std::any_of(
+                    definition.diagnostics.entries.begin(), definition.diagnostics.entries.end(),
+                    [](const auto& diagnostic) {
+                        return diagnostic.keyword == "future_station_link_section" &&
+                               diagnostic.message.starts_with("unsupported timetable section in ");
+                    }),
+            "unhandled timetable section headers are reported as unsupported");
         const auto brokenTimetable =
             std::ranges::find(definition.aiTraffic.passengerTimetables, std::string("broken"),
                               &openbus::map::MapAiPassengerTimetable::timetableKey);
@@ -1222,18 +1327,19 @@ void runFixtureProbe() {
                                                    diagnostic.message.find("Broken.ttr") !=
                                                        std::string::npos;
                                         }) &&
-                    std::ranges::any_of(
-                        definition.diagnostics.entries, [](const auto& diagnostic) {
-                            return diagnostic.keyword == "passenger_timetable" &&
-                                   diagnostic.message.find("timetable broken") !=
-                                       std::string::npos;
-                        }),
+                    std::ranges::any_of(definition.diagnostics.entries,
+                                        [](const auto& diagnostic) {
+                                            return diagnostic.keyword == "passenger_timetable" &&
+                                                   diagnostic.message.find("timetable broken") !=
+                                                       std::string::npos;
+                                        }),
                 "broken driving tracks preserve scheduled authored stops and retain diagnostics");
-        require(std::ranges::none_of(
-                    definition.diagnostics.entries, [](const auto& diagnostic) {
-                        return diagnostic.keyword == "passenger_timetable" &&
-                               diagnostic.message.find("authoredstops") != std::string::npos;
-                    }),
+        require(std::ranges::none_of(definition.diagnostics.entries,
+                                     [](const auto& diagnostic) {
+                                         return diagnostic.keyword == "passenger_timetable" &&
+                                                diagnostic.message.find("authoredstops") !=
+                                                    std::string::npos;
+                                     }),
                 "complete authored timetable stops do not require Busstops.cfg or StnLinks.cfg");
         const openbus::map::MapAiTimetableCourse progressionCourse{
             "Progression",
@@ -1256,16 +1362,16 @@ void runFixtureProbe() {
         auto firstStationPosition = fixtureTripRoute->stations[0];
         firstStationPosition.trackEntryIndex = 0;
         firstStationPosition.positionOnTrackEntryMeters = 2.0;
-        const auto firstTrackPosition = openbus::map::mapAiTimetableStationPosition(
-            *fixtureTripRoute, firstStationPosition);
+        const auto firstTrackPosition =
+            openbus::map::mapAiTimetableStationPosition(*fixtureTripRoute, firstStationPosition);
         require(firstTrackPosition && firstTrackPosition->trackEntryIndex == 0 &&
                     firstTrackPosition->offsetMeters == 2.0,
                 "the first timetable station can be positioned within the first track entry");
         auto invalidStationPosition = fixtureTripRoute->stations[0];
         invalidStationPosition.positionOnTrackEntryMeters = 10.5;
-        require(!openbus::map::mapAiTimetableStationPosition(
-                    *fixtureTripRoute, invalidStationPosition),
-                "timetable stop offsets outside their track entry are rejected");
+        require(
+            !openbus::map::mapAiTimetableStationPosition(*fixtureTripRoute, invalidStationPosition),
+            "timetable stop offsets outside their track entry are rejected");
         auto indexedStationRoute = *fixtureTripRoute;
         indexedStationRoute.trackEntries = {{1, 0, 0, 5.0}, {2, 0, 0, 35.0}};
         auto indexedStation = fixtureTripRoute->stations[0];

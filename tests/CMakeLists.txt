@@ -110,6 +110,9 @@ openbus_add_probe(OpenBusHumanConfigProbe HumanConfigLoaderProbe.cpp
     LIBS openbus_config
     ARGS "${OPENBUS_FIXTURES}/human_driver.hum")
 openbus_add_probe(OpenBusHumanSkinningProbe HumanSkinningProbe.cpp LIBS openbus_human_geometry)
+openbus_add_probe(OpenBusAiDriverPlacementProbe AiDriverPlacementProbe.cpp
+    LIBS openbus_config openbus_map openbus_motion_data)
+target_include_directories(OpenBusAiDriverPlacementProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 
 # Input
 openbus_add_probe(OpenBusScopedSwapIntervalProbe ScopedSwapIntervalProbe.cpp LIBS openbus_core)
@@ -153,6 +156,9 @@ openbus_add_probe(OpenBusArticulatedStepProbe BusSimulationArticulatedStepProbe.
 
 # Map
 openbus_add_probe(OpenBusMapConfigProbe MapConfigLoaderProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusMapAiSettingsProbe MapAiSettingsProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusMapUnscheduledTrafficDensityProbe MapUnscheduledTrafficDensityProbe.cpp
+    LIBS openbus_map)
 openbus_add_probe(OpenBusMapSkyTexturePathProbe MapSkyTexturePathProbe.cpp LIBS openbus_core
     ARGS "${OPENBUS_FIXTURES}/map_sky_texture")
 openbus_add_probe(OpenBusOmsiSkyConfigurationProbe OmsiSkyConfigurationProbe.cpp
@@ -211,6 +217,9 @@ add_test(NAME OpenBusMapSplineInspectionProbe COMMAND OpenBusMapSplineProfilePro
 set_tests_properties(OpenBusMapSplineInspectionProbe PROPERTIES
     PASS_REGULAR_EXPRESSION "profile strips: 1, renderable: 1, fewer than two points: 0, invalid texture index: 0")
 openbus_add_probe(OpenBusMapTrafficRuntimeProbe MapTrafficRuntimeProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusRailVehicleRuntimeProbe MapRailVehicleRuntimeProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusRailConsistIntegrationProbe RailConsistIntegrationProbe.cpp
+    LIBS openbus_config openbus_map)
 target_sources(OpenBusMapTrafficRuntimeProbe PRIVATE
     MapTrafficBenchmarkProbe.cpp
     MapTrafficDrivingProbe.cpp

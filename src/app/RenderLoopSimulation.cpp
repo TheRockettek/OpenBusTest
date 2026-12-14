@@ -387,6 +387,7 @@ void RenderLoop::updatePlayerVariables(BusSimulation& simulation, double throttl
         mapRenderer_->updateTrafficActors(std::clamp(frameTimeStep_, 0.0, 0.25));
     }
     updateTrafficDriving(simulation, std::clamp(frameTimeStep_, 0.0, 0.25));
+    updateRailTraffic(std::clamp(frameTimeStep_, 0.0, 0.25));
     {
         TraceScope passengerTrace(
             "passenger", "RenderLoop::updatePlayerVariables.refreshPassengerWaitingPositions");

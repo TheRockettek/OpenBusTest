@@ -17,6 +17,8 @@
 #include "render/DirectionalShadowCamera.h"
 #include "render/ReflectionSettings.h"
 #include "map/MapConfigLoader.h"
+#include "map/MapRailConsistRuntime.h"
+#include "map/MapRailVehicleRuntime.h"
 #include "map/MapTrafficRuntime.h"
 #include "input/MouseInteraction.h"
 #include "render/HumanGait.h"
@@ -137,6 +139,10 @@ struct SpawnBusRequest {
     using TimetableSelection = openbus::app::PlayerTimetableSelection;
 };
 
+struct SpawnTramRequest {
+    std::string configurationPath;
+};
+
 struct MapCalendarRequest {
     int year = 0;
     int month = 0;
@@ -204,6 +210,7 @@ class RenderLoop {
         std::string timetableKey = {}, std::string timetableTripName = {});
     void RegisterPlayerTimetableRoutes(const openbus::map::MapAiTrafficData& traffic,
                                        double scheduledHumanScale);
+    void RegisterAiRailTraffic(const openbus::map::MapAiTrafficData& traffic);
     std::optional<std::size_t> playerTimetableRouteIndex(const std::string& key) const;
     int trafficVehicleType(const std::filesystem::path& vehicleConfigPath,
                            int defaultVehicleType) const;
@@ -286,6 +293,9 @@ class RenderLoop {
     bool consumeRemovePlayerBusRequest();
     std::optional<MapCalendarRequest> consumeMapCalendarRequest();
     bool consumeQuitToMenuRequest();
+    std::optional<SpawnTramRequest> consumeSpawnTramRequest();
+    void SpawnPlayerTram(const std::string& configurationPath);
+    void SetPlayerTramDriving(bool driving);
     void ResetForStartupMenu();
     void RemovePlayerVehicle();
     void SetMap(const openbus::map::MapDefinition& map, std::size_t spawnEntryPointIndex,
@@ -454,6 +464,7 @@ class RenderLoop {
     bool gameKeyboardInputCaptured_ = false;
     bool gameMouseInputCaptured_ = false;
     bool spawnBusRequestPending_ = false;
+    bool spawnTramRequestPending_ = false;
     bool enterMapBusRequestPending_ = false;
     bool leaveMapBusRequestPending_ = false;
     std::optional<VehiclePlacement> mapBusTeleportRequestPending_;
@@ -491,6 +502,8 @@ class RenderLoop {
     int debugCalendarHour_ = 12;
     int debugCalendarMinute_ = 0;
     std::string spawnBusError_;
+    std::string playerTramError_;
+    std::array<char, 512> tramConfigurationPathInput_{};
     std::vector<openbus::config::VehicleCatalogEntry> vehicleCatalog_;
     std::filesystem::path vehiclesDirectory_;
     std::size_t selectedMapVehicleIndex_ = 0;
@@ -508,6 +521,7 @@ class RenderLoop {
     std::optional<std::size_t> autoMapDepotIndex_;
     std::size_t autoMapDepotMatchedRouteCount_ = 0;
     bool autoMapDepotVehicleMatch_ = false;
+    bool autoMapDepotStandardMatch_ = false;
     bool autoMapDepotEvaluated_ = false;
     std::size_t selectedMapRegistrationIndex_ = 0;
     std::array<char, 256> mapRegistrationInput_{};
@@ -825,6 +839,24 @@ class RenderLoop {
                                      std::size_t departureIndex) const;
     void finishPendingTrafficVehicleLoads();
     void updateTrafficDriving(const BusSimulation& simulation, double elapsedSeconds);
+    void updateRailTraffic(double elapsedSeconds);
+    void advanceRailTrafficMotion(double elapsedSeconds);
+    void updatePlayerTram(openbus::map::MapRailVehicleControl control, double elapsedSeconds);
+    struct RailTrafficUnit {
+        Vehicle* vehicle = nullptr;
+        VehicleConfig configuration;
+    };
+    struct RailTrafficTrain {
+        openbus::map::MapRailConsistMotion motion;
+        std::vector<RailTrafficUnit> units;
+    };
+    std::vector<RailTrafficTrain> railTrafficTrains_;
+    std::vector<std::string> pendingRailTrainAssetPaths_;
+    bool railTrafficRegistrationPending_ = false;
+    Vehicle* playerTramVehicle_ = nullptr;
+    std::optional<openbus::map::MapRailVehicleMotion> playerTramMotion_;
+    std::optional<VehicleConfig> playerTramConfiguration_;
+    bool playerTramDriving_ = false;
     struct HumanTrafficState {
         openbus::map::MapTrafficActor actor;
         std::shared_ptr<const openbus::map::MapTrafficActor> workerActorTemplate;
@@ -859,6 +891,7 @@ class RenderLoop {
     std::mt19937 passengerTransactionRandom_{0x4f70656eU};
     std::size_t targetHumanTrafficCount_ = 0;
     std::unordered_set<std::string> controlCablePairingWarningsLogged_;
+    std::unordered_set<std::string> mapTrafficDriverWarningsLogged_;
     Vehicle* playerVehicle_ = nullptr;
     Vehicle* mapBusVehicle_ = nullptr;
     GLFWcursor* clickableCursor_ = nullptr;

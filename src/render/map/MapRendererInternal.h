@@ -257,6 +257,8 @@ struct MapRenderer::Impl {
     openbus::map::MapTrafficLaneNetwork roadTrafficLaneNetwork;
     openbus::map::MapTrafficRouteNetwork humanTrafficRouteNetwork;
     openbus::map::MapTrafficLaneNetwork humanTrafficLaneNetwork;
+    openbus::map::MapTrafficRouteNetwork railTrafficRouteNetwork;
+    openbus::map::MapTrafficLaneNetwork railTrafficLaneNetwork;
     std::vector<TrafficPathDebugSegment> sceneryTrafficPathSegments;
     std::unordered_set<std::uint64_t> sceneryTrafficPathTileKeys;
     std::vector<EditorPassengerDebugObject> editorPassengerDebugObjects;
@@ -265,6 +267,8 @@ struct MapRenderer::Impl {
         roadTrafficSplinePathOffsets;
     std::unordered_map<int, std::vector<openbus::map::MapSplinePathOffset>>
         humanTrafficSplinePathOffsets;
+    std::unordered_map<int, std::vector<openbus::map::MapSplinePathOffset>>
+        railTrafficSplinePathOffsets;
     std::vector<openbus::map::MapTrafficActor> trafficActors;
     std::unordered_map<std::uint64_t, std::size_t> terrainTilesByTile;
     std::unordered_map<std::uint64_t, std::size_t> sceneryObjectsByTile;

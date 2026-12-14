@@ -1,6 +1,7 @@
 #include "app/RenderLoopInternal.h"
 #include "app/MapTrafficWorker.h"
 #include "app/PassengerCoinGeometry.h"
+#include "app/traffic/AiDriverPlacement.h"
 #include "app/vehicle/VehicleSpotlight.h"
 #include "app/vehicle/VehicleDefinition.h"
 #include "app/vehicle/SpotlightShadowScheduling.h"
@@ -143,8 +144,9 @@ void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {
     }
     std::vector<std::string> liveHumanModelKeys;
     std::unordered_set<std::string> uniqueHumanModelKeys;
-    const std::size_t maximumModelCount =
-        scheduledPassengerHumanModels_.size() + humanTrafficActors_.size();
+    const std::size_t maximumModelCount = scheduledPassengerHumanModels_.size() +
+                                          humanTrafficActors_.size() +
+                                          trafficFleet_.vehicles.size();
     liveHumanModelKeys.reserve(maximumModelCount);
     uniqueHumanModelKeys.reserve(maximumModelCount);
     const auto prepareHumanModel = [&](const std::filesystem::path& path) {
@@ -187,6 +189,12 @@ void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {
     }
     for (const HumanTrafficState& human : humanTrafficActors_) {
         prepareHumanModel(std::filesystem::path(human.actor.modelPath));
+    }
+    for (const TrafficVehicleState& trafficVehicle : trafficFleet_.vehicles) {
+        if (trafficVehicle.vehicle != nullptr && trafficVehicle.populationEnabled &&
+            trafficVehicle.vehicle->mapTrafficTileActive && trafficVehicle.actor.driverModelPath) {
+            prepareHumanModel(std::filesystem::path(*trafficVehicle.actor.driverModelPath));
+        }
     }
     static_cast<void>(diligentRenderer->retainHumanAssets(liveHumanModelKeys));
 #else
@@ -939,28 +947,30 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             openbus::rendering::TraceScope humanPreparationTrace(
                 "render", "RenderLoop::drawDiligentScene.prepareHumanDrawStates");
             std::vector<openbus::rendering::DiligentHumanPlacementSceneDrawState> humanDrawStates;
-            humanDrawStates.reserve(humanTrafficActors_.size() + alightedPassengers_.size());
-            const auto appendHumanPlacement = [&](const std::filesystem::path& modelPath,
-                                                  const openbus::map::MapTrafficPose& pose,
-                                                  double gaitPhaseRadians, double gaitWeight,
-                                                  openbus::rendering::MotionObjectKey motionKey) {
-                const std::string modelKey = openbus::pathToUtf8(modelPath.lexically_normal());
-                const auto source = diligentHumanRenderSources_.find(modelKey);
-                const auto radius = diligentHumanBoundingRadii_.find(modelKey);
-                if (source == diligentHumanRenderSources_.end() ||
-                    radius == diligentHumanBoundingRadii_.end()) {
-                    return false;
-                }
-                auto placement = openbus::rendering::prepareDiligentHumanTrafficPlacement(
-                    renderer, modelKey, *source->second, pose, gaitPhaseRadians, gaitWeight,
-                    std::nullopt, radius->second, {motionKey.object, 0, motionKey.subObject},
-                    motionKey, environment.lighting);
-                if (!placement.has_value()) {
-                    return false;
-                }
-                humanDrawStates.push_back(std::move(*placement));
-                return true;
-            };
+            humanDrawStates.reserve(humanTrafficActors_.size() + alightedPassengers_.size() +
+                                    trafficFleet_.vehicles.size());
+            const auto appendHumanPlacement =
+                [&](const std::filesystem::path& modelPath,
+                    const openbus::map::MapTrafficPose& pose, double gaitPhaseRadians,
+                    double gaitWeight, std::optional<openbus::rendering::HumanSeatPose> seat,
+                    openbus::rendering::MotionObjectKey motionKey) {
+                    const std::string modelKey = openbus::pathToUtf8(modelPath.lexically_normal());
+                    const auto source = diligentHumanRenderSources_.find(modelKey);
+                    const auto radius = diligentHumanBoundingRadii_.find(modelKey);
+                    if (source == diligentHumanRenderSources_.end() ||
+                        radius == diligentHumanBoundingRadii_.end()) {
+                        return false;
+                    }
+                    auto placement = openbus::rendering::prepareDiligentHumanTrafficPlacement(
+                        renderer, modelKey, *source->second, pose, gaitPhaseRadians, gaitWeight,
+                        seat, radius->second, {motionKey.object, 0, motionKey.subObject}, motionKey,
+                        environment.lighting);
+                    if (!placement.has_value()) {
+                        return false;
+                    }
+                    humanDrawStates.push_back(std::move(*placement));
+                    return true;
+                };
             for (const HumanTrafficState& human : humanTrafficActors_) {
                 if (!human.populationEnabled) {
                     continue;
@@ -971,7 +981,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     throw std::runtime_error("Cannot sample a pedestrian render pose");
                 }
                 appendHumanPlacement(std::filesystem::path(human.actor.modelPath), *pose,
-                                     human.gait.phaseRadians, human.gait.weight,
+                                     human.gait.phaseRadians, human.gait.weight, std::nullopt,
                                      {human.motionObjectId, 0});
             }
             if (!scheduledPassengerHumanModels_.empty() && lastMainCameraPoseValid_) {
@@ -987,9 +997,50 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             openbus::app::passengerWalkingGaitPhase(
                                 passenger.travelledMeters /
                                 openbus::app::passengerApproachSpeedMetersPerSecond),
-                            1.0, {passenger.motionObjectId, 0});
+                            1.0, std::nullopt, {passenger.motionObjectId, 0});
                     }
                 }
+            }
+            const auto trafficVehicleRenderPose = [](const TrafficVehicleState& trafficVehicle)
+                -> std::optional<openbus::map::MapTrafficPose> {
+                auto pose = openbus::map::sampleMapTrafficActorPose(
+                    trafficVehicle.actor, trafficVehicle.actor.distanceMeters);
+                if (!pose || trafficVehicle.vehicle == nullptr) {
+                    return pose;
+                }
+                pose->position[2] += trafficVehicle.vehicle->aiDeltaHeight;
+                if (trafficVehicle.vehicle->trafficRenderPlacement) {
+                    const VehiclePlacement& rendered =
+                        *trafficVehicle.vehicle->trafficRenderPlacement;
+                    pose->position = rendered.position;
+                    pose->headingRadians = (90.0 - rendered.yawDegrees) * std::numbers::pi / 180.0;
+                    pose->pitchRadians = rendered.pitchDegrees * std::numbers::pi / 180.0;
+                    pose->rollRadians = rendered.rollDegrees * std::numbers::pi / 180.0;
+                }
+                return pose;
+            };
+            for (const TrafficVehicleState& trafficVehicle : trafficFleet_.vehicles) {
+                if (trafficVehicle.vehicle == nullptr || !trafficVehicle.populationEnabled ||
+                    !trafficVehicle.vehicle->mapTrafficTileActive ||
+                    !trafficVehicle.actor.driverModelPath ||
+                    !trafficVehicle.vehicle->sharedDefinition) {
+                    continue;
+                }
+                auto vehiclePose = trafficVehicleRenderPose(trafficVehicle);
+                if (!vehiclePose) {
+                    throw std::runtime_error("Cannot sample an AI traffic driver render pose");
+                }
+                const auto driverPlacement = openbus::app::makeAiDriverPlacement(
+                    std::filesystem::path(*trafficVehicle.actor.driverModelPath),
+                    trafficVehicle.vehicle->sharedDefinition->vehicleConfiguration.driverPosition,
+                    *vehiclePose, trafficVehicle.vehicle->motionObjectId);
+                if (!driverPlacement) {
+                    continue;
+                }
+                appendHumanPlacement(
+                    driverPlacement->modelPath, driverPlacement->pose, 0.0, 0.0,
+                    openbus::rendering::HumanSeatPose{driverPlacement->seatHeightMeters, 1.0},
+                    driverPlacement->motionKey);
             }
             const auto appendSeatedPassengers = [&](Vehicle& bus,
                                                     const openbus::map::MapTrafficPose& busPose,
@@ -1026,7 +1077,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                                                               seatIndex) %
                         scheduledPassengerHumanModels_.size();
                     appendHumanPlacement(scheduledPassengerHumanModels_[modelIndex], passengerPose,
-                                         0.0, 0.0,
+                                         0.0, 0.0, std::nullopt,
                                          openbus::app::seatedPassengerMotionObjectKey(
                                              bus.motionObjectId, seatIndex));
                 }
@@ -1082,7 +1133,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             modelIndex % scheduledPassengerHumanModels_.size();
                         appendHumanPlacement(scheduledPassengerHumanModels_[selectedModel],
                                              passengerPose, gaitPhase,
-                                             1.0 - transition.seatedFraction,
+                                             1.0 - transition.seatedFraction, std::nullopt,
                                              openbus::app::seatedPassengerMotionObjectKey(
                                                  bus.motionObjectId, seatIndex));
                     };
@@ -1482,7 +1533,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             stopId, passenger.arrivalOrder);
                         const bool actorSubmitted =
                             appendHumanPlacement(scheduledPassengerHumanModels_[modelIndex], *pose,
-                                                 gaitPhase, gaitWeight, motionKey);
+                                                 gaitPhase, gaitWeight, std::nullopt, motionKey);
                         openbus::app::appendPassengerTicketCard(
                             diligentTicketVertices, pose->position, pose->headingRadians,
                             ticketVisible, actorSubmitted);

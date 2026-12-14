@@ -16,6 +16,8 @@ struct BusAxle {
     double damperRate;
     bool steerable;
     bool driven;
+    // Retained from vehicle configuration; current physics does not consume it.
+    double inverseInertia = 0.002;
 };
 
 struct BusCouplingCharacter {

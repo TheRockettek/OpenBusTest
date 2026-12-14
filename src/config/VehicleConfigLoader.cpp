@@ -142,17 +142,9 @@ const std::unordered_set<std::string>& knownVehicleKeywords() {
 
 const std::unordered_map<std::string, std::string>& unsupportedVehicleKeywords() {
     static const std::unordered_map<std::string, std::string> keywords = {
-        {"fixed", "vehicle-level fixed behavior is not implemented"},
-        {"scriptshare", "shared vehicle script state is not implemented"},
-        {"rowdy_factor", "family-specific ride behavior is not implemented"},
         {"boogies", "bogie behavior is not implemented"},
-        {"ai_brakeperformance", "family-specific AI braking behavior is not implemented"},
-        {"ai_veh_type", "family-specific AI vehicle categories are not implemented"},
-        {"sinus", "family-specific body oscillation is not implemented"},
         {"couple_front_open_for_sound", "vehicle coupling sound is not implemented"},
         {"new_attachment", "vehicle attachment behavior is not implemented"},
-        {"contact_shoe", "rail and trolley contact behavior is not implemented"},
-        {"rail_body_osc", "rail body oscillation is not implemented"},
     };
     return keywords;
 }
@@ -161,6 +153,26 @@ std::string ignoredVehicleKeywordReason(const std::string& keyword) {
     const auto unsupported = unsupportedVehicleKeywords().find(keyword);
     if (unsupported != unsupportedVehicleKeywords().end()) {
         return unsupported->second;
+    }
+    if (keyword == "fixed") {
+        return "marker presence is retained; vehicle fixed/static behavior is not implemented";
+    }
+    if (keyword == "scriptshare") {
+        return "marker presence is retained; shared vehicle script state is not implemented";
+    }
+    if (keyword == "rowdy_factor") {
+        return "two numeric inputs are retained; family-specific ride behavior is not implemented";
+    }
+    if (keyword == "sinus") {
+        return "three numeric inputs are retained; body-oscillation behavior is not implemented";
+    }
+    if (keyword == "rail_body_osc") {
+        return "seven numeric inputs are retained; rail body-oscillation behavior is not "
+               "implemented";
+    }
+    if (keyword == "contact_shoe") {
+        return "six payload lines are retained; contact-shoe variable bindings and runtime "
+               "behavior are not implemented";
     }
     if (keyword == "openbus_articulated") {
         return "marker is retained but does not enable articulated behavior by itself";
@@ -175,6 +187,13 @@ std::string ignoredVehicleKeywordReason(const std::string& keyword) {
     if (keyword == "friendlyname_inv") {
         return "inverse friendly-name strings are retained as metadata; lookup behavior is not "
                "implemented";
+    }
+    if (keyword == "ai_brakeperformance") {
+        return "five AI braking values are retained as metadata; AI braking behavior is not "
+               "implemented";
+    }
+    if (keyword == "ai_veh_type") {
+        return "AI vehicle category is retained as metadata; category behavior is not implemented";
     }
     if (keyword == "couple_front") {
         return "front coupling payload is retained as metadata; front coupling behavior is not "
@@ -760,6 +779,7 @@ bool parseAxle(Reader& reader, VehicleConfig& result, const Line& keywordLine) {
     double maxForce = 0.0;
     double damper = 0.0;
     double driven = 0.0;
+    double inverseInertia = 0.002;
     bool hasPosition = false;
     bool hasMaxWidth = false;
     bool hasMinWidth = false;
@@ -775,11 +795,11 @@ bool parseAxle(Reader& reader, VehicleConfig& result, const Line& keywordLine) {
             reader.pushBack(std::move(field));
             break;
         }
-        const std::string name = lower(field.text);
-        const bool recognized = name == "achse_long" || name == "achse_maxwidth" ||
-                                name == "achse_minwidth" || name == "achse_raddurchmesser" ||
-                                name == "achse_feder" || name == "achse_maxforce" ||
-                                name == "achse_daempfer" || name == "achse_antrieb";
+        const std::string& name = field.text;
+        const bool recognized =
+            name == "achse_long" || name == "achse_maxwidth" || name == "achse_minwidth" ||
+            name == "achse_raddurchmesser" || name == "achse_feder" || name == "achse_maxforce" ||
+            name == "achse_daempfer" || name == "achse_antrieb" || name == "achse_inertia_inv";
         if (!recognized) {
             if (openbus::config::isConfigurationIdentifier(name)) {
                 openbus::config::logUnhandledConfigurationTag(
@@ -821,13 +841,15 @@ bool parseAxle(Reader& reader, VehicleConfig& result, const Line& keywordLine) {
         } else if (name == "achse_antrieb") {
             driven = value;
             hasDriven = true;
+        } else if (name == "achse_inertia_inv") {
+            inverseInertia = value;
         }
     }
 
     const bool validFiniteValues = std::isfinite(position) && std::isfinite(maxWidth) &&
                                    std::isfinite(minWidth) && std::isfinite(wheelDiameter) &&
                                    std::isfinite(spring) && std::isfinite(maxForce) &&
-                                   std::isfinite(damper);
+                                   std::isfinite(damper) && std::isfinite(inverseInertia);
     if (!hasPosition || !hasMaxWidth || !hasMinWidth || !hasWheelDiameter || !hasSpring ||
         !hasMaxForce || !hasDamper || !hasDriven || !validFiniteValues || maxWidth <= 0.0 ||
         minWidth < 0.0 || minWidth > maxWidth || wheelDiameter <= 0.0 || spring <= 0.0 ||
@@ -839,7 +861,8 @@ bool parseAxle(Reader& reader, VehicleConfig& result, const Line& keywordLine) {
         return false;
     }
     result.axles.push_back({position, maxWidth, maxWidth, minWidth, wheelDiameter, spring * 1000.0,
-                            maxForce * 1000.0, damper * 1000.0, false, driven != 0.0});
+                            maxForce * 1000.0, damper * 1000.0, false, driven != 0.0,
+                            inverseInertia});
     return true;
 }
 
@@ -877,7 +900,7 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
         if (!line.isKeyword()) {
             continue;
         }
-        const std::string keyword = lower(line.keyword());
+        const std::string keyword = line.keyword();
         if (knownVehicleKeywords().find(keyword) != knownVehicleKeywords().end()) {
             const std::string ignoredReason = ignoredVehicleKeywordReason(keyword);
             openbus::config::logConfigurationTagStatus(
@@ -895,7 +918,7 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             std::string description;
             bool firstLine = true;
             while (reader.nextIncludingBlank(line)) {
-                if (line.isKeyword() && lower(line.keyword()) == "end") {
+                if (line.isKeyword() && line.keyword() == "end") {
                     terminated = true;
                     break;
                 }
@@ -923,9 +946,8 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
         if (keyword == "friendlyname_inv") {
             std::vector<std::string> values;
             if (readValues(reader, keyword, 3, values, result.diagnostics)) {
-                result.inverseFriendlyName =
-                    std::array<std::string, 3>{std::move(values[0]), std::move(values[1]),
-                                               std::move(values[2])};
+                result.inverseFriendlyName = std::array<std::string, 3>{
+                    std::move(values[0]), std::move(values[1]), std::move(values[2])};
             }
             continue;
         }
@@ -938,6 +960,79 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                 } else {
                     result.diagnostics.error(value.number, keyword, "expected an integer value");
                 }
+            }
+            continue;
+        }
+        if (keyword == "ai_veh_type") {
+            Line value;
+            int vehicleType = 0;
+            if (reader.readPayload(value, result.diagnostics, keyword)) {
+                if (parseInt(value.text, vehicleType) && vehicleType >= 0 && vehicleType <= 0xFF) {
+                    result.aiVehicleType = vehicleType;
+                } else {
+                    result.diagnostics.error(line.number, keyword,
+                                             "expected an integer from 0 through 255");
+                }
+            }
+            continue;
+        }
+        if (keyword == "fixed") {
+            result.hasFixedMarker = true;
+            continue;
+        }
+        if (keyword == "scriptshare") {
+            result.hasScriptShareMarker = true;
+            continue;
+        }
+        if (keyword == "rowdy_factor") {
+            std::vector<double> values;
+            if (readDoubleRecord(reader, keyword, 2, values, result.diagnostics, line.number)) {
+                result.rowdyFactorInputs = std::array<double, 2>{values[0], values[1]};
+            }
+            continue;
+        }
+        if (keyword == "sinus") {
+            std::vector<double> values;
+            if (readDoubleRecord(reader, keyword, 3, values, result.diagnostics, line.number)) {
+                result.sinusInputs = std::array<double, 3>{values[0], values[1], values[2]};
+            }
+            continue;
+        }
+        if (keyword == "rail_body_osc") {
+            std::vector<double> values;
+            if (readDoubleRecord(reader, keyword, 7, values, result.diagnostics, line.number)) {
+                result.railBodyOscillationInputs =
+                    std::array<double, 7>{values[0], values[1], values[2], values[3],
+                                          values[4], values[5], values[6]};
+            }
+            continue;
+        }
+        if (keyword == "contact_shoe") {
+            std::vector<std::string> values;
+            if (readValues(reader, keyword, 6, values, result.diagnostics)) {
+                int firstValue = 0;
+                int lastValue = 0;
+                VehicleContactShoeMetadata contactShoe;
+                bool valid = parseInt(values[0], firstValue) && firstValue >= 0 &&
+                             firstValue <= 0xFF && parseInt(values[5], lastValue) &&
+                             lastValue >= 0 && lastValue <= 0xFF;
+                for (std::size_t index = 0; index < contactShoe.numericValues.size(); ++index) {
+                    float parsedValue = 0.0F;
+                    if (!parseFloat(values[index + 1], parsedValue)) {
+                        valid = false;
+                    } else {
+                        contactShoe.numericValues[index] = parsedValue;
+                    }
+                }
+                if (!valid) {
+                    result.diagnostics.error(
+                        line.number, keyword,
+                        "expected byte values from 0 through 255 around four numeric values");
+                    continue;
+                }
+                contactShoe.firstValue = static_cast<std::uint8_t>(firstValue);
+                contactShoe.lastValue = static_cast<std::uint8_t>(lastValue);
+                result.contactShoes.push_back(std::move(contactShoe));
             }
             continue;
         }
@@ -1297,7 +1392,7 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             if (!reader.readPayload(flagLine, result.diagnostics, keyword)) {
                 continue;
             }
-            const std::string flagValue = lower(trim(flagLine.text));
+            const std::string flagValue = trim(flagLine.text);
             if (vehiclePath.empty() || (flagValue != "true" && flagValue != "false")) {
                 result.diagnostics.error(line.number, keyword,
                                          "expected a vehicle config path and a true/false flag");
@@ -1315,9 +1410,9 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             if (!readValues(reader, keyword, 5, values, result.diagnostics)) {
                 continue;
             }
-            const std::string side = lower(trim(values[0]));
+            const std::string side = trim(values[0]);
             int cableNumber = 0;
-            if ((side != "l" && side != "r" && side != "c") || !parseInt(values[1], cableNumber) ||
+            if ((side != "L" && side != "R" && side != "C") || !parseInt(values[1], cableNumber) ||
                 cableNumber < 0 || trim(values[2]).empty() || trim(values[3]).empty() ||
                 trim(values[4]).empty()) {
                 result.diagnostics.error(
@@ -1326,8 +1421,8 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                 continue;
             }
             VehicleControlCable cable;
-            cable.side = side == "l"   ? VehicleControlCableSide::Left
-                         : side == "r" ? VehicleControlCableSide::Right
+            cable.side = side == "L"   ? VehicleControlCableSide::Left
+                         : side == "R" ? VehicleControlCableSide::Right
                                        : VehicleControlCableSide::Center;
             cable.number = cableNumber;
             cable.readVariable = trim(values[2]);
@@ -1341,17 +1436,28 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
                     return existing.side == cable.side && existing.number == cable.number;
                 });
             if (duplicate != cables.end()) {
-                result.diagnostics.error(line.number, keyword,
-                                         "duplicate side and cable number on this coupling");
-                continue;
+                *duplicate = std::move(cable);
+                result.diagnostics.warning(line.number, keyword,
+                                           "duplicate side and cable number replaces the "
+                                           "previous record");
+            } else {
+                cables.push_back(std::move(cable));
             }
-            cables.push_back(std::move(cable));
             const std::string message = "recognized but partially implemented: control transfer "
                                         "requires an already-loaded, "
                                         "uniquely referenced vehicle pair";
             result.diagnostics.warning(line.number, line.keyword(), message);
             openbus::config::logUnhandledConfigurationTag(configFormat, configPath, line.number,
                                                           line.keyword(), message);
+            continue;
+        }
+        if (keyword == "ai_brakeperformance") {
+            std::vector<double> values;
+            if (readDoubleRecord(reader, keyword, result.aiBrakePerformance.size(), values,
+                                 result.diagnostics, line.number)) {
+                std::copy(values.begin(), values.end(), result.aiBrakePerformance.begin());
+                result.hasAiBrakePerformance = true;
+            }
             continue;
         }
 

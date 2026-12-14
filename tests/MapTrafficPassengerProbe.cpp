@@ -753,6 +753,29 @@ void verifyPlayerTimetableController() {
         selectAutomaticVehicleHof({}, AutomaticVehicleHofCandidate{4, 1});
     require(globalFallbackHof.depotIndex == 4 && !globalFallbackHof.selectedForVehicle,
             "maps without vehicle-local HOFs retain global route matching");
+    const auto uniqueStandardDepot =
+        selectMapStandardDepotHof("HOF SPANDAU", {{5, "Hof Spandau", 0, false}});
+    require(uniqueStandardDepot.depotIndex == 5 && !uniqueStandardDepot.selectedForVehicle &&
+                !uniqueStandardDepot.ambiguous,
+            "map standard-depot names match installed HOF names without case or spacing");
+    const auto vehicleStandardDepot =
+        selectMapStandardDepotHof("BVG D", {{6, "BVG D", 1, true}, {7, "BVG D", 4, false}});
+    require(vehicleStandardDepot.depotIndex == 6 && vehicleStandardDepot.selectedForVehicle &&
+                vehicleStandardDepot.matchingRouteCount == 1,
+            "a unique standard-depot HOF in the selected bus folder disambiguates duplicates");
+    const auto routeRankedStandardDepot = selectMapStandardDepotHof(
+        "Cranleigh", {{8, "Cranleigh", 1, false}, {9, "cranleigh", 2, false}});
+    require(routeRankedStandardDepot.depotIndex == 9 &&
+                routeRankedStandardDepot.matchingRouteCount == 2,
+            "duplicate standard-depot names use a unique timetable-route match");
+    const auto ambiguousStandardDepot = selectMapStandardDepotHof(
+        "shared depot", {{10, "Shared Depot", 1, false}, {11, "shared depot", 1, false}});
+    require(!ambiguousStandardDepot.depotIndex && ambiguousStandardDepot.ambiguous,
+            "ambiguous standard-depot HOFs fall back instead of selecting arbitrarily");
+    const auto missingStandardDepot =
+        selectMapStandardDepotHof("missing depot", {{12, "Other depot", 1, false}});
+    require(!missingStandardDepot.depotIndex && !missingStandardDepot.ambiguous,
+            "an unmatched standard depot leaves the existing automatic selection available");
     require(!selectAutomaticVehicleHof({}, std::nullopt).depotIndex,
             "automatic HOF matching returns no selection when neither policy matches");
     auto unmatchedSameKey = independentRoute;

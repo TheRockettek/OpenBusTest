@@ -1645,8 +1645,15 @@ void checkTrainConsist(MapAssetValidationReport& report, const TrainReference& i
     try {
         const auto consist = loadMapTrainConsistDefinition(path);
         appendUnsupportedSections(report, path, consist.unsupportedSections, "AI train consist");
-        for (const auto& vehicle : consist.vehicleAssetPaths) {
-            pendingVehicles.push_back({path, vehicle, item.category + " vehicle"});
+        for (const auto& diagnostic : consist.diagnostics.entries) {
+            report.findings.push_back(
+                {"AI train consist", path, diagnostic.keyword,
+                 diagnostic.message + " (line " + std::to_string(diagnostic.line) + ")"});
+        }
+        for (const auto& entry : consist.entries) {
+            if (entry.assetPath) {
+                pendingVehicles.push_back({path, *entry.assetPath, item.category + " vehicle"});
+            }
         }
     } catch (const std::exception& error) {
         report.findings.push_back({item.category, path, {}, error.what()});

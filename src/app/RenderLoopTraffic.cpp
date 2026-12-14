@@ -264,6 +264,40 @@ bool RenderLoop::AddTrafficVehicle(
         definition = sharedVehicleDefinition(resolvedConfig, modelConfig, configKind);
     }
     const auto& configuration = definition->vehicleConfiguration;
+    if (driverModelPath && !registerPassengerRouteOnly) {
+        const std::string configuredPath = *driverModelPath;
+        const auto warnDriverOnce = [&](std::string key, std::string message) {
+            if (mapTrafficDriverWarningsLogged_.insert(std::move(key)).second) {
+                gameLog.Warning(message);
+            }
+        };
+        if (!configuration.driverPosition ||
+            !std::isfinite(configuration.driverPosition->seatHeight) ||
+            configuration.driverPosition->seatHeight <= 0.0) {
+            warnDriverOnce("seat:" + configuredPath + "|" + resolvedConfig.generic_string(),
+                           "Map traffic driver model '" + configuredPath +
+                               "' has no usable configured driver seat; rendering without a "
+                               "driver");
+            driverModelPath.reset();
+        } else {
+            std::string normalizedPath = configuredPath;
+            std::replace(normalizedPath.begin(), normalizedPath.end(), '\\', '/');
+            const std::filesystem::path resolvedPath = openbus::assets::resolveCaseInsensitivePath(
+                mapRenderer_->omsiRoot() / openbus::pathFromUtf8(normalizedPath));
+            std::error_code pathError;
+            if (!std::filesystem::is_regular_file(resolvedPath, pathError) || pathError) {
+                const std::string errorDetail =
+                    pathError ? " (" + pathError.message() + ")" : std::string{};
+                warnDriverOnce(
+                    "file:" + configuredPath,
+                    "Map traffic driver model is unavailable: " + resolvedPath.generic_string() +
+                        errorDetail + "; rendering without a driver");
+                driverModelPath.reset();
+            } else {
+                driverModelPath = openbus::pathToUtf8(resolvedPath);
+            }
+        }
+    }
     VehicleSetupOptions trafficSetupOptions;
     trafficSetupOptions.vehicleConfigurationPath = resolvedConfig;
     const openbus::app::BusOverrideIdentity trafficOverrideIdentity{

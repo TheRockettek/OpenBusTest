@@ -528,7 +528,8 @@ void writeBusConfigurationJson(std::ostream& output, const BusConfiguration& con
                << "      \"max_force_N\": " << axle.maxForce << ",\n"
                << "      \"damper_rate_Ns_per_m\": " << axle.damperRate << ",\n"
                << "      \"steerable\": " << (axle.steerable ? "true" : "false") << ",\n"
-               << "      \"driven\": " << (axle.driven ? "true" : "false")
+               << "      \"driven\": " << (axle.driven ? "true" : "false") << ",\n"
+               << "      \"inverse_inertia\": " << axle.inverseInertia
                << "\n"
                   "    }";
     }

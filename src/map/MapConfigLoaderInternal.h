@@ -52,6 +52,8 @@ void parseUnscheduledVehicleGroups(const std::filesystem::path& path, MapAiTraff
 void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
                                       MapAiTrafficData& aiTraffic,
                                       ConfigurationDiagnostics& diagnostics);
+void parseMapAiTrafficHolidays(const std::filesystem::path& path, MapAiTrafficData& aiTraffic,
+                               ConfigurationDiagnostics& diagnostics);
 void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                             MapAiTrafficData& aiTraffic, ConfigurationDiagnostics& diagnostics);
 MapHumanModelList parseHumanModelListFile(const std::filesystem::path& path);

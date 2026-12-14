@@ -195,6 +195,9 @@ class MapRenderer {
     std::optional<openbus::map::MapTrafficRoute> buildTrafficRoute(int splineId) const;
     std::optional<openbus::map::MapTrafficRoute> buildTrafficRoute(int splineId,
                                                                    int pathTypeCode) const;
+    std::optional<openbus::map::MapTrafficRoute>
+    buildRailRoute(int splineId, std::size_t laneSelector = 0, std::size_t routeSeed = 0) const;
+    std::vector<openbus::map::MapTrafficLaneStart> railEntryLanes() const;
     std::optional<openbus::map::MapTrafficRoute> buildDrivingRoute(
         int splineId, std::size_t laneSelector = 0, std::size_t routeSeed = 0,
         double minimumTurnRadiusMeters = 0.0, openbus::map::MapTrafficVehicleFilter vehicle = {},
@@ -224,6 +227,7 @@ class MapRenderer {
                                   const std::vector<std::pair<int, int>>& activeTiles) const;
     std::vector<int> trafficSplineIds(int pathTypeCode) const;
     bool humanTrafficLaneNetworkReady() const noexcept;
+    bool railTrafficLaneNetworkReady() const noexcept;
     std::optional<openbus::map::MapPassengerPedestrianJourney>
     passengerPedestrianJourneyNear(const std::array<double, 3>& stopPosition, std::size_t seed,
                                    double maximumDistanceMeters = 25.0) const;

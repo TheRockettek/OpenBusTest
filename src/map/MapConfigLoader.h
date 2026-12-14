@@ -49,8 +49,17 @@ struct MapOpaqueSection {
     std::filesystem::path sourcePath;
 };
 
+struct MapTrainConsistEntry {
+    std::string reference;
+    std::optional<std::string> assetPath;
+    // The following 0/1 value is retained without interpreting its runtime semantics.
+    std::optional<int> flagValue;
+    std::size_t sourceLine = 0;
+};
+
 struct MapTrainConsistDefinition {
-    std::vector<std::string> vehicleAssetPaths;
+    std::vector<MapTrainConsistEntry> entries;
+    ConfigurationDiagnostics diagnostics;
     std::vector<MapOpaqueSection> unsupportedSections;
 };
 
@@ -102,6 +111,10 @@ struct MapGlobalMetadata {
     bool hasDynamicHelperActive = false;
     bool hasRealRail = false;
     bool hasLeftHandTraffic = false;
+    bool useLowAiList = false;
+    int aiPriorityScheduled = 1;
+    double aiPassengerFactorPercent = 100.0;
+    double aiMaxCountRandomPercent = 100.0;
 };
 
 struct MapTicketDefinition {
@@ -158,6 +171,11 @@ struct MapAiTrafficDensityGroup {
 
 std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule,
                                               double hour);
+// Global road/passenger curves average the values of adjacent points at an equal timestamp.
+std::optional<double>
+mapGlobalTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule, double hour);
+std::optional<double> mapScaleTrafficDensityByPercent(std::optional<double> density,
+                                                      double factorPercent);
 std::size_t mapTrafficPopulationForDensity(std::size_t basePopulation,
                                            std::optional<double> density);
 
@@ -232,6 +250,8 @@ struct MapAiTimetableRoute {
     std::vector<double> scheduledDepartureMinutes;
     // Profile index from the corresponding .ttl [addtrip], kept aligned with departures.
     std::vector<int> scheduledDepartureProfileIndices;
+    // .ttl [priority] values, aligned with scheduled departures.
+    std::vector<int> scheduledDeparturePriorities;
     std::vector<MapAiTimetableProfile> profiles;
 };
 
@@ -275,6 +295,7 @@ struct MapAiPassengerTimetable {
     std::vector<std::optional<MapAiTimetableRoute::Station>> stationRecords;
     std::vector<double> scheduledDepartureMinutes;
     std::vector<int> scheduledDepartureProfileIndices;
+    std::vector<int> scheduledDeparturePriorities;
     std::vector<MapAiTimetableProfile> profiles;
 };
 
@@ -289,6 +310,7 @@ struct MapAiTimetableCourse {
     std::string name;
     std::vector<MapAiTimetableCourseTrip> trips;
     bool userAllowed = false;
+    std::vector<int> priorityValues;
 };
 
 std::optional<std::size_t>
@@ -301,6 +323,11 @@ struct MapAiPassengerStopCall {
     std::optional<std::size_t> outgoingStationLinkIndex;
 };
 
+struct MapAiTrafficHolidayDate {
+    int dateCode = 0; // YYYYMMDD.
+    std::string label;
+};
+
 struct MapAiTrafficData {
     std::vector<MapTrafficDensityPoint> roadDensity;
     std::vector<MapTrafficDensityPoint> passengerDensity;
@@ -308,6 +335,7 @@ struct MapAiTrafficData {
     std::vector<std::string> unscheduledVehicleGroupNames;
     bool hasUnscheduledTrafficDensityFile = false;
     std::vector<MapAiTrafficDensityGroup> unscheduledTrafficDensityGroups;
+    std::vector<MapAiTrafficHolidayDate> holidayDates;
     std::vector<MapAiBusTypeDefinition> busTypes;
     std::vector<MapAiDepotDefinition> depots;
     std::vector<std::string> trainAssetPaths;
@@ -362,6 +390,11 @@ mapAiMaximumRoadTrafficPoolByGroup(const MapAiTrafficData& traffic,
 std::optional<double> mapAiRoadTrafficDensityAtHour(const MapAiTrafficData& traffic,
                                                     const std::vector<MapAiRoadVehicle>& vehicles,
                                                     double hour, int dayOfWeekMask);
+// Resolves weekday, Saturday, and Sunday classes from the selected simulation date and elapsed
+// time; exact-date holidays use the Sunday class.
+int mapAiTrafficDensityDayClassMaskAtElapsedSeconds(const MapAiTrafficData& traffic, int startYear,
+                                                    int startMonth, int startDay, double startHour,
+                                                    double elapsedSeconds);
 std::optional<double> mapAiMaximumRoadTrafficDensity(const MapAiTrafficData& traffic,
                                                      const std::vector<MapAiRoadVehicle>& vehicles);
 std::vector<std::string> mapAiRoadVehicleAssetPaths(const MapAiTrafficData& traffic);

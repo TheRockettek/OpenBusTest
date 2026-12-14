@@ -120,6 +120,7 @@ openbus_add_module(openbus_config
         config/TextureSurfaceConfigLoader.cpp
         config/VehicleCatalog.cpp
         config/VehicleConfigLoader.cpp
+        config/VehicleGeometry.cpp
         config/WeatherPresetLoader.cpp
     DEPENDS
         openbus_core
@@ -169,6 +170,7 @@ openbus_add_module(openbus_map
         map/MapCollisionBuilder.cpp
         map/MapCollisionStreamer.cpp
         map/MapAiTrafficData.cpp
+        map/MapAiTrafficHolidayLoader.cpp
         map/MapAiTrafficLoader.cpp
         map/MapConfigLoader.cpp
         map/MapTileLoader.cpp
@@ -181,6 +183,8 @@ openbus_add_module(openbus_map
         map/MapSplineProfile.cpp
         map/MapTrafficDrivingRuntime.cpp
         map/MapTrafficPassengerRuntime.cpp
+        map/MapRailConsistRuntime.cpp
+        map/MapRailVehicleRuntime.cpp
         map/MapTrafficRouteRuntime.cpp
         map/MapTrafficRuntime.cpp
         map/MapWaterGeometry.cpp
@@ -466,6 +470,9 @@ add_executable(OpenBus
     app/traffic/PlayerTimetableController.cpp
     app/traffic/PlayerTimetableDiagnostics.cpp
     app/traffic/PlayerTripPolicy.cpp
+    app/traffic/RenderLoopPlayerTram.cpp
+    app/traffic/RenderLoopRailTraffic.cpp
+    app/traffic/RenderLoopRailTrafficMotion.cpp
     app/traffic/ScheduledBusTiming.cpp
     app/traffic/RenderLoopTraffic.cpp
     app/main.cpp

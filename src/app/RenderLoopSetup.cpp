@@ -10,6 +10,7 @@
 #include "map/MapAssetValidation.h"
 #include "physics/BusConfiguration.h"
 #include "render/AssetRequestManager.h"
+#include "render/map/MapRenderer.h"
 
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
 #include "app/DiligentFrameRenderer.h"
@@ -84,6 +85,26 @@ void RenderLoop::updateOnFoot(const World& world, double elapsedSeconds) {
     const auto pressed = [&](int key) {
         return acceptInput && glfwGetKey(window_, key) == GLFW_PRESS;
     };
+    if (playerTramVehicle_ != nullptr) {
+        const auto control = openbus::map::makeMapRailVehicleControl(
+            playerTramDriving_, acceptInput && !pauseMenuOpen_, pressed(GLFW_KEY_W),
+            pressed(GLFW_KEY_S));
+        updatePlayerTram(control, std::clamp(elapsedSeconds, 0.0, 0.25));
+        if (playerTramMotion_) {
+            const auto pose = openbus::map::sampleMapRailVehicleMotion(*playerTramMotion_);
+            if (pose) {
+                constexpr double followDistanceMeters = 4.0;
+                onFootState_.feetPosition = pose->position;
+                freeCameraPose_.position = {
+                    pose->position[0] - std::cos(pose->headingRadians) * followDistanceMeters,
+                    pose->position[1] - std::sin(pose->headingRadians) * followDistanceMeters,
+                    pose->position[2] + 2.5};
+                freeCameraPose_.yawRadians = pose->headingRadians;
+            }
+        }
+        previousJumpKeyState_ = false;
+        return;
+    }
     const bool jump = pressed(GLFW_KEY_SPACE);
     const double movementSpeedMultiplier =
         pressed(GLFW_KEY_LEFT_SHIFT) || pressed(GLFW_KEY_RIGHT_SHIFT) ? 2.0 : 1.0;
@@ -104,7 +125,7 @@ std::array<double, 3> RenderLoop::streamingPosition(const BusSimulation& simulat
 
 std::optional<SpawnBusRequest> RenderLoop::consumeSpawnBusRequest() {
     if (!spawnBusRequestPending_ || vehicleCatalog_.empty() || !mapVehicleConfig_ ||
-        mapBusVehicle_ != nullptr || mapEntryPoints_.empty()) {
+        mapBusVehicle_ != nullptr || playerTramVehicle_ != nullptr || mapEntryPoints_.empty()) {
         spawnBusRequestPending_ = false;
         return std::nullopt;
     }
@@ -264,7 +285,15 @@ void RenderLoop::updateAutomaticMapHofSelection() {
     autoMapDepotIndex_.reset();
     autoMapDepotMatchedRouteCount_ = 0;
     autoMapDepotVehicleMatch_ = false;
+    autoMapDepotStandardMatch_ = false;
+    const std::string standardDepotName =
+        mapRenderer_ == nullptr ? std::string{}
+                                : mapRenderer_->mapDefinition().metadata.standardDepot;
     if (vehicleDepotCatalog_.empty()) {
+        if (!standardDepotName.empty()) {
+            gameLog.Warning("Map [standarddepot] '" + standardDepotName +
+                            "' cannot be selected because no installed HOF files were found.");
+        }
         return;
     }
 
@@ -284,6 +313,55 @@ void RenderLoop::updateAutomaticMapHofSelection() {
         autoMapDepotMatchedRouteCount_ = selection.matchingRouteCount;
         autoMapDepotVehicleMatch_ = selection.selectedForVehicle;
     };
+
+    if (!standardDepotName.empty()) {
+        std::vector<openbus::app::MapStandardDepotCandidate> standardDepotCandidates;
+        for (std::size_t index = 0; index < vehicleDepotCatalog_.size(); ++index) {
+            const openbus::config::VehicleDepot& depot = vehicleDepotCatalog_[index];
+            if (!openbus::app::mapStandardDepotNameMatchesHof(standardDepotName, depot.name)) {
+                continue;
+            }
+            try {
+                const openbus::config::HofData hof = openbus::config::loadHofData(depot.path);
+                const std::size_t matchedRoutes =
+                    passengerNetwork_.routes.empty()
+                        ? 0
+                        : openbus::app::matchingPlayerTimetableRouteCount(passengerNetwork_.routes,
+                                                                          hof);
+                const bool selectedForVehicle =
+                    std::find(vehicleDepotIndices.begin(), vehicleDepotIndices.end(), index) !=
+                    vehicleDepotIndices.end();
+                standardDepotCandidates.push_back(
+                    {index, depot.name, matchedRoutes, selectedForVehicle});
+            } catch (const std::exception& error) {
+                gameLog.Warning("Skipping configured standard-depot HOF '" +
+                                pathToUtf8(depot.path) + "': " + error.what());
+            }
+        }
+        const openbus::app::MapStandardDepotSelection standardSelection =
+            openbus::app::selectMapStandardDepotHof(standardDepotName, standardDepotCandidates);
+        if (standardSelection.depotIndex) {
+            autoMapDepotIndex_ = standardSelection.depotIndex;
+            autoMapDepotMatchedRouteCount_ = standardSelection.matchingRouteCount;
+            autoMapDepotVehicleMatch_ = standardSelection.selectedForVehicle;
+            autoMapDepotStandardMatch_ = true;
+            gameLog.Log("Selected HOF '" +
+                        vehicleDepotCatalog_[*standardSelection.depotIndex].name +
+                        "' from map [standarddepot] '" + standardDepotName +
+                        "'; matching timetable routes=" +
+                        std::to_string(standardSelection.matchingRouteCount) + ".");
+            return;
+        }
+        if (standardDepotCandidates.empty()) {
+            gameLog.Warning(
+                "Map [standarddepot] '" + standardDepotName +
+                "' did not match a usable installed HOF; using automatic HOF matching.");
+        } else if (standardSelection.ambiguous) {
+            gameLog.Warning("Map [standarddepot] '" + standardDepotName +
+                            "' matches multiple installed HOFs without a unique selection; "
+                            "using automatic HOF matching.");
+        }
+    }
 
     std::optional<std::size_t> failedVehicleDepotIndex;
     if (vehicleDepotIndices.size() == 1) {

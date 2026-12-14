@@ -47,6 +47,10 @@ class MapSceneLoader {
         return loadFinished_ && !humanTrafficLaneNetworkDirty &&
                !pendingHumanTrafficLaneNetworkFinalization_.valid();
     }
+    bool railTrafficLaneNetworkReady() const noexcept {
+        return loadFinished_ && !railTrafficLaneNetworkDirty &&
+               !pendingRailTrafficLaneNetworkFinalization_.valid();
+    }
     // Loads render assets for active tiles that have not been loaded yet.
     TileLoadStatus loadActiveTiles(const std::vector<std::pair<int, int>>& tileCoordinates,
                                    const openbus::map::MapTileCoordinate& priorityCenter,
@@ -267,14 +271,17 @@ class MapSceneLoader {
     std::size_t splinePlacementsParsed = 0;
     bool roadTrafficLaneNetworkDirty = false;
     bool humanTrafficLaneNetworkDirty = false;
+    bool railTrafficLaneNetworkDirty = false;
     std::future<openbus::map::MapTrafficLaneNetwork> pendingRoadTrafficLaneNetworkFinalization_;
     std::future<openbus::map::MapTrafficLaneNetwork> pendingHumanTrafficLaneNetworkFinalization_;
+    std::future<openbus::map::MapTrafficLaneNetwork> pendingRailTrafficLaneNetworkFinalization_;
     bool terrainLoadPhaseLogged = false;
     std::unordered_map<int, IndexedSceneryObject> sceneryObjectsById;
     std::unordered_map<int, IndexedAttachedObject> attachedObjectsById;
     std::unordered_map<int, std::size_t> splineAttachmentTileById;
     std::unordered_map<int, std::unordered_set<std::size_t>> mapWideRoadSceneryPathIndexes;
     std::unordered_map<int, std::unordered_set<std::size_t>> mapWideHumanSceneryPathIndexes;
+    std::unordered_map<int, std::unordered_set<std::size_t>> mapWideRailSceneryPathIndexes;
     std::unordered_map<std::uint64_t, openbus::map::WaterData> indexedTrafficWaterByTile;
     std::unordered_map<int, MapObjectRecordKind> mapObjectRecordKindsById;
     std::unordered_set<int> ambiguousMapObjectIds;

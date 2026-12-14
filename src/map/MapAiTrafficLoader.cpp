@@ -377,7 +377,6 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
     const std::vector<std::string> lines = splitLines(decodeText(path));
     std::optional<std::size_t> currentGroup;
     std::optional<std::size_t> currentSchedule;
-    bool hasDaySchedule = false;
     bool invalidDaySchedule = false;
     bool skippedTemplateLine = false;
     const auto readValue = [&](std::size_t& cursor) -> std::optional<std::string> {
@@ -405,7 +404,6 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
         if (section == "[group]") {
             currentGroup.reset();
             currentSchedule.reset();
-            hasDaySchedule = false;
             invalidDaySchedule = false;
             skippedTemplateLine = false;
             const auto name = readValue(cursor);
@@ -422,7 +420,6 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
             aiTraffic.unscheduledTrafficDensityGroups.push_back({*name, factor, {}});
             currentGroup = aiTraffic.unscheduledTrafficDensityGroups.size() - 1;
         } else if (section == "[set_day_of_week]") {
-            hasDaySchedule = true;
             currentSchedule.reset();
             invalidDaySchedule = true;
             skippedTemplateLine = false;
@@ -456,15 +453,15 @@ void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
                 }
                 continue;
             }
-            if (!currentSchedule.has_value() && !hasDaySchedule) {
-                aiTraffic.unscheduledTrafficDensityGroups[*currentGroup].schedules.push_back(
-                    {0, {}});
-                currentSchedule =
-                    aiTraffic.unscheduledTrafficDensityGroups[*currentGroup].schedules.size() - 1;
-            }
-            if (invalidDaySchedule || !currentSchedule.has_value()) {
-                diagnostics.warning(sectionLine + 1, "trafficdensity",
-                                    "ignored density point after an invalid weekday mask");
+            if (!currentSchedule.has_value()) {
+                if (!invalidDaySchedule) {
+                    diagnostics.warning(
+                        sectionLine + 1, "trafficdensity",
+                        "ignored density point without a preceding [set_day_of_week] record");
+                } else {
+                    diagnostics.warning(sectionLine + 1, "trafficdensity",
+                                        "ignored density point after an invalid weekday mask");
+                }
                 continue;
             }
             aiTraffic.unscheduledTrafficDensityGroups[*currentGroup]
@@ -975,8 +972,29 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
         MapAiTimetableCourse course;
         course.name = pathToUtf8(linePath.stem());
         std::unordered_set<std::string> unsupportedTripWarnings;
+        std::vector<std::pair<std::size_t, std::size_t>> routePriorityTargets;
+        std::vector<std::pair<std::size_t, std::size_t>> passengerPriorityTargets;
         for (std::size_t lineIndex = 0; lineIndex < lineLines.size(); ++lineIndex) {
             const std::string section = lowerAscii(trim(lineLines[lineIndex]));
+            if (section == "[priority]") {
+                std::size_t valueLine = lineIndex + 1;
+                while (valueLine < lineLines.size() && trim(lineLines[valueLine]).empty()) {
+                    ++valueLine;
+                }
+                int priority = 0;
+                if (valueLine < lineLines.size() &&
+                    !isSectionHeaderLine(trim(lineLines[valueLine])) &&
+                    parseInteger(trim(lineLines[valueLine]), priority) && priority >= 0 &&
+                    priority <= 255) {
+                    course.priorityValues.push_back(priority);
+                    lineIndex = valueLine;
+                } else {
+                    diagnostics.warning(lineIndex + 1, "priority",
+                                        "expected a timetable priority from 0 through 255 in " +
+                                            pathToUtf8(linePath.filename()));
+                }
+                continue;
+            }
             if (section == "[userallowed]") {
                 course.userAllowed = true;
                 continue;
@@ -1045,44 +1063,72 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
                 if (route != aiTraffic.timetableRoutes.end()) {
                     route->scheduledDepartureMinutes.push_back(departureMinutes);
                     route->scheduledDepartureProfileIndices.push_back(tripIndex);
+                    route->scheduledDeparturePriorities.push_back(1);
+                    routePriorityTargets.emplace_back(
+                        static_cast<std::size_t>(route - aiTraffic.timetableRoutes.begin()),
+                        route->scheduledDepartureMinutes.size() - 1);
                 }
                 if (passengerTimetable != aiTraffic.passengerTimetables.end()) {
                     passengerTimetable->scheduledDepartureMinutes.push_back(departureMinutes);
                     passengerTimetable->scheduledDepartureProfileIndices.push_back(tripIndex);
+                    passengerTimetable->scheduledDeparturePriorities.push_back(1);
+                    passengerPriorityTargets.emplace_back(
+                        static_cast<std::size_t>(passengerTimetable -
+                                                 aiTraffic.passengerTimetables.begin()),
+                        passengerTimetable->scheduledDepartureMinutes.size() - 1);
                 }
             }
             lineIndex = next > 0 ? next - 1 : lineIndex;
         }
         if (!course.trips.empty()) {
+            const int coursePriority =
+                course.priorityValues.empty() ? 1 : course.priorityValues.back();
+            for (const auto& [routeIndex, departureIndex] : routePriorityTargets) {
+                aiTraffic.timetableRoutes[routeIndex].scheduledDeparturePriorities[departureIndex] =
+                    coursePriority;
+            }
+            for (const auto& [timetableIndex, departureIndex] : passengerPriorityTargets) {
+                aiTraffic.passengerTimetables[timetableIndex]
+                    .scheduledDeparturePriorities[departureIndex] = coursePriority;
+            }
             aiTraffic.timetableCourses.push_back(std::move(course));
         }
     }
     coursesTrace.finish();
-    const auto sortDepartures = [](std::vector<double>& minutes, std::vector<int>& profileIndices) {
-        if (minutes.size() != profileIndices.size()) {
-            throw std::logic_error("Timetable departures and profile indices lost alignment");
+    const auto sortDepartures = [](std::vector<double>& minutes, std::vector<int>& profileIndices,
+                                   std::vector<int>& priorities) {
+        if (minutes.size() != profileIndices.size() || minutes.size() != priorities.size()) {
+            throw std::logic_error("Timetable departures, profiles, and priorities lost alignment");
         }
-        std::vector<std::pair<double, int>> departures;
+        struct Departure {
+            double minutes = 0.0;
+            int profileIndex = 0;
+            int priority = 1;
+        };
+        std::vector<Departure> departures;
         departures.reserve(minutes.size());
         for (std::size_t index = 0; index < minutes.size(); ++index) {
-            departures.emplace_back(minutes[index], profileIndices[index]);
+            departures.push_back({minutes[index], profileIndices[index], priorities[index]});
         }
         std::stable_sort(
             departures.begin(), departures.end(),
-            [](const auto& left, const auto& right) { return left.first < right.first; });
+            [](const auto& left, const auto& right) { return left.minutes < right.minutes; });
         for (std::size_t index = 0; index < departures.size(); ++index) {
-            minutes[index] = departures[index].first;
-            profileIndices[index] = departures[index].second;
+            minutes[index] = departures[index].minutes;
+            profileIndices[index] = departures[index].profileIndex;
+            priorities[index] = departures[index].priority;
         }
     };
     openbus::rendering::TraceScope departureSortTrace("map",
                                                       "MapConfigLoader.timetables.sortDepartures");
     for (MapAiTimetableRoute& route : aiTraffic.timetableRoutes) {
-        sortDepartures(route.scheduledDepartureMinutes, route.scheduledDepartureProfileIndices);
+        sortDepartures(route.scheduledDepartureMinutes, route.scheduledDepartureProfileIndices,
+                       route.scheduledDeparturePriorities);
     }
     for (MapAiPassengerTimetable& timetable : aiTraffic.passengerTimetables) {
         sortDepartures(timetable.scheduledDepartureMinutes,
-                       timetable.scheduledDepartureProfileIndices);
+                       timetable.scheduledDepartureProfileIndices,
+                       timetable.scheduledDeparturePriorities);
     }
     departureSortTrace.finish();
 
@@ -1220,6 +1266,7 @@ void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
         route.stationIds = timetable.stationIds;
         route.scheduledDepartureMinutes = timetable.scheduledDepartureMinutes;
         route.scheduledDepartureProfileIndices = timetable.scheduledDepartureProfileIndices;
+        route.scheduledDeparturePriorities = timetable.scheduledDeparturePriorities;
         route.profiles = timetable.profiles;
         bool completeRoute = true;
         for (std::size_t stationIndex = 0; stationIndex < calls.size(); ++stationIndex) {

@@ -3632,6 +3632,11 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(transformedNightmap[0] <= 5 && transformedNightmap[1] >= 250 &&
                 transformedNightmap[2] <= 5,
             "Diligent nightmap did not follow the transformed material UVs");
+    auxiliaryUv.nightMapScale = {0.5F, 0.5F};
+    const auto independentlyScaledNightmap = readFixedUv(auxiliaryUv, darkLighting);
+    require(independentlyScaledNightmap[2] > independentlyScaledNightmap[0] + 30 &&
+                independentlyScaledNightmap[2] > independentlyScaledNightmap[1] + 30,
+            "Diligent nightmap did not apply its independent UV scale");
     const std::array<std::uint8_t, 16> alphaUvPattern = {
         255, 255, 255, 0, 255, 255, 255, 255, 255, 255, 255, 0, 255, 255, 255, 0,
     };
@@ -4482,16 +4487,18 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     };
     const auto terrainFilePath = textureDirectory / "diligent-terrain.terrain";
-    std::array<std::uint8_t, 20> terrainFileBytes = {};
-    const auto writeLittleEndianU32 = [&](std::size_t offset, std::uint32_t value) {
-        terrainFileBytes[offset] = static_cast<std::uint8_t>(value & 0xFFU);
-        terrainFileBytes[offset + 1] = static_cast<std::uint8_t>((value >> 8U) & 0xFFU);
-        terrainFileBytes[offset + 2] = static_cast<std::uint8_t>((value >> 16U) & 0xFFU);
-        terrainFileBytes[offset + 3] = static_cast<std::uint8_t>((value >> 24U) & 0xFFU);
+    std::array<std::uint8_t, 40> terrainFileBytes = {};
+    const auto writeLittleEndianU32 = [](std::uint8_t* bytes, std::size_t offset,
+                                         std::uint32_t value) {
+        bytes[offset] = static_cast<std::uint8_t>(value & 0xFFU);
+        bytes[offset + 1] = static_cast<std::uint8_t>((value >> 8U) & 0xFFU);
+        bytes[offset + 2] = static_cast<std::uint8_t>((value >> 16U) & 0xFFU);
+        bytes[offset + 3] = static_cast<std::uint8_t>((value >> 24U) & 0xFFU);
     };
-    writeLittleEndianU32(0, 1);
-    for (std::size_t index = 0; index < 4; ++index) {
-        writeLittleEndianU32(4 + index * 4, std::bit_cast<std::uint32_t>(0.0F));
+    writeLittleEndianU32(terrainFileBytes.data(), 0, 2);
+    for (std::size_t index = 0; index < 9; ++index) {
+        writeLittleEndianU32(terrainFileBytes.data(), 4 + index * 4,
+                             std::bit_cast<std::uint32_t>(0.0F));
     }
     {
         std::ofstream output(terrainFilePath, std::ios::binary);
@@ -4508,10 +4515,16 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     std::filesystem::copy_file(imagePath, detailTexturePath,
                                std::filesystem::copy_options::overwrite_existing);
     const auto waterFilePath = textureDirectory / "diligent-water.water";
+    std::array<std::uint8_t, 20> waterFileBytes = {};
+    writeLittleEndianU32(waterFileBytes.data(), 0, 1);
+    for (std::size_t index = 0; index < 4; ++index) {
+        writeLittleEndianU32(waterFileBytes.data(), 4 + index * 4,
+                             std::bit_cast<std::uint32_t>(0.0F));
+    }
     {
         std::ofstream output(waterFilePath, std::ios::binary);
-        output.write(reinterpret_cast<const char*>(terrainFileBytes.data()),
-                     static_cast<std::streamsize>(terrainFileBytes.size()));
+        output.write(reinterpret_cast<const char*>(waterFileBytes.data()),
+                     static_cast<std::streamsize>(waterFileBytes.size()));
         require(static_cast<bool>(output), "Failed to write Diligent map water fixture");
     }
     const auto splineDirectory = textureDirectory / "Splines";
@@ -4595,22 +4608,27 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                                                   textureDirectory, 0) == 1,
             "Diligent map tile set did not load selected terrain from map metadata");
     const auto fileBackedLayers = fileBackedTileSet.activeTiles()[0]->terrainLayers();
+    const std::array<float, 2> expectedNightMapScale = {0.5F, 0.5F};
     require(fileBackedLayers.size() == 2 && fileBackedLayers[0].mesh == fileBackedLayers[1].mesh &&
                 fileBackedLayers[0].texture == fileBackedLayers[1].texture &&
-                fileBackedLayers[0].detailMapTexture != nullptr &&
-                fileBackedLayers[0].nightMapTexture == nullptr &&
-                fileBackedLayers[1].transMapTexture != nullptr &&
-                fileBackedLayers[1].nightMapTexture == nullptr &&
+                fileBackedLayers[0].detailMapTexture != nullptr,
+            "Diligent file-backed terrain did not load shared terrain layers");
+    require(fileBackedLayers[1].transMapTexture != nullptr &&
                 fileBackedLayers[1].material.flipTransmapY &&
-                fileBackedLayers[1].material.transMapScale[0] == 1.0F &&
-                fileBackedLayers[1].material.transMapScale[1] == 1.0F &&
-                fileBackedTileSet.activeTiles()[0]->water() != nullptr &&
-                fileBackedTileSet.activeTiles()[0]->water()->texture != nullptr &&
-                fileBackedTileSet.activeTiles()[0]->water()->material.alphaMode ==
-                    DiligentAlphaMode::Blend &&
-                fileBackedTileSet.activeTiles()[0]->water()->material.baseColor[3] == 0.62F &&
-                !fileBackedTileSet.activeTiles()[0]->water()->material.depthWrite,
-            "Diligent file-backed terrain did not load layered terrain and transparent water");
+                fileBackedLayers[1].material.transMapScale[0] == expectedNightMapScale[0] &&
+                fileBackedLayers[1].material.transMapScale[1] == expectedNightMapScale[1],
+            "Diligent file-backed terrain did not load its alpha mask");
+    const DiligentMapMeshBatch* fileBackedWater = fileBackedTileSet.activeTiles()[0]->water();
+    require(fileBackedWater != nullptr && fileBackedWater->texture != nullptr &&
+                fileBackedWater->material.alphaMode == DiligentAlphaMode::Blend &&
+                fileBackedWater->material.baseColor[3] == 0.62F &&
+                !fileBackedWater->material.depthWrite,
+            "Diligent file-backed terrain did not load transparent water");
+    require(fileBackedLayers[0].nightMapTexture != nullptr &&
+                fileBackedLayers[0].material.nightMapScale == expectedNightMapScale &&
+                fileBackedLayers[1].nightMapTexture != nullptr &&
+                fileBackedLayers[1].material.nightMapScale == expectedNightMapScale,
+            "Diligent file-backed terrain did not bind tile lightmaps with full-tile UVs");
     require(fileBackedTileSet.updateTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
                                                   textureDirectory, 0) == 0,
             "Diligent map tile set redundantly reloaded a cached map tile");

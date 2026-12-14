@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -92,6 +93,12 @@ struct VehicleCouplingReference {
     bool flag = false;
 };
 
+struct VehicleContactShoeMetadata {
+    std::uint8_t firstValue = 0;
+    std::array<double, 4> numericValues = {};
+    std::uint8_t lastValue = 0;
+};
+
 enum class VehicleControlCableSide { Left, Right, Center };
 
 struct VehicleControlCable {
@@ -111,6 +118,12 @@ struct VehicleConfig {
     std::optional<std::array<std::string, 3>> inverseFriendlyName;
     std::string description;
     std::optional<int> vehicleType;
+    bool hasFixedMarker = false;
+    bool hasScriptShareMarker = false;
+    std::optional<std::array<double, 2>> rowdyFactorInputs;
+    std::optional<std::array<double, 3>> sinusInputs;
+    std::optional<std::array<double, 7>> railBodyOscillationInputs;
+    std::vector<VehicleContactShoeMetadata> contactShoes;
     std::filesystem::path modelPath;
     std::vector<VehicleCamera> cameras;
     std::vector<VehicleViewEntry> scheduleViews;
@@ -130,6 +143,10 @@ struct VehicleConfig {
     bool hasAiDeltaHeight = false;
     double inverseMinimumTurnRadius = 0.0;
     bool hasInverseMinimumTurnRadius = false;
+    // Parsed AI parameters; the current AI runtime does not consume them.
+    std::array<double, 5> aiBrakePerformance = {1.6, 0.6, 0.3, 0.2, 0.0};
+    bool hasAiBrakePerformance = false;
+    std::optional<int> aiVehicleType;
     std::optional<std::array<std::string, 2>> frontCouplingPayload;
     std::optional<std::array<double, 3>> frontCouplingPoint;
     std::optional<std::array<double, 3>> rearCouplingPoint;
@@ -202,36 +219,49 @@ struct VehicleRegistrationSelection {
     std::optional<std::string> registration;
 };
 
+// Parses a vehicle or bus file and collects file and record errors in diagnostics.
 VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, VehicleFileKind kind,
                                 bool convertScripts = true);
+// Returns the valid longitudinal vehicle footprint including its authored origin offset.
+std::optional<double>
+vehicleLongitudinalFootprintMeters(const VehicleConfig& configuration) noexcept;
 // Loads passenger positions from a cabin file into the supplied configuration.
 void loadPassengerCabinConfiguration(VehicleConfig& configuration);
 // Loads a configuration's referenced variable/constant files and prepares its OSC script paths.
 void prepareScriptConfiguration(VehicleConfig& configuration, bool convertScripts = true);
+// Returns the shortest directed path through passenger links, or empty if no route exists.
 std::vector<int> passengerPathRoute(const std::vector<PassengerPathPoint>& points,
                                     const std::vector<PassengerPathLink>& links, int fromPoint,
                                     int toPoint);
+// Selects the best reachable exit for a seat, falling back to the nearest exit by distance.
 std::optional<std::size_t> passengerExitDoorForSeat(const VehicleConfig& configuration,
                                                     std::size_t seatIndex,
                                                     std::size_t maximumDoorCount);
+// Maps each nonzero path segment to its link at normalized cumulative 3D progress.
 std::vector<std::pair<double, std::optional<std::size_t>>>
 passengerPathLinkProgressProfile(const std::vector<std::array<double, 3>>& path,
                                  const std::vector<std::optional<std::size_t>>& segmentLinks);
+// Looks up the link at finite progress, clamping progress to the range [0, 1].
 std::optional<std::size_t>
 passengerPathLinkAtProgress(const std::vector<std::array<double, 3>>& path,
                             const std::vector<std::optional<std::size_t>>& segmentLinks,
                             double progress);
+// Returns the paired number/registration count, or the longer list when only one exists.
 std::size_t registrationOptionCount(const VehicleConfig& configuration);
 // Selects the parallel number/plate entry, wrapping within their paired range.
 void selectRegistrationAtIndex(VehicleConfig& configuration, std::size_t index);
+// Resolves list-backed or free-entry identifiers using the configuration's registration mode.
 VehicleRegistrationSelection vehicleRegistrationSelectionAtIndex(const VehicleConfig& configuration,
                                                                  std::size_t index,
                                                                  std::string_view freeVehicleNumber,
                                                                  std::string_view freeRegistration);
+// Returns the array index of the requested driver-camera ordinal, if present.
 std::optional<std::size_t>
 vehicleCameraArrayIndexForDriverView(const std::vector<VehicleCamera>& cameras, int viewIndex);
+// Prefers the AI sound file for AI vehicles and otherwise returns the regular sound file.
 std::filesystem::path soundConfigPathForVehicle(const VehicleConfig& configuration,
                                                 bool isAiVehicle);
+// Applies the configured AI height offset without changing other placement values.
 VehiclePlacement placementForVehicle(const VehicleConfig& configuration,
                                      const VehiclePlacement& placement, bool isAiVehicle);
 
@@ -239,6 +269,7 @@ namespace openbus::scripting {
 class Vehicle;
 }
 
+// Loads a vehicle model configuration with the supplied vehicle script variables.
 ModelConfig loadVehicleModelConfig(const std::filesystem::path& configPath,
                                    const std::filesystem::path& modelRoot,
                                    openbus::scripting::Vehicle& variables);

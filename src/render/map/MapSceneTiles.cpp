@@ -75,6 +75,12 @@ void MapSceneLoader::indexSceneryTrafficPathsMapWide() {
                 impl_->humanTrafficLaneNetwork.addSegment(std::move(segment));
                 mapWideHumanSceneryPathIndexes[objectId].insert(path.pathIndex);
                 humanTrafficLaneNetworkDirty = true;
+            } else if (path.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+                segment.pathWidthMeters =
+                    std::isfinite(path.widthMeters) ? std::max(1.0, path.widthMeters) : 1.0;
+                impl_->railTrafficLaneNetwork.addSegment(std::move(segment));
+                mapWideRailSceneryPathIndexes[objectId].insert(path.pathIndex);
+                railTrafficLaneNetworkDirty = true;
             }
         }
     };
@@ -959,6 +965,33 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                     if (!indexedMapWide) {
                         humanTrafficLaneNetworkDirty = true;
                         impl_->humanTrafficLaneNetwork.addSegment(std::move(lane));
+                    }
+                } else if (path.pathTypeCode == openbus::map::MAP_SPLINE_PATH_TYPE_RAIL) {
+                    openbus::map::MapTrafficRouteSegment lane;
+                    lane.points = segment.points;
+                    lane.spline.tileX = tileX;
+                    lane.spline.tileY = tileY;
+                    lane.spline.coordinates = map.coordinates;
+                    if (mapObjectId.has_value()) {
+                        lane.spline.placement.splineId = *mapObjectId;
+                        lane.sceneryPathIndex = path.pathIndex;
+                    }
+                    lane.pathWidthMeters =
+                        std::isfinite(path.widthMeters) ? std::max(1.0, path.widthMeters) : 1.0;
+                    lane.trafficSignal = pathSignal;
+                    if (placementRules != nullptr) {
+                        lane.pathRules =
+                            openbus::map::mapTrafficRulesForPath(*placementRules, path.pathIndex);
+                    }
+                    const auto indexedPaths =
+                        mapObjectId ? mapWideRailSceneryPathIndexes.find(*mapObjectId)
+                                    : mapWideRailSceneryPathIndexes.end();
+                    const bool indexedMapWide =
+                        indexedPaths != mapWideRailSceneryPathIndexes.end() &&
+                        indexedPaths->second.contains(path.pathIndex);
+                    if (!indexedMapWide) {
+                        railTrafficLaneNetworkDirty = true;
+                        impl_->railTrafficLaneNetwork.addSegment(std::move(lane));
                     }
                 }
                 impl_->sceneryTrafficPathSegments.push_back(segment);

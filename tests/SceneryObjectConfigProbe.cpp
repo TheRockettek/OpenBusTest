@@ -99,6 +99,7 @@ int main(int argc, char** argv) {
     const std::filesystem::path negativeSurfaceTexturePath = directory / "negative_surface.dds";
     const std::filesystem::path moistureSurfaceTexturePath = directory / "moisture.dds";
     const std::filesystem::path missingSurfaceTexturePath = directory / "missing_surface.png";
+    const std::filesystem::path railPathPath = directory / "rail-switch.sco";
     const std::string statusLogPathText = statusLogPath.string();
 #ifdef _WIN32
     if (_putenv_s("OPENBUS_LOG_FILE", statusLogPathText.c_str()) != 0) {
@@ -157,6 +158,16 @@ int main(int argc, char** argv) {
                   "1\n2\n3\n4\n5\n6\n7\n8\n0\n2.5\n0\n0\n"
                   "[use_traffic_light]\n0\n"
                   "[traffic_light_stop]\n0\n1\n1\n";
+    }
+    {
+        std::ofstream output(railPathPath);
+        if (!output) {
+            std::cerr << "failed: create rail scenery path fixture\n";
+            openbus::probe::removeProbeDirectory(directory);
+            return 1;
+        }
+        output << "[path]\n"
+                  "5\n-2\n0.1\n90\n0\n10\n0\n0\n2\n3.65\n0\n0\n";
     }
     {
         std::ofstream output(cycleFallbackPath);
@@ -323,6 +334,7 @@ int main(int argc, char** argv) {
         moistureSurface << "[moisture]\n";
     }
     const SceneryObjectConfig configuration = loadSceneryObjectFile(path);
+    const SceneryObjectConfig railPathConfiguration = loadSceneryObjectFile(railPathPath);
     const SceneryObjectConfig singleStopConfiguration = loadSceneryObjectFile(singleStopPath);
     const SceneryObjectConfig cycleFallbackConfiguration =
         loadSceneryObjectFile(cycleFallbackPath);
@@ -382,6 +394,10 @@ int main(int argc, char** argv) {
     openbus::probe::removeProbeDirectory(directory);
 
     bool valid = require(configuration.trafficPaths.size() == 2, "path sections parsed");
+    valid &= require(railPathConfiguration.trafficPaths.size() == 1 &&
+                         railPathConfiguration.trafficPaths.front().pathTypeCode == 2.0 &&
+                         railPathConfiguration.trafficPaths.front().widthMeters == 3.65,
+                     "rail scenery path type and width are retained");
     valid &= require(!configuration.noMapLighting && statusConfiguration.noMapLighting,
                      "[nomaplighting] is opt-in and retained in the SCO configuration");
     valid &= require(statusConfiguration.busStop && !statusConfiguration.diagnostics.hasErrors() &&

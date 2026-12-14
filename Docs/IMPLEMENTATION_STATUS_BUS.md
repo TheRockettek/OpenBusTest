@@ -6,7 +6,7 @@ Scope: the vehicle `.bus` file, its model CFG, and the passenger-cabin/path file
 
 | Keyword / family | Status | Current boundary |
 | --- | --- | --- |
-| `[fixed]`, `[scriptshare]` | Not implemented | BUS-level fixed/static selection and shared-script semantics are not applied. |
+| `[fixed]`, `[scriptshare]` | Parsed only | Marker presence is retained; fixed/static selection and shared-script semantics are not applied. |
 | `[view_schedule]`, `[view_ticketselling]` | Partial | Parameterless markers retain the preceding driver-camera index; labelled index records and repeated entries are also retained. Runtime schedule/ticket view selection is not implemented. |
 | `[friendlyname_inv]` | Parsed only | Its three strings are retained separately; native lookup and selection behavior is not implemented. |
 | `[couple_front]` | Parsed only | Its two payload strings are retained verbatim; native front-coupling behavior is not implemented. |
@@ -14,22 +14,25 @@ Scope: the vehicle `.bus` file, its model CFG, and the passenger-cabin/path file
 | `[rollwiderstand]` | Active subset | A non-negative authored force in newtons opposes longitudinal motion; negative values are rejected, and when absent the previous mass-scaled OpenBus fallback is retained. Native OMSI physics parity remains unverified. |
 | `[rot_pnt_long]` | Partial | When `[inv_min_turnradius]` is present, the authored longitudinal point sets the steering-joint limit using its distance from the steerable axle (minimum 1 m; angle clamped to 10-60 degrees). Without it, the existing wheelbase-derived limit is preserved. Native parity remains unverified. |
 | `[ai_deltaheight]` | Active subset | Applied as a vertical offset to AI vehicle placement, including map-route updates; player vehicles are unchanged. Native OMSI sign/unit parity still needs live validation. |
-| `[rowdy_factor]`, `[boogies]`, `[ai_brakeperformance]`, `[ai_veh_type]`, `[sinus]` | Unsupported | Recognized with explicit diagnostics; family-specific behavior is absent. |
-| BUS/vehicle `[fixed]`, `[scriptshare]`, `[new_attachment]` | Out of scope | Recognized with explicit diagnostics; no shared-script, fixed-selection, or vehicle-attachment behavior is applied. |
+| `[rowdy_factor]`, `[sinus]`, `[rail_body_osc]` | Parsed only | Their two, three, and seven numeric inputs are retained respectively; native value transformations and runtime behavior are not implemented. |
+| `[contact_shoe]` | Parsed only | The bounded byte/four-float/byte record is retained; generated script-variable bindings and rail/trolley contact behavior are not implemented. |
+| `[boogies]` | Unsupported | Recognized with explicit diagnostics; native parsing is gated by a global setting, and bogie behavior is absent. |
+| `[ai_brakeperformance]`, `[ai_veh_type]` | Parsed only | The five braking values and bounded category value are retained as metadata; AI braking/category behavior is not implemented. |
+| BUS/vehicle `[new_attachment]` | Out of scope | Recognized with explicit diagnostics; vehicle attachment behavior is not applied. |
 | `[coupling_front]`, `[coupling_back]`, `[coupling_front_character]`, `[couple_back]`, `[couple_front_open_for_sound]` | Partial | Type-1 rear sections are automatically spawned for player buses, placed from authored anchors, synchronized in physics, rendered from their ODE pose, and removed/recreated with the lead bus. Scheduled map AI buses also load and render a paired type-1 rear section whose placement follows route bends from the coupling anchors and mirrors basic movement/signaling variables. AI sections remain kinematic and do not use ODE articulation; collision sweeps, spawn clearance, following headway, and junction occupancy now account for the rear footprint, and junction claims persist until the trailer clears. The player rear has no independent drive or steering; its physics braking and suspension consume its own section's script variables. Alpha/yaw and beta/pitch axis mapping is an OpenBus interpretation; native parity is unverified. Numeric type-0 truck character records are retained even when beta endpoints descend, with an unsupported warning; type-0 truck joints and coupling sounds remain absent. An empty `[couple_back]` path with `false` is treated as disabled with a warning; nonempty flag semantics remain unimplemented. |
 | `[control_cable_front]`, `[control_cable_back]` | Partial | Matching active cables transfer between uniquely referenced, already-loaded vehicles, including a spawned player rear section. Rear physics consumes its section's axle-brake and spring-factor script outputs; no direct cable-to-axle mapping is implemented. |
-| `[contact_shoe]`, `[rail_body_osc]` | Out of scope | Recognized with explicit diagnostics; rail/trolley contact and body-oscillation behavior are not applied. |
 | `[sound_ai]` | Partial | AI vehicle initialization selects the authored AI sound bank and falls back to `[sound]` when absent. AI ambient/spatial playback parity remains unverified. See [audio status](IMPLEMENTATION_STATUS_AUDIO.md). |
 | `[registration_automatic]`, `[registration_free]`, `[kmcounter_init]` | Partial | Registration selection/number seeding exist. `[registration_automatic]` accepts both a presence-only form and an optional explicit prefix. `OPENBUS_ODOMETER_MODE` selects `global` (default, shared across all models), `vehicle` (raw distance per `.bus` path), or `vehicle-default` (per-model raw distance plus `[kmcounter_init]`). Raw counters start at zero; fleet numbers and registrations do not affect them. Version-3 persistence keeps global and model counters separately; version-2 mileage is retained, while version-1 identity-based counters reset on migration. Full OMSI selection UI parity remains incomplete. |
 
 The native `[ai_brakeperformance]` record provides five floating-point values,
-defaulting to `1.6`, `0.6`, `0.3`, `0.2`, and `0.0`. Static tracing shows that
-the first three feed a conditional AI calculation, with an alternate path
-using only the first; the remaining two enter separate state-update paths.
-OpenBus currently reports this record as unsupported and applies none of the
-values. Their units, precise behavioral meanings, and quantitative impact are
-not established, so this finding does not define a safe equivalence or tuning
-rule.
+defaulting to `1.6`, `0.6`, `0.3`, `0.2`, and `0.0`. OpenBus retains authored
+values and those defaults in vehicle metadata, but does not apply them to AI
+behavior. Static tracing shows that the first three feed a conditional AI
+calculation, with an alternate path using only the first; the remaining two
+enter separate state-update paths. Their units, precise behavioral meanings,
+and quantitative impact are not established, so this finding does not define
+a safe equivalence or tuning rule. `[ai_veh_type]` is likewise range-checked
+and retained, but its category-dependent behavior is not implemented.
 
 Other BUS gaps include the complete configurable input map and vehicle-family-specific view systems. The player runtime currently dispatches physical W/A/S/D transitions to scripts rather than implementing every OMSI input-context record.
 

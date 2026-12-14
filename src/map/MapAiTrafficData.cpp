@@ -6,7 +6,6 @@
 #include "core/Utf8Path.h"
 
 #include <algorithm>
-#include <bit>
 #include <charconv>
 #include <cctype>
 #include <chrono>
@@ -204,35 +203,17 @@ const MapAiTrafficDensityGroup* findAiTrafficDensityGroup(const MapAiTrafficData
 
 double aiTrafficGroupDensityAtHour(const MapAiTrafficDensityGroup& group, double hour,
                                    int dayOfWeekMask) {
-    const MapAiTrafficDensitySchedule* selectedSchedule = nullptr;
-    int selectedSpecificity = std::numeric_limits<int>::max();
     for (const MapAiTrafficDensitySchedule& schedule : group.schedules) {
-        if (!mapTrafficDensityAtHour(schedule.points, hour).has_value()) {
+        if (schedule.dayOfWeekMask != 0 && (schedule.dayOfWeekMask & dayOfWeekMask) == 0) {
             continue;
         }
-        if (schedule.dayOfWeekMask == 0) {
-            if (selectedSchedule == nullptr) {
-                selectedSchedule = &schedule;
-            }
+        if (schedule.points.empty()) {
             continue;
         }
-        if ((schedule.dayOfWeekMask & dayOfWeekMask) == 0) {
-            continue;
-        }
-        const int specificity = std::popcount(static_cast<unsigned int>(schedule.dayOfWeekMask));
-        if (specificity < selectedSpecificity) {
-            selectedSchedule = &schedule;
-            selectedSpecificity = specificity;
-        }
+        const std::optional<double> density = mapTrafficDensityAtHour(schedule.points, hour);
+        return density.has_value() ? group.factor * std::max(0.0, *density) : 0.0;
     }
-    if (selectedSchedule == nullptr) {
-        return 0.0;
-    }
-    const std::optional<double> density = mapTrafficDensityAtHour(selectedSchedule->points, hour);
-    if (!density.has_value()) {
-        return 0.0;
-    }
-    return group.factor * std::max(0.0, *density);
+    return 0.0;
 }
 
 } // namespace
@@ -570,6 +551,50 @@ std::optional<double> mapAiRoadTrafficDensityAtHour(const MapAiTrafficData& traf
     }
     const long double averageDensity = totalDensity / totalFactors;
     return static_cast<double>(std::clamp(averageDensity, 0.0L, 2.0L));
+}
+
+int mapAiTrafficDensityDayClassMaskAtElapsedSeconds(const MapAiTrafficData& traffic, int startYear,
+                                                    int startMonth, int startDay, double startHour,
+                                                    double elapsedSeconds) {
+    const std::chrono::year_month_day startDate{
+        std::chrono::year{startYear}, std::chrono::month{static_cast<unsigned>(startMonth)},
+        std::chrono::day{static_cast<unsigned>(startDay)}};
+    if (!startDate.ok() || !std::isfinite(startHour) || startHour < 0.0 || startHour > 24.0 ||
+        !std::isfinite(elapsedSeconds) || elapsedSeconds < 0.0) {
+        throw std::invalid_argument("AI traffic density calendar inputs are invalid");
+    }
+
+    const double secondsFromMidnight = startHour * 3600.0 + elapsedSeconds;
+    if (!std::isfinite(secondsFromMidnight)) {
+        throw std::out_of_range("AI traffic density calendar elapsed time is out of range");
+    }
+    const double elapsedDaysValue = std::floor(secondsFromMidnight / 86400.0);
+    const std::chrono::sys_days startDays{startDate};
+    const std::chrono::sys_days maximumDays{std::chrono::year{32767} / std::chrono::month{12} /
+                                            std::chrono::day{31}};
+    if (elapsedDaysValue > static_cast<double>((maximumDays - startDays).count())) {
+        throw std::out_of_range("AI traffic density calendar date is out of range");
+    }
+    const auto elapsedDays =
+        std::chrono::days{static_cast<std::chrono::days::rep>(elapsedDaysValue)};
+    const std::chrono::sys_days currentDays = startDays + elapsedDays;
+    const std::chrono::year_month_day currentDate{currentDays};
+    const int currentDateCode = static_cast<int>(currentDate.year()) * 10000 +
+                                static_cast<int>(static_cast<unsigned>(currentDate.month())) * 100 +
+                                static_cast<int>(static_cast<unsigned>(currentDate.day()));
+    const bool isHoliday = std::any_of(traffic.holidayDates.begin(), traffic.holidayDates.end(),
+                                       [currentDateCode](const MapAiTrafficHolidayDate& holiday) {
+                                           return holiday.dateCode == currentDateCode;
+                                       });
+    if (isHoliday) {
+        return 4;
+    }
+
+    const unsigned weekday = std::chrono::weekday{currentDays}.c_encoding();
+    if (weekday == 0) {
+        return 4;
+    }
+    return weekday == 6 ? 2 : 1;
 }
 
 std::optional<double>
