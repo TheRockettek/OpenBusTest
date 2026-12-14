@@ -380,6 +380,24 @@ foreach(mode IN ITEMS default enabled disabled)
     add_test(NAME OpenBusReflectionSettingsProbe.${mode}
         COMMAND OpenBusReflectionSettingsProbe ${mode})
 endforeach()
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-default
+    COMMAND OpenBusReflectionSettingsProbe ambient unset 0.25)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-zero
+    COMMAND OpenBusReflectionSettingsProbe ambient 0 0)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-one
+    COMMAND OpenBusReflectionSettingsProbe ambient 1 1)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-fraction
+    COMMAND OpenBusReflectionSettingsProbe ambient 0.625 0.625)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-invalid-token
+    COMMAND OpenBusReflectionSettingsProbe ambient invalid 0.25)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-trailing-data
+    COMMAND OpenBusReflectionSettingsProbe ambient 0.5x 0.25)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-not-finite
+    COMMAND OpenBusReflectionSettingsProbe ambient nan 0.25)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-below-range
+    COMMAND OpenBusReflectionSettingsProbe ambient -0.01 0.25)
+add_test(NAME OpenBusReflectionSettingsProbe.ambient-above-range
+    COMMAND OpenBusReflectionSettingsProbe ambient 1.01 0.25)
 openbus_add_probe(OpenBusViewpointProbe ViewpointProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusVehicleDrawSortingProbe VehicleDrawSortingProbe.cpp
     LIBS openbus_render)

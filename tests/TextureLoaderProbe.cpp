@@ -134,6 +134,9 @@ int main(int argc, char** argv) {
                          openbus::rendering::preferredMipLevelForScale(0.25, 2) == 1 &&
                          openbus::rendering::preferredMipLevelForScale(0.25, 1) == 0,
                      "compressed texture scaling selects a suitable authored mip");
+    openbus::rendering::TextureAsset emptyTextureAsset;
+    valid &= require(!openbus::rendering::loadTextureAsset({}, emptyTextureAsset),
+                     "texture asset loader rejects an empty path");
 
     const auto signatureDirectory = openbus::probe::makeProbeDirectory("openbus_texture_signature");
     const std::filesystem::path texturePathDirectory =
@@ -331,6 +334,12 @@ int main(int argc, char** argv) {
     valid &= require(image.rgba.size() == 4 * 4 * 4 && image.rgba[3] == 0 &&
                          image.rgba[image.rgba.size() - 1] == 0,
                      "DXT1 three-colour selector preserves implicit transparency");
+    openbus::rendering::TextureAsset compressedDxt1;
+    valid &= require(openbus::rendering::loadTextureAsset(dxt1Path, compressedDxt1),
+                     "texture asset loader accepts a compressed DXT1 DDS");
+    valid &= require(compressedDxt1.compressedTexture && !compressedDxt1.compressedDds &&
+                         compressedDxt1.image.rgba.empty(),
+                     "non-DXT5 DDS remains on the compressed texture path");
     openbus::probe::removeProbeFile(dxt1Path);
 
     const std::filesystem::path dxt4Path =

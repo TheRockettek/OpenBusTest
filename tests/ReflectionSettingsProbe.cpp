@@ -1,6 +1,7 @@
 #include "render/ReflectionSettings.h"
 #include "render/ReflectionTextureIndex.h"
 
+#include <cmath>
 #include <cstdlib>
 #include <iostream>
 #include <string>
@@ -17,11 +18,46 @@ bool setTransparency(const std::string& value) {
 #endif
 }
 
+bool setAmbientFloor(const std::string& value) {
+#ifdef _WIN32
+    return _putenv_s("OPENBUS_REFLECTION_AMBIENT_FLOOR", value.c_str()) == 0;
+#else
+    return value.empty() ? unsetenv("OPENBUS_REFLECTION_AMBIENT_FLOOR") == 0
+                         : setenv("OPENBUS_REFLECTION_AMBIENT_FLOOR", value.c_str(), 1) == 0;
+#endif
+}
+
+int runAmbientFloorProbe(const std::string& configuredValue, const std::string& expectedValue) {
+    const bool unset = configuredValue == "unset";
+    if (!setAmbientFloor(unset ? "" : configuredValue)) {
+        std::cerr << "Could not configure reflection ambient floor environment\n";
+        return 1;
+    }
+
+    const float expected = std::stof(expectedValue);
+    const float actual = openbus::rendering::configuredReflectionAmbientFloor();
+    if (std::abs(actual - expected) > 1.0e-6F) {
+        std::cerr << "Unexpected reflection ambient floor for " << configuredValue << '\n';
+        return 1;
+    }
+
+    const std::string changedValue = actual == 0.0F ? "1" : "0";
+    if (!setAmbientFloor(changedValue) ||
+        openbus::rendering::configuredReflectionAmbientFloor() != actual) {
+        std::cerr << "Reflection ambient floor was not cached after its initial lookup\n";
+        return 1;
+    }
+    return 0;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 4 && std::string(argv[1]) == "ambient") {
+        return runAmbientFloorProbe(argv[2], argv[3]);
+    }
     if (argc != 2) {
-        std::cerr << "Expected default, enabled or disabled\n";
+        std::cerr << "Expected default, enabled, disabled, or ambient <value> <expected>\n";
         return 1;
     }
     const std::string mode = argv[1];
