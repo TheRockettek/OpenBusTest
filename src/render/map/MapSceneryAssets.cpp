@@ -166,6 +166,9 @@ MapSceneLoader::loadSceneryAsset(const std::filesystem::path& configPath,
         if (objectConfiguration.absoluteHeight) {
             absoluteHeightSceneryAssets.insert(cacheKey);
         }
+        if (objectConfiguration.surface) {
+            surfaceSceneryAssets.insert(cacheKey);
+        }
         if (!objectConfiguration.scriptConfiguration.scripts.empty()) {
             sceneryAssetsNeedingVariables.insert(cacheKey);
         }

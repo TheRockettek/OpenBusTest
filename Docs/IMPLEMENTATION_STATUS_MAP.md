@@ -71,12 +71,50 @@ elevations. Its vertices do not align with any spline within the checker's
 12 m horizontal search radius. The representative
 `Kreuz_RUE` `Einm_Bahnstr_Bahnstr` has `[absheight]`; its mesh clearance is
 approximately -0.15 to +0.13 m. It also declares `[terrainhole]`, so terrain
-clearance alone cannot establish its rendered appearance. No runtime
-height-mode behavior is changed until the intended native semantics and
-asset-authored coordinate convention are established.
+clearance alone cannot establish its rendered appearance.
 
-The completed scan of 48 installed map directories checked 69,832 surface
-placements: 40,384 were spline-aligned, 27,700 were terrain-aligned, 1,223
+Static Ghidra tracing of the installed `Omsi.exe` confirms the native height
+mode distinction. `LoadComplexMapObjectFromFile` (`0x007B432C`) recognizes
+`[absheight]` and sets the scenery configuration flag. The native tile-object
+placement path (`0x0079BF4C`) and tile refresh path (`0x0079CC30`) check that
+flag: when it is absent they require terrain data, query terrain through
+`0x007AB6AC`, and apply a terrain-derived vertical adjustment; when present,
+they skip that terrain adjustment. This supports the same broad
+absolute-versus-terrain-relative contract as OpenBus. The native code uses a
+terrain intersection path, while OpenBus currently samples the decoded terrain
+grid, so exact numerical parity of those paths is not established.
+
+The supplied all-map report has 155 Berlin-Spandau floating candidates: 154
+placements across 85 unique `Kreuz_MC` SCO files and one
+`Buildings_RUE\Omnibushof_S_1.sco` placement. All 86 candidate SCOs declare
+`[surface]` and none declares `[absheight]`. Their authored Z values often
+match sampled ground height, making the current terrain-relative result
+suspicious without establishing that the source placement is wrong.
+
+The surface-height compatibility rule is enabled by default. Set
+`OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK=0` to restore the previous behavior. For
+`[surface]` placements only, it uses authored Z directly when authored Z
+matches sampled terrain within 5 cm and terrain magnitude exceeds 1 m. Explicit
+`[absheight]` remains authoritative; other terrain-relative placements are
+unchanged. This remains a heuristic rather than established OMSI parity.
+
+The supplied report matches 146 Berlin-Spandau placements and 226 placements
+across 15 maps under this rule; the alternative height is spline-proximate for
+145 Berlin placements, but only 134 have mesh clearance within 0.5 m of
+terrain. The user reports that the Berlin junctions are visually resolved.
+With the fallback disabled, the fresh checker reproduced the baseline. With
+the default enabled, Berlin changed from 155 to 11 potentially floating, 46 to
+59 spline-aligned, and 45 to 177 terrain-aligned placements; the cited
+`Einm_Brunb_Whv.sco` placement is no longer reported as floating. Across all
+69,832 placements, potentially floating changed from 1,223 to 1,024,
+potentially buried from 62 to 47, spline-aligned from 40,384 to 40,403, and
+terrain-aligned from 27,700 to 27,898. The checker still exits with findings;
+Vienna_2005_Line_24A also remains incomplete because its `global.cfg` has no
+`[map]` tile records. Other-map visual validation and `[terrainhole]` behavior
+remain open.
+
+Before this rule was enabled, the scan of 48 installed map directories checked
+69,832 surface placements: 40,384 were spline-aligned, 27,700 were terrain-aligned, 1,223
 remain potentially floating, 62 potentially buried, and 427 cross terrain
 relief. Another 21 placements were inconclusive due to terrain-hole directives,
 14 lacked terrain samples, and one lacked visual geometry. Twenty-four maps
@@ -84,7 +122,10 @@ had incomplete positioning inputs; Vienna_2005_Line_24A has no `[map]` tile
 records. The remaining floating candidates include 155 in Berlin-Spandau,
 including the cited `Kreuz_MC` placements. These are diagnostic candidates,
 not confirmed visual defects, and the scan exits nonzero when findings or
-incomplete inputs remain.
+incomplete inputs remain. Other high-count candidates include elevated
+`Grande Porto 2022` shelter-roof sections, `Project_Numazu` scenery, and
+Yorkshire road signs, illustrating why terrain clearance alone must not drive
+automatic runtime corrections.
 
 ## Partial or unimplemented global/map records
 

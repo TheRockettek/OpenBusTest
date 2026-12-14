@@ -186,8 +186,13 @@ bool checkMap(const std::filesystem::path& mapDirectory, const Options& options)
                 std::cout << " groundAtOrigin=" << *originTerrain
                           << " anchorClearance=" << object.worldZ - *originTerrain << "m";
             }
-            std::cout << " height-mode="
-                      << (object.absoluteHeight ? "absolute" : "terrain-relative");
+            const char* heightMode = "terrain-relative";
+            if (object.absoluteHeight) {
+                heightMode = "absolute";
+            } else if (object.surfaceHeightFallbackApplied) {
+                heightMode = "surface-fallback-absolute";
+            }
+            std::cout << " height-mode=" << heightMode;
             if (object.terrainHoleDirectivePresent) {
                 std::cout << " terrain-hole directive is unsupported; clearance is not "
                              "classified";

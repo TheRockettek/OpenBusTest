@@ -2074,13 +2074,32 @@ the outstanding implementation and validation tasks:
   surfaces separately from potential floating/buried candidates. The completed
   48-map scan checked 69,832 surface placements; 40,384 were spline-aligned,
   27,700 terrain-aligned, 1,223 remain potentially floating, and 62 potentially
-  buried. Twenty-four maps had incomplete positioning inputs. Berlin-Spandau
-  still has 155 floating candidates; `Kreuz_MC` examples have authored Z
-  32.7–33.2, no `[absheight]`, and about 32–33 m clearance after the
-  terrain-relative transform, also about 28–33 m above nearby spline
-  elevations. This strongly suggests a height-mode/source-coordinate mismatch,
-  but native semantics are not confirmed and runtime placement was not changed.
-  `[terrainhole]` behavior and visual validation remain unresolved.
+  buried. Twenty-four maps had incomplete positioning inputs. Before the
+  compatibility rule, Berlin-Spandau had 155 floating candidates: 154
+  placements across 85 `Kreuz_MC` SCOs
+  and one `Omnibushof` placement. All 86 candidate SCOs have `[surface]` but no
+  `[absheight]`; their authored Z often matches terrain height, yielding about
+  32–33 m clearance after terrain-relative placement. Ghidra tracing of the
+  installed OMSI binary confirms that absent `[absheight]` triggers a native
+  terrain query/vertical adjustment in tile placement and refresh. OpenBus uses a terrain-grid sampler rather than the
+  native terrain-intersection path, so numerical parity is not proven. A
+  runtime behavior now uses a surface-height compatibility rule by default;
+  set `OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK=0` to restore the legacy behavior.
+  For `[surface]` placements only, it interprets authored Z as absolute when
+  it matches sampled terrain within 5 cm and terrain magnitude exceeds 1 m.
+  Explicit `[absheight]` remains authoritative. The supplied report matches
+  146 Berlin placements and 226 placements across 15 maps; 145 Berlin cases
+  are spline-proximate under the alternative height, but only 134 have mesh
+  clearance within 0.5 m of terrain. With the fallback disabled, a fresh
+  48-map run exactly reproduced the baseline. With it enabled, Berlin changed from
+  155 to 11 potentially floating, 46 to 59 spline-aligned, and 45 to 177
+  terrain-aligned placements. Across maps, potentially floating changed from 1,223
+  to 1,024, buried from 62 to 47, spline-aligned from 40,384 to 40,403, and
+  terrain-aligned from 27,700 to 27,898. The user reports the Berlin junctions
+  are visually resolved; the checker still has remaining candidates, and
+  Vienna_2005_Line_24A lacks `[map]` tile records. Other-map visual validation
+  and `[terrainhole]` behavior remain unresolved; the environment override
+  allows reverting to legacy placement if a regression is found.
 - [~] Add reusable dependency validation before baking. The experimental
   `OpenBusMapAssetCheck` reports missing base-map tiles, terrain and water
   sidecars, placed SCOs,

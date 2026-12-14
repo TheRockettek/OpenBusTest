@@ -915,6 +915,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
     struct ResolvedPlacement {
         std::string assetPath;
         MapSceneryPose pose;
+        bool surfaceHeightFallbackApplied = false;
     };
     struct CollisionPlacement {
         int mapObjectId = 0;
@@ -922,6 +923,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         int sourceTileY = 0;
         std::string assetPath;
         MapSceneryPose pose;
+        bool surfaceHeightFallbackApplied = false;
     };
 
     std::unordered_map<int, OrdinaryReference> ordinaryById;
@@ -1037,6 +1039,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
 
     std::unordered_map<int, ResolvedPlacement> resolvedPlacements;
     std::unordered_set<int> resolvingPlacementIds;
+    const bool surfaceHeightFallbackEnabled = mapSurfaceHeightFallbackEnabled();
     const auto resolvePlacement = [&](int objectId,
                                       const auto& self) -> std::optional<ResolvedPlacement> {
         if (ambiguousMapObjectIds.contains(objectId)) {
@@ -1071,10 +1074,15 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
             const ConfigCollision* metadata =
                 collisionConfigForAsset(reference.placement->assetPath);
             const bool absoluteHeight = metadata != nullptr && metadata->absoluteHeight;
-            pose->z = mapSceneryWorldHeight(
-                pose->z, sampleTerrainHeight(map, pose->x, pose->y, terrainCache), absoluteHeight);
+            const bool surface = metadata != nullptr && metadata->surface;
+            const double terrainHeight = sampleTerrainHeight(map, pose->x, pose->y, terrainCache);
+            const bool surfaceHeightFallbackApplied = mapScenerySurfaceHeightFallbackApplies(
+                pose->z, terrainHeight, absoluteHeight, surface, surfaceHeightFallbackEnabled);
+            pose->z = mapSceneryWorldHeight(pose->z, terrainHeight, absoluteHeight, surface,
+                                            surfaceHeightFallbackEnabled);
             alignPoseToTerrain(*pose, reference.placement->splineTerrainAlign);
-            ResolvedPlacement resolved{reference.placement->assetPath, *pose};
+            ResolvedPlacement resolved{reference.placement->assetPath, *pose,
+                                       surfaceHeightFallbackApplied};
             resolvedPlacements.emplace(objectId, resolved);
             return resolved;
         }
@@ -1110,7 +1118,8 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
                 composeMapAttachedObjectPose(parent->pose, attachment.translation,
                                              attachment.rotationDegrees, placement.rotationDegrees);
             alignPoseToTerrain(pose, placement.splineTerrainAlign);
-            ResolvedPlacement resolved{placement.assetPath, pose};
+            ResolvedPlacement resolved{placement.assetPath, pose,
+                                       parent->surfaceHeightFallbackApplied};
             resolvedPlacements.emplace(objectId, resolved);
             return resolved;
         }
@@ -1140,15 +1149,15 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         for (const MapSceneryPlacement& placement : tile.sceneryObjects) {
             const auto resolved = resolvePlacement(placement.id, resolvePlacement);
             if (resolved) {
-                placements.push_back(
-                    {placement.id, tile.x, tile.y, resolved->assetPath, resolved->pose});
+                placements.push_back({placement.id, tile.x, tile.y, resolved->assetPath,
+                                      resolved->pose, resolved->surfaceHeightFallbackApplied});
             }
         }
         for (const MapAttachedObject& placement : tile.attachedObjects) {
             const auto resolved = resolvePlacement(placement.id, resolvePlacement);
             if (resolved) {
-                placements.push_back(
-                    {placement.id, tile.x, tile.y, resolved->assetPath, resolved->pose});
+                placements.push_back({placement.id, tile.x, tile.y, resolved->assetPath,
+                                      resolved->pose, resolved->surfaceHeightFallbackApplied});
             }
         }
         for (const MapSplineAttachment& attachment : tile.splineAttachments) {
@@ -1196,6 +1205,7 @@ buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::p
         object.pose = placement.pose;
         object.surface = collision.surface;
         object.absoluteHeight = collision.absoluteHeight;
+        object.surfaceHeightFallbackApplied = placement.surfaceHeightFallbackApplied;
         object.terrainHoleDirectivePresent = collision.terrainHoleDirectivePresent;
         object.poleCrash = collision.poleCrash;
         object.worldZ = placement.pose.z;

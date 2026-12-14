@@ -128,6 +128,18 @@ void runProbe() {
                 "terrain-relative ordinary scenery adds sampled terrain height");
     requireNear(mapSceneryWorldHeight(ordinaryPose->z, 12.0, true), 4.75, 1e-9,
                 "absolute-height ordinary scenery ignores terrain height");
+    requireNear(mapSceneryWorldHeight(33.22, 33.2, false, true, true), 33.22, 1e-9,
+                "enabled surface fallback avoids adding terrain when authored Z matches ground");
+    requireNear(mapSceneryWorldHeight(33.26, 33.2, false, true, true), 66.46, 1e-9,
+                "surface fallback preserves terrain-relative heights outside its match tolerance");
+    requireNear(mapSceneryWorldHeight(33.2, 33.2, false, false, true), 66.4, 1e-9,
+                "surface fallback does not reinterpret non-surface scenery");
+    requireNear(mapSceneryWorldHeight(33.2, 33.2, false, true, false), 66.4, 1e-9,
+                "surface fallback remains disabled unless explicitly enabled");
+    requireNear(mapSceneryWorldHeight(33.2, 33.2, true, true, true), 33.2, 1e-9,
+                "explicit absolute height remains authoritative with the fallback enabled");
+    requireNear(mapSceneryWorldHeight(1.0, 1.0, false, true, true), 2.0, 1e-9,
+                "surface fallback leaves low terrain elevations terrain-relative");
     require(mapSceneryAttachmentPointOffset(0, 3) == std::optional<std::size_t>(0) &&
                 mapSceneryAttachmentPointOffset(2, 3) == std::optional<std::size_t>(2),
             "map attachment anchor numbers select zero-based configured points");

@@ -40,6 +40,7 @@ struct MapSceneryCollisionObject {
     double maxY = 0.0;
     bool surface = false;
     bool absoluteHeight = false;
+    bool surfaceHeightFallbackApplied = false;
     bool terrainHoleDirectivePresent = false;
     std::optional<SceneryPoleCrashConfiguration> poleCrash;
     std::array<double, 6> localBounds = {};

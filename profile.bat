@@ -18,6 +18,7 @@ set "OPENBUS_MAP_HUMAN_COUNT=100"
 set "OPENBUS_MAP_TRAFFIC_DENSITY_MULTIPLIER=1"
 set "OPENBUS_MAP_AI_SPAWN_DIAGNOSTICS=1"
 set "OPENBUS_MAP_AI_SPAWN_VISIBLE=0"
+set "OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK=1"
 
 @REM  Performance settings for OpenBus
 set "OPENBUS_ASSET_WORKERS=24"
@@ -49,7 +50,6 @@ set "OPENBUS_TRACE_FILE=openbus_trace.json"
 set "OPENBUS_TRACE_MAX_EVENTS=10000000"
 set "OPENBUS_TRACE_MIN_US=10"
 set "OPENBUS_TRACE_SAMPLE_EVERY_N_FRAMES=1"
-
 cmake --preset windows-clang-benchmark
 if errorlevel 1 goto :failed
 cmake --build --preset windows-clang-benchmark --target OpenBus

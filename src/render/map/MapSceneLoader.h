@@ -251,6 +251,8 @@ class MapSceneLoader {
     std::unordered_set<std::string> poleCrashSceneryAssets;
     std::unordered_set<std::string> editorOnlySceneryAssets;
     std::unordered_set<std::string> absoluteHeightSceneryAssets;
+    std::unordered_set<std::string> surfaceSceneryAssets;
+    bool surfaceHeightFallbackEnabled = false;
     bool verboseAlphaMaterials = false;
     double carParkChancePercent_ = 50.0;
     std::optional<int> sceneryComplexityLimit_;

@@ -523,7 +523,9 @@ MapSceneLoader::resolveMapSceneryPlacement(int objectId, bool useCache) {
             pose.y - static_cast<double>(terrainTileY) * map.coordinates.tileSize);
         const SceneryObjectConfig* metadata = loadSceneryObjectMetadata(object.assetPath);
         const bool absoluteHeight = metadata != nullptr && metadata->absoluteHeight;
-        pose.z = openbus::map::mapSceneryWorldHeight(pose.z, ground.value_or(0.0), absoluteHeight);
+        const bool surface = metadata != nullptr && metadata->surface;
+        pose.z = openbus::map::mapSceneryWorldHeight(pose.z, ground.value_or(0.0), absoluteHeight,
+                                                     surface, surfaceHeightFallbackEnabled);
         const bool aligned = applyTerrainAlignment(pose, object.splineTerrainAlign,
                                                    "object ID=" + std::to_string(objectId));
         ResolvedSceneryPlacement resolved{object.assetPath, pose,
@@ -754,8 +756,9 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
             loadSceneryAsset(configPath, complexityVisible);
         const std::string assetKey = openbus::pathToUtf8(configPath.lexically_normal());
         const bool absoluteHeight = absoluteHeightSceneryAssets.contains(assetKey);
-        const double worldZ =
-            openbus::map::mapSceneryWorldHeight(localZ, terrainHeightOffset, absoluteHeight);
+        const bool surface = surfaceSceneryAssets.contains(assetKey);
+        const double worldZ = openbus::map::mapSceneryWorldHeight(
+            localZ, terrainHeightOffset, absoluteHeight, surface, surfaceHeightFallbackEnabled);
         const auto editorPassenger = editorPassengerAssets.find(assetKey);
         if (editorPassenger != editorPassengerAssets.end()) {
             const EditorPassengerAsset& asset = editorPassenger->second;

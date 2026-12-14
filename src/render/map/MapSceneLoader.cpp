@@ -54,12 +54,16 @@ MapSceneLoader::MapSceneLoader(const openbus::map::MapDefinition& mapDefinition,
     : map(mapDefinition), centerTileIndex(centerTile), groundTextureIndex(groundTexture),
       omsiRoot(omsiRootDirectory), impl_(&impl), assetRequests_(&assetRequests),
       terrainByCoordinate(impl.terrainByCoordinate),
+      surfaceHeightFallbackEnabled(openbus::map::mapSurfaceHeightFallbackEnabled()),
       verboseAlphaMaterials(
           parseEnabledFlag(openbus::getEnvironment("OPENBUS_VERBOSE_TEXTURE_READ"))),
       roadConnections(
           std::make_shared<openbus::map::MapRoadConnectionIndex>(mapDefinition.coordinates)) {
     carParkChancePercent_ = carParkChancePercent();
     sceneryComplexityLimit_ = sceneryComplexityLimit;
+    gameLog.Log(surfaceHeightFallbackEnabled ? "Surface-height compatibility rule enabled."
+                                             : "Surface-height compatibility rule disabled by "
+                                               "OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK.");
     gameLog.Log("Car-park vehicle occupancy chance: " + std::to_string(carParkChancePercent_) +
                 "%.");
     gameLog.Log(sceneryComplexityLimit_.has_value()

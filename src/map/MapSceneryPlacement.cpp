@@ -1,11 +1,15 @@
 #include "map/MapSceneryPlacement.h"
 
+#include "core/Environment.h"
 #include "map/MapSplineGeometry.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <stdexcept>
+#include <string>
 #include <unordered_set>
 
 namespace openbus::map {
@@ -114,8 +118,46 @@ std::optional<MapSceneryPose> placeMapSceneryObject(const MapSceneryPlacement& o
     return pose;
 }
 
-double mapSceneryWorldHeight(double authoredZ, double terrainHeight, bool absoluteHeight) {
-    return authoredZ + (absoluteHeight ? 0.0 : terrainHeight);
+bool mapSurfaceHeightFallbackEnabled() {
+    constexpr const char* environmentName = "OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK";
+    static const bool enabled = [] {
+        const char* value = openbus::getEnvironment(environmentName);
+        if (value == nullptr || *value == '\0') {
+            return true;
+        }
+
+        std::string normalized(value);
+        std::transform(
+            normalized.begin(), normalized.end(), normalized.begin(),
+            [](unsigned char character) { return static_cast<char>(std::tolower(character)); });
+        if (normalized == "1" || normalized == "true" || normalized == "yes" ||
+            normalized == "on") {
+            return true;
+        }
+        if (normalized == "0" || normalized == "false" || normalized == "no" ||
+            normalized == "off") {
+            return false;
+        }
+        throw std::invalid_argument(std::string(environmentName) + " must be set to true or false");
+    }();
+    return enabled;
+}
+
+bool mapScenerySurfaceHeightFallbackApplies(double authoredZ, double terrainHeight,
+                                            bool absoluteHeight, bool surface,
+                                            bool enableSurfaceHeightFallback) {
+    constexpr double surfaceHeightMatchToleranceMeters = 0.05;
+    constexpr double minimumMeaningfulTerrainHeightMeters = 1.0;
+    return enableSurfaceHeightFallback && !absoluteHeight && surface &&
+           std::abs(terrainHeight) > minimumMeaningfulTerrainHeightMeters &&
+           std::abs(authoredZ - terrainHeight) <= surfaceHeightMatchToleranceMeters;
+}
+
+double mapSceneryWorldHeight(double authoredZ, double terrainHeight, bool absoluteHeight,
+                             bool surface, bool enableSurfaceHeightFallback) {
+    const bool surfaceHeightFallbackApplies = mapScenerySurfaceHeightFallbackApplies(
+        authoredZ, terrainHeight, absoluteHeight, surface, enableSurfaceHeightFallback);
+    return authoredZ + ((absoluteHeight || surfaceHeightFallbackApplies) ? 0.0 : terrainHeight);
 }
 
 std::optional<double> sampleMapTerrainHeight(const TerrainGrid& terrain, double localX,

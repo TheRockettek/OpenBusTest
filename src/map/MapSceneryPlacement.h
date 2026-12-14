@@ -30,8 +30,19 @@ std::optional<MapSceneryPose> placeMapSceneryObject(const MapSceneryPlacement& o
                                                     int tileY,
                                                     const MapCoordinates& coordinates = {});
 
-// Absolute-height assets use their authored Z directly; other assets are terrain-relative.
-double mapSceneryWorldHeight(double authoredZ, double terrainHeight, bool absoluteHeight);
+// The surface-height compatibility rule is enabled unless OPENBUS_MAP_SURFACE_HEIGHT_FALLBACK
+// disables it.
+bool mapSurfaceHeightFallbackEnabled();
+
+// Checks the trial rule while preserving explicit [absheight] metadata.
+bool mapScenerySurfaceHeightFallbackApplies(double authoredZ, double terrainHeight,
+                                            bool absoluteHeight, bool surface,
+                                            bool enableSurfaceHeightFallback);
+
+// Absolute-height assets use their authored Z directly. The optional trial fallback treats
+// surface placements whose authored Z matches terrain as absolute to avoid applying terrain twice.
+double mapSceneryWorldHeight(double authoredZ, double terrainHeight, bool absoluteHeight,
+                             bool surface = false, bool enableSurfaceHeightFallback = false);
 
 // Bilinearly samples a decoded map-terrain grid at tile-local coordinates.
 std::optional<double> sampleMapTerrainHeight(const TerrainGrid& terrain, double localX,
