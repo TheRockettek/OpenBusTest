@@ -48,6 +48,7 @@ target_include_directories(OpenBusRenderBenchmarkStatsProbe PRIVATE "${OPENBUS_S
 add_test(NAME OpenBusRenderBenchmarkStatsProbe COMMAND OpenBusRenderBenchmarkStatsProbe)
 openbus_add_probe(OpenBusFrameTimingProbe FrameTimingProbe.cpp LIBS openbus_core)
 target_sources(OpenBusFrameTimingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/FrameTiming.cpp")
+openbus_add_probe(OpenBusAtomicFileProbe AtomicFileProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusLoggerProbe LoggerProbe.cpp LIBS openbus_core)
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(OpenBusSteamApiFixture SHARED SteamApiFixture.cpp)
@@ -128,6 +129,9 @@ openbus_add_probe(OpenBusVehicleInputBindingsProbe VehicleInputBindingsProbe.cpp
     LIBS openbus_input)
 
 # Assets
+openbus_add_probe(OpenBusObjLoaderProbe ObjLoaderProbe.cpp LIBS openbus_assets)
+openbus_add_probe(OpenBusScreenshotWriterProbe ScreenshotWriterProbe.cpp
+    LIBS openbus_assets)
 openbus_add_probe(OpenBusTextureLoaderProbe TextureLoaderProbe.cpp LIBS openbus_assets)
 openbus_add_probe(OpenBusVehicleTextureResolverProbe VehicleTextureResolverProbe.cpp
     LIBS openbus_assets Threads::Threads)
