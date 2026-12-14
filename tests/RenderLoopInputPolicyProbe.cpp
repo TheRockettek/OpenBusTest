@@ -39,5 +39,15 @@ int main() {
                          gameplayMouseCaptured(false, false, true),
                      "UI or world-gizmo capture did not suppress gameplay mouse input");
 
+    valid &= require(mouseSteeringCursorVisible(true, false, false, false, false, true),
+                     "Active mouse steering did not request its crosshair cursor");
+    valid &= require(!mouseSteeringCursorVisible(false, false, false, false, false, true) &&
+                         !mouseSteeringCursorVisible(true, true, false, false, false, true) &&
+                         !mouseSteeringCursorVisible(true, false, true, false, false, true) &&
+                         !mouseSteeringCursorVisible(true, false, false, true, false, true) &&
+                         !mouseSteeringCursorVisible(true, false, false, false, true, true) &&
+                         !mouseSteeringCursorVisible(true, false, false, false, false, false),
+                     "Mouse-steering cursor remained visible while gameplay input was unavailable");
+
     return valid ? 0 : 1;
 }

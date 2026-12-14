@@ -14,6 +14,8 @@ namespace openbus::map {
 // CPU-side scenery attributes. GPU buffers and textures are owned by the renderer.
 struct MapSceneryMaterial {
     bool textured = false;
+    // Use the base texture alpha as a grayscale mask instead of its RGB color.
+    bool textureAlphaOnly = false;
     bool flipTextureY = false;
     bool weatherLitDynamicTexture = false;
     bool whiteAmbient = false;

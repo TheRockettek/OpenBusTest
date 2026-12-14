@@ -18,10 +18,13 @@ int main() {
     const auto midnight = openbus::solarLighting(80, 0, 0);
     const auto morning = openbus::solarLighting(80, 21600, 0);
     const auto evening = openbus::solarLighting(80, 64800, 0);
+    const auto berlinWinterMorning = openbus::solarLighting(355, 10 * 3600 + 19 * 60, 52.52);
     check(noon.altitudeDegrees > 89.9 && midnight.altitudeDegrees < -89.9,
           "equatorial equinox altitudes are incorrect");
     check(morning.direction[0] > 0.99 && evening.direction[0] < -0.99,
           "solar direction does not move east to west");
+    check(berlinWinterMorning.altitudeDegrees > 10.0 && berlinWinterMorning.brightness > 0.99,
+          "Berlin winter sunlight at 10:19 was not classified as daylight");
     check(openbus::solarLighting(172, 43200, 52.52).altitudeDegrees >
               openbus::solarLighting(355, 43200, 52.52).altitudeDegrees + 40,
           "seasonal sun altitude does not vary");

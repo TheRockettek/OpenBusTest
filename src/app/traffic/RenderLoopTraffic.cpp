@@ -1847,7 +1847,8 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 const double curveSpeedLimit =
                     mapTrafficCurveSpeedLimit(route, trafficVehicle.actor.distanceMeters,
                                               trafficVehicle.actor.cruiseSpeedMetersPerSecond,
-                                              trafficVehicle.actor.minimumTurnRadiusMeters);
+                                              trafficVehicle.actor.minimumTurnRadiusMeters,
+                                              trafficVehicle.actor.lengthMeters);
                 const bool onJunctionPath = mapTrafficActorOnJunctionPath(
                     trafficVehicle.actor, trafficVehicle.actor.distanceMeters);
                 std::string blocker = "none";

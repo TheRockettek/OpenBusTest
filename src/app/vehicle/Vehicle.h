@@ -12,6 +12,7 @@
 #include "app/vehicle/PassengerState.h"
 #include "app/vehicle/VehicleMaterialSelection.h"
 #include "app/vehicle/VehicleDefinition.h"
+#include "app/vehicle/VehicleWheelAnimation.h"
 #include "assets/ObjLoader.h"
 #include "assets/ScreenshotWriter.h"
 #include "assets/TextureAssetLoader.h"
@@ -646,31 +647,14 @@ struct Vehicle {
         }
         trafficAxles = vehicleConfiguration.axles;
         trafficWheelHalfWidthMeters = vehicleConfiguration.wheelHalfWidth;
-        const auto axleIndexForVariable =
-            [](const std::string& variable, std::string_view prefix) -> std::optional<std::size_t> {
-            if (variable.rfind(prefix, 0) != 0) {
-                return std::nullopt;
-            }
-            const std::size_t sideSeparator = variable.find('_', prefix.size());
-            if (sideSeparator == std::string::npos || (variable.substr(sideSeparator + 1) != "l" &&
-                                                       variable.substr(sideSeparator + 1) != "r")) {
-                return std::nullopt;
-            }
-            std::size_t axleIndex = 0;
-            const char* const begin = variable.data() + prefix.size();
-            const char* const end = variable.data() + sideSeparator;
-            const auto [parsedEnd, error] = std::from_chars(begin, end, axleIndex);
-            if (error != std::errc{} || parsedEnd != end) {
-                return std::nullopt;
-            }
-            return axleIndex;
-        };
         std::size_t modelAxleCount = trafficAxles.size();
         for (const openbus::rendering::BusModelPart& part : definition->modelConfiguration.parts) {
             const std::optional<std::size_t> rotationAxle =
-                axleIndexForVariable(part.wheelAnimation.rotationVariable, "wheel_rotation_");
+                openbus::app::vehicle::wheelAnimationAxleIndex(part.wheelAnimation.rotationVariable,
+                                                               "wheel_rotation_");
             const std::optional<std::size_t> steeringAxle =
-                axleIndexForVariable(part.wheelAnimation.steeringVariable, "axle_steering_");
+                openbus::app::vehicle::wheelAnimationAxleIndex(part.wheelAnimation.steeringVariable,
+                                                               "axle_steering_");
             if (rotationAxle.has_value()) {
                 modelAxleCount = std::max(modelAxleCount, *rotationAxle + 1);
             }
@@ -697,14 +681,12 @@ struct Vehicle {
         }
         trafficAxleSteerable.resize(trafficAxles.size(), false);
         for (std::size_t axleIndex = 0; axleIndex < trafficAxles.size(); ++axleIndex) {
-            const std::string steeringPrefix = "axle_steering_" + std::to_string(axleIndex) + "_";
             trafficAxleSteerable[axleIndex] =
                 std::any_of(definition->modelConfiguration.parts.begin(),
                             definition->modelConfiguration.parts.end(),
                             [&](const openbus::rendering::BusModelPart& part) {
-                                return axleIndexForVariable(part.wheelAnimation.steeringVariable,
-                                                            steeringPrefix)
-                                    .has_value();
+                                return openbus::app::vehicle::wheelAnimationSteersAxle(
+                                    part.wheelAnimation.steeringVariable, axleIndex);
                             });
         }
         if (trafficAxles.size() > 1) {

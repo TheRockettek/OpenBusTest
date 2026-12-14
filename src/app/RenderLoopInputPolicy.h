@@ -18,4 +18,12 @@ namespace openbus::app::input {
     return (imguiEnabled && wantsMouse) || worldGizmoDragging;
 }
 
+[[nodiscard]] constexpr bool
+mouseSteeringCursorVisible(bool mouseControlEnabled, bool mouseInputCaptured,
+                           bool uiOwnsMouseCursor, bool mouseLookEnabled, bool freeCameraEnabled,
+                           bool playerVehiclePresent) noexcept {
+    return mouseControlEnabled && !mouseInputCaptured && !uiOwnsMouseCursor && !mouseLookEnabled &&
+           !freeCameraEnabled && playerVehiclePresent;
+}
+
 } // namespace openbus::app::input

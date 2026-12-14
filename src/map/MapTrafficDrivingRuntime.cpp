@@ -916,18 +916,19 @@ bool mapTrafficEntryHiddenFromCameras(const std::array<double, 3>& position, dou
 }
 
 double mapTrafficCurveSpeedLimit(const MapTrafficRoute& route, double distanceMeters,
-                                 double cruiseSpeedMetersPerSecond,
-                                 double minimumTurnRadiusMeters) {
+                                 double cruiseSpeedMetersPerSecond, double minimumTurnRadiusMeters,
+                                 double vehicleLengthMeters) {
     if (!std::isfinite(distanceMeters) || !std::isfinite(cruiseSpeedMetersPerSecond) ||
         cruiseSpeedMetersPerSecond < 0.0 || !std::isfinite(minimumTurnRadiusMeters) ||
-        minimumTurnRadiusMeters < 0.0) {
+        minimumTurnRadiusMeters < 0.0 || !std::isfinite(vehicleLengthMeters) ||
+        vehicleLengthMeters <= 0.0) {
         throw std::invalid_argument(trafficInputError(
             "Traffic curve speed inputs are invalid", "distanceMeters=", distanceMeters,
-            "cruiseSpeedMetersPerSecond=", cruiseSpeedMetersPerSecond,
-            "minimumTurnRadiusMeters=", minimumTurnRadiusMeters));
+            "cruiseSpeedMetersPerSecond=", cruiseSpeedMetersPerSecond, "minimumTurnRadiusMeters=",
+            minimumTurnRadiusMeters, "vehicleLengthMeters=", vehicleLengthMeters));
     }
     return mapTrafficCurveSpeedLimitFromCurvature(mapTrafficRouteCurvatureAt(route, distanceMeters),
-                                                  cruiseSpeedMetersPerSecond);
+                                                  cruiseSpeedMetersPerSecond, vehicleLengthMeters);
 }
 
 void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
@@ -1338,9 +1339,9 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
     };
     const auto actorArrivalSeconds = [&](const MapTrafficActor& candidate, double distance) {
         const double travelDistance = std::max(0.0, distance - candidate.distanceMeters);
-        const double curveSpeed = mapTrafficCurveSpeedLimit(candidate.route, distance,
-                                                            candidate.cruiseSpeedMetersPerSecond,
-                                                            candidate.minimumTurnRadiusMeters);
+        const double curveSpeed = mapTrafficCurveSpeedLimit(
+            candidate.route, distance, candidate.cruiseSpeedMetersPerSecond,
+            candidate.minimumTurnRadiusMeters, candidate.lengthMeters);
         return travelSeconds(travelDistance, candidate.speedMetersPerSecond,
                              std::min(candidate.cruiseSpeedMetersPerSecond, curveSpeed));
     };
@@ -2166,7 +2167,7 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                 const double travelDistance = std::max(0.0, distance - claimActor.distanceMeters);
                 const double curveSpeed = mapTrafficCurveSpeedLimit(
                     claimActor.route, distance, claimActor.cruiseSpeedMetersPerSecond,
-                    claimActor.minimumTurnRadiusMeters);
+                    claimActor.minimumTurnRadiusMeters, claimActor.lengthMeters);
                 const double targetSpeed =
                     std::min(claimActor.cruiseSpeedMetersPerSecond, curveSpeed);
                 const double arrivalSeconds =
@@ -2944,9 +2945,9 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                         const double candidateArrivalSeconds = actorArrivalSeconds(actor, distance);
                         const double candidateTargetSpeed =
                             std::min(actor.cruiseSpeedMetersPerSecond,
-                                     mapTrafficCurveSpeedLimit(actor.route, distance,
-                                                               actor.cruiseSpeedMetersPerSecond,
-                                                               actor.minimumTurnRadiusMeters));
+                                     mapTrafficCurveSpeedLimit(
+                                         actor.route, distance, actor.cruiseSpeedMetersPerSecond,
+                                         actor.minimumTurnRadiusMeters, actor.lengthMeters));
                         const double candidateArrivalSpeed =
                             std::max(2.0, std::min(candidateTargetSpeed,
                                                    actor.speedMetersPerSecond +
@@ -3354,9 +3355,9 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
             };
             const auto curveSpeedLimitAt = [&](double distance) {
                 if (!deferrableSamplingQueries || !std::isfinite(distance)) {
-                    return mapTrafficCurveSpeedLimit(actor.route, distance,
-                                                     actor.cruiseSpeedMetersPerSecond,
-                                                     actor.minimumTurnRadiusMeters);
+                    return mapTrafficCurveSpeedLimit(
+                        actor.route, distance, actor.cruiseSpeedMetersPerSecond,
+                        actor.minimumTurnRadiusMeters, actor.lengthMeters);
                 }
                 const double fromDistance = std::max(0.0, distance - 1.0);
                 const double toDistance = actor.route.closed || actor.route.loopStartDistance
@@ -3372,8 +3373,8 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                         "toSampled=", to.has_value()));
                 }
                 return mapTrafficCurveSpeedLimitFromCurvature(
-                    mapTrafficRouteCurvatureFromPoses(*from, *to),
-                    actor.cruiseSpeedMetersPerSecond);
+                    mapTrafficRouteCurvatureFromPoses(*from, *to), actor.cruiseSpeedMetersPerSecond,
+                    actor.lengthMeters);
             };
             {
                 openbus::rendering::TraceScope lookaheadTrace(

@@ -256,6 +256,7 @@ bool DiligentSceneryBatch::drawPass(
     material.cullBackFaces = batch.cullBackFaces && !draw.reverseWinding;
     material.twoSidedLighting = !material.cullBackFaces;
     material.useVertexColor = false;
+    material.textureAlphaOnly = batch.material.textureAlphaOnly;
     material.flipTextureY = batch.material.flipTextureY;
     material.addressU = batch.material.addressU;
     material.addressV = batch.material.addressV;

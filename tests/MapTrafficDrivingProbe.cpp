@@ -13,8 +13,8 @@ void verifyRearAxleTrafficPose() {
         constexpr double radius = 8.0;
         for (int step = 0; step <= 64; ++step) {
             const double angle = std::numbers::pi * 0.5 * step / 64.0;
-            turn.points.push_back({direction * radius * (1.0 - std::cos(angle)),
-                                   radius * std::sin(angle), 0.0});
+            turn.points.push_back(
+                {direction * radius * (1.0 - std::cos(angle)), radius * std::sin(angle), 0.0});
         }
         double turnLength = 0.0;
         for (std::size_t index = 1; index < turn.points.size(); ++index) {
@@ -30,6 +30,16 @@ void verifyRearAxleTrafficPose() {
         route.segments = {approach, turn, exit};
         route.cumulativeEndDistances = {40.0, 40.0 + turnLength, 80.0 + turnLength};
         route.totalLength = route.cumulativeEndDistances.back();
+        const double turnSpeedCheckDistance = 40.0 + turnLength * 0.5;
+        const double carTurnSpeed =
+            mapTrafficCurveSpeedLimit(route, turnSpeedCheckDistance, 12.0, 0.0, 4.5);
+        const double truckTurnSpeed =
+            mapTrafficCurveSpeedLimit(route, turnSpeedCheckDistance, 12.0, 0.0, 9.0);
+        const double busTurnSpeed =
+            mapTrafficCurveSpeedLimit(route, turnSpeedCheckDistance, 12.0, 0.0, 12.0);
+        require(busTurnSpeed < truckTurnSpeed && truckTurnSpeed < carTurnSpeed &&
+                    busTurnSpeed > carTurnSpeed * 0.88,
+                "longer vehicles slow modestly more than cars on the same curve");
         auto actor = makeMapTrafficActor(route, "rear-axle.ovh", 4.0, 0.0, false);
         actor.lengthMeters = 12.0;
         actor.widthMeters = 2.4;
@@ -409,19 +419,19 @@ void verifyDrivingBehavior() {
                                             {{0, 0}}),
             "map traffic tile gating admits only poses in the active tile set");
     const MapTrafficPose playerSpawnPose{{0.0, 0.0, 0.0}, 0.0, 0};
-    require(mapTrafficSpawnInsideForwardExclusion(
-                playerSpawnPose, 4.0, 2.0, {{10.0, 0.0, 0.0}, 0.0, 0}, 2.0, 30.0) &&
-                !mapTrafficSpawnInsideForwardExclusion(
-                    playerSpawnPose, 4.0, 2.0, {{10.0, 4.0, 0.0}, 0.0, 0}, 2.0, 30.0) &&
-                !mapTrafficSpawnInsideForwardExclusion(
-                    playerSpawnPose, 4.0, 2.0, {{-5.0, 0.0, 0.0}, 0.0, 0}, 2.0, 30.0),
+    require(mapTrafficSpawnInsideForwardExclusion(playerSpawnPose, 4.0, 2.0,
+                                                  {{10.0, 0.0, 0.0}, 0.0, 0}, 2.0, 30.0) &&
+                !mapTrafficSpawnInsideForwardExclusion(playerSpawnPose, 4.0, 2.0,
+                                                       {{10.0, 4.0, 0.0}, 0.0, 0}, 2.0, 30.0) &&
+                !mapTrafficSpawnInsideForwardExclusion(playerSpawnPose, 4.0, 2.0,
+                                                       {{-5.0, 0.0, 0.0}, 0.0, 0}, 2.0, 30.0),
             "the player-front spawn exclusion covers only the forward corridor");
-    requireNear(mapTrafficSpawnPriorityDistanceMeters(
-                    playerSpawnPose, {{10.0, 3.0, 0.0}, 0.0, 0}, 20.0),
-                3.0, "spawn priority measures distance to the predicted travel path");
-    requireNear(mapTrafficSpawnPriorityDistanceMeters(
-                    playerSpawnPose, {{-5.0, 0.0, 0.0}, 0.0, 0}, 20.0),
-                5.0, "spawn priority also includes locations behind the player");
+    requireNear(
+        mapTrafficSpawnPriorityDistanceMeters(playerSpawnPose, {{10.0, 3.0, 0.0}, 0.0, 0}, 20.0),
+        3.0, "spawn priority measures distance to the predicted travel path");
+    requireNear(
+        mapTrafficSpawnPriorityDistanceMeters(playerSpawnPose, {{-5.0, 0.0, 0.0}, 0.0, 0}, 20.0),
+        5.0, "spawn priority also includes locations behind the player");
     MapTrafficSignalSchedule cycleSignal;
     cycleSignal.cycleDurationSeconds = 10.0;
     cycleSignal.phases = {{0, 3.0}, {6, 5.0}, {9, 2.0}};
@@ -785,9 +795,8 @@ void verifyDrivingBehavior() {
                 "cached spawn-lane filtering preserves the uncached weighted selection");
     }
     require(connectedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{0, 0}})
-                .has_value() &&
-                !connectedSpawnLanes
-                     .selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{5, 5}})
+                    .has_value() &&
+                !connectedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{5, 5}})
                      .has_value(),
             "local spawn lane selection excludes roads outside the streamed tile window");
     MapTrafficLaneNetwork streamedSpawnLanes;
@@ -803,8 +812,7 @@ void verifyDrivingBehavior() {
     streamedSpawnLanes.finalize();
     const auto oldLocalLane =
         streamedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{0, 0}});
-    const auto oldCachedSelection =
-        streamedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, 1);
+    const auto oldCachedSelection = streamedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, 1);
     require(oldCachedSelection == std::optional<MapTrafficLaneStart>{{1100, 0}},
             "initial streamed spawn lanes are cached before appending another tile");
     require(!streamedSpawnLanes.selectSpawnLaneInTiles({0, std::nullopt, false}, 1, {{3, 0}}),
@@ -818,9 +826,8 @@ void verifyDrivingBehavior() {
             "streaming to a distant tile selects that tile's connected road lane");
     const auto newLocalRoute =
         streamedSpawnLanes.buildRoute(newLocalLane->splineId, newLocalLane->laneSelector);
-    require(newLocalRoute &&
-                mapTrafficSpawnCandidatesOverlapActiveTiles(
-                    mapTrafficRouteSpawnCandidates(*newLocalRoute, 4.5), {{3, 0}}),
+    require(newLocalRoute && mapTrafficSpawnCandidatesOverlapActiveTiles(
+                                 mapTrafficRouteSpawnCandidates(*newLocalRoute, 4.5), {{3, 0}}),
             "the replacement route provides a spawn candidate in the new active tile");
     for (std::size_t seed = 1; seed <= 64; ++seed) {
         require(streamedSpawnLanes.selectSpawnLane({0, std::nullopt, false}, seed) ==
@@ -841,12 +848,13 @@ void verifyDrivingBehavior() {
     const auto subdividedEntryCandidates =
         mapTrafficRouteSpawnCandidates(subdivideMapTrafficRoute(*connectedSpawnRoute), 4.5);
     const auto internalRoute = connectedSpawnLanes.buildRoute(1011);
-    require(internalRoute && !internalRoute->startsAtEntryLane &&
-                spawnCandidates.front().entryPreferenceMeters == 10.0 &&
-                subdividedEntryCandidates.front().entryPreferenceMeters == 10.0 &&
-                mapTrafficRouteSpawnCandidates(*internalRoute, 4.5).front().entryPreferenceMeters ==
-                    0.0,
-            "only actual network entry lanes receive a spawn preference, including after subdivision");
+    require(
+        internalRoute && !internalRoute->startsAtEntryLane &&
+            spawnCandidates.front().entryPreferenceMeters == 10.0 &&
+            subdividedEntryCandidates.front().entryPreferenceMeters == 10.0 &&
+            mapTrafficRouteSpawnCandidates(*internalRoute, 4.5).front().entryPreferenceMeters ==
+                0.0,
+        "only actual network entry lanes receive a spawn preference, including after subdivision");
     require(spawnCandidates[0].tileX == 0 && spawnCandidates[0].tileY == 0 &&
                 spawnCandidates[1].tileX == 0 && spawnCandidates[1].tileY == 0,
             "road spawn candidates report their sampled world tile");
@@ -867,11 +875,10 @@ void verifyDrivingBehavior() {
     const auto sceneryRoadRoute = sceneryRoadLanes.buildRoute(1020);
     require(sceneryRoadRoute.has_value(),
             "point-backed scenery road lanes build routes for spawn candidates");
-    const auto scenerySpawnCandidates =
-        mapTrafficRouteSpawnCandidates(*sceneryRoadRoute, 4.5);
-    require(scenerySpawnCandidates.size() == 2 &&
-                scenerySpawnCandidates[0].tileX == 0 && scenerySpawnCandidates[0].tileY == 0 &&
-                scenerySpawnCandidates[1].tileX == 0 && scenerySpawnCandidates[1].tileY == 0,
+    const auto scenerySpawnCandidates = mapTrafficRouteSpawnCandidates(*sceneryRoadRoute, 4.5);
+    require(scenerySpawnCandidates.size() == 2 && scenerySpawnCandidates[0].tileX == 0 &&
+                scenerySpawnCandidates[0].tileY == 0 && scenerySpawnCandidates[1].tileX == 0 &&
+                scenerySpawnCandidates[1].tileY == 0,
             "point-backed scenery road interiors produce world-tile spawn candidates");
     openbus::map::MapTrafficRoute signalizedSpawnRoute;
     openbus::map::MapTrafficRouteSegment signalizedSpawnPath;
@@ -914,34 +921,28 @@ void verifyDrivingBehavior() {
                 approachCandidates.back().locationPenaltyMeters == 9.0,
             "candidates close to an upcoming signal stopline receive a graded penalty");
     MapTrafficLaneNetwork crossTileSpawnLanes;
-    crossTileSpawnLanes.addSegment(
-        straight(1013, 0.0, OMSI_TILE_SIZE_METERS - 60.0, 0.0, 120.0));
-    crossTileSpawnLanes.addSegment(
-        straight(1014, 0.0, OMSI_TILE_SIZE_METERS + 60.0, 0.0, 30.0));
+    crossTileSpawnLanes.addSegment(straight(1013, 0.0, OMSI_TILE_SIZE_METERS - 60.0, 0.0, 120.0));
+    crossTileSpawnLanes.addSegment(straight(1014, 0.0, OMSI_TILE_SIZE_METERS + 60.0, 0.0, 30.0));
     crossTileSpawnLanes.finalize();
     const auto crossTileSpawnRoute = crossTileSpawnLanes.buildRoute(1013);
-    require(crossTileSpawnRoute.has_value(),
-            "a connected route can cross an active-tile boundary");
-    const auto crossTileSpawnCandidates =
-        mapTrafficRouteSpawnCandidates(*crossTileSpawnRoute, 4.5);
+    require(crossTileSpawnRoute.has_value(), "a connected route can cross an active-tile boundary");
+    const auto crossTileSpawnCandidates = mapTrafficRouteSpawnCandidates(*crossTileSpawnRoute, 4.5);
     require(std::all_of(crossTileSpawnCandidates.begin(), crossTileSpawnCandidates.end(),
-                         [&](const auto& candidate) {
-                             const auto pose = sampleMapTrafficRoute(
-                                 *crossTileSpawnRoute, candidate.distanceMeters, 0.0);
-                             return pose && mapTrafficPoseOnActiveTile(
-                                                *pose, {{candidate.tileX, candidate.tileY}},
-                                                OMSI_TILE_SIZE_METERS);
-                         }),
+                        [&](const auto& candidate) {
+                            const auto pose = sampleMapTrafficRoute(*crossTileSpawnRoute,
+                                                                    candidate.distanceMeters, 0.0);
+                            return pose && mapTrafficPoseOnActiveTile(
+                                               *pose, {{candidate.tileX, candidate.tileY}},
+                                               OMSI_TILE_SIZE_METERS);
+                        }),
             "spawn candidate tiles match their sampled world positions");
     require(std::any_of(crossTileSpawnCandidates.begin(), crossTileSpawnCandidates.end(),
-                         [](const auto& candidate) {
-                             return candidate.tileY == 1;
-                         }),
+                        [](const auto& candidate) { return candidate.tileY == 1; }),
             "spawn candidates crossing a tile boundary use the tile containing their pose");
-    require(mapTrafficSpawnCandidatesOverlapActiveTiles(crossTileSpawnCandidates,
-                                                        {{0, 0}, {0, 1}}) &&
-                !mapTrafficSpawnCandidatesOverlapActiveTiles(crossTileSpawnCandidates, {{2, 2}}),
-            "active route admission follows candidate positions rather than source spline tiles");
+    require(
+        mapTrafficSpawnCandidatesOverlapActiveTiles(crossTileSpawnCandidates, {{0, 0}, {0, 1}}) &&
+            !mapTrafficSpawnCandidatesOverlapActiveTiles(crossTileSpawnCandidates, {{2, 2}}),
+        "active route admission follows candidate positions rather than source spline tiles");
     MapTrafficLaneNetwork sidewalkLane;
     auto sidewalk = straight(1006, 0.0, 0.0, 0.0, 20.0);
     sidewalk.pathLateralMeters = 2.5;
@@ -1258,11 +1259,11 @@ void verifyDrivingBehavior() {
     indexedFollowingActors.reserve(8);
     indexedFollowingPointers.reserve(8);
     for (std::size_t index = 0; index < 8; ++index) {
-        auto indexedActor =
-            makeMapTrafficActor(road, "indexed-following-" + std::to_string(index) + ".ovh",
-                                12.0, 0.0, false);
-        indexedActor.distanceMeters =
-            index == 0 ? 100.0 : index == 1 ? 130.0 : 250.0 + (index - 2) * 45.0;
+        auto indexedActor = makeMapTrafficActor(
+            road, "indexed-following-" + std::to_string(index) + ".ovh", 12.0, 0.0, false);
+        indexedActor.distanceMeters = index == 0   ? 100.0
+                                      : index == 1 ? 130.0
+                                                   : 250.0 + (index - 2) * 45.0;
         indexedActor.speedMetersPerSecond = index == 1 ? 0.0 : 10.0;
         indexedFollowingActors.push_back(std::move(indexedActor));
     }
@@ -1282,7 +1283,7 @@ void verifyDrivingBehavior() {
         require(indexedFollowingActors[0].blockReason == MapTrafficBlockReason::Leader,
                 "large shared routes retain the nearest same-route leader for speed control");
         require(mapTrafficHasClearance(footprint(indexedFollowingActors[0]),
-                                      {footprint(indexedFollowingActors[1])}, 0.49),
+                                       {footprint(indexedFollowingActors[1])}, 0.49),
                 "large shared routes retain full collision clearance");
         requireNear(indexedFollowingActors[0].distanceMeters,
                     exhaustiveFollowingActors[0].distanceMeters,
@@ -1361,8 +1362,8 @@ void verifyDrivingBehavior() {
         prohibitedRoad.segments.front().pathRules.overtakingProhibited = true;
         auto stoppedLeader =
             makeMapTrafficActor(prohibitedRoad, "prohibited-leader.ovh", 0.0, 0.0, false);
-        auto follower = makeMapTrafficActor(prohibitedRoad, "prohibited-follower.ovh", 10.0, 0.0,
-                                            false);
+        auto follower =
+            makeMapTrafficActor(prohibitedRoad, "prohibited-follower.ovh", 10.0, 0.0, false);
         stoppedLeader.distanceMeters = 40.0;
         for (int frame = 0; frame < 120; ++frame) {
             advanceMapTrafficDriving({&follower, &stoppedLeader}, {}, 0.1);
@@ -1562,8 +1563,8 @@ void verifyDrivingBehavior() {
     articulatedJunctionRoute.segments.push_back(straight(1208, 0.0, 10.0, 0.0, 50.0));
     articulatedJunctionRoute.cumulativeEndDistances = {40.0, 50.0, 100.0};
     articulatedJunctionRoute.totalLength = 100.0;
-    auto rearOnlyJunctionActor = makeMapTrafficActor(
-        articulatedJunctionRoute, "rear-only-junction.bus", 8.0, 0.0, false);
+    auto rearOnlyJunctionActor =
+        makeMapTrafficActor(articulatedJunctionRoute, "rear-only-junction.bus", 8.0, 0.0, false);
     rearOnlyJunctionActor.distanceMeters = 55.0;
     rearOnlyJunctionActor.articulatedRear =
         MapTrafficActor::ArticulatedRear{{-2.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 4.0, 2.0};
@@ -1611,16 +1612,14 @@ void verifyDrivingBehavior() {
         return route;
     };
     auto rearOccupyingJunction = makeMapTrafficActor(
-        throughJunction(1680, 0.0, -40.0, 0.0, 0.0, 1.0), "rear-occupying.bus", 0.0, 0.0,
-        false);
+        throughJunction(1680, 0.0, -40.0, 0.0, 0.0, 1.0), "rear-occupying.bus", 0.0, 0.0, false);
     rearOccupyingJunction.lengthMeters = 4.0;
     rearOccupyingJunction.widthMeters = 2.0;
     rearOccupyingJunction.distanceMeters = 50.0;
     rearOccupyingJunction.articulatedRear =
         MapTrafficActor::ArticulatedRear{{-2.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, 4.0, 2.0};
     auto waitingForRearClearance = makeMapTrafficActor(
-        throughJunction(1683, -40.0, 5.0, 90.0, 1.0, 0.0), "rear-clearance.ovh", 8.0, 0.0,
-        false);
+        throughJunction(1683, -40.0, 5.0, 90.0, 1.0, 0.0), "rear-clearance.ovh", 8.0, 0.0, false);
     waitingForRearClearance.distanceMeters = 20.0;
     for (int frame = 0; frame < 20; ++frame) {
         advanceMapTrafficDriving({&waitingForRearClearance, &rearOccupyingJunction}, {}, 0.1);
@@ -2753,8 +2752,8 @@ void verifyDrivingBehavior() {
     require(highPriorityInJunction.distanceMeters > 50.0 && !lowerEnteredBeforePriorityCleared,
             "a lower-priority turn does not commit ahead of higher-priority traffic already in "
             "the junction");
-    auto yieldingLowerTurn = makeMapTrafficActor(
-        lowPriorityTurning.route, "yielding-lower-turn.ovh", 8.0, 0.0, false);
+    auto yieldingLowerTurn =
+        makeMapTrafficActor(lowPriorityTurning.route, "yielding-lower-turn.ovh", 8.0, 0.0, false);
     auto yieldingHigherThrough = makeMapTrafficActor(
         highPriorityInJunction.route, "yielding-higher-through.ovh", 8.0, 0.0, false);
     yieldingLowerTurn.unscheduledGroupIndex = 0;

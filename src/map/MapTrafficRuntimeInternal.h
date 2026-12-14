@@ -92,9 +92,18 @@ inline double mapTrafficRouteCurvatureAt(const MapTrafficRoute& route, double di
 }
 
 inline double mapTrafficCurveSpeedLimitFromCurvature(double curvature,
-                                                     double cruiseSpeedMetersPerSecond) {
-    constexpr double lateralAcceleration = 4.0;
+                                                     double cruiseSpeedMetersPerSecond,
+                                                     double vehicleLengthMeters) {
+    constexpr double regularVehicleLengthMeters = 6.0;
+    constexpr double largeVehicleLengthMeters = 12.0;
+    constexpr double regularVehicleLateralAcceleration = 4.0;
+    constexpr double largeVehicleLateralAcceleration = 3.2;
     constexpr double minimumCurveSpeedMetersPerSecond = 2.0;
+    const double sizeBlend = std::clamp((vehicleLengthMeters - regularVehicleLengthMeters) /
+                                            (largeVehicleLengthMeters - regularVehicleLengthMeters),
+                                        0.0, 1.0);
+    const double lateralAcceleration =
+        std::lerp(regularVehicleLateralAcceleration, largeVehicleLateralAcceleration, sizeBlend);
     const double curveSpeed = curvature < 1.0e-6
                                   ? cruiseSpeedMetersPerSecond
                                   : std::max(minimumCurveSpeedMetersPerSecond,

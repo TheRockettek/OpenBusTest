@@ -118,10 +118,19 @@ int main() {
                     dawn.skyLightIntensity > night.skyLightIntensity &&
                     std::abs(first.skyLightIntensity - 0.12F) < 1.0e-6F,
                 "upper-sky diffuse fill did not follow world-up and daylight brightness");
-        require(night.ambientIntensity > 0.1F &&
-                    night.ambientIntensity < dawn.ambientIntensity &&
+        require(night.ambientIntensity > 0.1F && night.ambientIntensity < dawn.ambientIntensity &&
                     dawn.ambientIntensity < first.ambientIntensity,
                 "ambient moonlight was missing or did not transition smoothly into daylight");
+        const std::array<double, 3> lowMorningSunDirection = {0.9816271834, 0.0, 0.1908089954};
+        const DiligentLightingParameters lowMorningSun =
+            buildDiligentSceneLighting(firstView, lowMorningSunDirection, 1.0, false);
+        require(
+            std::abs(first.ambientIntensity - 0.68F) < 1.0e-6F &&
+                std::abs(first.diffuseIntensity - 0.32F) < 1.0e-6F &&
+                std::abs(first.ambientIntensity + first.diffuseIntensity - 1.0F) < 1.0e-6F &&
+                std::abs(dawn.ambientIntensity + dawn.diffuseIntensity - 0.56F) < 1.0e-6F &&
+                std::abs(lowMorningSun.ambientIntensity - first.ambientIntensity) < 1.0e-6F,
+            "daylight ambient fill did not reduce direct contrast while preserving light energy");
         require(mapLightStrengthForEnvironmentBrightness(1.0) == 0.0 &&
                     mapLightStrengthForEnvironmentBrightness(0.0) == 1.0 &&
                     mapLightStrengthForEnvironmentBrightness(0.25) == 0.75 &&

@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/RenderLoopInputPolicy.h"
 #include "app/MapTrafficWorker.h"
 #include "app/PassengerCoinGeometry.h"
 #include "app/traffic/AiDriverPlacement.h"
@@ -486,6 +487,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                                   : emptySceneryUpdate;
     mapResourceTrace.finish();
 
+    const bool mouseSteeringUiOwnsCursor = paused_ || pauseMenuOpen_ || mainMenuGraphicsOpen_ ||
+                                           displayPreviewPending_ || debugMenuOpen_ ||
+                                           openPlayerTimetablePopup_;
+    const bool mouseSteeringCursorVisible = openbus::app::input::mouseSteeringCursorVisible(
+        mouseControlEnabled_, gameMouseInputCaptured_, mouseSteeringUiOwnsCursor, mouseLookEnabled_,
+        freeCameraEnabled_, playerVehicle_ != nullptr);
     const bool clickableHoverEnabled =
         window_ != nullptr && !paused_ && !pauseMenuOpen_ && !mainMenuGraphicsOpen_ &&
         !displayPreviewPending_ && !debugMenuOpen_ && !openPlayerTimetablePopup_ &&
@@ -496,7 +503,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         clickableHoverCacheValid_ = false;
         clickableHoverCacheHit_ = false;
         if (window_ != nullptr && !mouseLookEnabled_) {
-            glfwSetCursor(window_, nullptr);
+            glfwSetCursor(window_, mouseSteeringCursorVisible ? mouseSteeringCursor_ : nullptr);
         }
     } else {
         double cursorX = 0.0;

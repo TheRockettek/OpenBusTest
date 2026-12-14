@@ -654,8 +654,10 @@ bool mapTrafficEntryHiddenFromCameras(const std::array<double, 3>& position, dou
                                       const MapTrafficCameraView& mainCamera,
                                       const std::vector<MapTrafficCameraView>& additionalCameras,
                                       double minimumDistanceMeters);
+// Longer vehicles receive a modestly lower lateral-acceleration limit on curves.
 double mapTrafficCurveSpeedLimit(const MapTrafficRoute& route, double distanceMeters,
-                                 double cruiseSpeedMetersPerSecond, double minimumTurnRadiusMeters);
+                                 double cruiseSpeedMetersPerSecond, double minimumTurnRadiusMeters,
+                                 double vehicleLengthMeters = 4.5);
 MapTrafficDrivingRouteMetadata analyzeMapTrafficDrivingRoute(const MapTrafficRoute& route);
 // Uses small synchronous steps and swept footprints; never moves external obstacles.
 void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,

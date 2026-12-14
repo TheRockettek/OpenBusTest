@@ -150,8 +150,14 @@ verified OMSI parity:
   daylight/twilight/night and nightmap transition tests. An approximate
   local-solar-time model now updates sun direction, altitude, daylight and
   vehicle/scenery nightmaps, with configurable latitude and a manual altitude
-  override. Map-derived coordinates, time zones, native parity and visual
-  time-lapse validation remain open.
+  override. Daylight ambient fill now rises to 0.68 while directional diffuse
+  falls to 0.32, preserving their combined light budget and reducing shadow
+  contrast; focused probes cover twilight ordering and a Berlin winter 10:19
+  sun angle. Native captures also succeeded on Berlin-Spandau (1994) and
+  Cotterell (2016) at 10:19 in clear winter daylight; both reported ready
+  renderer state and no runtime error. Visual before/after comparison and
+  time-lapse validation remain open because low sun still produces long
+  shadows. Map-derived coordinates, time zones and native parity remain open.
 - [~] Implement GPU-driven sky, cloud layers, fog and precipitation using
   visibility, cloud base/type, wind and precipitation intensity. Preserve
   alpha, depth, camera, reflection and indoor behavior; use bounded particle
@@ -456,9 +462,12 @@ it.
   brightness. A hidden-GL probe verifies authored color/mask and cone rejection.
   Vehicle `[spotlight]` records now provide approximate, script-selected beams.
   Scenery `[maplight]` records now illuminate map geometry with a bounded
-  per-view point-light pass; scenery light-effect billboards remain incomplete.
-  Starburst/fog/effect-only behavior, fog scattering, spotlight shadows and
-  attenuation, and OMSI intensity/sunlight parity remain incomplete.
+  per-view point-light pass. Scenery `[light_enh_2]` directional, omnidirectional,
+  and approximate rotating effects now use controller-driven transparent meshes;
+  authored light bitmaps are supported, with a generated radial texture for the
+  standard effect. Camera-aligned rotation and cone/fog intensity behavior remain
+  incomplete. Starburst/fog/effect-only behavior, fog scattering, spotlight shadows
+  and attenuation, and OMSI intensity/sunlight parity remain incomplete.
 - [~] The installed E400 binds text-texture slot 3 to `cockpit_temperatur`,
   which `cockpit.osc` writes from `Cabinair_Temp`; its `[interiorlight]`
   records use named controllers such as `lights_beleuchtung_oberdeck` and
@@ -1109,6 +1118,11 @@ for alignment is not mistaken for supporting it.
 - [~] Map AI lists, depot groups, bus stops, and station links are parsed and
   partially used for traffic and scheduled passenger service. Complete their
   remaining native semantics and `signalroutes.cfg` routing.
+- [~] AI vehicle animation now detects steerable axles from the model's
+  `axle_steering_<axle>_<side>` variables, and curve-speed limits account for
+  vehicle length so buses and trucks slow modestly more than cars. Bodies
+  continue to follow the authored rear-axle route; wider turns that leave the
+  authored path remain open pending lane-boundary and collision behavior.
 - [~] Parse map `environment/sky.cfg` `[sky_textures]` entries,
   `environment/clouds.cfg` `[cloudtype]` records, and a valid `[startdate]`
   from environment CFGs or `global.cfg`. The date initializes the setup

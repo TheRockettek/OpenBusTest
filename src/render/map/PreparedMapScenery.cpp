@@ -2,6 +2,7 @@
 
 #include "assets/O3DLoader.h"
 #include "assets/XLoader.h"
+#include "config/ConfigurationParser.h"
 #include "config/ModelConfigLoader.h"
 #include "config/TextureSurfaceConfigLoader.h"
 #include "core/AssetPath.h"
@@ -14,6 +15,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <utility>
 
@@ -51,6 +53,187 @@ std::vector<ModelVertex> makeTreePreview(double height, double width) {
     const ModelVertex yTopLow = vertex(0.0F, -halfWidth, top, 0.0F, high);
     return {xLow, xHigh, xTopHigh, xLow, xTopHigh, xTopLow,
             yLow, yHigh, yTopHigh, yLow, yTopHigh, yTopLow};
+}
+
+using LightVector = std::array<double, 3>;
+
+// ModelConfigLoader removes the controller string from [light_enh_2]'s 23 fields.
+constexpr std::size_t enhancedLightPositionIndex = 0;
+constexpr std::size_t enhancedLightDirectionIndex = 3;
+constexpr std::size_t enhancedLightUpIndex = 6;
+constexpr std::size_t enhancedLightOmnidirectionalIndex = 9;
+constexpr std::size_t enhancedLightRotationIndex = 10;
+constexpr std::size_t enhancedLightColorIndex = 11;
+constexpr std::size_t enhancedLightSizeIndex = 14;
+constexpr std::size_t enhancedLightFactorIndex = 17;
+constexpr std::size_t enhancedLightOffsetIndex = 18;
+constexpr std::size_t enhancedLightParameterCount = 22;
+constexpr std::size_t enhancedLightDiskSegments = 24;
+constexpr double pi = 3.14159265358979323846;
+
+LightVector toMapLightVector(double x, double y, double z) {
+    // Match the OMSI-to-OpenBus axis conversion used for vehicle light positions.
+    return {y, -x, z};
+}
+
+LightVector cross(const LightVector& left, const LightVector& right) {
+    return {left[1] * right[2] - left[2] * right[1], left[2] * right[0] - left[0] * right[2],
+            left[0] * right[1] - left[1] * right[0]};
+}
+
+LightVector add(const LightVector& left, const LightVector& right) {
+    return {left[0] + right[0], left[1] + right[1], left[2] + right[2]};
+}
+
+LightVector scale(const LightVector& value, double amount) {
+    return {value[0] * amount, value[1] * amount, value[2] * amount};
+}
+
+bool normalize(LightVector& value) {
+    const double length = std::hypot(value[0], value[1], value[2]);
+    if (!std::isfinite(length) || length <= 1.0e-10) {
+        return false;
+    }
+    value = scale(value, 1.0 / length);
+    return true;
+}
+
+ModelVertex makeLightVertex(const LightVector& position, double u, double v,
+                            const LightVector& normal) {
+    return {static_cast<float>(position[0]), static_cast<float>(position[1]),
+            static_cast<float>(position[2]), static_cast<float>(u),
+            static_cast<float>(v),           0.0F,
+            static_cast<float>(normal[0]),   static_cast<float>(normal[1]),
+            static_cast<float>(normal[2])};
+}
+
+void appendLightDisk(std::vector<ModelVertex>& vertices, const LightVector& center,
+                     const LightVector& normal, LightVector preferredUp, double radius) {
+    LightVector right = cross(preferredUp, normal);
+    if (!normalize(right)) {
+        preferredUp =
+            std::abs(normal[2]) < 0.9 ? LightVector{0.0, 0.0, 1.0} : LightVector{0.0, 1.0, 0.0};
+        right = cross(preferredUp, normal);
+        static_cast<void>(normalize(right));
+    }
+    LightVector up = cross(normal, right);
+    static_cast<void>(normalize(up));
+
+    for (std::size_t index = 0; index < enhancedLightDiskSegments; ++index) {
+        const double startAngle =
+            2.0 * pi * static_cast<double>(index) / static_cast<double>(enhancedLightDiskSegments);
+        const double endAngle = 2.0 * pi * static_cast<double>(index + 1U) /
+                                static_cast<double>(enhancedLightDiskSegments);
+        const double startU = 0.5 + 0.5 * std::cos(startAngle);
+        const double startV = 0.5 - 0.5 * std::sin(startAngle);
+        const double endU = 0.5 + 0.5 * std::cos(endAngle);
+        const double endV = 0.5 - 0.5 * std::sin(endAngle);
+        const LightVector startPosition =
+            add(center, add(scale(right, radius * std::cos(startAngle)),
+                            scale(up, radius * std::sin(startAngle))));
+        const LightVector endPosition = add(center, add(scale(right, radius * std::cos(endAngle)),
+                                                        scale(up, radius * std::sin(endAngle))));
+        vertices.push_back(makeLightVertex(center, 0.5, 0.5, normal));
+        vertices.push_back(makeLightVertex(startPosition, startU, startV, normal));
+        vertices.push_back(makeLightVertex(endPosition, endU, endV, normal));
+    }
+}
+
+std::vector<ModelVertex> makeEnhancedLightVertices(const ModelEnhancedLight& light) {
+    const std::vector<double>& parameters = light.parameters;
+    if (!light.enhanced || parameters.size() < enhancedLightParameterCount ||
+        !std::all_of(parameters.begin(), parameters.begin() + enhancedLightParameterCount,
+                     [](double value) { return std::isfinite(value); })) {
+        return {};
+    }
+
+    const double size = parameters[enhancedLightSizeIndex];
+    const double factor = parameters[enhancedLightFactorIndex];
+    if (size <= 0.0 || factor < 0.0) {
+        return {};
+    }
+    const double roundedRotation = std::round(parameters[enhancedLightRotationIndex]);
+    if (std::abs(parameters[enhancedLightRotationIndex] - roundedRotation) > 1.0e-6 ||
+        roundedRotation < 0.0 || roundedRotation > 2.0) {
+        return {};
+    }
+
+    LightVector center = toMapLightVector(parameters[enhancedLightPositionIndex],
+                                          parameters[enhancedLightPositionIndex + 1U],
+                                          parameters[enhancedLightPositionIndex + 2U]);
+    LightVector direction = toMapLightVector(parameters[enhancedLightDirectionIndex],
+                                             parameters[enhancedLightDirectionIndex + 1U],
+                                             parameters[enhancedLightDirectionIndex + 2U]);
+    LightVector up =
+        toMapLightVector(parameters[enhancedLightUpIndex], parameters[enhancedLightUpIndex + 1U],
+                         parameters[enhancedLightUpIndex + 2U]);
+    const bool omnidirectional = parameters[enhancedLightOmnidirectionalIndex] >= 0.5;
+    const int rotation = static_cast<int>(roundedRotation);
+    if (!normalize(direction) && !omnidirectional) {
+        return {};
+    }
+    if (!normalize(up)) {
+        up = {0.0, 0.0, 1.0};
+    }
+    if (!omnidirectional) {
+        center = add(center, scale(direction, parameters[enhancedLightOffsetIndex]));
+    }
+
+    const double radius = size * 0.5;
+    const double maximumFloat = std::numeric_limits<float>::max();
+    if (!std::isfinite(radius) ||
+        std::any_of(center.begin(), center.end(), [radius, maximumFloat](double value) {
+            return !std::isfinite(value) || std::abs(value) > maximumFloat - radius;
+        })) {
+        return {};
+    }
+
+    std::vector<ModelVertex> vertices;
+    if (omnidirectional || rotation == 2) {
+        // Crossed planes approximate effects that can rotate freely toward the camera.
+        appendLightDisk(vertices, center, {1.0, 0.0, 0.0}, {0.0, 0.0, 1.0}, radius);
+        appendLightDisk(vertices, center, {0.0, 1.0, 0.0}, {0.0, 0.0, 1.0}, radius);
+        appendLightDisk(vertices, center, {0.0, 0.0, 1.0}, {0.0, 1.0, 0.0}, radius);
+    } else if (rotation == 1) {
+        LightVector reference =
+            std::abs(up[0]) < 0.9 ? LightVector{1.0, 0.0, 0.0} : LightVector{0.0, 1.0, 0.0};
+        LightVector firstNormal = cross(up, reference);
+        if (!normalize(firstNormal)) {
+            return {};
+        }
+        LightVector secondNormal = cross(up, firstNormal);
+        if (!normalize(secondNormal)) {
+            return {};
+        }
+        appendLightDisk(vertices, center, firstNormal, up, radius);
+        appendLightDisk(vertices, center, secondNormal, up, radius);
+    } else {
+        appendLightDisk(vertices, center, direction, up, radius);
+    }
+    return vertices;
+}
+
+Image makeDefaultEnhancedLightTexture() {
+    constexpr int textureSize = 64;
+    Image image;
+    image.width = textureSize;
+    image.height = textureSize;
+    image.rgba.resize(static_cast<std::size_t>(textureSize * textureSize * 4));
+    for (int y = 0; y < textureSize; ++y) {
+        for (int x = 0; x < textureSize; ++x) {
+            const double u = (static_cast<double>(x) + 0.5) / textureSize * 2.0 - 1.0;
+            const double v = (static_cast<double>(y) + 0.5) / textureSize * 2.0 - 1.0;
+            const double distance = std::hypot(u, v);
+            const double fade = std::clamp((1.0 - distance) / 0.42, 0.0, 1.0);
+            const double alpha = fade * fade * (3.0 - 2.0 * fade);
+            const std::size_t offset = static_cast<std::size_t>((y * textureSize + x) * 4);
+            image.rgba[offset] = 255;
+            image.rgba[offset + 1U] = 255;
+            image.rgba[offset + 2U] = 255;
+            image.rgba[offset + 3U] = static_cast<std::uint8_t>(std::lround(alpha * 255.0));
+        }
+    }
+    return image;
 }
 
 PreparedSceneryMesh prepareSceneryMesh(const std::filesystem::path& meshPath);
@@ -190,6 +373,11 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             }
             decodeOptionalTexture(state.environmentMaskTextureName);
             decodeTexture(state.freeTextureName);
+        }
+    }
+    for (const ModelEnhancedLight& light : prepared.modelConfiguration.enhancedLights) {
+        if (light.enhanced && !light.textureName.empty()) {
+            decodeOptionalTexture(light.textureName);
         }
     }
     const auto resolvedTexture = [&prepared](const std::string& textureName) {
@@ -414,6 +602,105 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
             }
             prepared.batches.push_back(std::move(preparedBatch));
         }
+    }
+
+    std::filesystem::path generatedLightTexturePath;
+    std::shared_ptr<Image> generatedLightTexture;
+    for (std::size_t lightIndex = 0; lightIndex < prepared.modelConfiguration.enhancedLights.size();
+         ++lightIndex) {
+        const ModelEnhancedLight& light = prepared.modelConfiguration.enhancedLights[lightIndex];
+        if (!light.enhanced) {
+            continue;
+        }
+        std::vector<ModelVertex> vertices = makeEnhancedLightVertices(light);
+        if (vertices.empty()) {
+            gameLog.Warning("Skipping invalid scenery [light_enh_2] record " +
+                            std::to_string(lightIndex) + " in " + openbus::pathToUtf8(configPath));
+            continue;
+        }
+
+        PreparedSceneryBatch preparedBatch;
+        preparedBatch.meshKey = "__openbus_light_effect_" + std::to_string(lightIndex);
+        preparedBatch.materialIndex = 0;
+        preparedBatch.batch.vertexCount = vertices.size();
+        preparedBatch.batch.boundingRadius = vertexBoundingRadius(vertices);
+        preparedBatch.batch.alphaMode = 2;
+        preparedBatch.batch.noZwrite = true;
+        preparedBatch.batch.alphaScaleVariable = light.controller;
+        preparedBatch.batch.textureObjectRoot = configPath.parent_path();
+        preparedBatch.batch.textureModelRoot = prepared.modelRoot;
+        preparedBatch.batch.material.textured = true;
+        preparedBatch.batch.material.textureAlphaOnly = true;
+        preparedBatch.batch.material.whiteAmbient = true;
+        preparedBatch.batch.material.emissionColor = {1.0F, 1.0F, 1.0F};
+        const double factor = light.parameters[enhancedLightFactorIndex];
+        for (std::size_t channel = 0; channel < 3; ++channel) {
+            const double color =
+                std::clamp(light.parameters[enhancedLightColorIndex + channel], 0.0, 255.0);
+            preparedBatch.batch.color[channel] = color / 255.0 * factor;
+        }
+
+        const ModelPart* sourcePart =
+            light.meshPartIndex && *light.meshPartIndex < prepared.modelConfiguration.parts.size()
+                ? &prepared.modelConfiguration.parts[*light.meshPartIndex]
+                : nullptr;
+        preparedBatch.batch.renderType =
+            sourcePart == nullptr
+                ? prepared.objectConfiguration.renderType
+                : resolveSceneryRenderType(*sourcePart, prepared.objectConfiguration.renderType);
+        preparedBatch.batch.detailFactor = prepared.modelConfiguration.detailFactor.value_or(1.0);
+        if (sourcePart != nullptr && sourcePart->lodIndex >= 0) {
+            preparedBatch.batch.sceneryLodIndex = static_cast<std::size_t>(sourcePart->lodIndex);
+        }
+
+        if (light.controller.empty()) {
+            preparedBatch.batch.alpha = 1.0;
+        } else {
+            double constantController = 0.0;
+            if (openbus::config::parseDouble(light.controller, constantController)) {
+                if (!std::isfinite(constantController)) {
+                    gameLog.Warning(
+                        "Skipping scenery [light_enh_2] record " + std::to_string(lightIndex) +
+                        " with a non-finite controller in " + openbus::pathToUtf8(configPath));
+                    continue;
+                }
+                preparedBatch.batch.alpha = std::clamp(constantController, 0.0, 1.0);
+            } else {
+                preparedBatch.batch.alphaScaleVariable = light.controller;
+            }
+        }
+
+        if (light.textureName.empty()) {
+            if (!generatedLightTexture) {
+                const std::filesystem::path generatedRoot =
+                    omsiRootPath.empty() ? configPath.parent_path() : omsiRootPath;
+                generatedLightTexturePath =
+                    generatedRoot / "__openbus_generated__" / "scenery-light-effect-radial.png";
+                generatedLightTexture = std::make_shared<Image>(makeDefaultEnhancedLightTexture());
+                const std::string key =
+                    openbus::pathToUtf8(generatedLightTexturePath.lexically_normal());
+                prepared.decodedTextures.insert_or_assign(key, generatedLightTexture);
+            }
+            preparedBatch.textureName = "generated scenery light effect";
+            preparedBatch.texturePath = generatedLightTexturePath;
+        } else {
+            const auto textureError =
+                prepared.auxiliaryTexturePreparationErrors.find(light.textureName);
+            if (textureError != prepared.auxiliaryTexturePreparationErrors.end()) {
+                gameLog.Warning("Skipping scenery [light_enh_2] record " +
+                                std::to_string(lightIndex) + " in " +
+                                openbus::pathToUtf8(configPath) + ": " + textureError->second);
+                continue;
+            }
+            preparedBatch.textureName = light.textureName;
+            preparedBatch.texturePath = resolvedTexture(light.textureName);
+        }
+
+        PreparedSceneryMesh lightMesh;
+        lightMesh.parsed = std::make_shared<ParsedObj>();
+        lightMesh.verticesByMaterial.emplace(0, std::move(vertices));
+        prepared.meshes.emplace(preparedBatch.meshKey, std::move(lightMesh));
+        prepared.batches.push_back(std::move(preparedBatch));
     }
     return prepared;
 }

@@ -1,5 +1,6 @@
 #include "app/vehicle/VehiclePartLoading.h"
 #include "app/vehicle/VehicleVisibility.h"
+#include "app/vehicle/VehicleWheelAnimation.h"
 #include "core/Variables.h"
 #include "ProbeTempDirectory.h"
 #include "render/BusModelLoader.h"
@@ -34,6 +35,20 @@ int main() {
         return 1;
     }
     using openbus::app::vehicle::VehiclePartLoadPriority;
+    using openbus::app::vehicle::wheelAnimationAxleIndex;
+    using openbus::app::vehicle::wheelAnimationSteersAxle;
+
+    const auto steeringAxle = wheelAnimationAxleIndex("axle_steering_0_l", "axle_steering_");
+    const auto rotationAxle = wheelAnimationAxleIndex("wheel_rotation_2_r", "wheel_rotation_");
+    if (!steeringAxle.has_value() || *steeringAxle != 0 ||
+        !wheelAnimationSteersAxle("axle_steering_0_l", 0) ||
+        !wheelAnimationSteersAxle("axle_steering_1_r", 1) ||
+        wheelAnimationSteersAxle("axle_steering_0_l", 1) ||
+        wheelAnimationSteersAxle("axle_steering_0", 0) || !rotationAxle.has_value() ||
+        *rotationAxle != 2) {
+        std::cerr << "Vehicle wheel animations did not identify their configured steering axles\n";
+        return 1;
+    }
 
     openbus::rendering::ParsedObj mesh;
     mesh.boundsCenter = {4.0, -2.0, 7.0};
@@ -89,8 +104,7 @@ int main() {
         std::cerr << "Vehicle detail factor did not scale reflection visibility thresholds\n";
         return 1;
     }
-    if (vehicleTextureDetailLodBias(0.5) != -1.0F ||
-        vehicleTextureDetailLodBias(1.0) != 0.0F ||
+    if (vehicleTextureDetailLodBias(0.5) != -1.0F || vehicleTextureDetailLodBias(1.0) != 0.0F ||
         vehicleTextureDetailLodBias(2.0) != 1.0F) {
         std::cerr << "Vehicle texture-detail factor did not map to expected mip bias\n";
         return 1;
@@ -109,8 +123,8 @@ int main() {
     }
 
     // World-to-eye view rotated 90 degrees about Z, with the eye at (10, 20, 3).
-    const openbus::rendering::Matrix4 view = {0.0,  1.0, 0.0, 0.0, -1.0, 0.0,  0.0, 0.0,
-                                              0.0,  0.0, 1.0, 0.0, 20.0, -10.0, -3.0, 1.0};
+    const openbus::rendering::Matrix4 view = {0.0, 1.0, 0.0, 0.0, -1.0, 0.0,   0.0,  0.0,
+                                              0.0, 0.0, 1.0, 0.0, 20.0, -10.0, -3.0, 1.0};
     const auto eye = cameraEyeFromModelView(view);
     if (std::abs(eye[0] - 10.0) > 1.0e-9 || std::abs(eye[1] - 20.0) > 1.0e-9 ||
         std::abs(eye[2] - 3.0) > 1.0e-9) {
