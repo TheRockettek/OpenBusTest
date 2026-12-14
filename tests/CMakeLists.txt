@@ -247,6 +247,10 @@ add_test(NAME OpenBusMapSplineInspectionProbe COMMAND OpenBusMapSplineProfilePro
 set_tests_properties(OpenBusMapSplineInspectionProbe PROPERTIES
     PASS_REGULAR_EXPRESSION "profile strips: 1, renderable: 1, fewer than two points: 0, invalid texture index: 0")
 openbus_add_probe(OpenBusMapTrafficRuntimeProbe MapTrafficRuntimeProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusPlayerSignalApproachProbe PlayerSignalApproachProbe.cpp
+    LIBS openbus_render openbus_config openbus_map
+    ARGS "${OPENBUS_FIXTURES}/traffic_signal_approachdist.sco"
+         "${OPENBUS_FIXTURES}/traffic_signal_approachdist_default.sco")
 openbus_add_probe(OpenBusRailVehicleRuntimeProbe MapRailVehicleRuntimeProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusRailConsistIntegrationProbe RailConsistIntegrationProbe.cpp
     LIBS openbus_config openbus_map)

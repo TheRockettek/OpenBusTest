@@ -15,6 +15,12 @@ struct FontDirectoryIndex {
     std::unordered_map<std::string, std::filesystem::path> pathsByName;
 };
 
+constexpr std::array<std::uint32_t, 32> windows1252ExtendedCodepoints = {
+    0x20acU, 0,       0x201aU, 0x0192U, 0x201eU, 0x2026U, 0x2020U, 0x2021U,
+    0x02c6U, 0x2030U, 0x0160U, 0x2039U, 0x0152U, 0,       0x017dU, 0,
+    0,       0x2018U, 0x2019U, 0x201cU, 0x201dU, 0x2022U, 0x2013U, 0x2014U,
+    0x02dcU, 0x2122U, 0x0161U, 0x203aU, 0x0153U, 0,       0x017eU, 0x0178U};
+
 std::mutex& fontDirectoryIndexMutex() {
     static std::mutex mutex;
     return mutex;
@@ -272,6 +278,38 @@ bool decodeUtf8Codepoint(const std::string& value, std::size_t offset, std::uint
                         (sequenceLength != 4 || (firstByte != 0xf4U || secondByte <= 0x8fU));
     }
     return validSequence;
+}
+
+std::uint32_t decodeWindows1252Byte(unsigned char value) {
+    if (value >= 0x80U && value <= 0x9fU) {
+        const std::uint32_t codepoint = windows1252ExtendedCodepoints[value - 0x80U];
+        return codepoint == 0 ? static_cast<std::uint32_t>('?') : codepoint;
+    }
+    return value;
+}
+
+bool decodeTextDisplayCodepoint(const std::string& value, std::size_t offset,
+                                std::uint32_t& codepoint, std::size_t& sequenceLength) {
+    if (offset >= value.size()) {
+        return false;
+    }
+    if (decodeUtf8Codepoint(value, offset, codepoint, sequenceLength)) {
+        return true;
+    }
+    sequenceLength = 1;
+    codepoint = decodeWindows1252Byte(static_cast<unsigned char>(value[offset]));
+    return true;
+}
+
+int windows1252GlyphCode(std::uint32_t codepoint) {
+    if (codepoint <= 0x7fU || (codepoint >= 0xa0U && codepoint <= 0xffU)) {
+        return static_cast<int>(codepoint);
+    }
+    const auto found = std::find(windows1252ExtendedCodepoints.begin(),
+                                 windows1252ExtendedCodepoints.end(), codepoint);
+    return found == windows1252ExtendedCodepoints.end()
+               ? '?'
+               : static_cast<int>(0x80U + (found - windows1252ExtendedCodepoints.begin()));
 }
 
 } // namespace
@@ -989,12 +1027,9 @@ void ScriptRuntime::Impl::drawText(ScriptTexture& texture, const std::string& va
         }
         std::size_t sequenceLength = 0;
         std::uint32_t codepoint = 0;
-        if (decodeUtf8Codepoint(value, offset, codepoint, sequenceLength)) {
-            characters.push_back(static_cast<int>(codepoint));
-            offset += sequenceLength - 1;
-        } else {
-            characters.push_back('?');
-        }
+        decodeTextDisplayCodepoint(value, offset, codepoint, sequenceLength);
+        characters.push_back(static_cast<int>(codepoint));
+        offset += sequenceLength - 1;
     }
 
     std::size_t lineCount = 1;
@@ -1102,9 +1137,9 @@ int ScriptRuntime::Impl::decodeFontTextCode(const FontAsset& font, const std::st
     }
     std::uint32_t codepoint = 0;
     std::size_t sequenceLength = 0;
-    if (decodeUtf8Codepoint(value, characterIndex, codepoint, sequenceLength)) {
+    if (decodeTextDisplayCodepoint(value, characterIndex, codepoint, sequenceLength)) {
         characterIndex += sequenceLength - 1;
-        return static_cast<int>(codepoint);
+        return windows1252GlyphCode(codepoint);
     }
     return character;
 }

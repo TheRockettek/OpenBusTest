@@ -74,6 +74,34 @@ bool checkFontPixels(const VehicleConfig& configuration, SimulationState& shared
     return true;
 }
 
+bool renderTextTexture(const VehicleConfig& configuration, SimulationState& sharedState,
+                       const std::string& fontName, const std::string& value,
+                       std::vector<std::uint8_t>& pixels) {
+    openbus::scripting::SceneryObject placement;
+    placement.declareString("sign_text");
+    placement.setString("sign_text", value);
+    ScriptRuntime runtime(configuration, placement, sharedState);
+    runtime.configureTextTextures(
+        {ModelTextTexture{1, false,
+                          {"sign_text", fontName, "8", "4", "0", "255", "255", "255"}}});
+    runtime.initialize();
+    ScriptRuntime::ScriptTextureSnapshot texture;
+    if (!runtime.copyTextTexture(1, texture)) {
+        std::cerr << "could not retrieve text rendered with font " << fontName << "\n";
+        return false;
+    }
+    pixels = std::move(texture.pixels);
+    return true;
+}
+
+std::size_t countOpaquePixels(const std::vector<std::uint8_t>& pixels) {
+    std::size_t count = 0;
+    for (std::size_t alpha = 3; alpha < pixels.size(); alpha += 4) {
+        count += pixels[alpha] != 0 ? 1U : 0U;
+    }
+    return count;
+}
+
 } // namespace
 
 int main() {
@@ -171,6 +199,53 @@ int main() {
     const std::filesystem::path fonts = root / "Fonts";
     std::filesystem::create_directories(fonts);
     writeWhiteFontBitmap(fonts / "fixture.bmp");
+    const std::filesystem::path encodingRoot = root / "Encoding";
+    const std::filesystem::path encodingFonts = encodingRoot / "Fonts";
+    std::filesystem::create_directories(encodingFonts);
+    writeWhiteFontBitmap(encodingFonts / "fixture.bmp");
+    std::ofstream encodingFont(encodingFonts / "encoding.oft");
+    encodingFont << "[newfont]\nEncodingFont\nfixture.bmp\nfixture.bmp\n2\n0\n"
+                    "[char]\n63\n0\n1\n0\n"
+                    "[char]\n40\n1\n3\n0\n"
+                    "[char]\n128\n1\n3\n0\n"
+                    "[char]\n233\n1\n3\n0\n";
+    encodingFont.close();
+    VehicleConfig encodingConfiguration = configuration;
+    encodingConfiguration.sourcePath = encodingRoot / "label.sco";
+    std::vector<std::uint8_t> euroUtf8;
+    std::vector<std::uint8_t> euroWindows1252;
+    std::vector<std::uint8_t> accentedUtf8;
+    std::vector<std::uint8_t> accentedWindows1252;
+    std::vector<std::uint8_t> replacement;
+    std::vector<std::uint8_t> undefinedWindows1252;
+    std::vector<std::uint8_t> malformedUtf8;
+    std::vector<std::uint8_t> malformedExpected;
+    if (!renderTextTexture(encodingConfiguration, sharedState, "EncodingFont", "\xe2\x82\xac",
+                           euroUtf8) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont",
+                           std::string(1, static_cast<char>(0x80)), euroWindows1252) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont", "\xc3\xa9",
+                           accentedUtf8) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont",
+                           std::string(1, static_cast<char>(0xe9)), accentedWindows1252) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont", "?", replacement) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont",
+                           std::string(1, static_cast<char>(0x81)), undefinedWindows1252) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont", "\xe2(",
+                           malformedUtf8) ||
+        !renderTextTexture(encodingConfiguration, sharedState, "EncodingFont", "?(",
+                           malformedExpected)) {
+        return 1;
+    }
+    if (euroUtf8 != euroWindows1252 || countOpaquePixels(euroUtf8) != 4 ||
+        accentedUtf8 != accentedWindows1252 || countOpaquePixels(accentedUtf8) != 4 ||
+        replacement != undefinedWindows1252 || countOpaquePixels(undefinedWindows1252) != 2 ||
+        malformedUtf8 != malformedExpected || countOpaquePixels(malformedUtf8) != 6) {
+        std::cerr << "text display decoding was not deterministic across UTF-8, Windows-1252, "
+                     "and malformed input\n";
+        return 1;
+    }
+
     std::ofstream font(fonts / "delayed.oft");
     font << "Documentation preamble\n[newfont]\n{font name}\n{bitmap}\n{alpha}\n"
             "{height}\n{spacing}\n[char]\n{character}\n{left}\n{right}\n{top}\n"

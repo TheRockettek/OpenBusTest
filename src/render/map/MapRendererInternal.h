@@ -1,7 +1,6 @@
 #pragma once
 
-// Internal to the map renderer: shared helper types and the MapRenderer::Impl
-// state. Included only by render/map/*.cpp.
+// Internal to the map renderer: shared helper types and the MapRenderer::Impl state.
 
 #include "assets/O3DLoader.h"
 #include "assets/ObjLoader.h"
@@ -59,6 +58,10 @@ inline constexpr int DEFAULT_MAP_ACTIVE_TILE_RADIUS = 2;
 inline constexpr int MAX_MAP_ACTIVE_TILE_RADIUS = 5;
 inline constexpr double MAP_VISIBILITY_RADIUS_SQUARED =
     MAP_VISIBILITY_RADIUS_METERS * MAP_VISIBILITY_RADIUS_METERS;
+
+std::vector<openbus::map::MapTrafficSignalRequest> trafficSignalRequestsForPlayer(
+    const std::vector<TrafficPathDebugSegment>& segments,
+    std::optional<std::array<double, 2>> playerBusPosition, double playerSpeedMetersPerSecond);
 
 double squaredDistanceToBounds(double x, double y, double minX, double minY, double maxX,
                                double maxY);

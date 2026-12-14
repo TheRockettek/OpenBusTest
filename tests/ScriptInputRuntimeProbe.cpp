@@ -5,6 +5,7 @@
 #include "osc/OscConverter.h"
 #include "ProbeTempDirectory.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdlib>
@@ -567,6 +568,17 @@ bool checkAuthoredWeatherSystems(const VehicleConfig& configuration, const char*
         std::cerr << backend << ": authored weather script advanced with zero timegap\n";
         return false;
     }
+    first.set("heater_power", 0.0F);
+    system.setWeather(1, 0.5, 25.0, 6.0);
+    system.updateFrame(1.0F, 2.0F, 0.0F, 0.0F);
+    first.updateEnvironment(system);
+    firstRuntime.update(false);
+    if (first.get("cabinair_temp") != 7.0F) {
+        std::cerr << backend
+                  << ": authored cabin script was also advanced by the scriptless fallback\n";
+        return false;
+    }
+    first.set("rain_window_norm_wetness", 0.5F);
     system.setWeather(0, 0.75, 5.0, 6.0);
     system.updateFrame(1.0F, 2.0F, 0.0F, 0.0F);
     first.updateEnvironment(system);
@@ -588,6 +600,22 @@ bool checkAuthoredWeatherSystems(const VehicleConfig& configuration, const char*
     if (dryVehicle.get("preciprate") != 0.0F ||
         dryVehicle.get("rain_window_norm_wetness") != 0.0F) {
         std::cerr << backend << ": clear weather created wetness from a dry start\n";
+        return false;
+    }
+    first.set("rain_window_front_wetness", 0.4F);
+    first.set("rain_window_wiped_wetness", 0.6F);
+    first.set("cockpit_wischer_drehschalter_mode", 2.0F);
+    first.set("wiperrun", 0.0F);
+    first.set("wiperrunning", 0.0F);
+    system.setWeather(1, 0.75, 25.0, 6.0);
+    system.updateFrame(1.0F, 3.0F, 0.0F, 0.0F);
+    first.updateEnvironment(system);
+    firstRuntime.update(false);
+    if (first.get("rain_window_norm_wetness") != 0.75F ||
+        first.get("rain_window_front_wetness") != 0.4F ||
+        first.get("rain_window_wiped_wetness") != 0.6F || first.get("wiperrunning") != 0.0F) {
+        std::cerr << backend
+                  << ": authored wetness update was overridden by scriptless wiper fallback\n";
         return false;
     }
     return firstRuntime.errors().empty() && secondRuntime.errors().empty() &&
@@ -634,10 +662,27 @@ bool checkScriptlessWeatherFallback() {
     system.updateFrame(0.0F, 1.0F, 0.0F, 0.0F);
     vehicle.updateEnvironment(system);
     runtime.update(false);
-    if (vehicle.get("rain_window_norm_wetness") != normalWetness ||
+    const float frontWetness = vehicle.get("rain_window_front_wetness");
+    if (vehicle.get("rain_window_norm_wetness") != normalWetness || frontWetness != 1.0F ||
         vehicle.get("rain_window_wiped_wetness") != wipedWetness ||
         vehicle.get("rain_wiper_pos") != wiperPosition || vehicle.get("cabinair_temp") != 5.0F) {
         std::cerr << "scriptless weather advanced with zero timegap\n";
+        return false;
+    }
+    const float wiperPhase = vehicle.get("wiperrun");
+    const float wiperRunning = vehicle.get("wiperrunning");
+    const float intermittentTime = vehicle.get("wiper_intervall_time");
+    for (int i = 0; i < 16; ++i) {
+        system.updateFrame(0.0F, 1.0F, 0.0F, 0.0F);
+        vehicle.updateEnvironment(system);
+        runtime.update(false);
+    }
+    if (vehicle.get("rain_window_front_wetness") != frontWetness ||
+        vehicle.get("rain_window_norm_wetness") != normalWetness ||
+        vehicle.get("rain_window_wiped_wetness") != wipedWetness ||
+        vehicle.get("wiperrun") != wiperPhase || vehicle.get("wiperrunning") != wiperRunning ||
+        vehicle.get("wiper_intervall_time") != intermittentTime) {
+        std::cerr << "repeated zero-timegap weather updates changed wetness or wiper state\n";
         return false;
     }
 
@@ -659,6 +704,7 @@ bool checkScriptlessWeatherFallback() {
         return false;
     }
 
+    vehicle.set("rain_window_wiped_wetness", 1.0F);
     system.updateFrame(5.0F, 8.0F, 0.0F, 0.0F);
     vehicle.updateEnvironment(system);
     runtime.update(false);
@@ -669,8 +715,8 @@ bool checkScriptlessWeatherFallback() {
     system.updateFrame(2.0F, 10.0F, 0.0F, 0.0F);
     vehicle.updateEnvironment(system);
     runtime.update(false);
-    if (vehicle.get("wiperrunning") != 1.0F) {
-        std::cerr << "scriptless intermittent wiper did not start after its interval\n";
+    if (vehicle.get("wiperrunning") != 1.0F || !(vehicle.get("rain_window_wiped_wetness") < 1.0F)) {
+        std::cerr << "scriptless intermittent wiper did not start and clear after its interval\n";
         return false;
     }
     system.updateFrame(1.0F, 11.0F, 0.0F, 0.0F);
@@ -683,15 +729,15 @@ bool checkScriptlessWeatherFallback() {
 
     system.setWeather(0, 0.0, 5.0, 6.0);
     vehicle.set("rain_window_front_wetness", 0.0F);
-    vehicle.set("rain_window_wiped_wetness", 0.0F);
+    vehicle.set("rain_window_wiped_wetness", 1.0F);
     runtime.invokeKeyBinding("cp_wischer_wascher_button", true, false);
     system.updateFrame(1.0F, 12.0F, 0.0F, 0.0F);
     vehicle.updateEnvironment(system);
     runtime.update(false);
     if (vehicle.get("rain_window_front_wetness") != 0.5F ||
-        !(vehicle.get("rain_window_wiped_wetness") > 0.0F) ||
+        !(vehicle.get("rain_window_wiped_wetness") < 1.0F) ||
         vehicle.get("wiper_wascher_sw") != 1.0F) {
-        std::cerr << "scriptless washer did not add wetness and run the wiper\n";
+        std::cerr << "scriptless washer did not add wetness and trigger a clearing sweep\n";
         return false;
     }
 
@@ -710,6 +756,122 @@ bool checkScriptlessWeatherFallback() {
     thermalRuntime.update(false);
     if (thermalVehicle.get("cabinair_temp") != 15.0F) {
         std::cerr << "scriptless cabin did not exchange heat with ambient weather\n";
+        return false;
+    }
+
+    openbus::scripting::Vehicle secondThermalVehicle;
+    ScriptRuntime secondThermalRuntime(thermalConfiguration, secondThermalVehicle,
+                                       thermalSimulation);
+    thermalSystem.setWeather(0, 0.0, 25.0, 6.0);
+    thermalSystem.updateFrame(0.0F, 900.0F, 0.0F, 0.0F);
+    secondThermalVehicle.updateEnvironment(thermalSystem);
+    secondThermalRuntime.update(false);
+    if (secondThermalVehicle.get("cabinair_temp") != 25.0F) {
+        std::cerr << "second scriptless vehicle did not initialize its own cabin temperature\n";
+        return false;
+    }
+
+    thermalSystem.setWeather(0, 0.0, 45.0, 6.0);
+    thermalSystem.updateFrame(900.0F, 1800.0F, 0.0F, 0.0F);
+    thermalVehicle.updateEnvironment(thermalSystem);
+    secondThermalVehicle.updateEnvironment(thermalSystem);
+    thermalRuntime.update(false);
+    secondThermalRuntime.update(false);
+    if (thermalVehicle.get("cabinair_temp") != 30.0F ||
+        secondThermalVehicle.get("cabinair_temp") != 35.0F) {
+        std::cerr << "scriptless cabin thermal state was not isolated per vehicle\n";
+        return false;
+    }
+
+    const float firstTemperature = thermalVehicle.get("cabinair_temp");
+    const float secondTemperature = secondThermalVehicle.get("cabinair_temp");
+    for (int i = 0; i < 64; ++i) {
+        thermalSystem.updateFrame(0.0F, 1800.0F, 0.0F, 0.0F);
+        thermalVehicle.updateEnvironment(thermalSystem);
+        secondThermalVehicle.updateEnvironment(thermalSystem);
+        thermalRuntime.update(false);
+        secondThermalRuntime.update(false);
+    }
+    if (!std::isfinite(thermalVehicle.get("cabinair_temp")) ||
+        !std::isfinite(secondThermalVehicle.get("cabinair_temp")) ||
+        thermalVehicle.get("cabinair_temp") != firstTemperature ||
+        secondThermalVehicle.get("cabinair_temp") != secondTemperature) {
+        std::cerr << "repeated zero-timegap cabin updates changed or invalidated cabin state\n";
+        return false;
+    }
+
+    SimulationState wetnessSimulation;
+    openbus::scripting::Vehicle wetnessVehicle;
+    ScriptRuntime wetnessRuntime(configuration, wetnessVehicle, wetnessSimulation);
+    auto& wetnessSystem = wetnessSimulation.sharedVariables();
+    wetnessSystem.setWeather(0, 0.0, 5.0, 6.0);
+    wetnessSystem.updateFrame(1.0F, 0.0F, 0.0F, 0.0F);
+    wetnessVehicle.updateEnvironment(wetnessSystem);
+    wetnessVehicle.set("preciprate", 0.0F);
+    wetnessVehicle.set("rain_window_front_wetness", std::numeric_limits<float>::quiet_NaN());
+    wetnessVehicle.set("rain_window_norm_wetness", std::numeric_limits<float>::infinity());
+    wetnessVehicle.set("rain_window_wiped_wetness", -std::numeric_limits<float>::infinity());
+    wetnessRuntime.update(false);
+    if (wetnessVehicle.get("rain_window_front_wetness") != 0.0F ||
+        wetnessVehicle.get("rain_window_norm_wetness") != 0.0F ||
+        wetnessVehicle.get("rain_window_wiped_wetness") != 0.0F) {
+        std::cerr << "scriptless wetness did not sanitize non-finite starting values: front="
+                  << wetnessVehicle.get("rain_window_front_wetness")
+                  << " normal=" << wetnessVehicle.get("rain_window_norm_wetness")
+                  << " wiped=" << wetnessVehicle.get("rain_window_wiped_wetness") << '\n';
+        return false;
+    }
+    wetnessVehicle.set("preciprate", 1.0F);
+    wetnessVehicle.set("rain_window_front_wetness", 1.5F);
+    wetnessVehicle.set("rain_window_norm_wetness", -0.5F);
+    wetnessVehicle.set("rain_window_wiped_wetness", 0.5F);
+    wetnessSystem.updateFrame(2.0F, 2.0F, 0.0F, 0.0F);
+    wetnessVehicle.updateEnvironment(wetnessSystem);
+    wetnessVehicle.set("preciprate", 1.0F);
+    wetnessRuntime.update(false);
+    const auto wetnessIsBounded = [&wetnessVehicle]() {
+        const std::array<float, 3> wetness = {wetnessVehicle.get("rain_window_front_wetness"),
+                                              wetnessVehicle.get("rain_window_norm_wetness"),
+                                              wetnessVehicle.get("rain_window_wiped_wetness")};
+        return std::all_of(wetness.begin(), wetness.end(), [](float value) {
+            return std::isfinite(value) && value >= 0.0F && value <= 1.0F;
+        });
+    };
+    if (!wetnessIsBounded() || wetnessVehicle.get("rain_window_front_wetness") != 1.0F ||
+        wetnessVehicle.get("rain_window_norm_wetness") != 1.0F ||
+        wetnessVehicle.get("rain_window_wiped_wetness") != 1.0F) {
+        std::cerr << "scriptless front, normal, or wiped wetness escaped finite [0, 1] bounds\n";
+        return false;
+    }
+    wetnessVehicle.set("preciprate", 0.0F);
+    wetnessVehicle.set("rain_window_front_wetness", -0.5F);
+    wetnessVehicle.set("rain_window_norm_wetness", -0.5F);
+    wetnessVehicle.set("rain_window_wiped_wetness", -0.5F);
+    wetnessSystem.updateFrame(1.0F, 3.0F, 0.0F, 0.0F);
+    wetnessVehicle.updateEnvironment(wetnessSystem);
+    wetnessVehicle.set("preciprate", 0.0F);
+    wetnessRuntime.update(false);
+    if (!wetnessIsBounded() || wetnessVehicle.get("rain_window_front_wetness") != 0.0F ||
+        wetnessVehicle.get("rain_window_norm_wetness") != 0.0F ||
+        wetnessVehicle.get("rain_window_wiped_wetness") != 0.0F) {
+        std::cerr << "scriptless front, normal, or wiped wetness did not clamp at zero\n";
+        return false;
+    }
+    wetnessVehicle.set("cockpit_wischer_drehschalter_mode", 2.0F);
+    wetnessVehicle.set("wiperrun", 0.0F);
+    wetnessVehicle.set("wiperrunning", 0.0F);
+    wetnessVehicle.set("rain_window_front_wetness", 0.25F);
+    wetnessVehicle.set("rain_window_norm_wetness", 0.5F);
+    wetnessVehicle.set("rain_window_wiped_wetness", 0.8F);
+    wetnessSystem.updateFrame(1.0F, 3.0F, 0.0F, 0.0F);
+    wetnessVehicle.updateEnvironment(wetnessSystem);
+    wetnessVehicle.set("preciprate", 0.0F);
+    wetnessRuntime.update(false);
+    if (!(wetnessVehicle.get("rain_window_wiped_wetness") < 0.8F) ||
+        wetnessVehicle.get("rain_window_front_wetness") != 0.25F ||
+        wetnessVehicle.get("rain_window_norm_wetness") != 0.5F ||
+        wetnessVehicle.get("wiperrunning") != 1.0F || !wetnessIsBounded()) {
+        std::cerr << "continuous scriptless wiper did not clear only wiped wetness\n";
         return false;
     }
     return true;

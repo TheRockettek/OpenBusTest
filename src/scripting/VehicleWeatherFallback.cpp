@@ -18,6 +18,12 @@ constexpr float WasherWipedWetnessPerSecond = 1.0F;
 constexpr float FullWiperSweepRadians = 2.0F * std::numbers::pi_v<float>;
 
 float wetnessAfter(float wetness, float increment) {
+    if (!std::isfinite(wetness)) {
+        wetness = 0.0F;
+    }
+    if (!std::isfinite(increment)) {
+        increment = increment > 0.0F ? MaximumWetness : 0.0F;
+    }
     return std::clamp(wetness + increment, 0.0F, MaximumWetness);
 }
 

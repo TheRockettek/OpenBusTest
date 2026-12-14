@@ -1480,9 +1480,9 @@ MapRenderer::trafficSignalControllers() const {
     return impl_->trafficSignalControllers;
 }
 
-std::vector<openbus::map::MapTrafficSignalRequest>
-MapRenderer::trafficSignalRequests(std::optional<std::array<double, 2>> playerBusPosition,
-                                   double playerSpeedMetersPerSecond) const {
+std::vector<openbus::map::MapTrafficSignalRequest> map_detail::trafficSignalRequestsForPlayer(
+    const std::vector<TrafficPathDebugSegment>& segments,
+    std::optional<std::array<double, 2>> playerBusPosition, double playerSpeedMetersPerSecond) {
     if (!std::isfinite(playerSpeedMetersPerSecond)) {
         throw std::invalid_argument("Player traffic-signal request speed must be finite");
     }
@@ -1492,7 +1492,7 @@ MapRenderer::trafficSignalRequests(std::optional<std::array<double, 2>> playerBu
     }
     std::vector<openbus::map::MapTrafficSignalRequest> playerRequests;
     if (playerBusPosition.has_value()) {
-        for (const TrafficPathDebugSegment& segment : impl_->sceneryTrafficPathSegments) {
+        for (const TrafficPathDebugSegment& segment : segments) {
             if (!segment.trafficSignal.has_value() ||
                 !segment.trafficSignal->hasConditionalOverrides ||
                 segment.trafficSignal->controller == nullptr ||
@@ -1527,6 +1527,13 @@ MapRenderer::trafficSignalRequests(std::optional<std::array<double, 2>> playerBu
         }
     }
     return playerRequests;
+}
+
+std::vector<openbus::map::MapTrafficSignalRequest>
+MapRenderer::trafficSignalRequests(std::optional<std::array<double, 2>> playerBusPosition,
+                                   double playerSpeedMetersPerSecond) const {
+    return map_detail::trafficSignalRequestsForPlayer(
+        impl_->sceneryTrafficPathSegments, playerBusPosition, playerSpeedMetersPerSecond);
 }
 
 void MapRenderer::updateTrafficSignalScripts(double signalClockSeconds) const {

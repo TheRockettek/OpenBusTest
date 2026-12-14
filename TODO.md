@@ -4,6 +4,10 @@ This is the ordered plan for deciding when the current prototype is fully
 implemented. A feature is only considered complete when its runtime path,
 configuration behavior, and regression evidence all exist.
 
+Release sequencing, priorities, parallel workstreams, and cycle gates are
+tracked in [Docs/RELEASE_CYCLES.md](Docs/RELEASE_CYCLES.md); this checklist
+remains the source of truth for feature completion.
+
 ## Status Legend
 
 - `[x]` Implemented and validated in the current repository.
@@ -201,6 +205,9 @@ verified OMSI parity:
   Vehicles without authored scripts now use a separate per-vehicle fallback
   for bounded front/normal/wiped wetness, three wiper modes, intermittent
   timing, washer input and animated wiper variables. The fallback follows the
+  `OpenBusScriptInputRuntimeProbe` verifies wetness bounds, clearing modes,
+  zero-timegap stability, and authored-script precedence on native OSC and Lua;
+  non-finite starting wetness is sanitized before clamping. The fallback follows the
   installed MAN DL05 rain/wiper script's distinction between the normal and
   wiped wetness layers; it is not claimed as universal native behavior.
   `OpenBusScriptInputRuntimeProbe` verifies scriptless accumulation, wiper
@@ -214,7 +221,10 @@ verified OMSI parity:
   authored cabin updates with ambient initialization, bus isolation and
   zero-timegap behavior. Vehicles without authored scripts now initialize a
   cabin temperature from ambient weather and exchange toward ambient with a
-  bounded 30-minute fallback time constant. This is an OpenBus approximation,
+  bounded 30-minute fallback time constant. `OpenBusScriptInputRuntimeProbe`
+  verifies two-vehicle isolation, ambient convergence, authored-script
+  precedence without fallback double-application, and finite, unchanged
+  temperatures over 64 repeated zero-timegap updates. This is an OpenBus approximation,
   not a universal OMSI rate; it deliberately omits HVAC, doors/windows,
   passengers and cabin humidity. Authored scripts retain precedence. Detailed
   thermal inputs and representative visual verification remain open; avoid
@@ -557,6 +567,11 @@ recognized but incomplete semantics.
 
 ## 5. Complete vehicle/model configuration coverage
 
+- [x] Mouse-driven throttle, steering, and braking discard cursor positions
+  outside the game-window bounds instead of saturating at an edge.
+  `OpenBusMouseControlMappingProbe` covers in-window mapping and all four
+  out-of-window edges; the probe and `OpenBus` target build pass. A live
+  windowed-mode capture remains unverified.
 - [~] `[mouseevent]` identifiers are retained on model parts, and configured
   vehicle key bindings are dispatched to the player script runtime as key
   state and optional key-specific entry points. Exact transformed triangle
@@ -837,7 +852,11 @@ The implemented portions should not be mistaken for full native behavior:
   enable pairing, which is driven by the `[couple_back]` reference.
 - Non-OMSI font edge cases such as Windows-1252 glyph validation and remaining
   text format semantics remain. `[texttexture_enh]` alignments 0–5 and grid
-  spacing are handled by the text runtime. `[interiorlight]`, `[light_enh]`,
+  spacing are handled by the text runtime. The focused
+  `OpenBusMapPlacementLabelProbe` verifies UTF-8/Windows-1252 equivalence for
+  euro and accented glyphs, plus deterministic undefined-byte and malformed
+  UTF-8 handling; native OMSI font/image parity remains unverified.
+  `[interiorlight]`, `[light_enh]`,
   and `[light_enh_2]` have partial light-emission paths; their OMSI parity and
   remaining flags/fog semantics are incomplete. `[spotlight]` beams are
   approximate, do not cast shadows, and are limited to eight nearest per view.
@@ -1817,9 +1836,14 @@ the outstanding implementation and validation tasks:
   the selected map time, derive a zero group cycle from the longest configured
   light schedule, and run native-format conditional stop/jump controls from
   AI, pedestrian, and player requests. Dark phase 12 is permissive. Focused
-  probes cover request conditions, jump/rewind behavior, player
-  `[approachdist]`, and selected-time initialization. Tile `[rule]` path/group
-  priorities are supported, but no separate sign-object behavior is inferred.
+  probes cover request conditions, jump/rewind behavior, and selected-time
+  initialization. Model and scenery-object probes cover `[approachdist]`
+  parsing. `OpenBusPlayerSignalApproachProbe` passes parsed SCO signal data
+  through production player-request logic and verifies conditional-stop
+  behavior at the configured 12.5 m and default 50 m thresholds, including
+  boundary, inside, and outside distances. This does not establish native
+  stop-line placement or OMSI parity. Tile `[rule]` path/group priorities are
+  supported, but no separate sign-object behavior is inferred.
   Equal-priority, uncommitted straight crossings provisionally give precedence
   to the vehicle approaching from the right; after either actor waits 3 seconds,
   the preference yields to the existing tie-breakers. Native behavior for
@@ -2114,6 +2138,12 @@ the outstanding implementation and validation tasks:
   Vienna_2005_Line_24A lacks `[map]` tile records. Other-map visual validation
   and `[terrainhole]` behavior remain unresolved; the environment override
   allows reverting to legacy placement if a regression is found.
+  A bounded Bad Karlstein comparison (OMSI 2.2.032, 69 tiles, 213 surface
+  placements) changed one terrain-relief-crossing case to aligned when the
+  fallback was enabled. Potentially floating (7), buried (0), spline-aligned
+  (172), and incomplete terrain-hole (1) counts were unchanged; both runs
+  exited 1 because warnings/incomplete checks remain. This does not establish
+  native terrain-intersection or `[terrainhole]` parity.
 - [~] Add reusable dependency validation before baking. The experimental
   `OpenBusMapAssetCheck` reports missing base-map tiles, terrain and water
   sidecars, placed SCOs,
@@ -2183,6 +2213,12 @@ the outstanding implementation and validation tasks:
   `[collision]` diagnostics came from 401 SCOs and are surfaced by both the
   SCO and inline model parsers. The tag is not in the checked SCO format
   reference and remains documented as unresolved rather than guessed.
+  A 2026-12-14 rerun against OMSI Steam app build 26942573 reproduced the
+  69-tile, 1,376-finding incomplete result (exit 1). It scanned four independent
+  Chrono tile variants and one date-selected timetable state for
+  `Wanderbus_1979` (1979-04-01 through 1979-10-31). The valid transition confirms
+  Chrono coverage for this audit, but unresolved findings still block bake
+  readiness.
   Base AI lists and discovered `ailists_#upd.cfg` files have supported `.bus`
   and `.ovh` references checked in `[ailist]`, `[aigroup_2]`, and
   `[aigroup_depot_typgroup_*]` records. Base `.zug` consists in `[ailist]` and
