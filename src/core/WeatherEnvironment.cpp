@@ -1,11 +1,10 @@
 #include "core/WeatherEnvironment.h"
 
 #include "core/Environment.h"
-#include "core/MetarNoaa.h"
+#include "core/MetarNoaaCache.h"
 
 #include <algorithm>
 #include <cctype>
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <stdexcept>
@@ -118,8 +117,7 @@ WeatherState weatherFromEnvironment() {
     }
     validateWeatherState(weather);
     if (!station.empty()) {
-        const auto report =
-            parseNoaaMetar(station, fetchNoaaMetar(station), std::chrono::system_clock::now());
+        const auto report = fetchNoaaMetarReport(station);
         WeatherState observed = weatherFromMetar(report.observation);
         observed.brightness = weather.brightness;
         observed.cloudType = weather.cloudType;

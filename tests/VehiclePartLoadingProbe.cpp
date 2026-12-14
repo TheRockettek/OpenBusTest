@@ -8,26 +8,29 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 
 int main() {
     using openbus::app::vehicle::applyAnimationMeshOrigin;
     using openbus::app::vehicle::cameraEyeFromModelView;
     using openbus::app::vehicle::vehiclePartLoadPriority;
     using openbus::app::vehicle::vehicleReflectionMinimumViewportFraction;
+    using openbus::app::vehicle::vehicleTextureDetailLodBias;
 
     const std::filesystem::path modelRoot =
         openbus::probe::makeProbeDirectory("OpenBusVehicleDetailFactorProbe");
     const std::filesystem::path configPath = modelRoot / "model.cfg";
     {
         std::ofstream config(configPath);
-        config << "[detail_factor]\n2.5\n[mesh]\nmissing.obj\n";
+        config << "[detail_factor]\n2.5\n[tex_detail_factor]\n0.5\n[mesh]\nmissing.obj\n";
     }
     openbus::scripting::Vehicle modelVariables;
     const openbus::rendering::BusModelLoadResult model =
         openbus::rendering::loadVehicleModel(configPath, modelRoot, modelVariables);
     openbus::probe::removeProbeDirectory(modelRoot);
-    if (model.detailFactor != 2.5) {
-        std::cerr << "Vehicle model detail factor was not propagated to its load result\n";
+    if (model.detailFactor != 2.5 || model.textureDetailFactor != 0.5) {
+        std::cerr << "Vehicle model detail factors were not propagated to its load result\n";
         return 1;
     }
     using openbus::app::vehicle::VehiclePartLoadPriority;
@@ -85,6 +88,24 @@ int main() {
         vehicleReflectionMinimumViewportFraction(0.0, 2.0) != 0.0) {
         std::cerr << "Vehicle detail factor did not scale reflection visibility thresholds\n";
         return 1;
+    }
+    if (vehicleTextureDetailLodBias(0.5) != -1.0F ||
+        vehicleTextureDetailLodBias(1.0) != 0.0F ||
+        vehicleTextureDetailLodBias(2.0) != 1.0F) {
+        std::cerr << "Vehicle texture-detail factor did not map to expected mip bias\n";
+        return 1;
+    }
+    for (double invalidFactor : {0.0, -1.0, std::numeric_limits<double>::infinity()}) {
+        bool rejected = false;
+        try {
+            static_cast<void>(vehicleTextureDetailLodBias(invalidFactor));
+        } catch (const std::invalid_argument&) {
+            rejected = true;
+        }
+        if (!rejected) {
+            std::cerr << "Invalid vehicle texture-detail factor was accepted\n";
+            return 1;
+        }
     }
 
     // World-to-eye view rotated 90 degrees about Z, with the eye at (10, 20, 3).

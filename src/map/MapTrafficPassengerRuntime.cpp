@@ -682,6 +682,10 @@ std::optional<std::size_t> MapPassengerServiceRuntime::alightingSeatIndex() cons
     return alightingSeat_;
 }
 
+std::optional<std::size_t> MapPassengerServiceRuntime::alightingPathLinkIndex() const noexcept {
+    return passengerPathLinkIndex_;
+}
+
 double MapPassengerServiceRuntime::alightingProgressForSeat(std::size_t seatIndex) const noexcept {
     if (alightingSeat_ == seatIndex) {
         return alightingProgress();
@@ -753,6 +757,13 @@ double MapPassengerServiceRuntime::boardingProgressForSeat(std::size_t seatIndex
     return passenger == boardingPassengers_.end()
                ? 0.0
                : std::clamp(passenger->accumulatorSeconds / passenger->animationSeconds, 0.0, 1.0);
+}
+
+std::optional<std::size_t>
+MapPassengerServiceRuntime::boardingPathLinkIndexForSeat(std::size_t seatIndex) const noexcept {
+    const auto passenger =
+        std::ranges::find(boardingPassengers_, seatIndex, &BoardingPassenger::seatIndex);
+    return passenger == boardingPassengers_.end() ? std::nullopt : passenger->pathLinkIndex;
 }
 
 std::uint64_t MapPassengerServiceRuntime::passengerStopRequestSequence() const noexcept {

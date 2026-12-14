@@ -168,8 +168,25 @@ int main(int argc, char** argv) {
                       << " selectable_lines=" << catalog.lines.size()
                       << " selectable_courses=" << selectableCourses
                       << " selectable_trips=" << selectableTrips << '\n';
-            if (selectableTrips == 0)
+            if (selectableTrips == 0) {
                 throw std::runtime_error("no scheduled HOF-matched course trips are selectable");
+            }
+
+            const auto& selectableCourse = catalog.lines.front().courses.front();
+            const auto& selectableTrip = selectableCourse.trips.front();
+            const auto& selectedRoute = passengerRoutes[selectableTrip.routeIndex];
+            openbus::app::PlayerTimetableController controller;
+            const auto* selected = controller.select(
+                openbus::app::PlayerTimetableSelection{
+                    selectableTrip.routeIndex, selectableCourse.courseIndex,
+                    selectableTrip.tripIndex, 0, false},
+                passengerRoutes, map.aiTraffic.timetableCourses);
+            if (selected == nullptr ||
+                selected->timetableKey != selectedRoute.timetableKey) {
+                throw std::runtime_error(
+                    "HOF-matched map timetable could not be selected without AI route construction");
+            }
+            std::cout << "selected_timetable=" << selected->timetableKey << '\n';
         }
         std::cout << "map=" << map.metadata.name << " scheduled_routes=" << scheduledRoutes
                   << " routes_with_passenger_stops=" << routesWithPassengerStops

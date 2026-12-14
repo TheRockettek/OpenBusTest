@@ -4,6 +4,7 @@
 #include "map/MapRailConsistRuntime.h"
 #include "ProbeTempDirectory.h"
 
+#include <array>
 #include <cmath>
 #include <filesystem>
 #include <fstream>
@@ -52,6 +53,21 @@ void writeVehicleConfig(const std::filesystem::path& path, const std::string& bo
     }
 }
 
+void writeCoupledVehicleConfig(const std::filesystem::path& path, double frontY, double rearY) {
+    std::ofstream output(path);
+    if (!output) {
+        throw std::runtime_error("could not create coupled rail vehicle fixture");
+    }
+    output << "[model]\nmodel.cfg\n"
+           << "[coupling_front]\n0\n"
+           << frontY << "\n1\n"
+           << "[coupling_back]\n0\n"
+           << rearY << "\n1\n";
+    if (!output) {
+        throw std::runtime_error("could not write coupled rail vehicle fixture");
+    }
+}
+
 openbus::map::MapTrafficRoute straightRoute(double lengthMeters) {
     using namespace openbus::map;
     MapTrafficRouteSegment segment;
@@ -92,8 +108,7 @@ int main() {
         const std::filesystem::path vehicleDirectory = root / "vehicles";
         std::filesystem::create_directories(vehicleDirectory);
         writeVehicleConfig(vehicleDirectory / "locomotive.ovh", "2.4\n12.0\n3.2\n0.1\n-0.2\n1.4\n");
-        writeVehicleConfig(vehicleDirectory / "passenger_car.ovh",
-                           "2.6\n8.0\n3.0\n0.0\n0.1\n1.4\n");
+        writeCoupledVehicleConfig(vehicleDirectory / "passenger_car.ovh", 4.1, -4.1);
 
         const std::filesystem::path trainPath = root / "fixture.zug";
         writeUtf16Le(trainPath, "vehicles\\locomotive.ovh\n1\nvehicles\\passenger_car.ovh\n0\n");
@@ -130,11 +145,24 @@ int main() {
                 loadVehicleConfig(vehiclePath, VehicleFileKind::Vehicle, false);
             require(!configuration.diagnostics.hasErrors(),
                     "rail vehicle configuration parses without errors");
+            if (entry.reference == "vehicles\\passenger_car.ovh") {
+                require(!configuration.hasBoundingBox && configuration.frontCouplingPoint &&
+                            configuration.rearCouplingPoint,
+                        "rail car fixture has couplers but no bounding box");
+            }
             const std::optional<double> footprint =
                 vehicleLongitudinalFootprintMeters(configuration);
-            require(footprint.has_value(), "rail vehicle has a valid longitudinal footprint");
+            require(footprint.has_value(),
+                    "rail vehicle uses its bounds or complete coupling-anchor span");
             vehicleLengths.push_back(*footprint);
         }
+        VehicleConfig incompleteCouplingConfiguration;
+        incompleteCouplingConfiguration.frontCouplingPoint = std::array<double, 3>{0.0, 4.0, 0.0};
+        require(!vehicleLongitudinalFootprintMeters(incompleteCouplingConfiguration),
+                "one coupling anchor is insufficient to infer a rail footprint");
+        incompleteCouplingConfiguration.rearCouplingPoint = std::array<double, 3>{0.0, 4.0, 0.0};
+        require(!vehicleLongitudinalFootprintMeters(incompleteCouplingConfiguration),
+                "coincident coupling anchors do not produce a rail footprint");
 
         constexpr double spacingGapMeters = 0.25;
         auto motion = openbus::map::makeMapRailConsistMotion(straightRoute(100.0), vehicleLengths,

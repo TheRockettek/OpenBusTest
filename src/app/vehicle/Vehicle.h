@@ -40,6 +40,7 @@
 #include "render/ReflectionTextureIndex.h"
 #include "render/map/MapRenderer.h"
 #include "scripting/ScriptRuntime.h"
+#include "app/traffic/PassengerStepSoundRuntime.h"
 
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
@@ -407,10 +408,13 @@ struct Vehicle {
     std::unordered_set<int> visibleReflectionTextureIndices;
     openbus::scripting::Vehicle variables;
     std::optional<VehicleCouplingReference> rearCouplingReference;
+    bool coupleFrontOpenForSound = false;
+    bool usePlayerSoundViewpoint = false;
     std::vector<VehicleControlCable> frontControlCables;
     std::vector<VehicleControlCable> rearControlCables;
     std::unique_ptr<ScriptRuntime> scripts;
     std::shared_ptr<openbus::app::vehicle::PassengerState> passengers;
+    openbus::app::PassengerStepSoundRuntime passengerStepSoundRuntime;
     std::size_t passengerCabinSectionIndex = 0;
     SoundEngine* soundPlayback = nullptr;
     VehicleSoundBank soundBank;
@@ -556,12 +560,11 @@ struct Vehicle {
     bool clickablePartVisible(const DisplayPart& part, std::size_t partIndex,
                               RenderViewContext context) const;
 
-    const DisplayPart* pickClickable(double cursorX, double cursorY, int viewportWidth,
-                                     int viewportHeight, RenderViewContext context,
-                                     const openbus::rendering::Matrix4& modelView,
-                                     const openbus::rendering::Matrix4& projection,
-                                     const Batch** hitBatch = nullptr,
-                                     std::size_t* hitTriangle = nullptr) const;
+    const DisplayPart*
+    pickClickable(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
+                  RenderViewContext context, const openbus::rendering::Matrix4& modelView,
+                  const openbus::rendering::Matrix4& projection, const Batch** hitBatch = nullptr,
+                  std::size_t* hitTriangle = nullptr, double* hitDepth = nullptr) const;
 
     bool hasVisibleClickable(RenderViewContext context) const;
 
@@ -572,7 +575,8 @@ struct Vehicle {
     std::string mouseEventAt(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                              RenderViewContext context,
                              const openbus::rendering::Matrix4& modelView,
-                             const openbus::rendering::Matrix4& projection) const;
+                             const openbus::rendering::Matrix4& projection,
+                             double* hitDepth = nullptr) const;
 
     bool handleMouseClick(const std::string& eventName);
     void applyBusOverrides(const openbus::app::BusOverrideRecord& record);
@@ -632,6 +636,7 @@ struct Vehicle {
 #endif
         VehicleConfig vehicleConfiguration = definition->vehicleConfiguration;
         rearCouplingReference = vehicleConfiguration.rearCouplingReference;
+        coupleFrontOpenForSound = vehicleConfiguration.coupleFrontOpenForSound;
         frontControlCables = vehicleConfiguration.frontControlCables;
         rearControlCables = vehicleConfiguration.rearControlCables;
         passengers =

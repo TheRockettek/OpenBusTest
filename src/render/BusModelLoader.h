@@ -68,6 +68,7 @@ struct BusModelLoadResult {
     std::array<double, 6> boundingBox = {};
     std::vector<double> lodThresholds;
     std::optional<double> detailFactor;
+    std::optional<double> textureDetailFactor;
     ConfigurationDiagnostics diagnostics;
 };
 

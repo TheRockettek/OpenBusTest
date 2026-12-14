@@ -16,6 +16,7 @@
 #include <cctype>
 #include <chrono>
 #include <cstdint>
+#include <exception>
 #include <future>
 #include <limits>
 #include <optional>
@@ -115,7 +116,16 @@ DiligentSceneryAssetCache::DiligentSceneryAssetCache(Diligent::IRenderDevice& de
     textureLog.Info("Diligent scenery asset worker count: " + std::to_string(workerCount_));
 }
 
+void DiligentSceneryAssetCache::requireOwnerThread() const {
+    ownerThread_.requireOwnerThread(
+        "Diligent scenery cache must be accessed on its owning render thread");
+}
+
 DiligentSceneryAssetCache::~DiligentSceneryAssetCache() {
+    if (!ownerThread_.isOwnerThread()) {
+        textureLog.Error("Diligent scenery cache must be destroyed on its owning render thread");
+        std::terminate();
+    }
     for (auto& [key, pending] : pending_) {
         (void)key;
         pending.preparation.wait();
@@ -225,6 +235,7 @@ DiligentSceneryAssetCache::getOrCreateTexture(const std::filesystem::path& path,
 
 bool DiligentSceneryAssetCache::request(const std::filesystem::path& configPath,
                                         const std::filesystem::path& omsiRoot) {
+    requireOwnerThread();
     TraceScope trace("filesystem", "DiligentSceneryAssetCache.requestAsset");
     const std::string key = makeKey(configPath, omsiRoot);
     if (retentionEnabled_ && !retainedAssetKeys_.contains(key)) {
@@ -248,6 +259,7 @@ bool DiligentSceneryAssetCache::request(const std::filesystem::path& configPath,
 }
 
 bool DiligentSceneryAssetCache::requestSeasonalTexture(const std::filesystem::path& texturePath) {
+    requireOwnerThread();
     TraceScope trace("filesystem", "DiligentSceneryAssetCache.requestTexture");
     const std::string key = makeTextureKey(texturePath);
     if (retentionEnabled_ && !retainedSeasonalTextureKeys_.contains(key)) {
@@ -340,6 +352,7 @@ std::size_t DiligentSceneryAssetCache::scheduleSeasonalTextures() {
 }
 
 std::size_t DiligentSceneryAssetCache::publishReady() {
+    requireOwnerThread();
     const auto gpuUploadBudget = initialWarmupStarted_ && !initialWarmupComplete_
                                      ? initialSceneryWarmupUploadBudget
                                      : activeSceneryUploadBudget;
@@ -555,6 +568,7 @@ void DiligentSceneryAssetCache::logProgressIfDue() {
 }
 
 void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double textureScale) {
+    requireOwnerThread();
     diligent_detail::validateTextureScale(textureScale);
     if (generateMipmaps_ == generateMipmaps && textureScale_ == textureScale) {
         return;
@@ -578,6 +592,7 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
 std::size_t DiligentSceneryAssetCache::retain(
     std::span<const std::pair<std::filesystem::path, std::filesystem::path>> assets,
     std::span<const std::filesystem::path> seasonalTextures) {
+    requireOwnerThread();
     const bool sameAssets = assets.size() == retainedAssetPaths_.size() &&
                             std::equal(assets.begin(), assets.end(), retainedAssetPaths_.begin());
     const bool sameTextures = seasonalTextures.size() == retainedSeasonalTexturePaths_.size() &&
@@ -655,21 +670,25 @@ std::size_t DiligentSceneryAssetCache::retain(
 const DiligentSceneryAsset*
 DiligentSceneryAssetCache::find(const std::filesystem::path& configPath,
                                 const std::filesystem::path& omsiRoot) const {
+    requireOwnerThread();
     const auto asset = assets_.find(makeKey(configPath, omsiRoot));
     return asset == assets_.end() ? nullptr : asset->second.get();
 }
 
 const DiligentTexture2D*
 DiligentSceneryAssetCache::seasonalTexture(const std::filesystem::path& texturePath) const {
+    requireOwnerThread();
     const auto texture = seasonalTextures_.find(makeTextureKey(texturePath));
     return texture == seasonalTextures_.end() ? nullptr : texture->second.get();
 }
 
-std::size_t DiligentSceneryAssetCache::assetCount() const noexcept {
+std::size_t DiligentSceneryAssetCache::assetCount() const {
+    requireOwnerThread();
     return assets_.size();
 }
 
-std::size_t DiligentSceneryAssetCache::remainingResourceCount() const noexcept {
+std::size_t DiligentSceneryAssetCache::remainingResourceCount() const {
+    requireOwnerThread();
     if (!retentionEnabled_) {
         return queued_.size() + pending_.size() + queuedSeasonalTextures_.size() +
                pendingSeasonalTextures_.size();
@@ -685,19 +704,23 @@ std::size_t DiligentSceneryAssetCache::remainingResourceCount() const noexcept {
            staleSeasonalTextureKeys_.size();
 }
 
-std::size_t DiligentSceneryAssetCache::residentTextureBytes() const noexcept {
+std::size_t DiligentSceneryAssetCache::residentTextureBytes() const {
+    requireOwnerThread();
     return residentTextureBytes_;
 }
 
-std::size_t DiligentSceneryAssetCache::textureBudgetBytes() const noexcept {
+std::size_t DiligentSceneryAssetCache::textureBudgetBytes() const {
+    requireOwnerThread();
     return textureBudgetBytes_;
 }
 
-std::uint64_t DiligentSceneryAssetCache::textureQualityRevision() const noexcept {
+std::uint64_t DiligentSceneryAssetCache::textureQualityRevision() const {
+    requireOwnerThread();
     return textureQualityRevision_;
 }
 
-bool DiligentSceneryAssetCache::hasIncompleteResources() const noexcept {
+bool DiligentSceneryAssetCache::hasIncompleteResources() const {
+    requireOwnerThread();
     return !incompleteAssetKeys_.empty() || !incompleteSeasonalTextureRetryBytes_.empty();
 }
 

@@ -3,6 +3,8 @@
 #include "scripting/ScriptRuntimeImpl.h"
 
 #include "config/ConfigurationParser.h"
+#include "scripting/VehicleCabinThermalFallback.h"
+#include "scripting/VehicleWeatherFallback.h"
 
 ScriptRuntime::ScriptRuntime(
     const VehicleConfig& configuration, Variables& localState, SimulationState& sharedState,
@@ -274,6 +276,11 @@ void ScriptRuntime::invokeKeyBinding(const std::string& bindingName, bool presse
         return;
     }
     const std::string normalized = lower(bindingName);
+    if (impl_->configuration.scripts.empty() &&
+        impl_->localState.objectKind() == ScriptObjectKind::Vehicle) {
+        openbus::scripting::dispatchScriptlessVehicleWeatherKey(impl_->localState, normalized,
+                                                                pressed);
+    }
     impl_->localState.set("key_pressed", pressed ? 1.0 : 0.0);
     impl_->localState.setString("key_name", normalized);
     bool invoked = false;
@@ -427,6 +434,15 @@ bool ScriptRuntime::copyTextTextureIfChanged(int index, std::uint64_t knownRevis
 }
 
 void ScriptRuntime::update(bool isAiVehicle) {
+    if (impl_ && impl_->configuration.scripts.empty() &&
+        impl_->localState.objectKind() == ScriptObjectKind::Vehicle) {
+        const auto& sharedVariables = impl_->sharedState.sharedVariables();
+        openbus::scripting::updateScriptlessVehicleCabinTemperature(
+            impl_->localState, sharedVariables.get("weather_temperature"),
+            sharedVariables.get("timegap"));
+        openbus::scripting::updateScriptlessVehicleWeather(impl_->localState,
+                                                           sharedVariables.get("timegap"));
+    }
     if (impl_ && (impl_->nativeBackend || impl_->state)) {
         impl_->floatStack.clear();
         impl_->stringStack.clear();

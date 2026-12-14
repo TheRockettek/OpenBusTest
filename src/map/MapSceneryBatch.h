@@ -54,6 +54,7 @@ struct MapSceneryBatch {
     bool noZcheck = false;
     std::string visibilityVariable;
     int visibilityValue = 0;
+    std::string mouseEvent;
     bool cullBackFaces = false;
 };
 

@@ -57,7 +57,14 @@ void RenderLoop::setFreeCameraEnabled(bool enabled) {
     clickableHoverCacheHit_ = false;
     if (enabled) {
         const auto releaseMouse = [this](const std::string& event) {
-            if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            const std::uint64_t sceneryMotionId = activeSceneryMouseMotionObjectId_;
+            activeSceneryMouseMotionObjectId_ = 0;
+            if (sceneryMotionId != 0) {
+                if (mapRenderer_ != nullptr) {
+                    static_cast<void>(
+                        mapRenderer_->invokeSceneryMouseRelease(sceneryMotionId, event));
+                }
+            } else if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
                 playerVehicle_->scripts->invokeMouseRelease(event);
             }
         };
@@ -164,6 +171,9 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     const bool keyboardAvailable =
         !imguiEnabled_ || !uiWantsKeyboard || pauseMenuOpen_ || debugMenuOpen_;
     const bool gameKeyboardAvailable = !imguiEnabled_ || (!uiWantsKeyboard && !uiWantsText);
+    const VehicleKeyBinding* pauseToggleBinding = openbus::input::findGameKeyBinding("sim_pause");
+    const int pauseToggleKey =
+        pauseToggleBinding != nullptr ? pauseToggleBinding->key : GLFW_KEY_UNKNOWN;
     const bool gameKeyboardCaptured = !gameKeyboardAvailable;
     gameMouseInputCaptured_ = (imguiEnabled_ && ImGui::GetIO().WantCaptureMouse) ||
                               (busOverridesEditorOpen_ && busOverridesWorldGizmoDragging_);
@@ -179,7 +189,7 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
             if (binding.action != "mouse_control_toggle" &&
                 binding.action != "debug_dump_variables" && binding.key != GLFW_KEY_F2 &&
                 binding.key != GLFW_KEY_F3 && binding.key != GLFW_KEY_F11 &&
-                binding.key != GLFW_KEY_P) {
+                binding.key != pauseToggleKey) {
                 playerVehicle_->scripts->invokeKeyBinding(binding.action, false, false);
             }
             dispatchedVehicleKeyStates_[index] = false;
@@ -188,7 +198,14 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     gameKeyboardInputCaptured_ = gameKeyboardCaptured;
     if (gameMouseInputCaptured_) {
         const auto releaseMouse = [this](const std::string& event) {
-            if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            const std::uint64_t sceneryMotionId = activeSceneryMouseMotionObjectId_;
+            activeSceneryMouseMotionObjectId_ = 0;
+            if (sceneryMotionId != 0) {
+                if (mapRenderer_ != nullptr) {
+                    static_cast<void>(
+                        mapRenderer_->invokeSceneryMouseRelease(sceneryMotionId, event));
+                }
+            } else if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
                 playerVehicle_->scripts->invokeMouseRelease(event);
             }
         };
@@ -217,7 +234,9 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
     }
     previousPauseMenuToggleState_ = pauseMenuTogglePressed;
 
-    const bool pauseTogglePressed = glfwGetKey(window_, GLFW_KEY_P) == GLFW_PRESS;
+    const bool pauseTogglePressed =
+        pauseToggleBinding != nullptr &&
+        openbus::input::vehicleBindingPressed(window_, *pauseToggleBinding);
     if (fixedTimeStep < 0.0 && keyboardAvailable && gameKeyboardAvailable && pauseTogglePressed &&
         !previousPauseToggleState_) {
         const bool resume = paused_;
@@ -305,7 +324,7 @@ void RenderLoop::beginFrame(double fixedTimeStep) {
                 }
             }
             if (changed && gameKeyboardAvailable && !mouseControlToggle && !dumpVariables &&
-                !freeCameraToggle && binding.key != GLFW_KEY_P && !trafficSplineDebugToggle &&
+                !freeCameraToggle && binding.key != pauseToggleKey && !trafficSplineDebugToggle &&
                 !paused_ && playerVehicle_ != nullptr && playerVehicle_->scripts &&
                 openbus::input::shouldDispatchKeyBinding(binding.flags, pressed,
                                                          previousVehicleKeyStates_[index])) {
@@ -602,7 +621,14 @@ void RenderLoop::setPausedState(bool paused) {
     }
     if (paused) {
         const auto releaseMouse = [this](const std::string& event) {
-            if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            const std::uint64_t sceneryMotionId = activeSceneryMouseMotionObjectId_;
+            activeSceneryMouseMotionObjectId_ = 0;
+            if (sceneryMotionId != 0) {
+                if (mapRenderer_ != nullptr) {
+                    static_cast<void>(
+                        mapRenderer_->invokeSceneryMouseRelease(sceneryMotionId, event));
+                }
+            } else if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
                 playerVehicle_->scripts->invokeMouseRelease(event);
             }
         };

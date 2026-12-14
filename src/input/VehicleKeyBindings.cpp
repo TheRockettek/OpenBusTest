@@ -82,20 +82,23 @@ const std::vector<VehicleKeyBinding>& defaultVehicleKeyBindings() {
     return bindings;
 }
 
-void inheritVehicleKeyBindingsFromOmsi(std::vector<VehicleKeyBinding>& bindings) {
+void inheritKeyboardSectionBindingsFromOmsi(std::string_view section,
+                                            std::vector<VehicleKeyBinding>& bindings) {
     const std::filesystem::path configPath = omsiRootPath() / "Inputs" / "keyboard.cfg";
     std::ifstream input(configPath);
     if (!input) {
-        gameLog.Warning("OMSI keybindings not found, using OpenBus defaults: " +
-                        configPath.generic_string());
+        gameLog.Warning("OMSI keybindings not found, using OpenBus defaults for [" +
+                        std::string(section) + "]: " + configPath.generic_string());
         return;
     }
 
-    const bool inherited = openbus::input::inheritVehicleKeyBindings(input, bindings);
-    gameLog.Log(inherited ? LogLevel::Info : LogLevel::Warning,
-                std::string(inherited ? "Inherited OMSI vehicle keybindings from "
-                                      : "No supported OMSI vehicle keybindings in ") +
-                    configPath.generic_string());
+    const bool inherited = openbus::input::inheritKeyboardSectionBindings(input, section, bindings);
+    gameLog.Log(
+        inherited ? LogLevel::Info : LogLevel::Warning,
+        std::string(inherited
+                        ? "Inherited OMSI [" + std::string(section) + "] keybindings from "
+                        : "No supported OMSI [" + std::string(section) + "] keybindings in ") +
+            configPath.generic_string());
 }
 
 } // namespace
@@ -103,7 +106,7 @@ void inheritVehicleKeyBindingsFromOmsi(std::vector<VehicleKeyBinding>& bindings)
 const std::vector<VehicleKeyBinding>& vehicleKeyBindings() {
     static const std::vector<VehicleKeyBinding> bindings = [] {
         std::vector<VehicleKeyBinding> result = defaultVehicleKeyBindings();
-        inheritVehicleKeyBindingsFromOmsi(result);
+        inheritKeyboardSectionBindingsFromOmsi("vehicles", result);
         return result;
     }();
     return bindings;
@@ -111,6 +114,24 @@ const std::vector<VehicleKeyBinding>& vehicleKeyBindings() {
 
 const VehicleKeyBinding* findVehicleKeyBinding(const char* action) {
     const auto& bindings = vehicleKeyBindings();
+    const auto found =
+        std::find_if(bindings.begin(), bindings.end(), [action](const VehicleKeyBinding& binding) {
+            return std::string_view(binding.action) == action;
+        });
+    return found == bindings.end() ? nullptr : &*found;
+}
+
+const std::vector<VehicleKeyBinding>& gameKeyBindings() {
+    static const std::vector<VehicleKeyBinding> bindings = [] {
+        std::vector<VehicleKeyBinding> result = {{"sim_pause", GLFW_KEY_P, 0}};
+        inheritKeyboardSectionBindingsFromOmsi("game", result);
+        return result;
+    }();
+    return bindings;
+}
+
+const VehicleKeyBinding* findGameKeyBinding(const char* action) {
+    const auto& bindings = gameKeyBindings();
     const auto found =
         std::find_if(bindings.begin(), bindings.end(), [action](const VehicleKeyBinding& binding) {
             return std::string_view(binding.action) == action;

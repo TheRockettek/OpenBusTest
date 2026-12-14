@@ -123,6 +123,7 @@ void runFixtureProbe() {
         writeUtf16Le(root / "global.cfg",
                      "[name]\nFixture map\n[friendlyname]\nFriendly fixture\n"
                      "[description]\nFirst line\n\nSecond line\n[end]\n"
+                     "[usrinfo]\nopenbus-test-user-info-sentinel\n"
                      "[version]\n14\n[NextIDCode]\n81\n[worldcoordinates]\n"
                      "[dynhelperactive]\n[realrail]\n[AIPriorityScheduled]\n2\n"
                      "[AIPassFactor]\n50\n[AIPassFactor]\ninvalid\n"
@@ -462,7 +463,14 @@ void runFixtureProbe() {
                     definition.metadata.hasWorldCoordinates &&
                     definition.metadata.hasDynamicHelperActive && definition.metadata.hasRealRail &&
                     definition.metadata.hasLeftHandTraffic &&
-                    definition.metadata.aiPriorityScheduled == 2,
+                    definition.metadata.aiPriorityScheduled == 2 &&
+                    std::none_of(definition.diagnostics.entries.begin(),
+                                 definition.diagnostics.entries.end(),
+                                 [](const auto& diagnostic) {
+                                     return diagnostic.message.find(
+                                                "openbus-test-user-info-sentinel") !=
+                                            std::string::npos;
+                                 }),
                 "global map identity, description, version, and marker metadata captured");
         const std::filesystem::path rightHandTrafficMap = root / "right-hand-traffic";
         std::filesystem::create_directories(rightHandTrafficMap);
@@ -662,6 +670,14 @@ void runFixtureProbe() {
                     openbus::map::mapScaleTrafficDensityByPercent(0.5, 100.0) == 0.5,
                 "AIPassFactor scales configured passenger curves without changing missing-data "
                 "fallback");
+        const std::vector<openbus::map::MapTrafficDensityPoint> poolDensitySchedule{
+            {0.0, 0.5}, {12.0, 2.0}, {24.0, 1.0}};
+        require(openbus::map::mapMaximumTrafficPopulationForDensitySchedule(
+                    8, poolDensitySchedule, 2.0, 50.0) == 16 &&
+                    openbus::map::mapMaximumTrafficPopulationForDensitySchedule(
+                        8, {}, 2.0, 50.0) == 16,
+                "maximum pool reservation scales each passenger-density sample and preserves "
+                "the missing-schedule base fallback");
         const std::optional<double> scaledRoadDensity =
             openbus::map::mapScaleTrafficDensityByPercent(
                 openbus::map::mapGlobalTrafficDensityAtHour(definition.aiTraffic.roadDensity, 12.0),
@@ -2006,6 +2022,9 @@ void runFixtureProbe() {
                     std::string::npos &&
                 statusLog.find("Configuration tag [description] recognized and active") !=
                     std::string::npos &&
+                statusLog.find("Configuration tag [usrinfo] recognized but ignored") !=
+                    std::string::npos &&
+                statusLog.find("openbus-test-user-info-sentinel") == std::string::npos &&
                 statusLog.find("Configuration tag [variable_terrain] recognized but ignored") !=
                     std::string::npos &&
                 statusLog.find("Configuration tag [unknown_future_section] unknown") !=

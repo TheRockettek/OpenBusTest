@@ -84,11 +84,13 @@ int main(int argc, char** argv) {
     loadPassengerCabinConfiguration(cabinWithoutParent);
     std::ofstream paths(root / "model/paths.cfg");
     paths << "[stepsoundpack]\n2\nstep_a.wav\nstep_b.wav\n"
+             "[stepsoundpack]\n1\nstep_c.wav\n"
              "0 (front door)\n[pathpnt]\n0\n0\n0\n"
              "1\n[pathpnt]\n1\n0\n0\n"
-             "[pathlink]\n0\n1\n"
-             "[pathlink_oneway]\n1\n0\n"
              "[next_stepsound]\n0\n"
+             "[pathlink]\n0\n1\n"
+             "[next_stepsound]\n1\n"
+             "[pathlink_oneway]\n1\n0\n"
              "[next_roomheight]\n1.85\n";
     paths.close();
     std::ofstream numbers(root / "registrations.org");
@@ -132,6 +134,38 @@ int main(int argc, char** argv) {
     }
     const VehicleConfig presenceOnlyRegistration =
         loadVehicleConfig(presenceOnlyRegistrationPath, VehicleFileKind::Bus, false);
+    const std::filesystem::path userInfoPath = root / "userinfo.bus";
+    {
+        std::ofstream userInfoConfig(userInfoPath);
+        userInfoConfig << "[model]\nmodel/model.cfg\n"
+                          "[usrinfo]\nopenbus-test-user-info-sentinel\n"
+                          "[friendlyname]\nTest Manufacturer\nTest Bus\nBlue\n";
+    }
+    const VehicleConfig userInfoVehicle =
+        loadVehicleConfig(userInfoPath, VehicleFileKind::Bus, false);
+    const std::filesystem::path invalidStepSoundPathsPath =
+        root / "model/invalid_step_sound_paths.cfg";
+    {
+        std::ofstream invalidStepSoundPaths(invalidStepSoundPathsPath);
+        invalidStepSoundPaths << "[stepsoundpack]\n1\nstep_a.wav\n"
+                                 "[next_stepsound]\n1\n"
+                                 "[pathlink]\n0\n1\n";
+    }
+    const std::filesystem::path invalidStepSoundBusPath = root / "invalid_step_sound.bus";
+    {
+        std::ofstream invalidStepSoundBus(invalidStepSoundBusPath);
+        invalidStepSoundBus << "[model]\nmodel/model.cfg\n"
+                               "[paths]\nmodel/invalid_step_sound_paths.cfg\n";
+    }
+    const VehicleConfig invalidStepSound =
+        loadVehicleConfig(invalidStepSoundBusPath, VehicleFileKind::Bus, false);
+    const bool invalidStepSoundIndexReported =
+        std::any_of(invalidStepSound.pathsDiagnostics.entries.begin(),
+                    invalidStepSound.pathsDiagnostics.entries.end(),
+                    [](const ConfigurationDiagnostic& diagnostic) {
+                        return diagnostic.keyword == "next_stepsound" &&
+                               diagnostic.severity == ConfigurationDiagnostic::Severity::Error;
+                    });
 
     const std::filesystem::path viewConfigPath = root / "views.bus";
     {
@@ -188,7 +222,7 @@ int main(int argc, char** argv) {
         output << "[model]\nmodel.cfg\n" << directive;
     };
     const std::vector<std::string> unsupportedKeywords = {
-        "boogies", "couple_front_open_for_sound", "new_attachment",
+        "boogies", "new_attachment",
     };
     const std::filesystem::path unsupportedPath = root / "unsupported.bus";
     {
@@ -200,6 +234,7 @@ int main(int argc, char** argv) {
             output << '[' << keyword << "]\n";
             output << "payload\n";
         }
+        output << "[couple_front_open_for_sound]\n";
         output << "[unknown_probe_keyword]\npayload\n[rollwiderstand]\n1250\n";
     }
     for (VehicleFileKind kind : {VehicleFileKind::Bus, VehicleFileKind::Vehicle}) {
@@ -223,11 +258,19 @@ int main(int argc, char** argv) {
                 return entry.keyword == "unknown_probe_keyword" &&
                        entry.message == "unknown vehicle keyword";
             });
+        const auto unsupportedSoundCoupling = std::find_if(
+            unsupported.diagnostics.entries.begin(), unsupported.diagnostics.entries.end(),
+            [](const ConfigurationDiagnostic& entry) {
+                return entry.keyword == "couple_front_open_for_sound" &&
+                       entry.message.find("recognized but unsupported:") == 0;
+            });
         const std::array<std::string, 3> expectedInverseFriendlyName = {
             "Mercedes-Benz", "Citaro E400 inverse", "Night blue"};
         const std::array<std::string, 2> expectedFrontCouplingPayload = {"trailer.bus", "TRUE"};
         if (unsupported.diagnostics.hasErrors() || unknown == unsupported.diagnostics.entries.end() ||
+            unsupportedSoundCoupling != unsupported.diagnostics.entries.end() ||
             unsupported.rollingResistanceForceNewtons != 1250.0 ||
+            !unsupported.coupleFrontOpenForSound ||
             !unsupported.inverseFriendlyName ||
             *unsupported.inverseFriendlyName != expectedInverseFriendlyName ||
             !unsupported.frontCouplingPayload ||
@@ -749,6 +792,24 @@ int main(int argc, char** argv) {
         }
         return 1;
     }
+    if (!userInfoVehicle.diagnostics.entries.empty() ||
+        userInfoVehicle.friendlyManufacturer != "Test Manufacturer" ||
+        userInfoVehicle.friendlyVehicleName != "Test Bus" ||
+        userInfoVehicle.friendlyDefaultPaint != "Blue") {
+        std::cerr << "Vehicle [usrinfo] payload was not safely ignored: diagnostics="
+                  << userInfoVehicle.diagnostics.entries.size() << " manufacturer='"
+                  << userInfoVehicle.friendlyManufacturer << "' vehicle='"
+                  << userInfoVehicle.friendlyVehicleName << "' paint='"
+                  << userInfoVehicle.friendlyDefaultPaint << '\n';
+        for (const ConfigurationDiagnostic& diagnostic : userInfoVehicle.diagnostics.entries) {
+            std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
+        return 1;
+    }
+    if (!invalidStepSoundIndexReported) {
+        std::cerr << "Out-of-range [next_stepsound] index was not diagnosed\n";
+        return 1;
+    }
     if (cabinWithoutParent.diagnostics.hasErrors() ||
         !cabinWithoutParent.passengerTicketMoneyPoint.has_value() ||
         !cabinWithoutParent.passengerTicketMoneyPoint->animationParent.empty() ||
@@ -828,9 +889,12 @@ int main(int argc, char** argv) {
         result.passengerPathLinks[0].oneWay ||
         result.passengerPathLinks[1].from != 1 || result.passengerPathLinks[1].to != 0 ||
         !result.passengerPathLinks[1].oneWay ||
-        result.passengerStepSoundPacks.size() != 1 ||
+        result.passengerStepSoundPacks.size() != 2 ||
         result.passengerStepSoundPacks[0].size() != 2 ||
-        result.passengerPathNextStepSound != 0 ||
+        result.passengerStepSoundPacks[1].size() != 1 ||
+        result.passengerPathLinks[0].stepSoundPackIndex != 0 ||
+        result.passengerPathLinks[1].stepSoundPackIndex != 1 ||
+        result.passengerPathNextStepSound != 1 ||
         result.passengerPathNextRoomHeights.size() != 1 ||
         result.passengerPathNextRoomHeights[0] != 1.85 ||
         result.passengerPathPoints[0].index != 0 ||

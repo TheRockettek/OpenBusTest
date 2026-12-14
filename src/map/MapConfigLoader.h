@@ -178,6 +178,11 @@ std::optional<double> mapScaleTrafficDensityByPercent(std::optional<double> dens
                                                       double factorPercent);
 std::size_t mapTrafficPopulationForDensity(std::size_t basePopulation,
                                            std::optional<double> density);
+// Sizes a fixed actor pool for the maximum sampled value in a global density schedule.
+// Missing or unusable initial schedule data uses density 1.0 before applying densityMultiplier.
+std::size_t mapMaximumTrafficPopulationForDensitySchedule(
+    std::size_t basePopulation, const std::vector<MapTrafficDensityPoint>& schedule,
+    double densityMultiplier, double factorPercent = 100.0);
 
 struct MapAiVehicleEntry {
     std::string assetPath;

@@ -102,6 +102,7 @@ diligentSceneryLighting(const DiligentLightingParameters& lighting, bool noMapLi
 struct DiligentSceneryBatch {
     PreparedSceneryBatch source;
     std::shared_ptr<DiligentTexturedMesh> mesh;
+    std::vector<ModelVertex> mousePickVertices;
     DiligentSceneryTextures textures;
     std::array<double, 3> localCenter = {};
     double localRadius = 0.0;

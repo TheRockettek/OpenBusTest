@@ -32,8 +32,7 @@ bool checkHofMacros(const VehicleConfig& configuration, const char* backend) {
         return false;
     }
     openbus::scripting::Vehicle local;
-    local.setString("hof_file",
-                    (configuration.sourcePath.parent_path() / "fixture.hof").string());
+    local.setString("hof_file", (configuration.sourcePath.parent_path() / "fixture.hof").string());
     SimulationState simulation;
     ScriptRuntime runtime(configuration, local, simulation);
     runtime.invokeEntryPoint("trigger_hof_lookups");
@@ -43,13 +42,10 @@ bool checkHofMacros(const VehicleConfig& configuration, const char* backend) {
         local.get("terminus_code_result") == 42.0F &&
         local.get("terminus_code_sentinel") == 1041.0F &&
         local.getString("terminus_string_result") == "Hauptbahnhof" &&
-        local.get("busstop_index_result") == 1.0F &&
-        local.get("busstop_index_sentinel") == 1.0F &&
+        local.get("busstop_index_result") == 1.0F && local.get("busstop_index_sentinel") == 1.0F &&
         local.getString("busstop_string_result") == "Airport" &&
-        local.get("route_index_result") == 0.0F &&
-        local.get("route_index_sentinel") == 1000.0F &&
-        local.get("route_terminus_result") == 7.0F &&
-        local.get("route_count_result") == 2.0F &&
+        local.get("route_index_result") == 0.0F && local.get("route_index_sentinel") == 1000.0F &&
+        local.get("route_terminus_result") == 7.0F && local.get("route_count_result") == 2.0F &&
         local.getString("route_stop_result") == "STOP_B" &&
         local.getString("global_string_result") == "City Transport";
     if (!passed) {
@@ -128,8 +124,7 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     system.setPaused(false);
     system.updateSimulationClock(1.0);
     runtime.invokeEntryPoint("trigger_system_environment");
-    if (local.get("environment_dayofyear") != 1.0F ||
-        local.get("environment_pause") != 0.0F) {
+    if (local.get("environment_dayofyear") != 1.0F || local.get("environment_pause") != 0.0F) {
         std::cerr << backend << ": new-year day or resumed state was not published to scripts\n";
         return false;
     }
@@ -137,8 +132,7 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     configuredWeather.brightness = 0.25;
     system.setWeather(configuredWeather);
     for (const auto& [type, rate, available] :
-         {std::tuple{1, 0.75, true}, std::tuple{2, 0.25, false},
-          std::tuple{0, 0.125, true}}) {
+         {std::tuple{1, 0.75, true}, std::tuple{2, 0.25, false}, std::tuple{0, 0.125, true}}) {
         system.setWeather(type, rate, 18.5, 6.25);
         system.setAutoClutch(true);
         system.setSunAltitude(-12.5);
@@ -152,8 +146,7 @@ bool check(const VehicleConfig& configuration, const char* backend) {
             local.get("environment_temperature") != 18.5F ||
             local.get("environment_abshum") != 6.25F ||
             local.get("environment_autoclutch") != 1.0F ||
-            local.get("environment_sunalt") != -12.5F ||
-            local.get("local_brightness") != 0.25F ||
+            local.get("environment_sunalt") != -12.5F || local.get("local_brightness") != 0.25F ||
             local.get("environment_nosound") != (available ? 0.0F : 1.0F)) {
             std::cerr << backend << ": environment system variables were not published\n";
             return false;
@@ -193,23 +186,21 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     local.setString("lookup_ident", "fixture-stop");
     for (int attempt = 0; attempt < 2; ++attempt) {
         runtime.invokeEntryPoint("trigger_placeholder_stack");
-        for (const char* name : {"tt_terminus", "tt_count", "tt_index", "tt_delay",
-                                 "tt_arrival", "tt_departure"}) {
+        for (const char* name :
+             {"tt_terminus", "tt_count", "tt_index", "tt_delay", "tt_arrival", "tt_departure"}) {
             const std::string_view macroName(name);
-            const float expected =
-                macroName == "tt_terminus" ? 1.0F
-                : macroName == "tt_count"  ? 2.0F
-                : macroName == "tt_index"  ? 1.0F
-                : macroName == "tt_delay"  ? -1.3F
-                : macroName == "tt_arrival" ? 12345.0F
-                                            : 23456.0F;
-            const float expectedSentinel =
-                macroName == "tt_terminus" ? 124.0F
-                : macroName == "tt_count"  ? 125.0F
-                : macroName == "tt_index"  ? 124.0F
-                : macroName == "tt_delay"  ? 121.7F
-                : macroName == "tt_arrival" ? 12468.0F
-                                            : 23579.0F;
+            const float expected = macroName == "tt_terminus"  ? 1.0F
+                                   : macroName == "tt_count"   ? 2.0F
+                                   : macroName == "tt_index"   ? 1.0F
+                                   : macroName == "tt_delay"   ? -1.3F
+                                   : macroName == "tt_arrival" ? 12345.0F
+                                                               : 23456.0F;
+            const float expectedSentinel = macroName == "tt_terminus"  ? 124.0F
+                                           : macroName == "tt_count"   ? 125.0F
+                                           : macroName == "tt_index"   ? 124.0F
+                                           : macroName == "tt_delay"   ? 121.7F
+                                           : macroName == "tt_arrival" ? 12468.0F
+                                                                       : 23579.0F;
             if (local.get(std::string(name) + "_result") != expected ||
                 local.get(std::string(name) + "_sentinel") != expectedSentinel) {
                 std::cerr << backend << ": timetable macro result or stack mismatch: " << name
@@ -231,23 +222,21 @@ bool check(const VehicleConfig& configuration, const char* backend) {
                 return false;
             }
         }
-        for (const char* name : {"terminus_string", "busstop_string", "route_stop",
-                                 "depot_string"}) {
+        for (const char* name :
+             {"terminus_string", "busstop_string", "route_stop", "depot_string"}) {
             if (local.get(std::string(name) + "_length") != 0.0F ||
                 local.get(std::string(name) + "_sentinel") != 123.0F ||
                 local.getString(std::string(name) + "_combined") != "fixture-stop") {
                 std::cerr << backend << ": string placeholder corrupted stack: " << name
-                          << " length=" << local.get(std::string(name) + "_length")
-                          << " combined='" << local.getString(std::string(name) + "_combined")
+                          << " length=" << local.get(std::string(name) + "_length") << " combined='"
+                          << local.getString(std::string(name) + "_combined")
                           << "' numeric-sentinel=" << local.get(std::string(name) + "_sentinel")
                           << '\n';
                 return false;
             }
         }
-        const float seedLimit =
-            std::ldexp(1.0F, std::numeric_limits<unsigned int>::digits);
-        for (const float seed : {0.0F, 42.0F, 42.75F, -0.5F,
-                                 std::nextafter(seedLimit, 0.0F)}) {
+        const float seedLimit = std::ldexp(1.0F, std::numeric_limits<unsigned int>::digits);
+        for (const float seed : {0.0F, 42.0F, 42.75F, -0.5F, std::nextafter(seedLimit, 0.0F)}) {
             local.set("random_seed", seed);
             runtime.invokeEntryPoint("trigger_random_seed");
             std::minstd_rand expected(static_cast<unsigned int>(std::trunc(seed)));
@@ -268,8 +257,7 @@ bool check(const VehicleConfig& configuration, const char* backend) {
                 return false;
             }
         }
-        if (local.get("busstop_result") != -1.0F ||
-            local.get("busstop_sentinel") != 122.0F ||
+        if (local.get("busstop_result") != -1.0F || local.get("busstop_sentinel") != 122.0F ||
             !local.getString("busstop_remaining").empty()) {
             std::cerr << backend << ": bus-stop lookup consumed the wrong stack\n";
             return false;
@@ -304,9 +292,8 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     const auto release = [&runtime](const std::string& event) {
         runtime.invokeMouseRelease(event);
     };
-    const auto drag = [&runtime](const std::string& event, double dx, double dy, double x, double y) {
-        runtime.invokeMouseDrag(event, dx, dy, x, y);
-    };
+    const auto drag = [&runtime](const std::string& event, double dx, double dy, double x,
+                                 double y) { runtime.invokeMouseDrag(event, dx, dy, x, y); };
     runtime.invokeMouseEvent("conditional");
     if (local.get("condition_true") != 5 || local.get("condition_false") != 0 ||
         local.get("condition_folded") != 3 || local.get("condition_negated") != 0 ||
@@ -326,7 +313,8 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     mouse.cancel(release);
     if (local.get("door_20h_sw") != 1 || local.get("brake_press_count") != 1 ||
         runtime.errors().size() != errorsBeforeBrake) {
-        std::cerr << backend << ": hyphenated brake click must toggle once without optional handlers\n";
+        std::cerr << backend
+                  << ": hyphenated brake click must toggle once without optional handlers\n";
         return false;
     }
     if (!runtime.hasScriptEntryPoint("trigger_bus_20h-switch") ||
@@ -351,7 +339,9 @@ bool check(const VehicleConfig& configuration, const char* backend) {
     mouse.press("dragonly", 40, 60, press, release);
     mouse.update(true, true, 40, 55, drag, release);
     if (local.get("dragonly_count") != 1 || local.get("dragonly_y") != -5) {
-        std::cerr << backend << ": captured drag-only mouse event must dispatch _drag without a base trigger\n";
+        std::cerr
+            << backend
+            << ": captured drag-only mouse event must dispatch _drag without a base trigger\n";
         return false;
     }
     mouse.cancel(release);
@@ -365,10 +355,10 @@ bool check(const VehicleConfig& configuration, const char* backend) {
         return false;
     }
     mouse.update(true, true, 103, 198, drag, release);
-    if (local.get("drag_count") != 3 || local.get("drag_dx") != 3 ||
-        local.get("drag_dy") != -2 || system.get("mouse_x") != 0 ||
-        system.get("mouse_y") != 0 || system.get("mouse_cursor_x") != 100 ||
-        local.get("mouse_cursor_x") != 103 || local.get("mouse_cursor_y") != 198) {
+    if (local.get("drag_count") != 3 || local.get("drag_dx") != 3 || local.get("drag_dy") != -2 ||
+        system.get("mouse_x") != 0 || system.get("mouse_y") != 0 ||
+        system.get("mouse_cursor_x") != 100 || local.get("mouse_cursor_x") != 103 ||
+        local.get("mouse_cursor_y") != 198) {
         std::cerr << backend << ": drag direction, cursor separation or scoped motion mismatch\n";
         return false;
     }
@@ -432,8 +422,8 @@ bool checkSceneryPlaceholders(const VehicleConfig& configuration, const char* ba
                 local.get(std::string(name) + "_sentinel") != 123.0F ||
                 local.getString(std::string(name) + "_combined") != "fixture-stop") {
                 std::cerr << backend << ": arrival string placeholder corrupted stack: " << name
-                          << " length=" << local.get(std::string(name) + "_length")
-                          << " combined='" << local.getString(std::string(name) + "_combined")
+                          << " length=" << local.get(std::string(name) + "_length") << " combined='"
+                          << local.getString(std::string(name) + "_combined")
                           << "' numeric-sentinel=" << local.get(std::string(name) + "_sentinel")
                           << '\n';
                 return false;
@@ -488,8 +478,7 @@ bool checkHeightProvider(const VehicleConfig& configuration, const char* backend
         });
     runtime.invokeEntryPoint("trigger_height_provider");
     const bool passed = providerCalled && receivedPoint == std::array<float, 3>{1.0F, 2.0F, 3.0F} &&
-                        runtime.errors().empty() &&
-                        local.get("height_provider_result") == 321.0F &&
+                        runtime.errors().empty() && local.get("height_provider_result") == 321.0F &&
                         local.get("height_provider_sentinel") == 444.0F;
     if (!passed) {
         std::cerr << backend << ": ground-height provider mismatch called=" << providerCalled
@@ -516,16 +505,15 @@ bool checkSystemTriggers(const VehicleConfig& configuration, const char* backend
     const float repairDuration = runtime.invokeSystemTrigger("malfunction_gettime");
     runtime.invokeSystemTrigger("malfunction_reset");
     runtime.invokeSystemTrigger("veh_tank");
-    const bool passed =
-        runtime.errors().empty() && repairDuration == 12.5F &&
-        local.get("trigger_collision_count") == 1.0F &&
-        local.get("trigger_int_haltewunsch_count") == 1.0F &&
-        local.get("trigger_railbond_count") == 1.0F &&
-        local.get("trigger_ai_target_count") == 1.0F &&
-        local.get("trigger_ai_busstop_count") == 1.0F &&
-        local.get("repair_duration") == 12.5F &&
-        local.get("trigger_malfunction_reset_count") == 1.0F &&
-        local.get("trigger_veh_tank_count") == 1.0F;
+    const bool passed = runtime.errors().empty() && repairDuration == 12.5F &&
+                        local.get("trigger_collision_count") == 1.0F &&
+                        local.get("trigger_int_haltewunsch_count") == 1.0F &&
+                        local.get("trigger_railbond_count") == 1.0F &&
+                        local.get("trigger_ai_target_count") == 1.0F &&
+                        local.get("trigger_ai_busstop_count") == 1.0F &&
+                        local.get("repair_duration") == 12.5F &&
+                        local.get("trigger_malfunction_reset_count") == 1.0F &&
+                        local.get("trigger_veh_tank_count") == 1.0F;
     if (!passed) {
         std::cerr << backend << ": system trigger dispatch or return-stack mismatch\n";
     }
@@ -540,8 +528,7 @@ bool checkScriptPrecedence(const VehicleConfig& configuration, const char* backe
     SimulationState simulation;
     ScriptRuntime runtime(configuration, local, simulation);
     runtime.invokeEntryPoint("trigger_precedence");
-    const bool passed =
-        runtime.errors().empty() && local.get("precedence_value") == 2.0F;
+    const bool passed = runtime.errors().empty() && local.get("precedence_value") == 2.0F;
     if (!passed) {
         std::cerr << backend << ": later script did not override an earlier entry point\n";
     }
@@ -576,8 +563,7 @@ bool checkAuthoredWeatherSystems(const VehicleConfig& configuration, const char*
     }
     system.updateFrame(0.0F, 1.0F, 0.0F, 0.0F);
     firstRuntime.update(false);
-    if (first.get("cabinair_temp") != 7.0F ||
-        first.get("rain_window_norm_wetness") != 0.5F) {
+    if (first.get("cabinair_temp") != 7.0F || first.get("rain_window_norm_wetness") != 0.5F) {
         std::cerr << backend << ": authored weather script advanced with zero timegap\n";
         return false;
     }
@@ -589,9 +575,8 @@ bool checkAuthoredWeatherSystems(const VehicleConfig& configuration, const char*
     firstRuntime.update(false);
     secondRuntime.update(false);
     if (first.get("rain_window_norm_wetness") != 0.25F ||
-        second.get("rain_window_norm_wetness") != 0.5F ||
-        first.get("preciprate") != 0.0F || second.get("preciprate") != 0.0F ||
-        system.get("preciprate") != 0.75F) {
+        second.get("rain_window_norm_wetness") != 0.5F || first.get("preciprate") != 0.0F ||
+        second.get("preciprate") != 0.0F || system.get("preciprate") != 0.75F) {
         std::cerr << backend << ": clear weather caused rain or wiper state leaked\n";
         return false;
     }
@@ -607,6 +592,127 @@ bool checkAuthoredWeatherSystems(const VehicleConfig& configuration, const char*
     }
     return firstRuntime.errors().empty() && secondRuntime.errors().empty() &&
            dryRuntime.errors().empty();
+}
+
+bool checkScriptlessWeatherFallback() {
+    VehicleConfig configuration;
+    SimulationState simulation;
+    openbus::scripting::Vehicle vehicle;
+    ScriptRuntime runtime(configuration, vehicle, simulation);
+    auto& system = simulation.sharedVariables();
+
+    system.setWeather(1, 0.5, 5.0, 6.0);
+    system.updateFrame(1.0F, 0.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("rain_window_front_wetness") != 0.5F ||
+        vehicle.get("rain_window_norm_wetness") != 0.5F ||
+        vehicle.get("rain_window_wiped_wetness") != 0.5F || vehicle.get("cabinair_temp") != 5.0F) {
+        std::cerr << "scriptless vehicle did not initialize cabin temperature and window wetness\n";
+        return false;
+    }
+
+    for (int i = 0; i < 4; ++i) {
+        runtime.invokeKeyBinding("kw_wipermode_up", true, false);
+    }
+    if (vehicle.get("cockpit_wischer_drehschalter_mode") != 3.0F) {
+        std::cerr << "scriptless wiper mode did not clamp at its fastest mode\n";
+        return false;
+    }
+
+    system.updateFrame(1.0F, 1.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    const float wipedWetness = vehicle.get("rain_window_wiped_wetness");
+    const float normalWetness = vehicle.get("rain_window_norm_wetness");
+    const float wiperPosition = vehicle.get("rain_wiper_pos");
+    if (normalWetness != 1.0F || !(wipedWetness < normalWetness) || !(wiperPosition > 0.0F)) {
+        std::cerr << "scriptless wiper did not animate and clear only the wiped-window layer\n";
+        return false;
+    }
+
+    system.updateFrame(0.0F, 1.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("rain_window_norm_wetness") != normalWetness ||
+        vehicle.get("rain_window_wiped_wetness") != wipedWetness ||
+        vehicle.get("rain_wiper_pos") != wiperPosition || vehicle.get("cabinair_temp") != 5.0F) {
+        std::cerr << "scriptless weather advanced with zero timegap\n";
+        return false;
+    }
+
+    runtime.invokeKeyBinding("cp_wischer_intervall_toggle", true, false);
+    runtime.invokeKeyBinding("cp_wischer_intervall_toggle", true, false);
+    if (vehicle.get("cockpit_wischer_drehschalter_mode") != 1.0F) {
+        std::cerr << "scriptless intermittent wiper mode was not selectable\n";
+        return false;
+    }
+
+    system.updateFrame(1.0F, 2.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    system.updateFrame(1.0F, 3.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("wiperrunning") != 0.0F) {
+        std::cerr << "scriptless wiper did not finish its active sweep after mode change\n";
+        return false;
+    }
+
+    system.updateFrame(5.0F, 8.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("wiperrunning") != 0.0F) {
+        std::cerr << "scriptless intermittent wiper started before its interval elapsed\n";
+        return false;
+    }
+    system.updateFrame(2.0F, 10.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("wiperrunning") != 1.0F) {
+        std::cerr << "scriptless intermittent wiper did not start after its interval\n";
+        return false;
+    }
+    system.updateFrame(1.0F, 11.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("wiperrunning") != 0.0F) {
+        std::cerr << "scriptless intermittent wiper did not stop after a sweep\n";
+        return false;
+    }
+
+    system.setWeather(0, 0.0, 5.0, 6.0);
+    vehicle.set("rain_window_front_wetness", 0.0F);
+    vehicle.set("rain_window_wiped_wetness", 0.0F);
+    runtime.invokeKeyBinding("cp_wischer_wascher_button", true, false);
+    system.updateFrame(1.0F, 12.0F, 0.0F, 0.0F);
+    vehicle.updateEnvironment(system);
+    runtime.update(false);
+    if (vehicle.get("rain_window_front_wetness") != 0.5F ||
+        !(vehicle.get("rain_window_wiped_wetness") > 0.0F) ||
+        vehicle.get("wiper_wascher_sw") != 1.0F) {
+        std::cerr << "scriptless washer did not add wetness and run the wiper\n";
+        return false;
+    }
+
+    VehicleConfig thermalConfiguration;
+    SimulationState thermalSimulation;
+    openbus::scripting::Vehicle thermalVehicle;
+    ScriptRuntime thermalRuntime(thermalConfiguration, thermalVehicle, thermalSimulation);
+    auto& thermalSystem = thermalSimulation.sharedVariables();
+    thermalSystem.setWeather(0, 0.0, 5.0, 6.0);
+    thermalSystem.updateFrame(1.0F, 0.0F, 0.0F, 0.0F);
+    thermalVehicle.updateEnvironment(thermalSystem);
+    thermalRuntime.update(false);
+    thermalSystem.setWeather(0, 0.0, 25.0, 6.0);
+    thermalSystem.updateFrame(900.0F, 900.0F, 0.0F, 0.0F);
+    thermalVehicle.updateEnvironment(thermalSystem);
+    thermalRuntime.update(false);
+    if (thermalVehicle.get("cabinair_temp") != 15.0F) {
+        std::cerr << "scriptless cabin did not exchange heat with ambient weather\n";
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -639,150 +745,159 @@ int main() {
     }
     {
         std::ofstream source(script);
-        source << "{trigger:edge}\n(L.L.edge_press) 1 + (S.L.edge_press)\n{end}\n"
-                  "{trigger:edge_off}\n(L.L.edge_release) 1 + (S.L.edge_release)\n{end}\n"
-                  "{trigger:system_environment}\n"
-                  "(L.S.PrecipType) (S.L.environment_preciptype)\n"
-                  "(L.S.PrecipRate) (S.L.environment_preciprate)\n"
-                  "(L.L.PrecipType) (S.L.local_preciptype)\n"
-                  "(L.L.PrecipRate) (S.L.local_preciprate)\n"
-                  "(L.L.Envir_Brightness) (S.L.local_brightness)\n"
-                  "(L.S.NoSound) (S.L.environment_nosound)\n"
-                  "(L.S.DayOfYear) (S.L.environment_dayofyear)\n"
-                  "(L.S.Weather_Temperature) (S.L.environment_temperature)\n"
-                  "(L.S.Weather_AbsHum) (S.L.environment_abshum)\n"
-                  "(L.S.AutoClutch) (S.L.environment_autoclutch)\n"
-                  "(L.S.SunAlt) (S.L.environment_sunalt)\n"
-                  "(L.S.Pause) (S.L.environment_pause)\n"
-                  "\"Stack preserved\" (S.$.string_store_first) "
-                  "(S.$.string_store_second)\n{end}\n"
-                  "{trigger:passenger_ticketing}\n"
-                  "0 (M.V.getticketvalue) (S.L.ticket_value_result)\n"
-                  "1 (M.V.getticketvalue) (S.L.nonfinite_ticket_value_result)\n"
-                  "0 (M.V.getticketname) (S.$.ticket_name_result)\n"
-                  "99 (M.V.getticketvalue) (S.L.invalid_ticket_value_result)\n"
-                  "-1 (M.V.getticketname) (S.$.invalid_ticket_name_result)\n"
-                  "2 (M.V.getticketvalue) (S.L.shared_ticket_value_result)\n"
-                  "2 (M.V.getticketname) (S.$.shared_ticket_name_result)\n"
-                  "2 (M.V.gethumancountonseat) (S.L.seat_human_count)\n"
-                  "7 (M.V.gethumancountonpathlink) (S.L.path_link_human_count)\n"
-                  "123 7.5 (M.V.gethumancountonpathlink) "
-                  "(S.L.invalid_path_link_human_count) + (S.L.invalid_path_link_sentinel)\n"
-                  "(M.V.getttlinestring) (S.$.timetable_line_result)\n"
-                  "1 (M.V.getttbusstopname) (S.$.timetable_destination_result)\n"
-                  "9 (M.V.getttbusstopname) (S.$.invalid_timetable_stop_result)\n"
-                  "0 (M.V.givechangecoin)\n"
-                  "1 (M.V.givechangecoin)\n"
-                  "2 (M.V.givechangecoin)\n"
-                  "1.5 (M.V.givechangecoin)\n"
-                  "-1 (M.V.givechangecoin)\n{end}\n"
-                  "{trigger:hof_lookups}\n"
-                  "999 84 (M.V.getterminusindex) (S.L.terminus_index_result) + "
-                  "(S.L.terminus_index_sentinel)\n"
-                  "999 0 (M.V.getterminuscode) (S.L.terminus_code_result) + "
-                  "(S.L.terminus_code_sentinel)\n"
-                  "0 1 (M.V.getterminusstring) (S.$.terminus_string_result)\n"
-                  "\" stop_b \" (M.V.getbusstopindex) (S.L.busstop_index_result)\n"
-                  "1 (S.L.busstop_index_sentinel)\n"
-                  "1 0 (M.V.getbusstopstring) (S.$.busstop_string_result)\n"
-                  "1000 1001 (M.V.getrouteindex) (S.L.route_index_result) + "
-                  "(S.L.route_index_sentinel)\n"
-                  "0 (M.V.getrouteterminusindex) (S.L.route_terminus_result)\n"
-                  "0 (M.V.getbusstopcount) (S.L.route_count_result)\n"
-                  "0 1 (M.V.getroutebusstopident) (S.$.route_stop_result)\n"
-                  "1 (M.V.getdepotstringglobal) (S.$.global_string_result)\n{end}\n"
-                  "{trigger:placeholder_stack}\n"
-                  "123 (M.V.getttterminusindex) (S.L.tt_terminus_result) + (S.L.tt_terminus_sentinel)\n"
-                  "123 (M.V.getttbusstopcount) (S.L.tt_count_result) + (S.L.tt_count_sentinel)\n"
-                  "123 (M.V.getttbusstopindex) (S.L.tt_index_result) + (S.L.tt_index_sentinel)\n"
-                  "123 (M.V.getttdelay) (S.L.tt_delay_result) + (S.L.tt_delay_sentinel)\n"
-                  "123 7 (M.V.getttbusstoparr) (S.L.tt_arrival_result) + (S.L.tt_arrival_sentinel)\n"
-                  "123 7 (M.V.getttbusstopdep) (S.L.tt_departure_result) + (S.L.tt_departure_sentinel)\n"
-                  "(L.$.lookup_ident) 123 (M.V.getbusstopindex) "
-                  "(S.L.busstop_result) + (S.L.busstop_sentinel) (S.$.busstop_remaining)\n"
-                  "123 7 (M.V.getterminusindex) (S.L.terminus_index_result) + (S.L.terminus_index_sentinel)\n"
-                  "123 7 (M.V.getrouteindex) (S.L.route_index_result) + (S.L.route_index_sentinel)\n"
-                  "123 7 (M.V.getterminuscode) (S.L.terminus_code_result) + (S.L.terminus_code_sentinel)\n"
-                  "123 7 (M.V.getrouteterminusindex) (S.L.route_terminus_result) + (S.L.route_terminus_sentinel)\n"
-                  "123 7 (M.V.getbusstopcount) (S.L.route_count_result) + (S.L.route_count_sentinel)\n"
-                  "123 1 2 3 (M.V.getheightabovepoint) (S.L.height_result) + (S.L.height_sentinel)\n"
-                  "(L.$.lookup_ident) 123 1 2 (M.V.getterminusstring) (S.L.terminus_string_sentinel) "
-                  "$length (S.L.terminus_string_length) $+ (S.$.terminus_string_combined)\n"
-                  "(L.$.lookup_ident) 123 1 2 (M.V.getbusstopstring) (S.L.busstop_string_sentinel) "
-                  "$length (S.L.busstop_string_length) $+ (S.$.busstop_string_combined)\n"
-                  "(L.$.lookup_ident) 123 1 2 (M.V.getroutebusstopident) (S.L.route_stop_sentinel) "
-                  "$length (S.L.route_stop_length) $+ (S.$.route_stop_combined)\n"
-                  "(L.$.lookup_ident) 123 1 (M.V.getdepotstringglobal) (S.L.depot_string_sentinel) "
-                  "$length (S.L.depot_string_length) $+ (S.$.depot_string_combined)\n{end}\n"
-                  "{trigger:height_provider}\n"
-                  "123 1 2 3 (M.V.getheightabovepoint) (S.L.height_provider_result) + "
-                  "(S.L.height_provider_sentinel)\n{end}\n"
-                  "{trigger:collision}\n"
-                  "(L.L.trigger_collision_count) 1 + (S.L.trigger_collision_count)\n{end}\n"
-                  "{trigger:int_haltewunsch}\n"
-                  "(L.L.trigger_int_haltewunsch_count) 1 + (S.L.trigger_int_haltewunsch_count)\n{end}\n"
-                  "{trigger:railbond_3}\n"
-                  "(L.L.trigger_railbond_count) 1 + (S.L.trigger_railbond_count)\n{end}\n"
-                  "{trigger:ai_scheduled_settarget}\n"
-                  "(L.L.trigger_ai_target_count) 1 + (S.L.trigger_ai_target_count)\n{end}\n"
-                  "{trigger:ai_scheduled_setbusstop}\n"
-                  "(L.L.trigger_ai_busstop_count) 1 + (S.L.trigger_ai_busstop_count)\n{end}\n"
-                  "{trigger:malfunction_gettime}\n"
-                  "12.5 (S.L.repair_duration)\n{end}\n"
-                  "{trigger:malfunction_reset}\n"
-                  "(L.L.trigger_malfunction_reset_count) 1 + (S.L.trigger_malfunction_reset_count)\n{end}\n"
-                  "{trigger:veh_tank}\n"
-                  "(L.L.trigger_veh_tank_count) 1 + (S.L.trigger_veh_tank_count)\n{end}\n"
-                  "{trigger:arrival_placeholders}\n"
-                  "123 7 (M.V.getarrbustimediff) (S.L.arrival_time_result) + (S.L.arrival_time_sentinel)\n"
-                  "(L.$.lookup_ident) 123 1 (M.V.getarrbusline) (S.L.arrival_line_sentinel) "
-                  "$length (S.L.arrival_line_length) $+ (S.$.arrival_line_combined)\n"
-                  "(L.$.lookup_ident) 123 1 (M.V.getarrbusterminus) (S.L.arrival_terminus_sentinel) "
-                  "$length (S.L.arrival_terminus_length) $+ (S.$.arrival_terminus_combined)\n{end}\n"
-                  "{trigger:arrival_provider}\n"
-                  "123 1 (M.V.getarrbustimediff) (S.L.arrival_provider_time_result) + "
-                  "(S.L.arrival_provider_time_sentinel)\n"
-                  "123 2 (M.V.getarrbustimediff) (S.L.arrival_provider_missing_time) + "
-                  "(S.L.arrival_provider_missing_time_sentinel)\n"
-                  "123 0 (M.V.getarrbusline) (S.L.arrival_provider_line_sentinel) "
-                  "(S.$.arrival_provider_line)\n"
-                  "123 1 (M.V.getarrbusterminus) (S.L.arrival_provider_terminus_sentinel) "
-                  "(S.$.arrival_provider_terminus)\n"
-                  "123 2 (M.V.getarrbusline) (S.$.arrival_provider_missing_line)\n{end}\n"
-                  "{trigger:out_of_kind_macro}\n"
-                  "(M.V.getttlinestring) (S.$.out_of_kind_result)\n"
-                  "1 (S.L.out_of_kind_followup)\n{end}\n"
-                  "{trigger:random_seed}\n"
-                  "123 (L.L.random_seed) (M.V.nrspecrandom) "
-                  "(S.L.random_result) + (S.L.random_sentinel)\n{end}\n"
-                  "{trigger:held}\n(L.L.held_press) 1 + (S.L.held_press)\n"
-                  "(L.S.Timegap) (S.L.key_time)\n(L.S.mouse_x) (S.L.key_mouse)\n{end}\n"
-                  "{trigger:held_off}\n(L.L.held_release) 1 + (S.L.held_release)\n{end}\n"
-                  "{trigger:bus_20h-switch}\n"
-                  "(L.L.door_20h_sw) ! (S.L.door_20h_sw)\n"
-                  "(L.L.brake_press_count) 1 + (S.L.brake_press_count)\n{end}\n"
-                  "{trigger:bus_doorfront0}\n"
-                  "(L.L.door_20h_sw)\n{if}\n(M.L.request_front)\n{endif}\n{end}\n"
-                  "{macro:request_front}\n1 &&\n{if}\n"
-                  "1 (S.L.front_door_request)\n{endif}\n{end}\n"
-                  "{trigger:bus_doorfront0_off}\n0 (S.L.front_door_request)\n{end}\n"
-                  "{trigger:conditional}\n"
-                  "5 {if} (S.L.condition_true) {endif}\n"
-                  "0 {if} 99 {else} (S.L.condition_false) {endif}\n"
-                  "1 2 + {if} (S.L.condition_folded) {endif}\n"
-                  "1 ! {if} 99 {else} (S.L.condition_negated) {endif}\n"
-                  "1 {if} (M.L.conditional_gate) {endif}\n{end}\n"
-                  "{macro:conditional_gate}\n"
-                  "1 && {if} 7 (S.L.condition_macro) {endif}\n{end}\n"
-                  "{trigger:control}\n(L.L.press_count) 1 + (S.L.press_count)\n{end}\n"
-                  "{trigger:control_drag}\n(L.L.drag_count) 1 + (S.L.drag_count)\n"
-                  "(L.S.mouse_x) (S.L.drag_dx)\n(L.S.mouse_y) (S.L.drag_dy)\n"
-                  "(L.S.Timegap) (S.L.drag_time)\n{end}\n"
-                  "{trigger:dragonly_drag}\n(L.L.dragonly_count) 1 + (S.L.dragonly_count)\n"
-                  "(L.S.mouse_y) (S.L.dragonly_y)\n{end}\n"
-                  "{trigger:control_off}\n(L.L.release_count) 1 + (S.L.release_count)\n"
-                  "(L.S.mouse_y) (S.L.release_mouse)\n{end}\n"
-                  "{trigger:precedence}\n1 (S.L.precedence_value)\n{end}\n";
+        source
+            << "{trigger:edge}\n(L.L.edge_press) 1 + (S.L.edge_press)\n{end}\n"
+               "{trigger:edge_off}\n(L.L.edge_release) 1 + (S.L.edge_release)\n{end}\n"
+               "{trigger:system_environment}\n"
+               "(L.S.PrecipType) (S.L.environment_preciptype)\n"
+               "(L.S.PrecipRate) (S.L.environment_preciprate)\n"
+               "(L.L.PrecipType) (S.L.local_preciptype)\n"
+               "(L.L.PrecipRate) (S.L.local_preciprate)\n"
+               "(L.L.Envir_Brightness) (S.L.local_brightness)\n"
+               "(L.S.NoSound) (S.L.environment_nosound)\n"
+               "(L.S.DayOfYear) (S.L.environment_dayofyear)\n"
+               "(L.S.Weather_Temperature) (S.L.environment_temperature)\n"
+               "(L.S.Weather_AbsHum) (S.L.environment_abshum)\n"
+               "(L.S.AutoClutch) (S.L.environment_autoclutch)\n"
+               "(L.S.SunAlt) (S.L.environment_sunalt)\n"
+               "(L.S.Pause) (S.L.environment_pause)\n"
+               "\"Stack preserved\" (S.$.string_store_first) "
+               "(S.$.string_store_second)\n{end}\n"
+               "{trigger:passenger_ticketing}\n"
+               "0 (M.V.getticketvalue) (S.L.ticket_value_result)\n"
+               "1 (M.V.getticketvalue) (S.L.nonfinite_ticket_value_result)\n"
+               "0 (M.V.getticketname) (S.$.ticket_name_result)\n"
+               "99 (M.V.getticketvalue) (S.L.invalid_ticket_value_result)\n"
+               "-1 (M.V.getticketname) (S.$.invalid_ticket_name_result)\n"
+               "2 (M.V.getticketvalue) (S.L.shared_ticket_value_result)\n"
+               "2 (M.V.getticketname) (S.$.shared_ticket_name_result)\n"
+               "2 (M.V.gethumancountonseat) (S.L.seat_human_count)\n"
+               "7 (M.V.gethumancountonpathlink) (S.L.path_link_human_count)\n"
+               "123 7.5 (M.V.gethumancountonpathlink) "
+               "(S.L.invalid_path_link_human_count) + (S.L.invalid_path_link_sentinel)\n"
+               "(M.V.getttlinestring) (S.$.timetable_line_result)\n"
+               "1 (M.V.getttbusstopname) (S.$.timetable_destination_result)\n"
+               "9 (M.V.getttbusstopname) (S.$.invalid_timetable_stop_result)\n"
+               "0 (M.V.givechangecoin)\n"
+               "1 (M.V.givechangecoin)\n"
+               "2 (M.V.givechangecoin)\n"
+               "1.5 (M.V.givechangecoin)\n"
+               "-1 (M.V.givechangecoin)\n{end}\n"
+               "{trigger:hof_lookups}\n"
+               "999 84 (M.V.getterminusindex) (S.L.terminus_index_result) + "
+               "(S.L.terminus_index_sentinel)\n"
+               "999 0 (M.V.getterminuscode) (S.L.terminus_code_result) + "
+               "(S.L.terminus_code_sentinel)\n"
+               "0 1 (M.V.getterminusstring) (S.$.terminus_string_result)\n"
+               "\" stop_b \" (M.V.getbusstopindex) (S.L.busstop_index_result)\n"
+               "1 (S.L.busstop_index_sentinel)\n"
+               "1 0 (M.V.getbusstopstring) (S.$.busstop_string_result)\n"
+               "1000 1001 (M.V.getrouteindex) (S.L.route_index_result) + "
+               "(S.L.route_index_sentinel)\n"
+               "0 (M.V.getrouteterminusindex) (S.L.route_terminus_result)\n"
+               "0 (M.V.getbusstopcount) (S.L.route_count_result)\n"
+               "0 1 (M.V.getroutebusstopident) (S.$.route_stop_result)\n"
+               "1 (M.V.getdepotstringglobal) (S.$.global_string_result)\n{end}\n"
+               "{trigger:placeholder_stack}\n"
+               "123 (M.V.getttterminusindex) (S.L.tt_terminus_result) + "
+               "(S.L.tt_terminus_sentinel)\n"
+               "123 (M.V.getttbusstopcount) (S.L.tt_count_result) + (S.L.tt_count_sentinel)\n"
+               "123 (M.V.getttbusstopindex) (S.L.tt_index_result) + (S.L.tt_index_sentinel)\n"
+               "123 (M.V.getttdelay) (S.L.tt_delay_result) + (S.L.tt_delay_sentinel)\n"
+               "123 7 (M.V.getttbusstoparr) (S.L.tt_arrival_result) + (S.L.tt_arrival_sentinel)\n"
+               "123 7 (M.V.getttbusstopdep) (S.L.tt_departure_result) + "
+               "(S.L.tt_departure_sentinel)\n"
+               "(L.$.lookup_ident) 123 (M.V.getbusstopindex) "
+               "(S.L.busstop_result) + (S.L.busstop_sentinel) (S.$.busstop_remaining)\n"
+               "123 7 (M.V.getterminusindex) (S.L.terminus_index_result) + "
+               "(S.L.terminus_index_sentinel)\n"
+               "123 7 (M.V.getrouteindex) (S.L.route_index_result) + (S.L.route_index_sentinel)\n"
+               "123 7 (M.V.getterminuscode) (S.L.terminus_code_result) + "
+               "(S.L.terminus_code_sentinel)\n"
+               "123 7 (M.V.getrouteterminusindex) (S.L.route_terminus_result) + "
+               "(S.L.route_terminus_sentinel)\n"
+               "123 7 (M.V.getbusstopcount) (S.L.route_count_result) + (S.L.route_count_sentinel)\n"
+               "123 1 2 3 (M.V.getheightabovepoint) (S.L.height_result) + (S.L.height_sentinel)\n"
+               "(L.$.lookup_ident) 123 1 2 (M.V.getterminusstring) (S.L.terminus_string_sentinel) "
+               "$length (S.L.terminus_string_length) $+ (S.$.terminus_string_combined)\n"
+               "(L.$.lookup_ident) 123 1 2 (M.V.getbusstopstring) (S.L.busstop_string_sentinel) "
+               "$length (S.L.busstop_string_length) $+ (S.$.busstop_string_combined)\n"
+               "(L.$.lookup_ident) 123 1 2 (M.V.getroutebusstopident) (S.L.route_stop_sentinel) "
+               "$length (S.L.route_stop_length) $+ (S.$.route_stop_combined)\n"
+               "(L.$.lookup_ident) 123 1 (M.V.getdepotstringglobal) (S.L.depot_string_sentinel) "
+               "$length (S.L.depot_string_length) $+ (S.$.depot_string_combined)\n{end}\n"
+               "{trigger:height_provider}\n"
+               "123 1 2 3 (M.V.getheightabovepoint) (S.L.height_provider_result) + "
+               "(S.L.height_provider_sentinel)\n{end}\n"
+               "{trigger:collision}\n"
+               "(L.L.trigger_collision_count) 1 + (S.L.trigger_collision_count)\n{end}\n"
+               "{trigger:int_haltewunsch}\n"
+               "(L.L.trigger_int_haltewunsch_count) 1 + "
+               "(S.L.trigger_int_haltewunsch_count)\n{end}\n"
+               "{trigger:railbond_3}\n"
+               "(L.L.trigger_railbond_count) 1 + (S.L.trigger_railbond_count)\n{end}\n"
+               "{trigger:ai_scheduled_settarget}\n"
+               "(L.L.trigger_ai_target_count) 1 + (S.L.trigger_ai_target_count)\n{end}\n"
+               "{trigger:ai_scheduled_setbusstop}\n"
+               "(L.L.trigger_ai_busstop_count) 1 + (S.L.trigger_ai_busstop_count)\n{end}\n"
+               "{trigger:malfunction_gettime}\n"
+               "12.5 (S.L.repair_duration)\n{end}\n"
+               "{trigger:malfunction_reset}\n"
+               "(L.L.trigger_malfunction_reset_count) 1 + "
+               "(S.L.trigger_malfunction_reset_count)\n{end}\n"
+               "{trigger:veh_tank}\n"
+               "(L.L.trigger_veh_tank_count) 1 + (S.L.trigger_veh_tank_count)\n{end}\n"
+               "{trigger:arrival_placeholders}\n"
+               "123 7 (M.V.getarrbustimediff) (S.L.arrival_time_result) + "
+               "(S.L.arrival_time_sentinel)\n"
+               "(L.$.lookup_ident) 123 1 (M.V.getarrbusline) (S.L.arrival_line_sentinel) "
+               "$length (S.L.arrival_line_length) $+ (S.$.arrival_line_combined)\n"
+               "(L.$.lookup_ident) 123 1 (M.V.getarrbusterminus) (S.L.arrival_terminus_sentinel) "
+               "$length (S.L.arrival_terminus_length) $+ (S.$.arrival_terminus_combined)\n{end}\n"
+               "{trigger:arrival_provider}\n"
+               "123 1 (M.V.getarrbustimediff) (S.L.arrival_provider_time_result) + "
+               "(S.L.arrival_provider_time_sentinel)\n"
+               "123 2 (M.V.getarrbustimediff) (S.L.arrival_provider_missing_time) + "
+               "(S.L.arrival_provider_missing_time_sentinel)\n"
+               "123 0 (M.V.getarrbusline) (S.L.arrival_provider_line_sentinel) "
+               "(S.$.arrival_provider_line)\n"
+               "123 1 (M.V.getarrbusterminus) (S.L.arrival_provider_terminus_sentinel) "
+               "(S.$.arrival_provider_terminus)\n"
+               "123 2 (M.V.getarrbusline) (S.$.arrival_provider_missing_line)\n{end}\n"
+               "{trigger:out_of_kind_macro}\n"
+               "(M.V.getttlinestring) (S.$.out_of_kind_result)\n"
+               "1 (S.L.out_of_kind_followup)\n{end}\n"
+               "{trigger:random_seed}\n"
+               "123 (L.L.random_seed) (M.V.nrspecrandom) "
+               "(S.L.random_result) + (S.L.random_sentinel)\n{end}\n"
+               "{trigger:held}\n(L.L.held_press) 1 + (S.L.held_press)\n"
+               "(L.S.Timegap) (S.L.key_time)\n(L.S.mouse_x) (S.L.key_mouse)\n{end}\n"
+               "{trigger:held_off}\n(L.L.held_release) 1 + (S.L.held_release)\n{end}\n"
+               "{trigger:bus_20h-switch}\n"
+               "(L.L.door_20h_sw) ! (S.L.door_20h_sw)\n"
+               "(L.L.brake_press_count) 1 + (S.L.brake_press_count)\n{end}\n"
+               "{trigger:bus_doorfront0}\n"
+               "(L.L.door_20h_sw)\n{if}\n(M.L.request_front)\n{endif}\n{end}\n"
+               "{macro:request_front}\n1 &&\n{if}\n"
+               "1 (S.L.front_door_request)\n{endif}\n{end}\n"
+               "{trigger:bus_doorfront0_off}\n0 (S.L.front_door_request)\n{end}\n"
+               "{trigger:conditional}\n"
+               "5 {if} (S.L.condition_true) {endif}\n"
+               "0 {if} 99 {else} (S.L.condition_false) {endif}\n"
+               "1 2 + {if} (S.L.condition_folded) {endif}\n"
+               "1 ! {if} 99 {else} (S.L.condition_negated) {endif}\n"
+               "1 {if} (M.L.conditional_gate) {endif}\n{end}\n"
+               "{macro:conditional_gate}\n"
+               "1 && {if} 7 (S.L.condition_macro) {endif}\n{end}\n"
+               "{trigger:control}\n(L.L.press_count) 1 + (S.L.press_count)\n{end}\n"
+               "{trigger:control_drag}\n(L.L.drag_count) 1 + (S.L.drag_count)\n"
+               "(L.S.mouse_x) (S.L.drag_dx)\n(L.S.mouse_y) (S.L.drag_dy)\n"
+               "(L.S.Timegap) (S.L.drag_time)\n{end}\n"
+               "{trigger:dragonly_drag}\n(L.L.dragonly_count) 1 + (S.L.dragonly_count)\n"
+               "(L.S.mouse_y) (S.L.dragonly_y)\n{end}\n"
+               "{trigger:control_off}\n(L.L.release_count) 1 + (S.L.release_count)\n"
+               "(L.S.mouse_y) (S.L.release_mouse)\n{end}\n"
+               "{trigger:precedence}\n1 (S.L.precedence_value)\n{end}\n";
     }
     {
         std::ofstream hof(root / "fixture.hof");
@@ -838,6 +953,7 @@ int main() {
     weatherConfiguration.scripts = {weatherScript.filename().string()};
     const bool nativeWeatherPassed = checkAuthoredWeatherSystems(weatherConfiguration, "native");
     const bool luaWeatherPassed = checkAuthoredWeatherSystems(weatherConfiguration, "lua");
+    const bool scriptlessWeatherPassed = checkScriptlessWeatherFallback();
     Logger::Flush();
     std::ifstream logInput(logPath);
     const bool logOpened = logInput.is_open();
@@ -875,12 +991,11 @@ int main() {
     }
     logInput.close();
     openbus::probe::removeProbeDirectory(root);
-    return nativePassed && luaPassed && nativeHofPassed && luaHofPassed &&
-                   nativeSceneryPassed && luaSceneryPassed && nativeHeightPassed &&
-                   luaHeightPassed && nativeTriggersPassed && luaTriggersPassed &&
-                   nativePrecedencePassed && luaPrecedencePassed &&
-                   nativeWeatherPassed && luaWeatherPassed &&
-                   warningCountsValid
+    return nativePassed && luaPassed && nativeHofPassed && luaHofPassed && nativeSceneryPassed &&
+                   luaSceneryPassed && nativeHeightPassed && luaHeightPassed &&
+                   nativeTriggersPassed && luaTriggersPassed && nativePrecedencePassed &&
+                   luaPrecedencePassed && nativeWeatherPassed && luaWeatherPassed &&
+                   scriptlessWeatherPassed && warningCountsValid
                ? 0
                : 1;
 }

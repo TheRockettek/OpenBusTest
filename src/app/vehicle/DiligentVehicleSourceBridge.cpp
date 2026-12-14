@@ -1,5 +1,6 @@
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 #include "app/vehicle/DiligentVehicleBridge.h"
+#include "app/vehicle/VehicleVisibility.h"
 #include "config/ScriptTextureLimits.h"
 #include "render/InteriorLighting.h"
 #include "render/MatrixMath.h"
@@ -373,6 +374,15 @@ DiligentVehicleMaterialOverrideSet buildDiligentVehicleMaterialOverrides(
     std::span<const openbus::rendering::DiligentVehicleMaterialOverride> runtimeTextures) {
     DiligentVehicleMaterialOverrideSet result = buildDiligentVehicleMaterialOverrides(
         vehicle.displayLists, vehicle.variables, runtimeTextures);
+    if (vehicle.sharedDefinition &&
+        vehicle.sharedDefinition->modelConfiguration.textureDetailFactor.has_value()) {
+        const double factor = *vehicle.sharedDefinition->modelConfiguration.textureDetailFactor;
+        const float lodBias =
+            toDiligentFloat(vehicleTextureDetailLodBias(factor), "texture-detail LOD bias");
+        for (openbus::rendering::DiligentMaterialState& material : result.materials) {
+            material.textureDetailLodBias = lodBias;
+        }
+    }
     std::size_t materialIndex = 0;
     for (const Vehicle::DisplayPart& part : vehicle.displayLists) {
         for (const Vehicle::Batch& batch : part.batches) {

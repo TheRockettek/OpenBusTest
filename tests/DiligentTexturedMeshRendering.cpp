@@ -46,6 +46,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -69,6 +70,29 @@ void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
+}
+
+template <typename Function> std::string captureOffThreadLogicError(Function&& function) {
+    std::exception_ptr failure;
+    std::thread worker([&] {
+        try {
+            function();
+        } catch (...) {
+            failure = std::current_exception();
+        }
+    });
+    worker.join();
+    if (failure == nullptr) {
+        return {};
+    }
+    try {
+        std::rethrow_exception(failure);
+    } catch (const std::logic_error& error) {
+        return error.what();
+    } catch (...) {
+        std::rethrow_exception(failure);
+    }
+    return {};
 }
 
 } // namespace
@@ -1752,12 +1776,15 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         batch.batch.noZwrite = true;
     }
     DiligentSceneryAsset noDepthShadowAsset(device, noDepthShadowSource);
-    require(openbus::app::buildDiligentMapSceneryShadowCasters(
-                fadePlacement, noDepthShadowAsset, identityMatrix(), identityMatrix())
+    require(openbus::app::buildDiligentMapSceneryShadowCasters(fadePlacement, noDepthShadowAsset,
+                                                               identityMatrix(), identityMatrix())
                 .empty(),
             "Diligent scenery shadow pass included no-Z-write batches");
     DiligentSceneryAsset mipmappedScenery(device, preparedScenery, true);
     DiligentSceneryAssetCache sceneryCache(device);
+    require(captureOffThreadLogicError([&] { (void)sceneryCache.publishReady(); }) ==
+                "Diligent scenery cache must be accessed on its owning render thread",
+            "Diligent scenery cache allowed GPU publication from a non-owner thread");
     const auto preparedSceneryPath = textureDirectory / "prepared.sco";
     require(sceneryCache.request(preparedSceneryPath, textureDirectory) &&
                 sceneryCache.find(preparedSceneryPath, textureDirectory) == nullptr,
@@ -4876,6 +4903,10 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(fileRoadAsset.roads().size() == 1 && fileRoadAsset.roads()[0].texture != nullptr,
             "Diligent map road asset did not load its prepared texture path");
     DiligentMapTileSet mapTileSet(device, 300.0);
+    require(captureOffThreadLogicError([&] {
+                (void)mapTileSet.drawTerrain(noDepth, context, *whiteView, identity);
+            }) == "Diligent map tile set must be accessed on its owning render thread",
+            "Diligent map tile set allowed rendering from a non-owner thread");
     mapTileSet.addTile(7, -2, &terrainGeometry, terrainLayerSources, nullptr, {}, roadSources);
     mapTileSet.addTile(8, -2, &terrainGeometry, terrainLayerSources, nullptr, {}, {});
     mapTileSet.updateActiveTiles(2101.0, -599.0, 0);
@@ -4884,8 +4915,7 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 mapTileSet.activeTiles()[0]->tileY() == -2,
             "Diligent map tile set selected tiles outside the active tile window");
     mapTileSet.updateActiveTiles(2101.0, -599.0, 1);
-    require(mapTileSet.activeTiles().size() == 2 &&
-                mapTileSet.activeTiles()[0]->tileX() == 7 &&
+    require(mapTileSet.activeTiles().size() == 2 && mapTileSet.activeTiles()[0]->tileX() == 7 &&
                 mapTileSet.activeTiles()[1]->tileX() == 8,
             "Diligent map tile set did not keep its active tile window sorted");
     mapTileSet.updateActiveTiles(2101.0, -599.0, 0);

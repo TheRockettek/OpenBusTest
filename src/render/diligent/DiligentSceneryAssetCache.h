@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/AssetWorkerPool.h"
+#include "core/ThreadAffinity.h"
 #include "render/diligent/DiligentSceneryAsset.h"
 #include "render/map/SharedMapTextureImages.h"
 
@@ -53,12 +54,12 @@ class DiligentSceneryAssetCache final {
                                                    const std::filesystem::path& omsiRoot) const;
     [[nodiscard]] const DiligentTexture2D*
     seasonalTexture(const std::filesystem::path& texturePath) const;
-    [[nodiscard]] std::size_t assetCount() const noexcept;
-    [[nodiscard]] std::size_t remainingResourceCount() const noexcept;
-    [[nodiscard]] std::size_t residentTextureBytes() const noexcept;
-    [[nodiscard]] std::size_t textureBudgetBytes() const noexcept;
-    [[nodiscard]] std::uint64_t textureQualityRevision() const noexcept;
-    [[nodiscard]] bool hasIncompleteResources() const noexcept;
+    [[nodiscard]] std::size_t assetCount() const;
+    [[nodiscard]] std::size_t remainingResourceCount() const;
+    [[nodiscard]] std::size_t residentTextureBytes() const;
+    [[nodiscard]] std::size_t textureBudgetBytes() const;
+    [[nodiscard]] std::uint64_t textureQualityRevision() const;
+    [[nodiscard]] bool hasIncompleteResources() const;
 
   private:
     struct Request {
@@ -92,6 +93,7 @@ class DiligentSceneryAssetCache final {
     [[nodiscard]] static std::string makeTextureKey(const std::filesystem::path& texturePath);
     [[nodiscard]] static std::string makeGpuTextureKey(const std::filesystem::path& texturePath,
                                                        bool generateMipmaps, double textureScale);
+    void requireOwnerThread() const;
     std::size_t scheduleQueued();
     std::size_t scheduleSeasonalTextures();
     void updateInitialWarmupState();
@@ -100,6 +102,7 @@ class DiligentSceneryAssetCache final {
     std::shared_ptr<DiligentTexture2D> getOrCreateTexture(const std::filesystem::path& path,
                                                           const Image& image);
 
+    openbus::ThreadAffinity ownerThread_;
     Diligent::IRenderDevice& device_;
     bool generateMipmaps_;
     double textureScale_;

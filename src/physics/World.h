@@ -47,6 +47,8 @@ class World {
     std::optional<double> raycastStatic(const std::array<double, 3>& origin,
                                         const std::array<double, 3>& direction,
                                         double maxDistance) const;
+    // Collision preparation may run on workers; ODE publication and removal require this
+    // World's construction thread.
     void addMapTileCollision(int tileX, int tileY, std::optional<TerrainCollisionGrid> terrain,
                              std::vector<StaticCollisionMesh> staticCollision,
                              std::vector<MapPoleCollision> poles = {});

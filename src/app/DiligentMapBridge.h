@@ -120,6 +120,19 @@ struct DiligentMapSceneryUpdate {
     bool hasResolvedAssetSources = false;
 };
 
+struct DiligentMapSceneryMousePick {
+    std::uint64_t motionObjectId = 0;
+    std::string event;
+    double viewDepth = 0.0;
+};
+
+[[nodiscard]] std::optional<DiligentMapSceneryMousePick>
+pickDiligentMapSceneryMouseEvent(const DiligentMapSceneryUpdate& update, double cursorX,
+                                 double cursorY, int viewportWidth, int viewportHeight,
+                                 const openbus::rendering::Matrix4& view,
+                                 const openbus::rendering::Matrix4& projection,
+                                 const std::array<double, 3>& cameraWorldPosition);
+
 struct DiligentMapFrameResourceUpdate {
     DiligentMapStreamingUpdate tiles;
     DiligentMapSceneryUpdate scenery;

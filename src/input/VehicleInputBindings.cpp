@@ -172,10 +172,12 @@ int glfwKeyFromKeyboardConfigCode(int code) {
     return GLFW_KEY_UNKNOWN;
 }
 
-bool inheritVehicleKeyBindings(std::istream& input, std::vector<VehicleKeyBinding>& bindings) {
+bool inheritKeyboardSectionBindings(std::istream& input, std::string_view section,
+                                    std::vector<VehicleKeyBinding>& bindings) {
     enum class EntryField { None, Action, Code, Flags };
 
-    bool inVehiclesSection = false;
+    const std::string sectionHeader = "[" + std::string(section) + "]";
+    bool inSection = false;
     bool accepted = false;
     EntryField field = EntryField::None;
     std::string action;
@@ -188,14 +190,14 @@ bool inheritVehicleKeyBindings(std::istream& input, std::vector<VehicleKeyBindin
         }
         if (text.front() == '[' && text.back() == ']') {
             field = EntryField::None;
-            if (text == "[vehicles]") {
-                inVehiclesSection = true;
+            if (text == sectionHeader) {
+                inSection = true;
             } else if (text == "[entry]") {
-                if (inVehiclesSection) {
+                if (inSection) {
                     field = EntryField::Action;
                 }
             } else {
-                inVehiclesSection = false;
+                inSection = false;
             }
             continue;
         }
@@ -234,6 +236,10 @@ bool inheritVehicleKeyBindings(std::istream& input, std::vector<VehicleKeyBindin
         }
     }
     return accepted;
+}
+
+bool inheritVehicleKeyBindings(std::istream& input, std::vector<VehicleKeyBinding>& bindings) {
+    return inheritKeyboardSectionBindings(input, "vehicles", bindings);
 }
 
 } // namespace openbus::input

@@ -422,6 +422,48 @@ void MapRenderer::updateScripts() {
     }
 }
 
+bool MapRenderer::invokeSceneryMouseEvent(std::uint64_t motionObjectId,
+                                          const std::string& eventName) {
+    if (motionObjectId == 0 || eventName.empty()) {
+        return false;
+    }
+    for (const MapSceneryPlacementSnapshot& placement : activeSceneryPlacements()) {
+        if (placement.motionObjectId == motionObjectId && placement.scriptRuntime != nullptr) {
+            placement.scriptRuntime->invokeMouseEvent(eventName);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool MapRenderer::invokeSceneryMouseRelease(std::uint64_t motionObjectId,
+                                            const std::string& eventName) {
+    if (motionObjectId == 0 || eventName.empty()) {
+        return false;
+    }
+    for (const MapSceneryPlacementSnapshot& placement : activeSceneryPlacements()) {
+        if (placement.motionObjectId == motionObjectId && placement.scriptRuntime != nullptr) {
+            placement.scriptRuntime->invokeMouseRelease(eventName);
+            return true;
+        }
+    }
+    return false;
+}
+
+bool MapRenderer::invokeSceneryMouseDrag(std::uint64_t motionObjectId, const std::string& eventName,
+                                         float deltaX, float deltaY, float cursorX, float cursorY) {
+    if (motionObjectId == 0 || eventName.empty()) {
+        return false;
+    }
+    for (const MapSceneryPlacementSnapshot& placement : activeSceneryPlacements()) {
+        if (placement.motionObjectId == motionObjectId && placement.scriptRuntime != nullptr) {
+            placement.scriptRuntime->invokeMouseDrag(eventName, deltaX, deltaY, cursorX, cursorY);
+            return true;
+        }
+    }
+    return false;
+}
+
 void MapRenderer::initializeActiveScripts() {
     if (!scriptsEnabled_) {
         return;

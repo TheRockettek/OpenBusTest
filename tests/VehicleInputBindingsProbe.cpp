@@ -343,6 +343,20 @@ void testSections(Probe& probe) {
     probe.binding(bindings, "second_vehicle", GLFW_KEY_W, kBindingControl);
 }
 
+void testGameSectionBindings(Probe& probe) {
+    std::vector<VehicleKeyBinding> bindings = {{"sim_pause", GLFW_KEY_P, 0}};
+    std::istringstream input(
+        "[vehicles]\n[entry]\nthrottle\n11\n1\n"
+        "[game]\n[entry]\nsim_pause\n48\n2\n"
+        "[entry]\nview_set_driver\n59\n0\n"
+        "[vehicles]\n[entry]\nnot_a_game_action\n16\n0\n");
+    probe.expect(openbus::input::inheritKeyboardSectionBindings(input, "game", bindings),
+                 "game section entries are accepted");
+    probe.expect(bindings.size() == 2, "game parser ignores entries from other sections");
+    probe.binding(bindings, "sim_pause", GLFW_KEY_B, kBindingShift);
+    probe.binding(bindings, "view_set_driver", GLFW_KEY_F1, 0);
+}
+
 } // namespace
 
 int main() {
@@ -352,6 +366,7 @@ int main() {
     testInheritanceAndOwnership(probe);
     testInvalidEntries(probe);
     testSections(probe);
+    testGameSectionBindings(probe);
     if (probe.failures != 0) {
         std::cerr << "VehicleInputBindingsProbe: " << probe.failures << " failure(s)\n";
         return 1;

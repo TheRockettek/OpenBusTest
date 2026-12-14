@@ -1,6 +1,6 @@
 #include "core/WeatherSelection.h"
 
-#include "core/MetarNoaa.h"
+#include "core/MetarNoaaCache.h"
 #include "MetarStations.h"
 
 #include <algorithm>
@@ -119,9 +119,7 @@ WeatherSelection::WeatherSelection(Fetch fetch, Now now)
         now_ = [] { return Clock::now(); };
     if (!fetch_) {
         fetch_ = [](const std::string& station) {
-            const auto body = fetchNoaaMetar(station);
-            return weatherFromMetar(
-                parseNoaaMetar(station, body, std::chrono::system_clock::now()).observation);
+            return weatherFromMetar(fetchNoaaMetarReport(station).observation);
         };
     }
 }

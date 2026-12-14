@@ -27,6 +27,8 @@ class Reader {
     bool next(Line& line);
     bool nextIncludingBlank(Line& line);
     void pushBack(Line line);
+    // Discard a section's payload while leaving its next bracketed header unread.
+    void skipSectionPayload();
 
     bool readPayload(Line& line, ConfigurationDiagnostics& diagnostics,
                      const std::string& ownerKeyword);

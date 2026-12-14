@@ -162,6 +162,10 @@ class MapRenderer {
     // Call once per frame to cap newly initialized scenery runtimes.
     void initializeScriptsForFrame();
     void updateScripts();
+    bool invokeSceneryMouseEvent(std::uint64_t motionObjectId, const std::string& eventName);
+    bool invokeSceneryMouseRelease(std::uint64_t motionObjectId, const std::string& eventName);
+    bool invokeSceneryMouseDrag(std::uint64_t motionObjectId, const std::string& eventName,
+                                float deltaX, float deltaY, float cursorX, float cursorY);
     void updateSceneryArrivals(const std::vector<MapSceneryArrival>& arrivals);
     void updateStreaming(double worldX, double worldY);
     void enableScripts();

@@ -169,17 +169,11 @@ void RenderLoop::updateRailTraffic(double elapsedSeconds) {
                         const auto definition =
                             sharedVehicleDefinition(*vehiclePath, modelConfig, kind);
                         const VehicleConfig& configuration = definition->vehicleConfiguration;
-                        if (!configuration.hasBoundingBox || configuration.boundingBox[0] <= 0.0 ||
-                            !std::isfinite(configuration.boundingBox[0])) {
-                            gameLog.Warning("AI rail vehicle has no valid bounding box: " +
-                                            vehiclePath->string());
-                            validConsist = false;
-                            break;
-                        }
                         const std::optional<double> vehicleLength =
                             vehicleLongitudinalFootprintMeters(configuration);
                         if (!vehicleLength) {
-                            gameLog.Warning("AI rail vehicle has an invalid length: " +
+                            gameLog.Warning("AI rail vehicle has neither a valid bounding box "
+                                            "nor two usable coupling anchors: " +
                                             vehiclePath->string());
                             validConsist = false;
                             break;

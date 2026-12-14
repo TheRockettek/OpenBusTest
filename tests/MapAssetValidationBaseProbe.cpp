@@ -934,8 +934,8 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     require(!hasFinding(report, "vehicle texture", "EXISTING-embedded.bmp") &&
                 !hasFinding(report, "vehicle texture", "unused-vehicle-obj.bmp") &&
                 !hasFinding(report, "vehicle texture", "overridden-vehicle-source.bmp") &&
-                !hasFinding(report, "vehicle texture", "repaint-source.bmp"),
-            "unused, generated, repaintable or existing mesh textures were misreported");
+                hasFinding(report, "vehicle texture", "repaint-source.bmp"),
+            "unused, generated, overridden, or missing CTC default textures were misreported");
     require(std::any_of(report.findings.begin(), report.findings.end(),
                         [](const auto& finding) {
                             return finding.category == "vehicle texture" &&
@@ -953,12 +953,14 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           onePixelBmp());
     write(root / "Vehicles" / "embedded" / "texture" / "missing-vehicle-x.dds",
           onePixelBmp());
+    write(root / "Vehicles" / "ctc" / "texture" / "repaint-source.bmp", onePixelBmp());
     write(root / "Scenery" / "script" / "missing-vars.txt", "installed\n");
     const auto refreshedReport = openbus::map::validateMapAssets(map, root);
     require(!hasFinding(refreshedReport, "vehicle texture", "missing-alpha-vehicle.bmp") &&
                 !hasFinding(refreshedReport, "vehicle texture", "missing-vehicle-x.bmp") &&
+                !hasFinding(refreshedReport, "vehicle texture", "repaint-source.bmp") &&
                 !hasFinding(refreshedReport, "variable list", "missing-vars.txt"),
-            "new validation scan did not see an installed vehicle texture");
+            "new validation scan did not see installed vehicle textures");
     require(hasFinding(report, "mesh", "missing-trailer.o3d") &&
                 hasFinding(report, "script", "missing-trailer.osc"),
             "coupled vehicle dependencies were not checked");

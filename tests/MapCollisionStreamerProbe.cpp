@@ -84,6 +84,62 @@ void writeTerrain(const std::filesystem::path& path) {
     }
 }
 
+void require(bool condition, const char* message) {
+    if (!condition) {
+        throw std::runtime_error(message);
+    }
+}
+
+openbus::map::MapDefinition makeTerrainRetryMap(const std::filesystem::path& mapRoot,
+                                                const std::filesystem::path& terrainPath) {
+    writeText(mapRoot / "tile_0.map", "[version]\n12\n[terrain]\n");
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    openbus::map::MapTileReference tile;
+    tile.x = 0;
+    tile.y = 0;
+    tile.textPath = mapRoot / "tile_0.map";
+    tile.hasTerrainFile = true;
+    tile.terrainPath = terrainPath;
+    map.tiles.push_back(std::move(tile));
+    return map;
+}
+
+void verifyTerrainRetry(const std::filesystem::path& root) {
+    const std::filesystem::path mapRoot = root / "retry-map";
+    const std::filesystem::path terrainPath = mapRoot / "tile_0.terrain";
+    writeText(terrainPath, "invalid");
+    openbus::map::MapDefinition map = makeTerrainRetryMap(mapRoot, terrainPath);
+
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "retry-omsi", world);
+    std::jthread repairTerrain([terrainPath] {
+        std::this_thread::sleep_for(std::chrono::milliseconds(150));
+        writeTerrain(terrainPath);
+    });
+    streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    repairTerrain.join();
+    require(streamer.loadedTileCount() == 1 && world.loadedMapCollisionTileCount() == 1,
+            "a repaired terrain sidecar should load within the bounded retry policy");
+
+    const std::filesystem::path failedMapRoot = root / "failed-retry-map";
+    const std::filesystem::path failedTerrainPath = failedMapRoot / "tile_0.terrain";
+    writeText(failedTerrainPath, "invalid");
+    openbus::map::MapDefinition failedMap = makeTerrainRetryMap(failedMapRoot, failedTerrainPath);
+    World failedWorld(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer failedStreamer(failedMap, root / "failed-retry-omsi",
+                                                      failedWorld);
+    bool reportedTerminalFailure = false;
+    try {
+        failedStreamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    } catch (const std::runtime_error& error) {
+        reportedTerminalFailure =
+            std::string(error.what()).find("Spawn terrain collision could not be loaded") !=
+            std::string::npos;
+    }
+    require(reportedTerminalFailure, "terrain failure must stop after the bounded retry count");
+}
+
 BusConfiguration probeConfiguration() {
     BusConfiguration configuration{};
     configuration.mass = 10000.0;
@@ -103,12 +159,6 @@ BusConfiguration probeConfiguration() {
                            {-3.0, 2.4, 2.4, 1.8, 0.96, 200000.0, 80000.0,
                             18000.0, false, true}};
     return configuration;
-}
-
-void require(bool condition, const char* message) {
-    if (!condition) {
-        throw std::runtime_error(message);
-    }
 }
 
 void runProbe() {
@@ -215,6 +265,24 @@ void runProbe() {
         rejectedInvalidRadius = true;
     }
     require(rejectedInvalidRadius, "collision streaming must reject out-of-range radii");
+
+    const std::size_t collisionTilesBeforeTeleport = streamer.loadedTileCount();
+    streamer.update(605.0, 5.0, {});
+    require(streamer.loadedTileCount() == collisionTilesBeforeTeleport,
+            "an already-loaded destination must remain while its geometry window is unavailable");
+    streamer.update(-895.0, 5.0, {});
+    require(streamer.loadedTileCount() == collisionTilesBeforeTeleport,
+            "existing collision must remain resident while destination geometry is unavailable");
+    streamer.update(-895.0, 5.0, {{-3, 0}});
+    streamer.waitForPendingBuilds();
+    streamer.update(-895.0, 5.0, {{-3, 0}});
+    require(streamer.loadedTileCount() == collisionTilesBeforeTeleport,
+            "one update must remove at most one stale collision tile after arrival");
+    updateUntilSettled(-895.0, 5.0, {{-3, 0}}, 1,
+                       "destination collision must publish before distant collision is removed");
+    require(world.loadedMapCollisionTileCount() == 1,
+            "teleport arrival should retain only collision near the destination");
+    verifyTerrainRetry(root);
     openbus::probe::removeProbeDirectory(root);
 }
 

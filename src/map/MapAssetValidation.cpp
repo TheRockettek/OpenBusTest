@@ -43,6 +43,8 @@
 namespace openbus::map {
 namespace {
 
+struct MapAssetValidationCancelled {};
+
 std::filesystem::path assetPath(const std::string& reference) {
     std::string normalized = reference;
     std::replace(normalized.begin(), normalized.end(), '\\', '/');
@@ -366,8 +368,7 @@ void checkMapSupportConfig(MapAssetValidationReport& report, const std::filesyst
 void checkMesh(MapAssetValidationReport& report, const ModelPart& part,
                const std::filesystem::path& modelPath, const std::filesystem::path& objectRoot,
                const std::filesystem::path& modelRoot, const std::filesystem::path& omsiRoot,
-               bool checkTextures, assets::VehicleTextureResolver* vehicleTextures,
-               bool hasCtcTextures);
+               bool checkTextures, assets::VehicleTextureResolver* vehicleTextures);
 
 void checkCurrencyConfig(MapAssetValidationReport& report, const std::filesystem::path& source,
                          const std::filesystem::path& omsiRoot, const std::string& reference) {
@@ -410,7 +411,7 @@ void checkCurrencyConfig(MapAssetValidationReport& report, const std::filesystem
                         part.objPath = modelPath;
                         const auto modelRoot = modelPath.parent_path();
                         checkMesh(report, part, modelPath, modelRoot, modelRoot, omsiRoot, true,
-                                  nullptr, false);
+                                  nullptr);
                     }
                 } catch (const std::filesystem::filesystem_error& error) {
                     report.findings.push_back(
@@ -900,8 +901,7 @@ void checkObjLibraries(MapAssetValidationReport& report, const std::filesystem::
 void checkMesh(MapAssetValidationReport& report, const ModelPart& part,
                const std::filesystem::path& modelPath, const std::filesystem::path& objectRoot,
                const std::filesystem::path& modelRoot, const std::filesystem::path& omsiRoot,
-               bool checkTextures, assets::VehicleTextureResolver* vehicleTextures,
-               bool hasCtcTextures) {
+               bool checkTextures, assets::VehicleTextureResolver* vehicleTextures) {
     if (part.objPath.empty()) {
         return;
     }
@@ -929,7 +929,7 @@ void checkMesh(MapAssetValidationReport& report, const ModelPart& part,
             return;
         }
         if (!checkTextures) {
-            if (vehicleTextures && !hasCtcTextures) {
+            if (vehicleTextures) {
                 std::unordered_set<std::string> checkedMaterials;
                 for (const auto& triangle : parsed->triangles) {
                     if (!checkedMaterials.insert(triangle.material).second) {
@@ -1061,7 +1061,8 @@ void checkModel(MapAssetValidationReport& report, const std::filesystem::path& m
                 bool checkTextures, const std::filesystem::path& sceneryMapRoot = {},
                 assets::VehicleTextureResolver* vehicleTextures = nullptr,
                 std::vector<ModelCtcTexture>* vehicleCtcTextures = nullptr,
-                std::vector<ModelCtcTemplate>* vehicleCtcTemplates = nullptr) {
+                std::vector<ModelCtcTemplate>* vehicleCtcTemplates = nullptr,
+                const std::function<void()>& checkCancellation = {}) {
     recordSourceFile(report, modelPath);
     Variables variables(kind == ModelConfigKind::SceneryObject ? ScriptObjectKind::SceneryObject
                                                                : ScriptObjectKind::Vehicle);
@@ -1076,6 +1077,9 @@ void checkModel(MapAssetValidationReport& report, const std::filesystem::path& m
     appendUnsupportedKeywordWarnings(report, modelPath, model.diagnostics, "unknown keyword",
                                      "model.cfg");
     for (const auto& part : model.parts) {
+        if (checkCancellation) {
+            checkCancellation();
+        }
         if (part.objPath.empty() && !part.sourceMeshPath.empty()) {
             std::vector<std::filesystem::path> roots = {modelRoot, modelRoot.parent_path()};
             const std::string modelDirectory = pathToUtf8(modelRoot.filename());
@@ -1087,19 +1091,28 @@ void checkModel(MapAssetValidationReport& report, const std::filesystem::path& m
             checkReference(report, "mesh", modelPath, pathToUtf8(part.sourceMeshPath), roots);
         }
         checkMesh(report, part, modelPath, objectRoot, modelRoot, omsiRoot, checkTextures,
-                  vehicleTextures, !model.ctcTextures.empty());
+                  vehicleTextures);
         if (checkTextures) {
             for (const auto& material : part.materialStatesInOrder) {
+                if (checkCancellation) {
+                    checkCancellation();
+                }
                 checkMaterial(report, material, modelPath, objectRoot, modelRoot, omsiRoot);
             }
         } else if (vehicleTextures && !part.objPath.empty()) {
             for (const auto& material : part.materialStatesInOrder) {
+                if (checkCancellation) {
+                    checkCancellation();
+                }
                 checkVehicleMaterial(report, material, modelPath, part.objPath.parent_path(),
                                      *vehicleTextures);
             }
         }
     }
     for (const auto& collision : model.collisionMeshes) {
+        if (checkCancellation) {
+            checkCancellation();
+        }
         if (kind != ModelConfigKind::SceneryObject) {
             checkVehicleCollisionMesh(report, collision, modelPath, modelRoot);
         } else if (!sceneryMapRoot.empty()) {
@@ -1129,7 +1142,11 @@ void checkModel(MapAssetValidationReport& report, const std::filesystem::path& m
 bool checkScenery(MapAssetValidationReport& report, const std::filesystem::path& source,
                   const std::string& reference, const std::filesystem::path& mapRoot,
                   const std::filesystem::path& omsiRoot,
-                  std::unordered_map<std::string, bool>& checkedObjects) {
+                  std::unordered_map<std::string, bool>& checkedObjects,
+                  const std::function<void()>& checkCancellation = {}) {
+    if (checkCancellation) {
+        checkCancellation();
+    }
     const auto path = findAsset({omsiRoot, mapRoot}, reference, false, false, &report);
     if (path.empty()) {
         checkReference(report, "object", source, reference, {omsiRoot, mapRoot});
@@ -1140,6 +1157,9 @@ bool checkScenery(MapAssetValidationReport& report, const std::filesystem::path&
         return cached->second;
     }
     try {
+        if (checkCancellation) {
+            checkCancellation();
+        }
         const auto object = loadSceneryObjectFile(path, false);
         cached->second = object.carPark;
         const auto objectDiagnostics =
@@ -1173,11 +1193,14 @@ bool checkScenery(MapAssetValidationReport& report, const std::filesystem::path&
         }
         const auto modelRoot = external ? modelPath.parent_path() : objectRoot / "model";
         for (const auto& tree : object.trees) {
+            if (checkCancellation) {
+                checkCancellation();
+            }
             checkSceneryTexture(report, path, objectRoot, modelRoot, omsiRoot, tree.texturePath,
                                 true);
         }
         checkModel(report, modelPath, modelRoot, ModelConfigKind::SceneryObject, objectRoot,
-                   omsiRoot, true, mapRoot);
+                   omsiRoot, true, mapRoot, nullptr, nullptr, nullptr, checkCancellation);
     } catch (const std::exception& error) {
         report.findings.push_back({"object", path, {}, error.what()});
     }
@@ -1266,7 +1289,11 @@ bool checkCarparkList(MapAssetValidationReport& report, const std::filesystem::p
 
 void checkHuman(MapAssetValidationReport& report, const std::filesystem::path& source,
                 const std::string& reference, const std::filesystem::path& omsiRoot,
-                std::unordered_set<std::string>& checkedHumans, const std::string& category) {
+                std::unordered_set<std::string>& checkedHumans, const std::string& category,
+                const std::function<void()>& checkCancellation = {}) {
+    if (checkCancellation) {
+        checkCancellation();
+    }
     const auto path = findAsset({omsiRoot}, reference, false, false, &report);
     if (path.empty()) {
         checkReference(report, category, source, reference, {omsiRoot});
@@ -1276,6 +1303,9 @@ void checkHuman(MapAssetValidationReport& report, const std::filesystem::path& s
         return;
     }
     try {
+        if (checkCancellation) {
+            checkCancellation();
+        }
         const auto human = config::loadHumanConfig(path);
         appendErrors(report, category, path, human.diagnostics);
         appendUnsupportedKeywordWarnings(report, path, human.diagnostics, "unknown human keyword",
@@ -1290,7 +1320,8 @@ void checkHuman(MapAssetValidationReport& report, const std::filesystem::path& s
         }
         recordSourceFile(report, modelPath);
         checkModel(report, modelPath, modelPath.parent_path(), ModelConfigKind::SceneryObject,
-                   modelPath.parent_path(), omsiRoot, true);
+                   modelPath.parent_path(), omsiRoot, true, {}, nullptr, nullptr, nullptr,
+                   checkCancellation);
     } catch (const std::exception& error) {
         report.findings.push_back({category, path, {}, error.what()});
     }
@@ -1543,7 +1574,11 @@ void checkVehicle(MapAssetValidationReport& report, const VehicleReference& item
                   std::unordered_set<std::string>& checkedVehicles,
                   std::unordered_set<std::string>& checkedSounds,
                   std::vector<VehicleReference>& pendingVehicles,
-                  assets::VehicleTextureResolver& vehicleTextures) {
+                  assets::VehicleTextureResolver& vehicleTextures,
+                  const std::function<void()>& checkCancellation = {}) {
+    if (checkCancellation) {
+        checkCancellation();
+    }
     const auto path = findAsset({omsiRoot}, item.reference, false, false, &report);
     if (path.empty()) {
         checkReference(report, item.category, item.source, item.reference, {omsiRoot});
@@ -1622,7 +1657,8 @@ void checkVehicle(MapAssetValidationReport& report, const VehicleReference& item
         std::vector<ModelCtcTemplate> ctcTemplates;
         checkModel(report, modelPath, modelRoot,
                    kind == VehicleFileKind::Bus ? ModelConfigKind::Bus : ModelConfigKind::Vehicle,
-                   modelRoot, omsiRoot, false, {}, &vehicleTextures, &ctcTextures, &ctcTemplates);
+                   modelRoot, omsiRoot, false, {}, &vehicleTextures, &ctcTextures, &ctcTemplates,
+                   checkCancellation);
         checkVehicleRepaintTextures(report, path, omsiRoot, ctcTextures, ctcTemplates);
     } catch (const std::exception& error) {
         report.findings.push_back({item.category, path, {}, error.what()});
@@ -1721,8 +1757,13 @@ bool checkPlacement(MapAssetValidationReport& report, const std::filesystem::pat
                     std::unordered_map<std::string, bool>& checkedObjects,
                     std::unordered_set<std::string>& checkedCarparkLists,
                     const std::filesystem::path& listRoot = {}, bool fallbackToMapRoot = true,
-                    std::vector<CarparkPlacementCandidate>* carparkCandidates = nullptr) {
-    if (checkScenery(report, source, object.assetPath, mapRoot, omsiRoot, checkedObjects)) {
+                    std::vector<CarparkPlacementCandidate>* carparkCandidates = nullptr,
+                    const std::function<void()>& checkCancellation = {}) {
+    if (checkCancellation) {
+        checkCancellation();
+    }
+    if (checkScenery(report, source, object.assetPath, mapRoot, omsiRoot, checkedObjects,
+                     checkCancellation)) {
         if (carparkCandidates) {
             carparkCandidates->push_back({source, object.assetPath, object.labels});
         }
@@ -1926,7 +1967,8 @@ void checkTile(MapAssetValidationReport& report, const MapTileReference& referen
                std::unordered_map<std::string, bool>& checkedObjects,
                std::unordered_set<std::string>& checkedCarparkLists,
                std::vector<CarparkPlacementCandidate>& basePlacements,
-               std::unordered_set<int>& mapPlacementIds) {
+               std::unordered_set<int>& mapPlacementIds,
+               const std::function<void()>& checkCancellation) {
     recordSourceFile(report, reference.textPath);
     if (reference.hasTerrainFile) {
         recordSourceFile(report, reference.terrainPath);
@@ -1962,6 +2004,7 @@ void checkTile(MapAssetValidationReport& report, const MapTileReference& referen
         ++report.tilesScanned;
         const auto& source = reference.textPath;
         appendUnsupportedSections(report, source, tile.unsupportedSections, "map tile");
+        const auto checkTileItem = [&] { checkCancellation(); };
         if (tile.hasTerrainMarker && !reference.hasTerrainFile) {
             checkMissingTileSidecar(report, source, reference.terrainPath, "terrain");
         }
@@ -1974,18 +2017,22 @@ void checkTile(MapAssetValidationReport& report, const MapTileReference& referen
             }
         }
         for (const auto& object : tile.sceneryObjects) {
+            checkTileItem();
             checkPlacement(report, source, object, mapRoot, omsiRoot, checkedObjects,
-                           checkedCarparkLists, {}, true, &basePlacements);
+                           checkedCarparkLists, {}, true, &basePlacements, checkCancellation);
         }
         for (const auto& object : tile.attachedObjects) {
+            checkTileItem();
             checkPlacement(report, source, object, mapRoot, omsiRoot, checkedObjects,
-                           checkedCarparkLists, {}, true, &basePlacements);
+                           checkedCarparkLists, {}, true, &basePlacements, checkCancellation);
         }
         for (const auto& object : tile.splineAttachments) {
+            checkTileItem();
             checkPlacement(report, source, object, mapRoot, omsiRoot, checkedObjects,
-                           checkedCarparkLists, {}, true, &basePlacements);
+                           checkedCarparkLists, {}, true, &basePlacements, checkCancellation);
         }
         for (const auto& spline : tile.splines) {
+            checkTileItem();
             checkSpline(report, source, spline.assetPath, mapRoot, omsiRoot, checkedProfiles);
         }
     } catch (const std::exception& error) {
@@ -2554,7 +2601,12 @@ void checkChronoTiles(MapAssetValidationReport& report, const MapDefinition& map
         for (const auto& tile : map.tiles) {
             tiles.emplace(chronoFilenameKey(tile.textPath), &tile);
         }
+        std::size_t chronoEntriesScanned = 0;
         for (const auto& entry : std::filesystem::recursive_directory_iterator(chronoRoot)) {
+            ++chronoEntriesScanned;
+            if (onProgress && chronoEntriesScanned % 32 == 0) {
+                onProgress({"Discovering Chrono scenarios", chronoEntriesScanned, 0});
+            }
             if (chronoFilenameKey(entry.path()) != "chrono.cfg") {
                 continue;
             }
@@ -2630,8 +2682,13 @@ void checkChronoTiles(MapAssetValidationReport& report, const MapDefinition& map
                 checkPlacement(report, placement.source, placement, map.rootPath, omsiRoot,
                                checkedObjects, checkedCarparkLists, scenario, false);
             }
+            std::size_t scenarioEntriesScanned = 0;
             try {
                 for (const auto& candidate : std::filesystem::directory_iterator(scenario)) {
+                    ++scenarioEntriesScanned;
+                    if (onProgress && scenarioEntriesScanned % 8 == 0) {
+                        onProgress({"Checking Chrono scenario files", scenarioEntriesScanned, 0});
+                    }
                     const std::string candidateName = chronoFilenameKey(candidate.path());
                     std::error_code statusError;
                     const bool regularFile = candidate.is_regular_file(statusError);
@@ -2868,6 +2925,10 @@ void checkChronoTiles(MapAssetValidationReport& report, const MapDefinition& map
                                                " could not be checked: " + error.what()});
             }
         }
+        if (onProgress) {
+            onProgress({"Checking date-selected Chrono combinations",
+                        report.chronoTimetableDatesScanned, 0});
+        }
         if (activeCount < 2) {
             continue;
         }
@@ -2910,11 +2971,22 @@ MapAssetValidationReport validateMapAssets(const std::filesystem::path& mapDirec
                                            const std::filesystem::path& omsiRoot,
                                            const MapAssetValidationOptions& options) {
     openbus::rendering::TraceScope trace("filesystem", "MapAssetValidation.validateMapAssets");
+    const std::function<void()> checkCancellation = [&] {
+        if (options.shouldCancel && options.shouldCancel()) {
+            throw MapAssetValidationCancelled{};
+        }
+    };
     const auto notifyProgress = [&](std::string phase, std::size_t completed, std::size_t total) {
+        checkCancellation();
         if (options.onProgress) {
             options.onProgress({std::move(phase), completed, total});
         }
+        checkCancellation();
     };
+    const std::function<void(const MapAssetValidationProgress&)> reportProgress =
+        [&](const MapAssetValidationProgress& progress) {
+            notifyProgress(progress.phase, progress.completed, progress.total);
+        };
     MapAssetValidationReport report;
     const auto finalizeReport = [&] {
         std::set<std::tuple<std::string, std::string, std::string, std::string, std::string>>
@@ -2936,260 +3008,288 @@ MapAssetValidationReport validateMapAssets(const std::filesystem::path& mapDirec
                                              }),
                                  report.sourceFiles.end());
     };
-    notifyProgress("Checking map inputs", 0, 1);
-    std::error_code statusError;
-    const bool omsiRootExists = std::filesystem::exists(omsiRoot, statusError);
-    if (statusError) {
-        report.findings.push_back({"OMSI root", omsiRoot, pathToUtf8(omsiRoot),
-                                   "Could not inspect OMSI root: " + statusError.message()});
-        return report;
-    }
-    if (!omsiRootExists) {
-        report.findings.push_back(
-            {"OMSI root", omsiRoot, pathToUtf8(omsiRoot), "OMSI root was not found"});
-        return report;
-    }
-    const bool omsiRootIsDirectory = std::filesystem::is_directory(omsiRoot, statusError);
-    if (statusError) {
-        report.findings.push_back({"OMSI root", omsiRoot, pathToUtf8(omsiRoot),
-                                   "Could not inspect OMSI root: " + statusError.message()});
-        return report;
-    }
-    if (!omsiRootIsDirectory) {
-        report.findings.push_back(
-            {"OMSI root", omsiRoot, pathToUtf8(omsiRoot), "OMSI root is not a directory"});
-        return report;
-    }
-
-    const bool mapDirectoryExists = std::filesystem::is_directory(mapDirectory, statusError);
-    if (statusError) {
-        report.findings.push_back({"map input", mapDirectory, pathToUtf8(mapDirectory),
-                                   "Could not inspect map directory: " + statusError.message()});
-        return report;
-    }
-    if (!mapDirectoryExists) {
-        report.findings.push_back(
-            {"map input", mapDirectory, pathToUtf8(mapDirectory), "Map path is not a directory"});
-        return report;
-    }
-
-    const auto globalConfigPath = mapDirectory / "global.cfg";
-    const bool globalConfigExists = std::filesystem::exists(globalConfigPath, statusError);
-    if (statusError) {
-        report.findings.push_back({"map configuration",
-                                   globalConfigPath,
-                                   {},
-                                   "Could not inspect global.cfg: " + statusError.message()});
-        return report;
-    }
-    if (!globalConfigExists) {
-        report.findings.push_back(
-            {"map configuration", globalConfigPath, {}, "Map global.cfg was not found"});
-        return report;
-    }
-    const bool globalConfigIsRegularFile =
-        std::filesystem::is_regular_file(globalConfigPath, statusError);
-    if (statusError) {
-        report.findings.push_back({"map configuration",
-                                   globalConfigPath,
-                                   {},
-                                   "Could not inspect global.cfg: " + statusError.message()});
-        return report;
-    }
-    if (!globalConfigIsRegularFile) {
-        report.findings.push_back({"map configuration",
-                                   globalConfigPath,
-                                   {},
-                                   "global.cfg exists but is not a regular file"});
-        return report;
-    }
-    recordSourceFile(report, globalConfigPath);
-
-    MapDefinition map;
     try {
-        map = loadMapDefinition(mapDirectory, true);
-    } catch (const std::filesystem::filesystem_error& error) {
-        report.findings.push_back(
-            {"map configuration",
-             globalConfigPath,
-             {},
-             "Could not load map configuration: " + std::string(error.what())});
-        return report;
-    } catch (const std::runtime_error& error) {
-        report.findings.push_back(
-            {"map configuration",
-             globalConfigPath,
-             {},
-             "Could not parse map configuration: " + std::string(error.what())});
-        return report;
-    }
-    notifyProgress("Checking map inputs", 1, 1);
-    std::error_code groundTextureSidecarDiscoveryError;
-    std::vector<MapGroundTextureSidecarIssue> groundTextureSidecarIssues;
-    (void)discoverMapGroundTextureSidecars(map.rootPath, groundTextureSidecarDiscoveryError,
-                                           &groundTextureSidecarIssues);
-    if (groundTextureSidecarDiscoveryError) {
-        report.findings.push_back({"ground texture sidecar",
-                                   map.rootPath / "texture" / "map",
-                                   {},
-                                   "Could not enumerate base ground-texture sidecars: " +
-                                       groundTextureSidecarDiscoveryError.message()});
-    }
-    for (const auto& tile : map.tiles) {
-        checkGroundTextureSidecarIssues(report, tile.textPath, groundTextureSidecarIssues);
-    }
-    recordSourceFile(report, map.rootPath / "global.cfg");
-    appendUnsupportedSections(report, map.rootPath / "global.cfg", map.unsupportedSections,
-                              "global.cfg");
-    if (map.metadata.hasBackgroundImage) {
-        report.findings.push_back(
-            {"unsupported section",
-             map.rootPath / "global.cfg",
-             "backgroundimage",
-             "Background-image fields are retained but their asset references are not interpreted",
-             {},
-             true});
-    }
-    appendUnsupportedSections(report, map.rootPath / "ailists.cfg",
-                              map.aiTraffic.unsupportedSections, "AI list");
-    appendUnsupportedSections(report, map.rootPath / "environment",
-                              map.environment.unsupportedSections, "environment config");
-    for (const auto* filename : {"ailists.cfg", "unsched_vehgroups.txt", "unsched_trafficdens.txt",
-                                 "drivers.txt", "humans.txt"}) {
-        recordExistingSourceFile(report, map.rootPath / filename);
-    }
-    checkOpaqueMapCompanions(report, map.rootPath);
-    for (const auto* filename : {"sky.cfg", "clouds.cfg"}) {
-        recordExistingSourceFile(report, map.rootPath / "environment" / filename);
-    }
-    recordTimetableSources(report, map.rootPath / "TTData");
-    constexpr std::string_view missingTile = "listed map tile does not exist: ";
-    for (const auto& diagnostic : map.diagnostics.entries) {
-        if (diagnostic.keyword == "map" && diagnostic.message.starts_with(missingTile)) {
-            const auto tilePath = pathFromUtf8(diagnostic.message.substr(missingTile.size()));
-            const auto tileReference = pathToUtf8(tilePath);
-            (void)checkResolvedRegularFile(report, "tile", mapDirectory / "global.cfg",
-                                           tileReference, tilePath, "Listed tile was not found");
-        } else if (diagnostic.message.starts_with("unsupported timetable section in ")) {
+        notifyProgress("Checking map inputs", 0, 1);
+        std::error_code statusError;
+        const bool omsiRootExists = std::filesystem::exists(omsiRoot, statusError);
+        if (statusError) {
+            report.findings.push_back({"OMSI root", omsiRoot, pathToUtf8(omsiRoot),
+                                       "Could not inspect OMSI root: " + statusError.message()});
+            return report;
+        }
+        if (!omsiRootExists) {
             report.findings.push_back(
-                {"unsupported section",
-                 map.rootPath / "TTData",
-                 diagnostic.keyword,
-                 diagnostic.message + (diagnostic.line == 0
-                                           ? std::string{}
-                                           : " (line " + std::to_string(diagnostic.line) + ")"),
+                {"OMSI root", omsiRoot, pathToUtf8(omsiRoot), "OMSI root was not found"});
+            return report;
+        }
+        const bool omsiRootIsDirectory = std::filesystem::is_directory(omsiRoot, statusError);
+        if (statusError) {
+            report.findings.push_back({"OMSI root", omsiRoot, pathToUtf8(omsiRoot),
+                                       "Could not inspect OMSI root: " + statusError.message()});
+            return report;
+        }
+        if (!omsiRootIsDirectory) {
+            report.findings.push_back(
+                {"OMSI root", omsiRoot, pathToUtf8(omsiRoot), "OMSI root is not a directory"});
+            return report;
+        }
+
+        const bool mapDirectoryExists = std::filesystem::is_directory(mapDirectory, statusError);
+        if (statusError) {
+            report.findings.push_back(
+                {"map input", mapDirectory, pathToUtf8(mapDirectory),
+                 "Could not inspect map directory: " + statusError.message()});
+            return report;
+        }
+        if (!mapDirectoryExists) {
+            report.findings.push_back({"map input", mapDirectory, pathToUtf8(mapDirectory),
+                                       "Map path is not a directory"});
+            return report;
+        }
+
+        const auto globalConfigPath = mapDirectory / "global.cfg";
+        const bool globalConfigExists = std::filesystem::exists(globalConfigPath, statusError);
+        if (statusError) {
+            report.findings.push_back({"map configuration",
+                                       globalConfigPath,
+                                       {},
+                                       "Could not inspect global.cfg: " + statusError.message()});
+            return report;
+        }
+        if (!globalConfigExists) {
+            report.findings.push_back(
+                {"map configuration", globalConfigPath, {}, "Map global.cfg was not found"});
+            return report;
+        }
+        const bool globalConfigIsRegularFile =
+            std::filesystem::is_regular_file(globalConfigPath, statusError);
+        if (statusError) {
+            report.findings.push_back({"map configuration",
+                                       globalConfigPath,
+                                       {},
+                                       "Could not inspect global.cfg: " + statusError.message()});
+            return report;
+        }
+        if (!globalConfigIsRegularFile) {
+            report.findings.push_back({"map configuration",
+                                       globalConfigPath,
+                                       {},
+                                       "global.cfg exists but is not a regular file"});
+            return report;
+        }
+        recordSourceFile(report, globalConfigPath);
+
+        MapDefinition map;
+        try {
+            map = loadMapDefinition(mapDirectory, true);
+        } catch (const std::filesystem::filesystem_error& error) {
+            report.findings.push_back(
+                {"map configuration",
+                 globalConfigPath,
                  {},
-                 true});
-        } else if (diagnostic.severity == ConfigurationDiagnostic::Severity::Error) {
+                 "Could not load map configuration: " + std::string(error.what())});
+            return report;
+        } catch (const std::runtime_error& error) {
             report.findings.push_back(
-                {"map", mapDirectory / "global.cfg", diagnostic.keyword, diagnostic.message});
+                {"map configuration",
+                 globalConfigPath,
+                 {},
+                 "Could not parse map configuration: " + std::string(error.what())});
+            return report;
         }
-    }
-    std::unordered_set<std::string> checkedProfiles;
-    std::unordered_map<std::string, bool> checkedObjects;
-    std::unordered_set<std::string> checkedCarparkLists;
-    std::vector<VehicleReference> chronoVehicles;
-    std::vector<AiTrafficReference> chronoAiTraffic;
-    std::vector<TrainReference> chronoTrains;
-    std::vector<HumanReference> chronoHumanModels;
-    std::vector<TrainReference> mapTrains;
-    std::vector<CarparkPlacementCandidate> basePlacements;
-    std::unordered_set<int> mapPlacementIds;
-    std::set<std::pair<std::string, int>> checkedTimetableTrackReferences;
-    for (const auto& train : map.aiTraffic.trainAssetPaths) {
-        mapTrains.push_back({mapDirectory / "ailists.cfg", train, "AI train"});
-    }
-    notifyProgress("Checking base tiles", 0, map.tiles.size());
-    for (std::size_t index = 0; index < map.tiles.size(); ++index) {
-        const auto& tile = map.tiles[index];
-        checkTile(report, tile, mapDirectory, omsiRoot, map.groundTextures.size(), checkedProfiles,
-                  checkedObjects, checkedCarparkLists, basePlacements, mapPlacementIds);
-        notifyProgress("Checking base tiles", index + 1, map.tiles.size());
-    }
-    notifyProgress("Checking Chrono scenarios", 0, 1);
-    checkChronoTiles(report, map, omsiRoot, checkedProfiles, checkedObjects, checkedCarparkLists,
-                     chronoVehicles, chronoAiTraffic, chronoTrains, chronoHumanModels,
-                     basePlacements, mapPlacementIds, checkedTimetableTrackReferences,
-                     options.onProgress);
-    notifyProgress("Checking Chrono scenarios", 1, 1);
-    const bool hasWaterSidecar =
-        std::any_of(report.sourceFiles.begin(), report.sourceFiles.end(), [](const auto& source) {
-            return pathToUtf8(source.filename()).ends_with(".map.water");
-        });
-    if (hasWaterSidecar) {
-        checkMapWaterTextures(report, map.rootPath);
-    }
-    checkAiDepotHofs(report, map, omsiRoot, chronoAiTraffic);
-    checkTimetableTrackReferences(report, map.aiTraffic.timetableRoutes, mapPlacementIds,
-                                  checkedTimetableTrackReferences);
-    for (const auto& ground : map.groundTextures) {
-        checkReference(report, "ground texture", mapDirectory / "global.cfg", ground.texturePath,
-                       {mapDirectory, omsiRoot}, true);
-        checkReference(report, "ground texture", mapDirectory / "global.cfg",
-                       ground.detailTexturePath, {mapDirectory, omsiRoot}, true);
-    }
-    const std::vector<std::filesystem::path> environmentTextureRoots = {
-        mapDirectory / "environment", omsiRoot / "Texture", omsiRoot, mapDirectory};
-    for (const auto& texture : map.environment.skyTexturePaths) {
-        checkReference(report, "sky texture", mapDirectory / "environment" / "sky.cfg", texture,
-                       environmentTextureRoots, true);
-    }
-    for (const auto& cloud : map.environment.cloudTypes) {
-        checkReference(report, "cloud texture", mapDirectory / "environment" / "clouds.cfg",
-                       cloud.texturePath, environmentTextureRoots, true);
-    }
-    checkMapSupportConfig(report, mapDirectory / "global.cfg", omsiRoot, map.metadata.ticketPack,
-                          "ticket pack", loadMapTicketPackDefinition);
-    checkCurrencyConfig(report, mapDirectory / "global.cfg", omsiRoot, map.metadata.moneySystem);
-    std::unordered_set<std::string> checkedVehicles;
-    std::unordered_set<std::string> checkedSounds;
-    assets::VehicleTextureResolver vehicleTextures(false,
-                                                   assets::VehicleTextureAccessPolicy::Strict);
-    std::vector<VehicleReference> pendingVehicles;
-    for (const auto& group : map.aiTraffic.vehicleGroups) {
-        for (const auto& vehicle : group.vehicles) {
-            pendingVehicles.push_back(
-                {mapDirectory / "ailists.cfg", vehicle.assetPath, "AI vehicle"});
+        notifyProgress("Checking map inputs", 1, 1);
+        std::error_code groundTextureSidecarDiscoveryError;
+        std::vector<MapGroundTextureSidecarIssue> groundTextureSidecarIssues;
+        (void)discoverMapGroundTextureSidecars(map.rootPath, groundTextureSidecarDiscoveryError,
+                                               &groundTextureSidecarIssues);
+        if (groundTextureSidecarDiscoveryError) {
+            report.findings.push_back({"ground texture sidecar",
+                                       map.rootPath / "texture" / "map",
+                                       {},
+                                       "Could not enumerate base ground-texture sidecars: " +
+                                           groundTextureSidecarDiscoveryError.message()});
         }
-    }
-    for (const auto& bus : map.aiTraffic.busTypes) {
-        pendingVehicles.push_back({mapDirectory / "ailists.cfg", bus.assetPath, "AI vehicle"});
-    }
-    pendingVehicles.insert(pendingVehicles.end(), chronoVehicles.begin(), chronoVehicles.end());
-    std::unordered_set<std::string> checkedTrains;
-    for (const auto& train : mapTrains) {
-        checkTrainConsist(report, train, omsiRoot, checkedTrains, pendingVehicles);
-    }
-    for (const auto& train : chronoTrains) {
-        checkTrainConsist(report, train, omsiRoot, checkedTrains, pendingVehicles);
-    }
-    for (std::size_t index = 0; index < pendingVehicles.size(); ++index) {
-        const auto item = pendingVehicles[index];
-        checkVehicle(report, item, omsiRoot, checkedVehicles, checkedSounds, pendingVehicles,
-                     vehicleTextures);
-        notifyProgress("Checking vehicles", index + 1, 0);
-    }
-    std::unordered_set<std::string> checkedHumans;
-    for (const auto* filename : {"humans.txt", "drivers.txt"}) {
-        const auto listPath = map.rootPath / filename;
-        if (std::filesystem::is_regular_file(listPath)) {
-            appendUnsupportedHumanListEntries(report, listPath, loadMapHumanModelList(listPath));
+        for (const auto& tile : map.tiles) {
+            checkGroundTextureSidecarIssues(report, tile.textPath, groundTextureSidecarIssues);
         }
+        recordSourceFile(report, map.rootPath / "global.cfg");
+        appendUnsupportedSections(report, map.rootPath / "global.cfg", map.unsupportedSections,
+                                  "global.cfg");
+        if (map.metadata.hasBackgroundImage) {
+            const auto& imagePath = map.metadata.backgroundImage[1];
+            if (!imagePath.empty()) {
+                if (assetPath(imagePath).is_absolute()) {
+                    checkReference(report, "background image", map.rootPath / "global.cfg",
+                                   imagePath, {map.rootPath, omsiRoot}, true);
+                } else {
+                    report.findings.push_back({"background image", map.rootPath / "global.cfg",
+                                               imagePath,
+                                               "Relative background-image paths are not resolved "
+                                               "because their search roots are unverified"});
+                }
+            }
+            report.findings.push_back({"unsupported section",
+                                       map.rootPath / "global.cfg",
+                                       "backgroundimage",
+                                       "The background-image path is checked, but background-image "
+                                       "rendering is not implemented",
+                                       {},
+                                       true});
+        }
+        appendUnsupportedSections(report, map.rootPath / "ailists.cfg",
+                                  map.aiTraffic.unsupportedSections, "AI list");
+        appendUnsupportedSections(report, map.rootPath / "environment",
+                                  map.environment.unsupportedSections, "environment config");
+        for (const auto* filename : {"ailists.cfg", "unsched_vehgroups.txt",
+                                     "unsched_trafficdens.txt", "drivers.txt", "humans.txt"}) {
+            recordExistingSourceFile(report, map.rootPath / filename);
+        }
+        checkOpaqueMapCompanions(report, map.rootPath);
+        for (const auto* filename : {"sky.cfg", "clouds.cfg"}) {
+            recordExistingSourceFile(report, map.rootPath / "environment" / filename);
+        }
+        recordTimetableSources(report, map.rootPath / "TTData");
+        constexpr std::string_view missingTile = "listed map tile does not exist: ";
+        for (const auto& diagnostic : map.diagnostics.entries) {
+            if (diagnostic.keyword == "map" && diagnostic.message.starts_with(missingTile)) {
+                const auto tilePath = pathFromUtf8(diagnostic.message.substr(missingTile.size()));
+                const auto tileReference = pathToUtf8(tilePath);
+                (void)checkResolvedRegularFile(report, "tile", mapDirectory / "global.cfg",
+                                               tileReference, tilePath,
+                                               "Listed tile was not found");
+            } else if (diagnostic.message.starts_with("unsupported timetable section in ")) {
+                report.findings.push_back(
+                    {"unsupported section",
+                     map.rootPath / "TTData",
+                     diagnostic.keyword,
+                     diagnostic.message + (diagnostic.line == 0
+                                               ? std::string{}
+                                               : " (line " + std::to_string(diagnostic.line) + ")"),
+                     {},
+                     true});
+            } else if (diagnostic.severity == ConfigurationDiagnostic::Severity::Error) {
+                report.findings.push_back(
+                    {"map", mapDirectory / "global.cfg", diagnostic.keyword, diagnostic.message});
+            }
+        }
+        std::unordered_set<std::string> checkedProfiles;
+        std::unordered_map<std::string, bool> checkedObjects;
+        std::unordered_set<std::string> checkedCarparkLists;
+        std::vector<VehicleReference> chronoVehicles;
+        std::vector<AiTrafficReference> chronoAiTraffic;
+        std::vector<TrainReference> chronoTrains;
+        std::vector<HumanReference> chronoHumanModels;
+        std::vector<TrainReference> mapTrains;
+        std::vector<CarparkPlacementCandidate> basePlacements;
+        std::unordered_set<int> mapPlacementIds;
+        std::set<std::pair<std::string, int>> checkedTimetableTrackReferences;
+        for (const auto& train : map.aiTraffic.trainAssetPaths) {
+            mapTrains.push_back({mapDirectory / "ailists.cfg", train, "AI train"});
+        }
+        notifyProgress("Checking base tiles", 0, map.tiles.size());
+        for (std::size_t index = 0; index < map.tiles.size(); ++index) {
+            const auto& tile = map.tiles[index];
+            checkTile(report, tile, mapDirectory, omsiRoot, map.groundTextures.size(),
+                      checkedProfiles, checkedObjects, checkedCarparkLists, basePlacements,
+                      mapPlacementIds, checkCancellation);
+            notifyProgress("Checking base tiles", index + 1, map.tiles.size());
+        }
+        notifyProgress("Checking Chrono scenarios", 0, 1);
+        checkChronoTiles(report, map, omsiRoot, checkedProfiles, checkedObjects,
+                         checkedCarparkLists, chronoVehicles, chronoAiTraffic, chronoTrains,
+                         chronoHumanModels, basePlacements, mapPlacementIds,
+                         checkedTimetableTrackReferences, reportProgress);
+        notifyProgress("Checking Chrono scenarios", 1, 1);
+        const bool hasWaterSidecar = std::any_of(
+            report.sourceFiles.begin(), report.sourceFiles.end(), [](const auto& source) {
+                return pathToUtf8(source.filename()).ends_with(".map.water");
+            });
+        if (hasWaterSidecar) {
+            checkMapWaterTextures(report, map.rootPath);
+        }
+        checkAiDepotHofs(report, map, omsiRoot, chronoAiTraffic);
+        checkTimetableTrackReferences(report, map.aiTraffic.timetableRoutes, mapPlacementIds,
+                                      checkedTimetableTrackReferences);
+        for (const auto& ground : map.groundTextures) {
+            checkReference(report, "ground texture", mapDirectory / "global.cfg",
+                           ground.texturePath, {mapDirectory, omsiRoot}, true);
+            checkReference(report, "ground texture", mapDirectory / "global.cfg",
+                           ground.detailTexturePath, {mapDirectory, omsiRoot}, true);
+        }
+        const std::vector<std::filesystem::path> environmentTextureRoots = {
+            mapDirectory / "environment", omsiRoot / "Texture", omsiRoot, mapDirectory};
+        for (const auto& texture : map.environment.skyTexturePaths) {
+            checkReference(report, "sky texture", mapDirectory / "environment" / "sky.cfg", texture,
+                           environmentTextureRoots, true);
+        }
+        for (const auto& cloud : map.environment.cloudTypes) {
+            checkReference(report, "cloud texture", mapDirectory / "environment" / "clouds.cfg",
+                           cloud.texturePath, environmentTextureRoots, true);
+        }
+        checkMapSupportConfig(report, mapDirectory / "global.cfg", omsiRoot,
+                              map.metadata.ticketPack, "ticket pack", loadMapTicketPackDefinition);
+        checkCurrencyConfig(report, mapDirectory / "global.cfg", omsiRoot,
+                            map.metadata.moneySystem);
+        std::unordered_set<std::string> checkedVehicles;
+        std::unordered_set<std::string> checkedSounds;
+        assets::VehicleTextureResolver vehicleTextures(false,
+                                                       assets::VehicleTextureAccessPolicy::Strict);
+        std::vector<VehicleReference> pendingVehicles;
+        for (const auto& group : map.aiTraffic.vehicleGroups) {
+            for (const auto& vehicle : group.vehicles) {
+                pendingVehicles.push_back(
+                    {mapDirectory / "ailists.cfg", vehicle.assetPath, "AI vehicle"});
+            }
+        }
+        for (const auto& bus : map.aiTraffic.busTypes) {
+            pendingVehicles.push_back({mapDirectory / "ailists.cfg", bus.assetPath, "AI vehicle"});
+        }
+        pendingVehicles.insert(pendingVehicles.end(), chronoVehicles.begin(), chronoVehicles.end());
+        std::unordered_set<std::string> checkedTrains;
+        for (const auto& train : mapTrains) {
+            checkTrainConsist(report, train, omsiRoot, checkedTrains, pendingVehicles);
+        }
+        for (const auto& train : chronoTrains) {
+            checkTrainConsist(report, train, omsiRoot, checkedTrains, pendingVehicles);
+        }
+        for (std::size_t index = 0; index < pendingVehicles.size(); ++index) {
+            const auto item = pendingVehicles[index];
+            checkVehicle(report, item, omsiRoot, checkedVehicles, checkedSounds, pendingVehicles,
+                         vehicleTextures, checkCancellation);
+            notifyProgress("Checking vehicles", index + 1, 0);
+        }
+        std::unordered_set<std::string> checkedHumans;
+        for (const auto* filename : {"humans.txt", "drivers.txt"}) {
+            const auto listPath = map.rootPath / filename;
+            if (std::filesystem::is_regular_file(listPath)) {
+                appendUnsupportedHumanListEntries(report, listPath,
+                                                  loadMapHumanModelList(listPath));
+            }
+        }
+        for (const auto& human : map.aiTraffic.humanModelPaths) {
+            checkHuman(report, mapDirectory / "humans.txt", human, omsiRoot, checkedHumans, "human",
+                       checkCancellation);
+        }
+        for (const auto& driver : map.aiTraffic.driverModelPaths) {
+            checkHuman(report, mapDirectory / "drivers.txt", driver, omsiRoot, checkedHumans,
+                       "driver", checkCancellation);
+        }
+        for (const auto& human : chronoHumanModels) {
+            checkHuman(report, human.source, human.reference, omsiRoot, checkedHumans,
+                       human.category, checkCancellation);
+        }
+        notifyProgress("Auditing Map-root files", 0, 0);
+        checkUnclassifiedMapRootFiles(report, map.rootPath, reportProgress);
+        finalizeReport();
+        if (options.onProgress) {
+            options.onProgress({"Complete (dependency coverage remains incomplete)", 1, 1});
+        }
+        return report;
+    } catch (const MapAssetValidationCancelled&) {
+        report.cancelled = true;
+        finalizeReport();
+        return report;
     }
-    for (const auto& human : map.aiTraffic.humanModelPaths) {
-        checkHuman(report, mapDirectory / "humans.txt", human, omsiRoot, checkedHumans, "human");
-    }
-    for (const auto& driver : map.aiTraffic.driverModelPaths) {
-        checkHuman(report, mapDirectory / "drivers.txt", driver, omsiRoot, checkedHumans, "driver");
-    }
-    for (const auto& human : chronoHumanModels) {
-        checkHuman(report, human.source, human.reference, omsiRoot, checkedHumans, human.category);
-    }
-    notifyProgress("Auditing Map-root files", 0, 0);
-    checkUnclassifiedMapRootFiles(report, map.rootPath, options.onProgress);
-    finalizeReport();
-    notifyProgress("Complete (dependency coverage remains incomplete)", 1, 1);
-    return report;
 }
 
 } // namespace openbus::map

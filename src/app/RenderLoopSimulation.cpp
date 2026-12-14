@@ -4,6 +4,7 @@
 #include "app/MapTrafficWorker.h"
 #include "app/vehicle/VehicleControlCables.h"
 #include "app/vehicle/PassengerRequestVariables.h"
+#include "app/vehicle/VehicleSoundViewpoint.h"
 #include "core/Environment.h"
 #include "core/PassengerVariables.h"
 #include "core/PerfTrace.h"
@@ -396,11 +397,12 @@ void RenderLoop::updatePlayerVariables(BusSimulation& simulation, double throttl
     cancelMovingPlayerPassengerService(simulation);
     TraceScope vehicleSoundTrace("audio", "RenderLoop::updatePlayerVariables.vehicleSounds");
     for (const auto& vehicle : vehicles_) {
-        vehicle->soundViewContext =
-            vehicle.get() == playerVehicle_ ? soundViewpoint_ : RenderViewContext::NonPlayer;
+        vehicle->soundViewContext = openbus::app::vehicle::resolveVehicleSoundViewpoint(
+            vehicle.get() == playerVehicle_, vehicle->usePlayerSoundViewpoint, soundViewpoint_);
         if (vehicle->mapTrafficRouteFinished ||
             (vehicle->followsMapTrafficRoute && !vehicle->mapTrafficTileActive)) {
             vehicle->soundBank.stopAll(soundEngine_);
+            vehicle->passengerStepSoundRuntime.reset();
             continue;
         }
         BodyPose pose;
@@ -428,6 +430,27 @@ void RenderLoop::updatePlayerVariables(BusSimulation& simulation, double throttl
             pose.position = transformLocalPoint(pose, {0.0, 0.0, vehicle->modelOffsetZ});
         }
         vehicle->soundBank.setPose(pose);
+        if (vehicle->passengers && vehicle->passengerCabinSectionIndex == 0) {
+            const auto& passengerState = *vehicle->passengers;
+            const auto& service = passengerState.service;
+            std::vector<openbus::app::PassengerStepSoundMotion> motions;
+            for (const auto& passenger : service.boardingPassengers()) {
+                const auto linkIndex = service.boardingPathLinkIndexForSeat(passenger.seatIndex);
+                motions.push_back(
+                    {passenger.seatIndex, passenger.progress,
+                     linkIndex ? passengerState.stepSoundPackForPathLink(*linkIndex) : nullptr});
+            }
+            if (const auto seatIndex = service.alightingSeatIndex()) {
+                const auto linkIndex = service.alightingPathLinkIndex();
+                motions.push_back(
+                    {*seatIndex, service.alightingProgressForSeat(*seatIndex),
+                     linkIndex ? passengerState.stepSoundPackForPathLink(*linkIndex) : nullptr});
+            }
+            vehicle->passengerStepSoundRuntime.update(soundEngine_, motions, pose.position,
+                                                      std::clamp(frameTimeStep_, 0.0, 0.25));
+        } else {
+            vehicle->passengerStepSoundRuntime.reset();
+        }
         vehicle->soundBank.updateActiveSounds(soundEngine_, vehicle->variables,
                                               vehicle->soundViewContext);
     }

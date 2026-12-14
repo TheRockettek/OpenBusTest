@@ -30,6 +30,7 @@ BusModelLoadResult loadModel(const std::filesystem::path& configPath,
     result.boundingBox = configuration.boundingBox;
     result.lodThresholds = configuration.lodThresholds;
     result.detailFactor = configuration.detailFactor;
+    result.textureDetailFactor = configuration.textureDetailFactor;
     result.diagnostics = configuration.diagnostics;
     result.parts.reserve(configuration.parts.size());
     for (const ModelPart& source : configuration.parts) {

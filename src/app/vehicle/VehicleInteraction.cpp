@@ -78,7 +78,7 @@ const Vehicle::DisplayPart*
 Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int viewportHeight,
                        RenderViewContext context, const openbus::rendering::Matrix4& modelView,
                        const openbus::rendering::Matrix4& projection, const Batch** hitBatch,
-                       std::size_t* hitTriangle) const {
+                       std::size_t* hitTriangle, double* hitDepth) const {
     TraceScope trace("input", "Vehicle::pickClickable");
     (void)context;
     if (hitBatch != nullptr) {
@@ -86,6 +86,9 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
     }
     if (hitTriangle != nullptr) {
         *hitTriangle = 0;
+    }
+    if (hitDepth != nullptr) {
+        *hitDepth = std::numeric_limits<double>::max();
     }
     if (viewportWidth <= 0 || viewportHeight <= 0 || visibleClickablePartIndices.empty()) {
         return nullptr;
@@ -433,6 +436,9 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
     if (hitTriangle != nullptr) {
         *hitTriangle = selectedTriangle;
     }
+    if (hitDepth != nullptr) {
+        *hitDepth = closestDepth;
+    }
     return selected;
 }
 
@@ -487,9 +493,11 @@ void Vehicle::logClickableDebugInfo(RenderViewContext context) const {
 std::string Vehicle::mouseEventAt(double cursorX, double cursorY, int viewportWidth,
                                   int viewportHeight, RenderViewContext context,
                                   const openbus::rendering::Matrix4& modelView,
-                                  const openbus::rendering::Matrix4& projection) const {
-    const DisplayPart* selected = pickClickable(cursorX, cursorY, viewportWidth, viewportHeight,
-                                                context, modelView, projection);
+                                  const openbus::rendering::Matrix4& projection,
+                                  double* hitDepth) const {
+    const DisplayPart* selected =
+        pickClickable(cursorX, cursorY, viewportWidth, viewportHeight, context, modelView,
+                      projection, nullptr, nullptr, hitDepth);
     return selected == nullptr ? std::string() : selected->mouseEvent;
 }
 

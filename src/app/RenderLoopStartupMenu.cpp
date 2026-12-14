@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 
 #include <cctype>
 #include <chrono>
@@ -38,6 +39,7 @@ using openbus::pathToUtf8;
 struct AssetValidationProgressState {
     std::mutex mutex;
     openbus::map::MapAssetValidationProgress progress;
+    std::atomic_bool cancelRequested = false;
 };
 std::vector<std::filesystem::path> discoverMaps(const std::filesystem::path& omsiRoot) {
     openbus::rendering::TraceScope trace("startup", "startup.discoverMaps");
@@ -142,6 +144,12 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
     std::optional<TraceScope> initialMapWaitTrace;
     bool restoreSetupDialogSize = false;
 
+    const auto requestAssetValidationCancellation = [&] {
+        if (assetValidationProgress) {
+            assetValidationProgress->cancelRequested.store(true, std::memory_order_relaxed);
+        }
+    };
+
     const auto loadSelectedMap = [&] {
         selectedDefinition.reset();
         selectedSpawn = 0;
@@ -167,6 +175,7 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
         steamPresence_.runCallbacks();
         glfwPollEvents();
         if (shouldClose()) {
+            requestAssetValidationCancellation();
             if (controlApi != nullptr && !selection.controlJobId.empty()) {
                 controlApi->complete(selection.controlJobId, false,
                                      "startup menu closed before the scenario became ready");
@@ -178,7 +187,7 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
             assetValidationRequest.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
             try {
                 assetValidationReport = assetValidationRequest.get();
-                if (!assetValidationReport->complete) {
+                if (!assetValidationReport->complete && !assetValidationReport->cancelled) {
                     gameLog.Warning("Map asset check is incomplete for '" +
                                     pathToUtf8(assetValidationMap) + "'.");
                 }
@@ -212,6 +221,7 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                     ImGui::TextUnformatted("Initial map tiles are ready.");
                     ImGui::End();
                     presentUiOnlyFrame();
+                    requestAssetValidationCancellation();
                     return true;
                 }
             } catch (const std::exception& error) {
@@ -297,6 +307,9 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                     options.onProgress = [progressState](const auto& progress) {
                         std::lock_guard lock(progressState->mutex);
                         progressState->progress = progress;
+                    };
+                    options.shouldCancel = [progressState] {
+                        return progressState->cancelRequested.load(std::memory_order_relaxed);
                     };
                     return openbus::map::validateMapAssets(mapDirectory, rootDirectory, options);
                 });
@@ -512,6 +525,15 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                     } else if (progress.completed > 0) {
                         ImGui::Text("Processed %zu items", progress.completed);
                     }
+                    ImGui::SameLine();
+                    const bool cancelRequested =
+                        assetValidationProgress &&
+                        assetValidationProgress->cancelRequested.load(std::memory_order_relaxed);
+                    ImGui::BeginDisabled(cancelRequested);
+                    if (ImGui::Button(cancelRequested ? "Cancelling..." : "Cancel scan")) {
+                        requestAssetValidationCancellation();
+                    }
+                    ImGui::EndDisabled();
                 } else if (!assetValidationError.empty()) {
                     ImGui::TextColored(ImVec4(1.0F, 0.4F, 0.3F, 1.0F), "Check failed");
                     ImGui::TextWrapped("%s", assetValidationError.c_str());
@@ -522,7 +544,12 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                                 report.tilesScanned, report.chronoTilesScanned,
                                 report.chronoCombinedTilesScanned,
                                 report.chronoTimetableDatesScanned);
-                    if (report.complete) {
+                    if (report.cancelled) {
+                        ImGui::TextColored(ImVec4(1.0F, 0.75F, 0.25F, 1.0F),
+                                           "Cancelled: results are partial.");
+                        ImGui::Text("%zu finding(s) collected before cancellation.",
+                                    report.findings.size());
+                    } else if (report.complete) {
                         ImGui::TextColored(ImVec4(0.35F, 0.85F, 0.4F, 1.0F),
                                            "Scan complete: %zu finding(s).",
                                            report.findings.size());
@@ -605,9 +632,13 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
             }
             ImGui::End();
         }
+        if (!showAssetValidationWindow && assetValidationRequest.valid()) {
+            requestAssetValidationCancellation();
+        }
         drawPauseMenuUi();
         presentUiOnlyFrame();
     }
     mainMenuGraphicsOpen_ = false;
+    requestAssetValidationCancellation();
     return false;
 }

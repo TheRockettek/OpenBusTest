@@ -156,7 +156,7 @@ and [`global_config.py`](https://github.com/barteg77/omsi_map_merger/blob/00c2ce
 | `[version]` | One optional line | String in the merger model. Grande Porto contains `14`. |
 | `[NextIDCode]` | One value | Converted to integer; the merger uses this value when offsetting IDs during a map merge. Exact engine semantics beyond that use are not specified here. |
 | `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]` | Marker sections | Presence is represented as a flag. `MapRenderer::createTrafficActor` maps `[LHT]` to a signed lane offset relative to actor travel direction. Native traffic behavior has not been validated. `[worldcoordinates]` has a known merger limitation. |
-| `[backgroundimage]` | 6 ordered lines | Stored as generic `num1`…`num6`; meanings are not established by the parser model. |
+| `[backgroundimage]` | 6 ordered lines | Absolute paths in the second field are treated as image dependencies by the asset checker, based on installed-map examples. Relative path resolution remains unverified. The fields remain generic in the parser model; exact native meanings and rendering behavior are not established. |
 | `[mapcam]` | 8 ordered lines | Stored as generic values; meanings are not established here. |
 | `[moneysystem]`, `[ticketpack]`, `[repair_time_min]`, `[realyearoffset]`, `[standarddepot]` | One line each in the grammar (some optional) | Preserve values as text unless a consumer-specific meaning has been verified. |
 | `[years]` | 2 ordered lines | Generic values in the merger model. |
@@ -710,9 +710,10 @@ unverified against the native simulator.
 
 The consulted sources do not establish:
 
-- The meanings/units of many global numeric positions (`[backgroundimage]`,
-  `[mapcam]`, `[groundtex]` trailing values, density values, entrypoint `lineN`
-  fields) beyond their order and count.
+- The meanings/units of many global numeric positions (`[backgroundimage]`
+  fields other than its observed absolute image-path slot, including relative
+  path resolution, `[mapcam]`, `[groundtex]` trailing values, density values,
+  entrypoint `lineN` fields) beyond their order and count.
 - A complete, version-independent semantic definition of every tile object,
   spline, rule, attachment, or terrain-alignment field.
 - The binary structure of `.terrain`, `.terrain_0.rdy`, or `.water`, the exact

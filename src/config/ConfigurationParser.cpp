@@ -257,6 +257,16 @@ void Reader::pushBack(Line line) {
     hasPushback_ = true;
 }
 
+void Reader::skipSectionPayload() {
+    Line line;
+    while (nextIncludingBlank(line)) {
+        if (line.isKeyword()) {
+            pushBack(std::move(line));
+            return;
+        }
+    }
+}
+
 bool Reader::readPayload(Line& line, ConfigurationDiagnostics& diagnostics,
                          const std::string& ownerKeyword) {
     // A keyword where a payload is expected belongs to the next record, so it is

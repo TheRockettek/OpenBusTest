@@ -25,12 +25,20 @@ the [opt-in game control HTTP API](Docs/GAME_CONTROL_HTTP_API.md).
 | Physics and wheel simulation | Fixed-step ODE and per-wheel simulation are active; the deterministic bump/steering/braking stress probe covers two- and three-axle fixtures. Broader tuning remains incomplete. | [`BusSimulation.cpp`](src/physics/BusSimulation.cpp) | [`BusSimulationSteeringProbe.cpp`](tests/BusSimulationSteeringProbe.cpp), [`BusSimulationStabilityProbe.cpp`](tests/BusSimulationStabilityProbe.cpp), [`BusSimulationStressProbe.cpp`](tests/BusSimulationStressProbe.cpp) |
 | Vehicle/model loading | Core MAN DL05 and E400 configuration paths are implemented; broad OMSI configuration coverage remains partial. | [`VehicleConfigLoader.cpp`](src/config/VehicleConfigLoader.cpp), [`ModelConfigLoader.cpp`](src/config/ModelConfigLoader.cpp), [`RenderLoop.cpp`](src/app/RenderLoop.cpp) | [`VehicleConfigProbe.cpp`](tests/VehicleConfigProbe.cpp), [`ModelConfigProbe.cpp`](tests/ModelConfigProbe.cpp); visual procedure: [screenshot plan](Docs/SCREENSHOT_VALIDATION_PLAN.md) |
 | Texture decoding and materials | Texture formats and selected material behaviors have focused parser/GPU probes, including alpha mode 2, bump maps, environment-map sampling, transparent sorting, CTC texture replacement, and array-layer bounds. Representative-asset parity and difficult overlap cases remain incomplete. | [`TextureLoader.cpp`](src/assets/TextureLoader.cpp), [`CoreRenderer.cpp`](src/render/CoreRenderer.cpp) | [`TextureLoaderProbe.cpp`](tests/TextureLoaderProbe.cpp), [`TextureAddressModeProbe.cpp`](tests/TextureAddressModeProbe.cpp), [`MaterialRenderingProbe.cpp`](tests/MaterialRenderingProbe.cpp), [`VehicleDrawSortingProbe.cpp`](tests/VehicleDrawSortingProbe.cpp), [`VehicleMaterialSelectionProbe.cpp`](tests/VehicleMaterialSelectionProbe.cpp), [`AssetRequestManagerProbe.cpp`](tests/AssetRequestManagerProbe.cpp); visual gaps: [incomplete visual checks](Docs/SCREENSHOT_VALIDATION_PLAN.md#incomplete-feature-visual-checks) |
-| Map, terrain, scenery, and roads | Partial: map-wide traffic, lane, and attachment indexes are still built at startup. Terrain, scenery, water, and road assets load on demand as tiles enter the active window; inactive tile-local render resources are evicted after the replacement window is ready. Startup parses tile text for global indexes and retains up to eight parsed records nearest the spawn for initial-window reuse; other active or revisited tiles are parsed on demand. Collision mesh preparation runs in a CPU worker and ODE publication stays on the simulation thread, limited to one tile per update. Startup window creation and initial collision warm-up remain synchronous. Static text/binary/MSZIP `.x` meshes and distance-selected scenery LODs now have runtime paths; full OMSI attachment/profile semantics and end-to-end visual/contact validation remain incomplete. | [`MapConfigLoader.cpp`](src/map/MapConfigLoader.cpp), [`MapTileLoader.cpp`](src/map/MapTileLoader.cpp), [`MapSplineGeometry.cpp`](src/map/MapSplineGeometry.cpp), [`MapRoadGeometry.cpp`](src/map/MapRoadGeometry.cpp), [`MapCollisionBuilder.cpp`](src/map/MapCollisionBuilder.cpp), [`MapCollisionStreamer.cpp`](src/map/MapCollisionStreamer.cpp), [`MapRenderer.cpp`](src/render/map/MapRenderer.cpp), [`SceneryObjectConfigLoader.cpp`](src/config/SceneryObjectConfigLoader.cpp) | [`MapConfigLoaderProbe.cpp`](tests/MapConfigLoaderProbe.cpp), [`MapCollisionBuilderProbe.cpp`](tests/MapCollisionBuilderProbe.cpp), [`MapCollisionStreamerProbe.cpp`](tests/MapCollisionStreamerProbe.cpp), [`MapSplineGeometryProbe.cpp`](tests/MapSplineGeometryProbe.cpp), [`MapRoadGeometryProbe.cpp`](tests/MapRoadGeometryProbe.cpp); in-context visual validation remains |
+| Map, terrain, scenery, and roads | Partial: map-wide traffic, lane, and attachment indexes are still built at startup. Terrain, scenery, water, and road assets load on demand as tiles enter the active window; inactive tile-local render resources are evicted after the replacement window is ready. Startup parses tile text for global indexes and retains up to eight parsed records nearest the spawn for initial-window reuse; other active or revisited tiles are parsed on demand. Collision mesh preparation runs in a CPU worker and ODE publication stays on the simulation thread, limited to one tile per update. The setup menu prepares its initial window asynchronously; direct-spawn startup waits synchronously for its initial window and collision neighborhood. Static text/binary/MSZIP `.x` meshes and distance-selected scenery LODs now have runtime paths; full OMSI attachment/profile semantics and end-to-end visual/contact validation remain incomplete. | [`MapConfigLoader.cpp`](src/map/MapConfigLoader.cpp), [`MapTileLoader.cpp`](src/map/MapTileLoader.cpp), [`MapSplineGeometry.cpp`](src/map/MapSplineGeometry.cpp), [`MapRoadGeometry.cpp`](src/map/MapRoadGeometry.cpp), [`MapCollisionBuilder.cpp`](src/map/MapCollisionBuilder.cpp), [`MapCollisionStreamer.cpp`](src/map/MapCollisionStreamer.cpp), [`MapRenderer.cpp`](src/render/map/MapRenderer.cpp), [`SceneryObjectConfigLoader.cpp`](src/config/SceneryObjectConfigLoader.cpp) | [`MapConfigLoaderProbe.cpp`](tests/MapConfigLoaderProbe.cpp), [`MapCollisionBuilderProbe.cpp`](tests/MapCollisionBuilderProbe.cpp), [`MapCollisionStreamerProbe.cpp`](tests/MapCollisionStreamerProbe.cpp), [`MapSplineGeometryProbe.cpp`](tests/MapSplineGeometryProbe.cpp), [`MapRoadGeometryProbe.cpp`](tests/MapRoadGeometryProbe.cpp); in-context visual validation remains |
 | Scenery and building night lighting | Partial: `NightMapMode` modes 2–4 fade across 30-minute schedule boundaries with deterministic per-placement variation of up to ±60 minutes. School mode is inactive on weekends; a holiday input is available, but no country/region school-calendar provider is connected. Mode 0 follows ambient/weather brightness. In-game visual parity remains unverified. | [`SceneryMaterialRuntime.cpp`](src/map/SceneryMaterialRuntime.cpp), [`DiligentMapBridge.h`](src/app/DiligentMapBridge.h) | [`SceneryMaterialRuntimeProbe.cpp`](tests/SceneryMaterialRuntimeProbe.cpp), [`VariablesProbe.cpp`](tests/VariablesProbe.cpp) |
 | Scripts and dynamic displays | Vehicle script/text textures and scenery per-placement script/text texture surfaces, `init`/`frame`, and `[visible]` control are active; full OMSI behavior remains partial. | [`ScriptRuntime.cpp`](src/scripting/ScriptRuntime.cpp), [`MapRenderer.cpp`](src/render/map/MapRenderer.cpp) | [`ScriptTextureRuntimeProbe.cpp`](tests/ScriptTextureRuntimeProbe.cpp) |
 | Weather | Partial support: weather presets and METAR update shared variables, approximate distance fog, lighting, procedural clouds, GPU precipitation, terrain snow, and classified spline-road traction and shading with water and snow accumulation. Map weather schedules and independent windshield effects are not implemented. | [`WeatherPresetLoader.cpp`](src/config/WeatherPresetLoader.cpp), [`CoreRenderer.cpp`](src/render/CoreRenderer.cpp), [`RoadWeather.cpp`](src/physics/RoadWeather.cpp) | [`WeatherPresetProbe.cpp`](tests/WeatherPresetProbe.cpp), [`BusSimulationContactProbe.cpp`](tests/BusSimulationContactProbe.cpp), [`MapSceneryTexcoordRenderingProbe.cpp`](tests/MapSceneryTexcoordRenderingProbe.cpp), [`CloudRenderingProbe.cpp`](tests/CloudRenderingProbe.cpp), [`PrecipitationRenderingProbe.cpp`](tests/PrecipitationRenderingProbe.cpp) |
 | Sound | Player sound runtime is active; AI vehicles select `[sound_ai]` when configured and otherwise fall back to `[sound]`. Full OMSI sound and AI event coverage remain incomplete. | [`VehicleSoundBank.cpp`](src/audio/VehicleSoundBank.cpp), [`VehicleConfigLoader.cpp`](src/config/VehicleConfigLoader.cpp) | [`SoundEngineProbe.cpp`](tests/SoundEngineProbe.cpp), [`VehicleConfigProbe.cpp`](tests/VehicleConfigProbe.cpp) |
 | AI traffic, pedestrians, and routes | Partial runtime: asynchronous `.ovh` vehicle construction and model/script loading, asynchronous pedestrian `.hum`/model CFG and mesh loading, scheduled map buses, group-scoped path traffic rules (including `no_unsched_traffic`) for unscheduled road vehicles, provisional right-before-left precedence at equal-priority straight crossings, route-end retirement, sidewalk pedestrians, fixed-cycle plus request-aware SCO signal timing, route-based AI turn indicators, and `unsched_trafficdens.txt` group/day curves for group-specific active targets are active. Pedestrian populations use passenger-density schedules on human paths; vehicle `[rule]` restrictions target unscheduled groups and do not apply to scheduled buses or pedestrians. Group quotas change over time with safe off-screen admission/retirement; the maximum reserved pool is fixed at startup, and unfilled reservations are retried as connected road lanes stream in. AI driver models, lane changing/overtaking, and full OMSI parity remain incomplete. | [traffic runtime](src/map/MapTrafficRuntime.cpp), [driving](src/map/MapTrafficDrivingRuntime.cpp), [routes](src/map/MapTrafficRouteRuntime.cpp), [passengers](src/map/MapTrafficPassengerRuntime.cpp), [map configuration](src/map/MapConfigLoader.cpp), [render-loop traffic](src/app/RenderLoopTraffic.cpp) | [MapTrafficRuntimeProbe.cpp](tests/MapTrafficRuntimeProbe.cpp), [MapConfigLoaderProbe.cpp](tests/MapConfigLoaderProbe.cpp), [AssetRequestManagerProbe.cpp](tests/AssetRequestManagerProbe.cpp); see the [completion TODO](TODO.md) |
+
+`[AIPassFactor]` (default 100) scales passenger-density schedules for initial
+and live pedestrian targets and startup pool reservation. Native group/state
+factors and association/seat-reservation behavior remain unsupported.
+
+The setup-menu path prepares its initial render window asynchronously. Direct
+spawn startup retains a synchronous initial-window wait; initial collision
+warm-up remains synchronous.
 
 For a consolidated list of configuration keywords with incomplete support,
 including bus model CFG keywords selected by `OPENBUS_MODEL_CONFIG`, see the
@@ -145,8 +153,9 @@ lifecycle. Global placement/attachment indexes remain cached for cross-tile
 resolution. Scripts are not paused
 merely because the camera frustum excludes them. Tile crossings still rebuild
 the full active window (rather than only the entering tile), but construction
-and upload happen on the worker. Initial map window construction at startup
-remains synchronous. Scenery script runtimes created by a streamed window are
+and upload happen on the worker. The setup menu prepares the initial active
+window asynchronously; direct-spawn startup waits synchronously for readiness.
+Scenery script runtimes created by a streamed window are
 initialized on the main script thread, at most 32 new runtimes per frame. GPU contention and boundary latency have not been measured.
 
 ODE terrain and road/scenery collision is loaded separately around the player:
@@ -187,11 +196,12 @@ time. The selected date sets the system variables `Day`, `Month`, and `Year`;
 `DayOfYear` is computed from that date. Traffic weekday schedules derive their
 starting weekday from this same calendar (Sunday `0` through Saturday `6`), and
 the date advances with simulation time across midnight and year boundaries.
-Chrono tile overrides are currently disabled; the base map tile files are used
-regardless of the selected date. Chrono timetable scenarios are selected at
-startup and are not reapplied when the simulation date advances. The setup
-screen defaults to the host's local date and time. Selector-based
-`[selobject]`/`[selspline]` edits are not yet applied. The current traffic clock is previewed as `TIME HH:MM` in the status
+Date-selected Chrono tile overlays merge with base tiles at startup. Supported
+`[selobject]` and `[selspline]` edits apply to scenery, attachments, and spline
+attachments; cross-tile references and native event precedence remain
+unverified. Chrono tile and timetable selections are not reapplied when the
+simulation date advances. The setup screen defaults to the host's local date
+and time. The current traffic clock is previewed as `TIME HH:MM` in the status
 HUD. Road and pedestrian populations follow their map density schedules as the
 clock advances, with active population targets recalculated once per simulated
 minute rather than every rendered frame. A pool sized for each schedule's
@@ -801,8 +811,10 @@ Set `OPENBUS_LOG_LEVEL` or `OPENBUS_LOG_FILE` to override those defaults.
 
 Known checker gaps include all runtime-selected repaint or free-texture
 variants, references hidden in unsupported sound directives and audio formats
-beyond the runtime WAV decoder, `[backgroundimage]` fields whose asset-reference
-semantics are not established, some Chrono timetable formats,
+not handled by the runtime WAV decoder, background-image rendering and
+unverified `[backgroundimage]` field meanings beyond checking absolute paths
+in the second field as image dependencies (relative paths remain unresolved),
+some Chrono timetable formats,
 `chrono_#upd.cfg` and other unrecognized Chrono update contents, and OMSI
 formats outside the parsers listed above. Unsupported sections are reported
 when preserved by
@@ -1024,6 +1036,12 @@ are rendered as depth-tested GPU particles in exterior and free-camera views;
 the bounded periodic field is an approximation, not an OMSI effect. Wind,
 brightness and visibility affect the particles. They are not rendered in
 interior or mirror views, and shelter is limited to scene depth occlusion.
+Vehicles without authored scripts use a separate approximate window-weather
+fallback: shared precipitation accumulates front, normal and wiped wetness,
+while the wiper modes animate and clear only the wiped layer. `W` raises the
+wiper mode and `Shift+W` lowers it; configured washer bindings also work. This
+fallback is not applied when vehicle scripts are authored, and its precipitation
+type, shelter, wind and vehicle-motion behavior is not validated against OMSI.
 The raw preset fog-height, additional precipitation, ground-wetness and snow
 fields are retained in the weather snapshot. The first ground-wetness value and
 the snow-on-road flag contribute to the approximate wheel grip described below;
@@ -1088,6 +1106,16 @@ Names and countries come from [`metar_station_details.csv`](src/metar/metar_stat
 embedded at build time; NOAA stations absent from that file appear by code.
 Direct ICAO entry also works for stations not currently listed as active. METAR changes do not
 infer cloud style or brightness. Runtime choices replace the startup weather snapshot.
+
+Validated station reports are cached by ICAO after their weather observations
+have passed the normal parser, freshness, and supported-weather checks. If NOAA
+is unavailable, OpenBus can apply a cached report only while it remains within
+the existing two-hour age limit; expired, malformed, or unsupported cache data
+is rejected. Cache write failures are logged without blocking a valid online
+report. Set `OPENBUS_METAR_CACHE_DIR` to override the cache directory. By
+default, reports are stored under `%LOCALAPPDATA%\OpenBus\Cache\METAR` on
+Windows, `$XDG_CACHE_HOME/openbus/metar` (or `~/.cache/openbus/metar`) on Linux,
+and `~/Library/Caches/OpenBus/METAR` on macOS.
 
 For an offline CSV snapshot, run `python src\metar\validate_metar.py` from the
 repository root. It requests the same directory once and writes
@@ -1227,10 +1255,15 @@ record is applied whole; records do not merge. Unsaved edits can be reverted.
 Vehicle-authored scripts can maintain per-vehicle `Cabinair_Temp`,
 `Cabinair_AbsHum`, `Cabinair_RelHum` and window-wetness variables using these
 weather inputs and `Timegap`; their behavior depends on the bus scripts and
-materials. OpenBus does not yet provide a fallback cabin or wiper simulation
-for vehicles without such scripts. When precipitation type is clear, vehicle-local
-`PrecipRate` is zero even if a preset retains a nonzero raw intensity; already
-wet windows remain under the vehicle script's control.
+materials. Vehicles without authored scripts get an approximate cabin
+temperature initialized from ambient weather and gradually exchanged toward
+ambient with a bounded 30-minute time constant; the fallback intentionally
+does not simulate heating, ventilation, doors/windows, passengers or humidity.
+They also get a separate approximate window-wetness and wiper fallback. Neither
+fallback overrides authored scripts. When precipitation type is clear,
+vehicle-local `PrecipRate` is zero even if a preset retains a nonzero raw
+intensity; already wet windows remain under their respective script or fallback
+behavior.
 
 For benchmark/custom runs, `OPENBUS_BUS_CONFIG` accepts an absolute path or a
 path relative to `OPENBUS_OMSI_ROOT`. Set the optional `OPENBUS_MODEL_CONFIG` to

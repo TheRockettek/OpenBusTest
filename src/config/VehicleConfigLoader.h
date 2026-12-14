@@ -79,6 +79,7 @@ struct PassengerPathLink {
     int from = -1;
     int to = -1;
     bool oneWay = false;
+    int stepSoundPackIndex = -1;
 };
 
 struct VehicleCouplingCharacter {
@@ -152,6 +153,7 @@ struct VehicleConfig {
     std::optional<std::array<double, 3>> rearCouplingPoint;
     std::optional<VehicleCouplingCharacter> frontCouplingCharacter;
     std::optional<VehicleCouplingReference> rearCouplingReference;
+    bool coupleFrontOpenForSound = false;
     std::vector<VehicleControlCable> frontControlCables;
     std::vector<VehicleControlCable> rearControlCables;
     double wheelHalfWidth = 0.0;
@@ -222,7 +224,8 @@ struct VehicleRegistrationSelection {
 // Parses a vehicle or bus file and collects file and record errors in diagnostics.
 VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, VehicleFileKind kind,
                                 bool convertScripts = true);
-// Returns the valid longitudinal vehicle footprint including its authored origin offset.
+// Uses the bounding box when present, otherwise the model-Y span between both coupling anchors.
+// The fallback supports rail assets that omit a collision box but author their couplers.
 std::optional<double>
 vehicleLongitudinalFootprintMeters(const VehicleConfig& configuration) noexcept;
 // Loads passenger positions from a cabin file into the supplied configuration.

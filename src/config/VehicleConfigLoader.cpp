@@ -79,6 +79,7 @@ const std::unordered_set<std::string>& knownVehicleKeywords() {
     static const std::unordered_set<std::string> keywords = {
         "end",
         "description",
+        "usrinfo",
         "friendlyname",
         "friendlyname_inv",
         "type",
@@ -143,7 +144,6 @@ const std::unordered_set<std::string>& knownVehicleKeywords() {
 const std::unordered_map<std::string, std::string>& unsupportedVehicleKeywords() {
     static const std::unordered_map<std::string, std::string> keywords = {
         {"boogies", "bogie behavior is not implemented"},
-        {"couple_front_open_for_sound", "vehicle coupling sound is not implemented"},
         {"new_attachment", "vehicle attachment behavior is not implemented"},
     };
     return keywords;
@@ -187,6 +187,9 @@ std::string ignoredVehicleKeywordReason(const std::string& keyword) {
     if (keyword == "friendlyname_inv") {
         return "inverse friendly-name strings are retained as metadata; lookup behavior is not "
                "implemented";
+    }
+    if (keyword == "usrinfo") {
+        return "installation/user metadata is not consumed";
     }
     if (keyword == "ai_brakeperformance") {
         return "five AI braking values are retained as metadata; AI braking behavior is not "
@@ -241,9 +244,6 @@ const std::unordered_set<std::string>& passengerPathKeywords() {
 }
 
 std::string ignoredPassengerPathKeywordReason(const std::string& keyword) {
-    if (keyword == "stepsoundpack" || keyword == "next_stepsound") {
-        return "passenger step-sound playback is not implemented";
-    }
     if (keyword == "next_roomheight") {
         return "passenger room-height transitions are not applied";
     }
@@ -599,6 +599,8 @@ void loadPassengerPaths(const VehicleConfig& source, VehicleConfig& result) {
     }
 
     int pendingPointIndex = -1;
+    int activeStepSoundPackIndex = 0;
+    std::vector<std::pair<std::size_t, int>> stepSoundSelectionLines;
     Line line;
     while (reader.next(line)) {
         if (!line.isKeyword()) {
@@ -646,6 +648,7 @@ void loadPassengerPaths(const VehicleConfig& source, VehicleConfig& result) {
                 continue;
             }
             link.oneWay = keyword == "pathlink_oneway";
+            link.stepSoundPackIndex = activeStepSoundPackIndex;
             result.passengerPathLinks.push_back(link);
             result.passengerPathsLoaded = true;
             continue;
@@ -668,9 +671,12 @@ void loadPassengerPaths(const VehicleConfig& source, VehicleConfig& result) {
         }
         if (keyword == "next_stepsound") {
             Line value;
+            int soundPackIndex = -1;
             if (reader.readPayload(value, result.diagnostics, keyword) &&
-                parseInt(value.text, result.passengerPathNextStepSound) &&
-                result.passengerPathNextStepSound >= 0) {
+                parseInt(value.text, soundPackIndex) && soundPackIndex >= 0) {
+                result.passengerPathNextStepSound = soundPackIndex;
+                activeStepSoundPackIndex = soundPackIndex;
+                stepSoundSelectionLines.emplace_back(line.number, soundPackIndex);
                 continue;
             }
             result.diagnostics.error(line.number, keyword,
@@ -692,6 +698,23 @@ void loadPassengerPaths(const VehicleConfig& source, VehicleConfig& result) {
                                                    line.keyword(),
                                                    openbus::config::ConfigurationTagStatus::Unknown,
                                                    "passenger-path keyword is not recognized");
+    }
+    if (result.passengerStepSoundPacks.empty()) {
+        for (const auto& [lineNumber, soundPackIndex] : stepSoundSelectionLines) {
+            static_cast<void>(soundPackIndex);
+            result.diagnostics.error(lineNumber, "next_stepsound",
+                                     "no [stepsoundpack] records are configured");
+        }
+        for (PassengerPathLink& link : result.passengerPathLinks) {
+            link.stepSoundPackIndex = -1;
+        }
+    } else {
+        for (const auto& [lineNumber, soundPackIndex] : stepSoundSelectionLines) {
+            if (static_cast<std::size_t>(soundPackIndex) >= result.passengerStepSoundPacks.size()) {
+                result.diagnostics.error(lineNumber, "next_stepsound",
+                                         "sound-pack index is outside the configured pack range");
+            }
+        }
     }
     for (std::size_t index = diagnosticsStart; index < result.diagnostics.entries.size(); ++index) {
         result.pathsDiagnostics.entries.push_back(result.diagnostics.entries[index]);
@@ -934,6 +957,10 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             }
             continue;
         }
+        if (keyword == "usrinfo") {
+            reader.skipSectionPayload();
+            continue;
+        }
         if (keyword == "friendlyname") {
             std::vector<std::string> values;
             if (readValues(reader, keyword, 3, values, result.diagnostics)) {
@@ -984,6 +1011,10 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
             result.hasScriptShareMarker = true;
             continue;
         }
+        if (keyword == "couple_front_open_for_sound") {
+            result.coupleFrontOpenForSound = true;
+            continue;
+        }
         if (keyword == "rowdy_factor") {
             std::vector<double> values;
             if (readDoubleRecord(reader, keyword, 2, values, result.diagnostics, line.number)) {
@@ -1001,9 +1032,8 @@ VehicleConfig loadVehicleConfig(const std::filesystem::path& configPath, Vehicle
         if (keyword == "rail_body_osc") {
             std::vector<double> values;
             if (readDoubleRecord(reader, keyword, 7, values, result.diagnostics, line.number)) {
-                result.railBodyOscillationInputs =
-                    std::array<double, 7>{values[0], values[1], values[2], values[3],
-                                          values[4], values[5], values[6]};
+                result.railBodyOscillationInputs = std::array<double, 7>{
+                    values[0], values[1], values[2], values[3], values[4], values[5], values[6]};
             }
             continue;
         }

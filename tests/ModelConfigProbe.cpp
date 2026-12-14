@@ -80,6 +80,18 @@ int main(int argc, char** argv) {
     config.close();
 
     Variables variables(ScriptObjectKind::Vehicle);
+    const std::filesystem::path userInfoConfigPath = root / "userinfo.cfg";
+    {
+        std::ofstream userInfoConfig(userInfoConfigPath);
+        userInfoConfig << "[usrinfo]\nopenbus-test-user-info-sentinel\n"
+                          "[mesh]\ndisplay.obj\n";
+    }
+    const ModelConfig userInfoModel =
+        loadModelConfig(userInfoConfigPath, root, ModelConfigKind::Bus, variables);
+    if (!userInfoModel.diagnostics.entries.empty() || userInfoModel.parts.size() != 1) {
+        std::cerr << "model CFG [usrinfo] payload was not safely ignored\n";
+        return 1;
+    }
     const std::filesystem::path sceneryShadowPath = root / "scenery-shadow.cfg";
     std::ofstream sceneryShadowConfig(sceneryShadowPath);
     sceneryShadowConfig << "[mesh]\nshadow.o3d\n[isshadow]\n";
@@ -750,6 +762,48 @@ int main(int argc, char** argv) {
             std::vector<std::string>{"2", "first.dds", "second.dds"}) {
         std::cerr << "conditional material fixture failed to parse\n";
         return 1;
+    }
+    const std::filesystem::path invalidTextureDetailPath = root / "invalid-texture-detail.cfg";
+    std::ofstream invalidTextureDetailConfig(invalidTextureDetailPath);
+    invalidTextureDetailConfig << "[tex_detail_factor]\n0\n[tex_detail_factor]\n-0.5\n";
+    invalidTextureDetailConfig.close();
+    Variables invalidTextureDetailVariables(ScriptObjectKind::Vehicle);
+    const ModelConfig invalidTextureDetail = loadModelConfig(
+        invalidTextureDetailPath, root, ModelConfigKind::Bus, invalidTextureDetailVariables);
+    if (!invalidTextureDetail.diagnostics.hasErrors() ||
+        invalidTextureDetail.textureDetailFactor.has_value()) {
+        std::cerr << "non-positive [tex_detail_factor] values were accepted\n";
+        return 1;
+    }
+    const std::filesystem::path textureEntriesPath = root / "texture_entries.cfg";
+    {
+        std::ofstream validEntries(textureEntriesPath);
+        validEntries << "[mesh]\nentries.o3d\n[entries]\n1\nfirst.dds\n\n";
+    }
+    const ModelConfig validTextureEntries =
+        loadModelConfig(textureEntriesPath, root, ModelConfigKind::Bus, variables);
+    if (validTextureEntries.diagnostics.hasErrors()) {
+        std::cerr << "valid [entries] count with trailing blank lines was rejected\n";
+        return 1;
+    }
+    for (const std::string& payload : {"2\nonly.dds\n", "1\nfirst.dds\nsecond.dds\n",
+                                       "not-a-count\nfirst.dds\n", "-1\n", "\n"}) {
+        std::ofstream invalidEntries(textureEntriesPath, std::ios::trunc);
+        invalidEntries << "[mesh]\nentries.o3d\n[entries]\n" << payload;
+        invalidEntries.close();
+        const ModelConfig invalidTextureEntries =
+            loadModelConfig(textureEntriesPath, root, ModelConfigKind::Bus, variables);
+        const bool hasEntryError = std::any_of(
+            invalidTextureEntries.diagnostics.entries.begin(),
+            invalidTextureEntries.diagnostics.entries.end(),
+            [](const ConfigurationDiagnostic& diagnostic) {
+                return diagnostic.severity == ConfigurationDiagnostic::Severity::Error &&
+                       diagnostic.keyword == "entries";
+            });
+        if (!hasEntryError || invalidTextureEntries.textureChangeRecords.size() != 1) {
+            std::cerr << "invalid [entries] count was not diagnosed or retained\n";
+            return 1;
+        }
     }
     const std::filesystem::path invalidDetailFactorPath = root / "invalid_detail_factor.cfg";
     for (const std::string value : {"0", "-1", "nan"}) {

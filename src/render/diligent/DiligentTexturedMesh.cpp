@@ -629,37 +629,46 @@ float4 sampleBaseTextureArray(float2 uv, float3 texCoord)
     float2 reflectionUv = (texCoord.xy + TextureTransform.zw) * TextureTransform.xy;
     if (ArrayReflectionLayerMask0.x > 0.5 && abs(texCoord.z - 0.0) < 0.25)
     {
-        return ArrayReflectionTexture0.Sample(ArrayReflectionTexture0_sampler, reflectionUv);
+        return ArrayReflectionTexture0.SampleBias(ArrayReflectionTexture0_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask0.y > 0.5 && abs(texCoord.z - 1.0) < 0.25)
     {
-        return ArrayReflectionTexture1.Sample(ArrayReflectionTexture1_sampler, reflectionUv);
+        return ArrayReflectionTexture1.SampleBias(ArrayReflectionTexture1_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask0.z > 0.5 && abs(texCoord.z - 2.0) < 0.25)
     {
-        return ArrayReflectionTexture2.Sample(ArrayReflectionTexture2_sampler, reflectionUv);
+        return ArrayReflectionTexture2.SampleBias(ArrayReflectionTexture2_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask0.w > 0.5 && abs(texCoord.z - 3.0) < 0.25)
     {
-        return ArrayReflectionTexture3.Sample(ArrayReflectionTexture3_sampler, reflectionUv);
+        return ArrayReflectionTexture3.SampleBias(ArrayReflectionTexture3_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask1.x > 0.5 && abs(texCoord.z - 4.0) < 0.25)
     {
-        return ArrayReflectionTexture4.Sample(ArrayReflectionTexture4_sampler, reflectionUv);
+        return ArrayReflectionTexture4.SampleBias(ArrayReflectionTexture4_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask1.y > 0.5 && abs(texCoord.z - 5.0) < 0.25)
     {
-        return ArrayReflectionTexture5.Sample(ArrayReflectionTexture5_sampler, reflectionUv);
+        return ArrayReflectionTexture5.SampleBias(ArrayReflectionTexture5_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask1.z > 0.5 && abs(texCoord.z - 6.0) < 0.25)
     {
-        return ArrayReflectionTexture6.Sample(ArrayReflectionTexture6_sampler, reflectionUv);
+        return ArrayReflectionTexture6.SampleBias(ArrayReflectionTexture6_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
     if (ArrayReflectionLayerMask1.w > 0.5 && abs(texCoord.z - 7.0) < 0.25)
     {
-        return ArrayReflectionTexture7.Sample(ArrayReflectionTexture7_sampler, reflectionUv);
+        return ArrayReflectionTexture7.SampleBias(ArrayReflectionTexture7_sampler, reflectionUv,
+                                                  DetailmapParameters.w);
     }
-    return BaseTextureArray.Sample(BaseTextureArray_sampler, float3(uv, texCoord.z));
+    return BaseTextureArray.SampleBias(BaseTextureArray_sampler, float3(uv, texCoord.z),
+                                       DetailmapParameters.w);
 }
 float4 shade(PixelInput input)
 {
@@ -685,7 +694,7 @@ float4 shade(PixelInput input)
         }
         else
         {
-            sampled = BaseTexture.Sample(BaseTexture_sampler, uv);
+            sampled = BaseTexture.SampleBias(BaseTexture_sampler, uv, DetailmapParameters.w);
         }
     }
     if (NormalMapParameters.w > 0.5)
@@ -698,13 +707,14 @@ float4 shade(PixelInput input)
     float4 dynamicTextureSample = float4(1.0, 1.0, 1.0, 1.0);
     if (useTextTexture)
     {
-        dynamicTextureSample = TextTexture.Sample(TextTexture_sampler, input.TexCoord.xy);
+        dynamicTextureSample =
+            TextTexture.SampleBias(TextTexture_sampler, input.TexCoord.xy, DetailmapParameters.w);
         surface = dynamicTextureSample * vertexColor * BaseColor;
         ambientReflectance = dynamicTextureSample.rgb * vertexColor.rgb;
     }
     else if (useFreeTexture)
     {
-        dynamicTextureSample = FreeTexture.Sample(FreeTexture_sampler, uv);
+        dynamicTextureSample = FreeTexture.SampleBias(FreeTexture_sampler, uv, DetailmapParameters.w);
         surface *= dynamicTextureSample;
         ambientReflectance *= dynamicTextureSample.rgb;
     }
@@ -716,7 +726,8 @@ float4 shade(PixelInput input)
     if (DetailmapParameters.x > 0.5)
     {
         float2 detailUv = materialUv * DetailmapParameters.yz;
-        float3 detail = DetailTexture.Sample(DetailTexture_sampler, detailUv).rgb;
+        float3 detail =
+            DetailTexture.SampleBias(DetailTexture_sampler, detailUv, DetailmapParameters.w).rgb;
         surface.rgb *= detail;
         ambientReflectance *= detail;
     }
@@ -730,7 +741,9 @@ float4 shade(PixelInput input)
         {
             transmapUv.y = 1.0 - transmapUv.y;
         }
-        float transmapAlpha = TransmapTexture.Sample(TransmapTexture_sampler, transmapUv).a;
+        float transmapAlpha =
+            TransmapTexture.SampleBias(TransmapTexture_sampler, transmapUv, DetailmapParameters.w)
+                .a;
         surface.a = vertexColor.a * BaseColor.a * transmapAlpha;
     }
     // Keep normal-map derivatives outside fragment discard divergence.
@@ -761,9 +774,11 @@ float4 shade(PixelInput input)
             {
                 tangent /= tangentLength;
                 bitangent /= bitangentLength;
-                float3 mappedNormal = NormalTexture.Sample(NormalTexture_sampler, materialUv).xyz *
-                                          2.0 -
-                                      1.0;
+                float3 mappedNormal =
+                    NormalTexture.SampleBias(NormalTexture_sampler, materialUv, DetailmapParameters.w)
+                        .xyz *
+                        2.0 -
+                    1.0;
                 mappedNormal.xy *= saturate(NormalMapParameters.y);
                 float3 perturbedNormal =
                     tangent * mappedNormal.x + bitangent * mappedNormal.y +
@@ -807,7 +822,8 @@ float4 shade(PixelInput input)
     if (LightmapParameters.x > 0.5 && !useTextTexture)
     {
         lightmapRestore = saturate(
-            LightmapTexture.Sample(LightmapTexture_sampler, materialUv).rgb *
+            LightmapTexture.SampleBias(LightmapTexture_sampler, materialUv, DetailmapParameters.w)
+                .rgb *
             LightmapParameters.y);
     }
     float3 emissionRestore = saturate(EmissionParameters.rgb);
@@ -908,8 +924,9 @@ float4 shade(PixelInput input)
     }
     if (NightmapParameters.x > 0.5 && !useTextTexture)
     {
-        float3 nightmap = NightmapTexture.Sample(
-                              NightmapTexture_sampler, materialUv * NightmapParameters.zw)
+        float3 nightmap =
+            NightmapTexture.SampleBias(NightmapTexture_sampler,
+                                       materialUv * NightmapParameters.zw, DetailmapParameters.w)
                               .rgb;
         float coverage = max(max(nightmap.r, nightmap.g), nightmap.b);
         float3 nightColor = nightmap * BaseColor.rgb * vertexColor.rgb;
@@ -954,11 +971,14 @@ float4 shade(PixelInput input)
         float3 reflection = reflect(-viewDirection, geometricNormal);
         float denominator = 2.0 * sqrt(max(reflection.z + 1.0, 0.0001));
         float2 coordinates = reflection.xy / denominator + float2(0.5, 0.5);
-        float3 environment = EnvironmentTexture.Sample(EnvironmentTexture_sampler, coordinates).rgb *
+        float3 environment =
+            EnvironmentTexture.SampleBias(EnvironmentTexture_sampler, coordinates,
+                                           DetailmapParameters.w)
+                .rgb *
                              EnvironmentParameters.z;
         float reflectionMask = EnvironmentParameters.w > 0.5
                                    ? EnvironmentMaskTexture
-                                         .Sample(EnvironmentMaskTexture_sampler, materialUv)
+                                         .SampleBias(EnvironmentMaskTexture_sampler, materialUv, DetailmapParameters.w)
                                          .a
                                    : sampled.a;
         surface.rgb = lerp(surface.rgb, environment,
@@ -2510,6 +2530,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
         throw std::invalid_argument(
             "Diligent model requires a single-sample 2D or 2D-array shader-resource view");
     }
+    if (!std::isfinite(material.textureDetailLodBias)) {
+        throw std::invalid_argument("Diligent texture-detail LOD bias must be finite");
+    }
     if (normalMap != nullptr && (normalMap->GetDesc().ViewType != TEXTURE_VIEW_SHADER_RESOURCE ||
                                  normalMap->GetDesc().TextureDim != RESOURCE_DIM_TEX_2D ||
                                  normalMap->GetTexture()->GetDesc().SampleCount != 1)) {
@@ -2800,7 +2823,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         material.detailMap != nullptr ? 1.0F : 0.0F,
         material.detailMapScale[0],
         material.detailMapScale[1],
-        0.0F,
+        material.textureDetailLodBias,
         material.snowCoverage,
         material.whiteAmbient ? 1.0F : 0.0F,
         material.cullBackFaces ? 1.0F : (material.twoSidedLighting ? -1.0F : 0.0F),

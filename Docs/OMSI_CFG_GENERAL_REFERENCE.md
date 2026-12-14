@@ -243,17 +243,15 @@ refresh timing has not been independently verified.
 
 ### `[VFDmaxmin]`
 
-Six bounds for a variable display or viewable model region:
-
-1. Minimum x/y/z
-2. Maximum x/y/z
-
-The file may include a view-context flag after the block; preserve it with the
-source model.
+Six finite values and an optional view-context flag. An installed E400 labels
+the record as a visibility bounding box; coordinate ordering and view-context
+behavior remain unverified. OpenBus retains the values without applying them.
 
 ### `[tex_detail_factor]`
 
-One detail-texture strength/scaling factor.
+One positive finite detail-texture strength/scaling factor. Diligent vehicle
+material sampling uses `log2(factor)` as an approximate mip LOD bias; native
+texture switching and other render paths remain unverified.
 
 ### `[terrainmapping]`
 
@@ -399,6 +397,10 @@ Count-prefixed list of step-sound filenames:
 
 Repeated blocks can assign different sound packs to different floors or path
 regions.
+
+`[next_stepsound]` selects the pack used by subsequent passenger path links.
+OpenBus plays one-shot samples from that pack while passengers walk; cadence and
+sample order are approximations, not verified native behavior.
 
 ## 6. Sound CFGs
 

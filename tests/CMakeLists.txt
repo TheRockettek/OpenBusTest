@@ -40,6 +40,12 @@ endforeach()
 add_test(NAME OpenBusPerfTraceDisabledProbe COMMAND OpenBusPerfTraceDisabledProbe)
 
 # Core / configuration
+add_executable(OpenBusThreadAffinityProbe ThreadAffinityProbe.cpp)
+target_include_directories(OpenBusThreadAffinityProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+add_test(NAME OpenBusThreadAffinityProbe COMMAND OpenBusThreadAffinityProbe)
+add_executable(OpenBusRenderBenchmarkStatsProbe RenderBenchmarkStatsProbe.cpp)
+target_include_directories(OpenBusRenderBenchmarkStatsProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+add_test(NAME OpenBusRenderBenchmarkStatsProbe COMMAND OpenBusRenderBenchmarkStatsProbe)
 openbus_add_probe(OpenBusFrameTimingProbe FrameTimingProbe.cpp LIBS openbus_core)
 target_sources(OpenBusFrameTimingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/FrameTiming.cpp")
 openbus_add_probe(OpenBusLoggerProbe LoggerProbe.cpp LIBS openbus_core)
@@ -73,6 +79,7 @@ openbus_add_probe(OpenBusWeatherPresetProbe WeatherPresetProbe.cpp LIBS openbus_
     ARGS "${OPENBUS_FIXTURES}/weather")
 openbus_add_probe(OpenBusMetarProbe MetarProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMetarNoaaProbe MetarNoaaProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusMetarNoaaCacheProbe MetarNoaaCacheProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusConfigurationParserProbe ConfigurationParserProbe.cpp
     LIBS openbus_config)
 openbus_add_probe(OpenBusSceneryObjectConfigProbe SceneryObjectConfigProbe.cpp
@@ -116,6 +123,7 @@ target_include_directories(OpenBusAiDriverPlacementProbe PRIVATE "${OPENBUS_SOUR
 
 # Input
 openbus_add_probe(OpenBusScopedSwapIntervalProbe ScopedSwapIntervalProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusMousePickGeometryProbe MousePickGeometryProbe.cpp LIBS openbus_input)
 openbus_add_probe(OpenBusVehicleInputBindingsProbe VehicleInputBindingsProbe.cpp
     LIBS openbus_input)
 
@@ -146,6 +154,8 @@ openbus_add_probe(OpenBusPhysicsStressProbe BusSimulationStressProbe.cpp
 openbus_add_probe(OpenBusMapPhysicsProbe BusMapPhysicsProbe.cpp
     LIBS openbus_map NO_TEST)
 openbus_add_probe(OpenBusPhysicsContactProbe BusSimulationContactProbe.cpp LIBS openbus_physics)
+openbus_add_probe(OpenBusWorldCollisionThreadProbe WorldCollisionThreadProbe.cpp
+    LIBS openbus_physics Threads::Threads)
 openbus_add_probe(OpenBusRoadFeaturesProbe RoadFeaturesProbe.cpp LIBS openbus_physics)
 openbus_add_probe(OpenBusBusConfigurationCollisionProbe BusConfigurationCollisionProbe.cpp
     LIBS openbus_physics)
@@ -190,6 +200,8 @@ openbus_add_probe(OpenBusSceneryMaterialRuntimeProbe SceneryMaterialRuntimeProbe
     LIBS openbus_map)
 openbus_add_probe(OpenBusMapCollisionBuilderProbe MapCollisionBuilderProbe.cpp LIBS openbus_map)
 openbus_add_probe(OpenBusMapCollisionStreamerProbe MapCollisionStreamerProbe.cpp
+    LIBS openbus_map)
+openbus_add_probe(OpenBusMapCollisionSeamProbe MapCollisionSeamProbe.cpp
     LIBS openbus_map)
 openbus_add_probe(OpenBusMapSplineProfileProbe MapSplineProfileProbe.cpp LIBS openbus_map
     ARGS
@@ -242,6 +254,19 @@ add_executable(OpenBusMapTrafficWorkerProbe MapTrafficWorkerProbe.cpp
 target_include_directories(OpenBusMapTrafficWorkerProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 target_link_libraries(OpenBusMapTrafficWorkerProbe PRIVATE openbus_map)
 add_test(NAME OpenBusMapTrafficWorkerProbe COMMAND OpenBusMapTrafficWorkerProbe)
+add_executable(OpenBusMapTrafficWorkerReplayProbe MapTrafficWorkerReplayProbe.cpp
+    "${OPENBUS_SOURCE_ROOT}/app/MapTrafficWorker.cpp")
+target_include_directories(OpenBusMapTrafficWorkerReplayProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+target_link_libraries(OpenBusMapTrafficWorkerReplayProbe PRIVATE openbus_map)
+add_test(NAME OpenBusMapTrafficWorkerReplayProbe COMMAND OpenBusMapTrafficWorkerReplayProbe)
+set_tests_properties(OpenBusMapTrafficWorkerReplayProbe PROPERTIES TIMEOUT 10)
+add_executable(OpenBusMapTrafficWorkerLifecycleProbe MapTrafficWorkerLifecycleProbe.cpp
+    "${OPENBUS_SOURCE_ROOT}/app/MapTrafficWorker.cpp")
+target_include_directories(OpenBusMapTrafficWorkerLifecycleProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+target_link_libraries(OpenBusMapTrafficWorkerLifecycleProbe PRIVATE openbus_map)
+add_test(NAME OpenBusMapTrafficWorkerLifecycleProbe
+    COMMAND OpenBusMapTrafficWorkerLifecycleProbe)
+set_tests_properties(OpenBusMapTrafficWorkerLifecycleProbe PROPERTIES TIMEOUT 10)
 add_test(NAME OpenBusMapTrafficIncrementalLaneNetworkProbe
     COMMAND OpenBusMapTrafficRuntimeProbe --incremental-lane-network)
 add_test(NAME OpenBusMapTrafficTJunctionProbe
@@ -268,6 +293,11 @@ add_test(NAME OpenBusMapPassengerServiceProbe
 # Audio
 openbus_add_probe(OpenBusSoundEngineProbe SoundEngineProbe.cpp LIBS openbus_audio)
 set_tests_properties(OpenBusSoundEngineProbe PROPERTIES ENVIRONMENT "OPENBUS_LOG_LEVEL=INFO")
+openbus_add_probe(OpenBusPassengerStepSoundRuntimeProbe PassengerStepSoundRuntimeProbe.cpp
+    LIBS openbus_audio openbus_core)
+target_sources(OpenBusPassengerStepSoundRuntimeProbe PRIVATE
+    "${OPENBUS_SOURCE_ROOT}/app/traffic/PassengerStepSoundRuntime.cpp")
+target_include_directories(OpenBusPassengerStepSoundRuntimeProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusAudioFailureRecoveryProbe AudioFailureRecoveryProbe.cpp
     LIBS openbus_audio NO_TEST)
 add_test(NAME OpenBusAudioFailureRecoveryProbe COMMAND OpenBusAudioFailureRecoveryProbe)
@@ -292,6 +322,9 @@ foreach(probe IN ITEMS ScriptTextureRuntimeProbe MapPlacementLabelProbe ScriptIn
     openbus_add_probe(OpenBus${probe} ${probe}.cpp LIBS openbus_scripting openbus_osc)
     openbus_copy_lua_runtime(OpenBus${probe})
 endforeach()
+openbus_add_probe(OpenBusVehicleDisplayIntegrationProbe VehicleDisplayIntegrationProbe.cpp
+    LIBS openbus_config openbus_scripting openbus_osc)
+openbus_copy_lua_runtime(OpenBusVehicleDisplayIntegrationProbe)
 target_link_libraries(OpenBusMapPlacementLabelProbe PRIVATE openbus_map)
 
 # Render (header-only probes need only the include root)
@@ -317,6 +350,18 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
     openbus_add_probe(OpenBusDiligentVehicleScriptTextureProbe
         DiligentVehicleScriptTextureProbe.cpp LIBS openbus_diligent_app)
+    openbus_add_probe(OpenBusDiligentVehicleInteriorLightControllerProbe
+        DiligentVehicleInteriorLightControllerProbe.cpp
+        LIBS openbus_diligent_app openbus_scripting openbus_osc)
+    openbus_copy_lua_runtime(OpenBusDiligentVehicleInteriorLightControllerProbe)
+    openbus_add_probe(OpenBusDiligentTextureDetailLodBiasProbe
+        DiligentTextureDetailLodBiasProbe.cpp LIBS openbus_diligent_app)
+    target_sources(OpenBusDiligentTextureDetailLodBiasProbe PRIVATE
+        DiligentTextureDetailLodBiasRendering.cpp)
+    target_include_directories(OpenBusDiligentTextureDetailLodBiasProbe PRIVATE
+        "${OPENBUS_SOURCE_ROOT}")
+    set_tests_properties(OpenBusDiligentTextureDetailLodBiasProbe PROPERTIES
+        SKIP_RETURN_CODE 77)
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)

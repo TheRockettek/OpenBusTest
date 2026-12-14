@@ -3,6 +3,7 @@
 #include "map/MapConfigLoader.h"
 #include "map/MapTileWindow.h"
 
+#include <chrono>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -34,6 +35,10 @@ class MapCollisionStreamer {
 
   private:
     struct WorkerState;
+    struct RetryState {
+        std::size_t attempts = 0;
+        std::chrono::steady_clock::time_point retryAt;
+    };
 
     const MapDefinition& map_;
     std::filesystem::path omsiRoot_;
@@ -46,8 +51,8 @@ class MapCollisionStreamer {
     std::unordered_set<std::uint64_t> terrainLoadedKeys_;
     std::unordered_set<std::uint64_t> completedCollisionKeys_;
     std::unordered_set<std::uint64_t> lastLoadedGeometryTileKeys_;
-    std::unordered_set<std::uint64_t> failedTiles_;
-    std::unordered_set<std::uint64_t> failedTerrainTiles_;
+    std::unordered_map<std::uint64_t, RetryState> collisionRetries_;
+    std::unordered_map<std::uint64_t, RetryState> terrainRetries_;
     std::unique_ptr<WorkerState> worker_;
 };
 

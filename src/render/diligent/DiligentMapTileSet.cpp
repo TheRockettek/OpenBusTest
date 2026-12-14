@@ -15,6 +15,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <exception>
 #include <limits>
 #include <map>
 #include <optional>
@@ -198,7 +199,17 @@ DiligentMapTileSet::DiligentMapTileSet(Diligent::IRenderDevice& device,
     }
 }
 
-DiligentMapTileSet::~DiligentMapTileSet() = default;
+void DiligentMapTileSet::requireOwnerThread() const {
+    ownerThread_.requireOwnerThread(
+        "Diligent map tile set must be accessed on its owning render thread");
+}
+
+DiligentMapTileSet::~DiligentMapTileSet() {
+    if (!ownerThread_.isOwnerThread()) {
+        textureLog.Error("Diligent map tile set must be destroyed on its owning render thread");
+        std::terminate();
+    }
+}
 
 std::size_t DiligentMapTileSet::TileKeyHash::operator()(
     const openbus::map::MapTileCoordinate& tile) const noexcept {
@@ -212,6 +223,7 @@ void DiligentMapTileSet::addTile(int tileX, int tileY, const openbus::map::MapTe
                                  const openbus::map::MapWaterMesh* water,
                                  DiligentMapWaterSource waterSource,
                                  std::span<const DiligentMapRoadSource> roads) {
+    requireOwnerThread();
     const openbus::map::MapTileCoordinate coordinate{tileX, tileY};
     if (tiles_.contains(coordinate)) {
         throw std::invalid_argument("Map tile is already present in the Diligent tile set");
@@ -406,6 +418,7 @@ void DiligentMapTileSet::addTerrainTileFromFiles(
     const openbus::map::MapDefinition& map, const openbus::map::MapTileReference& tile,
     const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
     std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections) {
+    requireOwnerThread();
     if (map.coordinates.worldCoordinates != coordinates_.worldCoordinates ||
         map.coordinates.tileSize != coordinates_.tileSize) {
         throw std::invalid_argument(
@@ -421,6 +434,7 @@ std::size_t DiligentMapTileSet::updateTerrainWindow(
     const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
     const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
     std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections) {
+    requireOwnerThread();
     if (map.coordinates.worldCoordinates != coordinates_.worldCoordinates ||
         map.coordinates.tileSize != coordinates_.tileSize) {
         throw std::invalid_argument(
@@ -498,6 +512,7 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
     const openbus::map::MapDefinition& map, double worldX, double worldY, int radius,
     const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
     std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections) {
+    requireOwnerThread();
     return requestTerrainWindow(map, worldX, worldY, radius, radius, omsiRoot,
                                 baseGroundTextureIndex, std::move(roadConnections));
 }
@@ -506,6 +521,7 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
     const openbus::map::MapDefinition& map, double worldX, double worldY, int detailRadius,
     int outerRadius, const std::filesystem::path& omsiRoot, std::size_t baseGroundTextureIndex,
     std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections) {
+    requireOwnerThread();
     if (map.coordinates.worldCoordinates != coordinates_.worldCoordinates ||
         map.coordinates.tileSize != coordinates_.tileSize) {
         throw std::invalid_argument(
@@ -659,6 +675,7 @@ std::size_t DiligentMapTileSet::schedulePendingTerrainTiles() {
 }
 
 std::size_t DiligentMapTileSet::publishReadyTerrainTiles(std::size_t maxPublications) {
+    requireOwnerThread();
     std::unordered_map<openbus::map::MapTileCoordinate, std::string, TileKeyHash>
         requestedSignatures;
     std::vector<openbus::map::MapTileCoordinate> publicationOrder;
@@ -744,7 +761,8 @@ std::size_t DiligentMapTileSet::publishReadyTerrainTiles(std::size_t maxPublicat
     return published;
 }
 
-bool DiligentMapTileSet::terrainWindowReady() const noexcept {
+bool DiligentMapTileSet::terrainWindowReady() const {
+    requireOwnerThread();
     if (!terrainWindow_) {
         return false;
     }
@@ -760,6 +778,7 @@ bool DiligentMapTileSet::terrainWindowReady() const noexcept {
 }
 
 void DiligentMapTileSet::removeTile(int tileX, int tileY) {
+    requireOwnerThread();
     const openbus::map::MapTileCoordinate coordinate{tileX, tileY};
     terrainPreparationFailures_.erase(coordinate);
     tileLastUseSequence_.erase(coordinate);
@@ -776,6 +795,7 @@ void DiligentMapTileSet::removeTile(int tileX, int tileY) {
 }
 
 void DiligentMapTileSet::updateActiveTiles(double worldX, double worldY, int radius) {
+    requireOwnerThread();
     std::vector<openbus::map::MapTileCoordinate> loadedCoordinates;
     loadedCoordinates.reserve(tiles_.size());
     for (const auto& [coordinate, asset] : tiles_) {
@@ -795,6 +815,7 @@ void DiligentMapTileSet::updateActiveTiles(double worldX, double worldY, int rad
 
 std::size_t DiligentMapTileSet::removeInactiveTiles(std::size_t maxInactiveTiles,
                                                     std::size_t maxRemovals) {
+    requireOwnerThread();
     std::unordered_set<const DiligentMapTileAsset*> activeAssets(activeTiles_.begin(),
                                                                  activeTiles_.end());
     std::unordered_set<openbus::map::MapTileCoordinate, TileKeyHash> retainedCoordinates;
@@ -850,11 +871,13 @@ std::size_t DiligentMapTileSet::removeInactiveTiles(std::size_t maxInactiveTiles
     return removalCount;
 }
 
-std::size_t DiligentMapTileSet::tileCount() const noexcept {
+std::size_t DiligentMapTileSet::tileCount() const {
+    requireOwnerThread();
     return tiles_.size();
 }
 
-std::span<const DiligentMapTileAsset* const> DiligentMapTileSet::activeTiles() const noexcept {
+std::span<const DiligentMapTileAsset* const> DiligentMapTileSet::activeTiles() const {
+    requireOwnerThread();
     return activeTiles_;
 }
 
@@ -864,6 +887,7 @@ std::size_t DiligentMapTileSet::drawTerrain(
     const DiligentMaterialState* materialOverride, const DiligentLightingParameters& lighting,
     const DiligentMotionParameters* motion, const MotionDataFrame* motionFrame,
     MotionHistory* motionHistory, const DiligentMapWeather* weather) const {
+    requireOwnerThread();
     validateMotionHistoryPair(motionFrame, motionHistory);
     if (weather != nullptr && (!std::isfinite(weather->groundSnow) || weather->groundSnow < 0.0F ||
                                weather->groundSnow > 1.0F)) {
@@ -905,6 +929,7 @@ std::size_t DiligentMapTileSet::drawWater(
     const DiligentMaterialState* materialOverride, const DiligentLightingParameters& lighting,
     const DiligentMotionParameters* motion, const MotionDataFrame* motionFrame,
     MotionHistory* motionHistory) const {
+    requireOwnerThread();
     validateMotionHistoryPair(motionFrame, motionHistory);
 
     struct WaterTile {
@@ -961,6 +986,7 @@ std::size_t DiligentMapTileSet::drawRoads(
     const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion,
     const MotionDataFrame* motionFrame, MotionHistory* motionHistory,
     const DiligentMapWeather* weather) const {
+    requireOwnerThread();
     validateMotionHistoryPair(motionFrame, motionHistory);
     const std::optional<std::size_t> seasonalTextureIndex =
         weather != nullptr ? std::optional<std::size_t>(diligentMapRoadTextureSeasonIndex(*weather))

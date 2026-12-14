@@ -470,10 +470,9 @@ void RenderLoop::drawOnFootUi() {
     ImGui::Separator();
     ImGui::TextUnformatted("Player tram route operation");
     ImGui::SetNextItemWidth(overrideInputWidth);
-    ImGui::InputTextWithHint("Vehicle configuration (.ovh)",
-                             "Relative to Vehicles, e.g. Tram\\Model\\vehicle.ovh",
-                             tramConfigurationPathInput_.data(),
-                             tramConfigurationPathInput_.size());
+    ImGui::InputTextWithHint(
+        "Vehicle configuration (.ovh)", "Relative to Vehicles, e.g. Tram\\Model\\vehicle.ovh",
+        tramConfigurationPathInput_.data(), tramConfigurationPathInput_.size());
     const bool railNetworkReady =
         mapRenderer_ != nullptr && mapRenderer_->railTrafficLaneNetworkReady();
     if (!railNetworkReady) {

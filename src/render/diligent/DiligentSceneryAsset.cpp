@@ -465,6 +465,9 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         DiligentSceneryBatch batch;
         batch.source = source;
         batch.mesh = mesh->second;
+        if (!source.batch.mouseEvent.empty()) {
+            batch.mousePickVertices = vertices->second;
+        }
         batch.localCenter = geometryCenter(vertices->second);
         batch.localRadius = geometryRadius(vertices->second, batch.localCenter);
         missingTexture("base", source.textureName, source.texturePath, {});

@@ -305,6 +305,7 @@ int main(int argc, char** argv) {
         std::ofstream output(statusPath);
         output << "[mesh]\nmesh.x\n"
                   "[description]\neditor description\n[end]\n"
+                  "[usrinfo]\nopenbus-test-user-info-sentinel\n"
                   "[busstop]\n"
                   "[helparrow]\n"
                   "[groups]\n"
@@ -404,6 +405,16 @@ int main(int argc, char** argv) {
                          statusConfiguration.mapLights.size() == 1 &&
                          statusConfiguration.noMapLighting && statusLogOpened,
                      "SCO configuration statuses distinguish active, ignored, and unknown tags");
+    valid &= require(std::none_of(
+                         statusConfiguration.diagnostics.entries.begin(),
+                         statusConfiguration.diagnostics.entries.end(),
+                         [](const ConfigurationDiagnostic& diagnostic) {
+                             return diagnostic.keyword == "usrinfo";
+                         }) &&
+                         statusLog.find("Configuration tag [usrinfo] recognized but ignored") !=
+                             std::string::npos &&
+                         statusLog.find("openbus-test-user-info-sentinel") == std::string::npos,
+                     "SCO user metadata is ignored without retaining or logging its payload");
     valid &= require(statusConfiguration.description == "editor description" &&
                          statusConfiguration.friendlyName == "editor name" &&
                          statusConfiguration.helpArrow && statusConfiguration.complexity == 2,

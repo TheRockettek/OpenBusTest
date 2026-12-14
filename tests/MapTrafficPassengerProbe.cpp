@@ -798,6 +798,18 @@ void verifyPlayerTimetableController() {
     require(independentCatalog.lines.size() == 1 &&
                 independentCatalog.lines.front().courses.front().trips.size() == 1,
             "the player catalog includes scheduled trips independent of AI route construction");
+    const auto& catalogCourse = independentCatalog.lines.front().courses.front();
+    const auto& catalogTrip = catalogCourse.trips.front();
+    PlayerTimetableController independentController;
+    const auto* selectedIndependentTrip = independentController.select(
+        PlayerTimetableSelection{catalogTrip.routeIndex, catalogCourse.courseIndex,
+                                 catalogTrip.tripIndex, 0, false},
+        {independentRoute}, independentCourses);
+    require(selectedIndependentTrip != nullptr &&
+                selectedIndependentTrip->timetableKey == independentRoute.timetableKey &&
+                independentController.state.has_value(),
+            "a HOF-matched trip can be selected without an AI route or located geometry for every "
+            "stop");
     PassengerNetwork network;
     openbus::map::MapAiTrafficData traffic;
     traffic.timetableRoutes.push_back(scheduledRoute);

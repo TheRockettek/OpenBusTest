@@ -6,6 +6,7 @@
 #include "map/MapTileWindow.h"
 
 #include <algorithm>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -23,6 +24,9 @@
 namespace openbus::map {
 namespace {
 
+constexpr std::size_t kMaximumBuildAttempts = 3;
+constexpr auto kBuildRetryDelay = std::chrono::milliseconds(100);
+
 std::uint64_t tileKey(int x, int y) {
     return (static_cast<std::uint64_t>(static_cast<std::uint32_t>(x)) << 32U) |
            static_cast<std::uint32_t>(y);
@@ -30,6 +34,31 @@ std::uint64_t tileKey(int x, int y) {
 
 std::string tileLabel(int x, int y) {
     return "tile (" + std::to_string(x) + "," + std::to_string(y) + ")";
+}
+
+template <typename RetryStates>
+bool hasReachedRetryLimit(const RetryStates& retryStates, std::uint64_t key) {
+    const auto retry = retryStates.find(key);
+    return retry != retryStates.end() && retry->second.attempts >= kMaximumBuildAttempts;
+}
+
+template <typename RetryStates>
+bool isRetryDue(const RetryStates& retryStates, std::uint64_t key,
+                std::chrono::steady_clock::time_point now) {
+    const auto retry = retryStates.find(key);
+    return retry == retryStates.end() ||
+           (retry->second.attempts < kMaximumBuildAttempts && now >= retry->second.retryAt);
+}
+
+template <typename RetryStates>
+std::size_t recordBuildFailure(RetryStates& retryStates, std::uint64_t key) {
+    auto& retry = retryStates[key];
+    ++retry.attempts;
+    if (retry.attempts < kMaximumBuildAttempts) {
+        retry.retryAt =
+            std::chrono::steady_clock::now() + kBuildRetryDelay * static_cast<int>(retry.attempts);
+    }
+    return retry.attempts;
 }
 
 } // namespace
@@ -243,8 +272,13 @@ void MapCollisionStreamer::setRadius(int radius) {
     if (radius < 0 || radius > 5) {
         throw std::invalid_argument("Map collision radius must be between 0 and 5");
     }
+    if (loadRadius_ == radius) {
+        return;
+    }
     loadRadius_ = radius;
     unloadRadius_ = radius + 1;
+    collisionRetries_.clear();
+    terrainRetries_.clear();
 }
 
 void MapCollisionStreamer::update(double worldX, double worldY,
@@ -259,8 +293,8 @@ void MapCollisionStreamer::update(double worldX, double worldY,
     }
     if (lastCenterTile_ != std::pair{centerX, centerY} ||
         lastLoadedGeometryTileKeys_ != loadedGeometryTileKeys) {
-        failedTiles_.clear();
-        failedTerrainTiles_.clear();
+        collisionRetries_.clear();
+        terrainRetries_.clear();
     }
 
     std::unordered_set<std::uint64_t> desiredCollisionKeys;
@@ -331,21 +365,23 @@ void MapCollisionStreamer::update(double worldX, double worldY,
             continue;
         }
         if (result.error != nullptr) {
+            std::size_t attempt = 0;
             try {
                 std::rethrow_exception(result.error);
             } catch (const std::exception& error) {
+                attempt = result.terrainOnly ? recordBuildFailure(terrainRetries_, result.key)
+                                             : recordBuildFailure(collisionRetries_, result.key);
                 std::cerr << (result.terrainOnly ? "Map terrain collision load failed at "
                                                  : "Map collision tile build failed at ")
-                          << tileLabel(result.tileX, result.tileY) << ": " << error.what() << '\n';
+                          << tileLabel(result.tileX, result.tileY) << " (attempt " << attempt << "/"
+                          << kMaximumBuildAttempts << "): " << error.what() << '\n';
             } catch (...) {
+                attempt = result.terrainOnly ? recordBuildFailure(terrainRetries_, result.key)
+                                             : recordBuildFailure(collisionRetries_, result.key);
                 std::cerr << (result.terrainOnly ? "Map terrain collision load failed at "
                                                  : "Map collision tile build failed at ")
-                          << tileLabel(result.tileX, result.tileY) << " with an unknown error\n";
-            }
-            if (result.terrainOnly) {
-                failedTerrainTiles_.insert(result.key);
-            } else {
-                failedTiles_.insert(result.key);
+                          << tileLabel(result.tileX, result.tileY) << " (attempt " << attempt << "/"
+                          << kMaximumBuildAttempts << ") with an unknown error\n";
             }
             continue;
         }
@@ -362,6 +398,7 @@ void MapCollisionStreamer::update(double worldX, double worldY,
                                                           std::move(*result.terrain));
                     }
                     terrainLoadedKeys_.insert(result.key);
+                    terrainRetries_.erase(result.key);
                 }
             } else {
                 if (loaded != loadedTiles_.end()) {
@@ -375,44 +412,64 @@ void MapCollisionStreamer::update(double worldX, double worldY,
                     loadedTiles_.emplace(result.key, std::pair{result.tileX, result.tileY});
                 }
                 completedCollisionKeys_.insert(result.key);
+                collisionRetries_.erase(result.key);
             }
         } catch (const std::exception& error) {
+            const std::size_t attempt = result.terrainOnly
+                                            ? recordBuildFailure(terrainRetries_, result.key)
+                                            : recordBuildFailure(collisionRetries_, result.key);
             std::cerr << "Map collision tile publication failed at "
-                      << tileLabel(result.tileX, result.tileY) << ": " << error.what() << '\n';
-            if (result.terrainOnly) {
-                failedTerrainTiles_.insert(result.key);
-            } else {
-                failedTiles_.insert(result.key);
-            }
+                      << tileLabel(result.tileX, result.tileY) << " (attempt " << attempt << "/"
+                      << kMaximumBuildAttempts << "): " << error.what() << '\n';
         }
     }
 
     for (const MapTileReference* tile : desiredTiles) {
         const std::uint64_t key = tileKey(tile->x, tile->y);
         std::lock_guard<std::mutex> lock(worker_->mutex);
-        if (!completedCollisionKeys_.contains(key) && !failedTiles_.contains(key) &&
-            worker_->scheduledKeys.insert(key).second) {
+        const auto now = std::chrono::steady_clock::now();
+        if (!completedCollisionKeys_.contains(key) &&
+            !hasReachedRetryLimit(collisionRetries_, key) &&
+            isRetryDue(collisionRetries_, key, now) && worker_->scheduledKeys.insert(key).second) {
             worker_->pending.push_back({key, tile->x, tile->y});
         }
         if (tile->hasTerrainFile && !preloadedTerrainKeys_.contains(key) &&
-            !terrainLoadedKeys_.contains(key) && !failedTerrainTiles_.contains(key) &&
+            !terrainLoadedKeys_.contains(key) && !hasReachedRetryLimit(terrainRetries_, key) &&
+            isRetryDue(terrainRetries_, key, now) &&
             worker_->terrainScheduledKeys.insert(key).second) {
             worker_->terrainPending.push_back({key, tile->x, tile->y});
         }
     }
     worker_->condition.notify_all();
 
-    for (auto tile = loadedTiles_.begin(); tile != loadedTiles_.end();) {
-        const auto [tileX, tileY] = tile->second;
-        if (loadedGeometryTileKeys.contains(tile->first) &&
-            mapTileWithinRadius(tileX, tileY, centerX, centerY, unloadRadius_)) {
-            ++tile;
-            continue;
+    const std::uint64_t centerKey = tileKey(centerX, centerY);
+    const auto centerTile =
+        std::find_if(map_.tiles.begin(), map_.tiles.end(), [&](const MapTileReference& tile) {
+            return tile.x == centerX && tile.y == centerY;
+        });
+    const bool centerTileExists = centerTile != map_.tiles.end();
+    const bool centerGeometryReady = loadedGeometryTileKeys.contains(centerKey);
+    const bool centerTerrainReady =
+        !centerTileExists || !centerTile->hasTerrainFile || terrainLoadedKeys_.contains(centerKey);
+    const bool preserveCollisionUntilCenterReady =
+        centerTileExists && (!centerGeometryReady || !completedCollisionKeys_.contains(centerKey) ||
+                             !centerTerrainReady);
+    if (!preserveCollisionUntilCenterReady) {
+        const auto tile =
+            std::find_if(loadedTiles_.begin(), loadedTiles_.end(), [&](const auto& loadedTile) {
+                const auto [tileX, tileY] = loadedTile.second;
+                return !loadedGeometryTileKeys.contains(loadedTile.first) ||
+                       !mapTileWithinRadius(tileX, tileY, centerX, centerY, unloadRadius_);
+            });
+        if (tile != loadedTiles_.end()) {
+            const auto [tileX, tileY] = tile->second;
+            world_.removeMapTileCollision(tileX, tileY);
+            completedCollisionKeys_.erase(tile->first);
+            terrainLoadedKeys_.erase(tile->first);
+            collisionRetries_.erase(tile->first);
+            terrainRetries_.erase(tile->first);
+            loadedTiles_.erase(tile);
         }
-        world_.removeMapTileCollision(tileX, tileY);
-        completedCollisionKeys_.erase(tile->first);
-        terrainLoadedKeys_.erase(tile->first);
-        tile = loadedTiles_.erase(tile);
     }
     lastCenterTile_ = std::pair{centerX, centerY};
     lastLoadedGeometryTileKeys_ = std::move(loadedGeometryTileKeys);
@@ -449,11 +506,11 @@ void MapCollisionStreamer::waitForTileCollision(
 
     update(worldX, worldY, loadedGeometryTiles);
     while (true) {
-        if (failedTiles_.contains(key)) {
+        if (hasReachedRetryLimit(collisionRetries_, key)) {
             throw std::runtime_error("Spawn collision could not be built for tile (" +
                                      std::to_string(centerX) + "," + std::to_string(centerY) + ")");
         }
-        if (mapTile->hasTerrainFile && failedTerrainTiles_.contains(key)) {
+        if (mapTile->hasTerrainFile && hasReachedRetryLimit(terrainRetries_, key)) {
             throw std::runtime_error("Spawn terrain collision could not be loaded for tile (" +
                                      std::to_string(centerX) + "," + std::to_string(centerY) + ")");
         }
@@ -466,12 +523,29 @@ void MapCollisionStreamer::waitForTileCollision(
             std::unique_lock<std::mutex> lock(worker_->mutex);
             openbus::rendering::TraceScope blockedTrace("map_collision",
                                                         "MapCollisionStreamer.waitForWorkerResult");
-            worker_->condition.wait(lock, [this, key] {
+            const auto hasResult = [this, key] {
                 return worker_->stopping ||
                        std::any_of(
                            worker_->completed.begin(), worker_->completed.end(),
                            [key](const WorkerState::Result& result) { return result.key == key; });
-            });
+            };
+            std::optional<std::chrono::steady_clock::time_point> retryAt;
+            const auto collisionRetry = collisionRetries_.find(key);
+            if (collisionRetry != collisionRetries_.end() &&
+                collisionRetry->second.attempts < kMaximumBuildAttempts) {
+                retryAt = collisionRetry->second.retryAt;
+            }
+            const auto terrainRetry = terrainRetries_.find(key);
+            if (mapTile->hasTerrainFile && terrainRetry != terrainRetries_.end() &&
+                terrainRetry->second.attempts < kMaximumBuildAttempts &&
+                (!retryAt || terrainRetry->second.retryAt < *retryAt)) {
+                retryAt = terrainRetry->second.retryAt;
+            }
+            if (retryAt && *retryAt > std::chrono::steady_clock::now()) {
+                worker_->condition.wait_until(lock, *retryAt, hasResult);
+            } else {
+                worker_->condition.wait(lock, hasResult);
+            }
             if (worker_->stopping) {
                 throw std::runtime_error(
                     "Map collision streaming stopped before spawn tile was ready");

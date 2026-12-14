@@ -1631,9 +1631,8 @@ void MapSceneLoader::indexMapContent() {
                                 segment.reversed = pathOffset.reversed;
                                 segment.pathLateralMeters = pathOffset.lateralMeters;
                                 segment.pathHeightMeters = pathOffset.heightMeters;
-                                segment.pathRules =
-                                    openbus::map::mapTrafficRulesForPath(spline.rules,
-                                                                        pathOffset.pathIndex);
+                                segment.pathRules = openbus::map::mapTrafficRulesForPath(
+                                    spline.rules, pathOffset.pathIndex);
                                 if (pathOffset.bidirectional) {
                                     impl_->railTrafficLaneNetwork.addSegment(segment);
                                     impl_->railTrafficLaneNetwork.addSegment(

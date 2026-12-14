@@ -400,6 +400,7 @@ class MapPassengerServiceRuntime {
     bool canCurrentPassengerAlightAt(const std::array<double, 3>& position) const;
     double alightingProgress() const noexcept;
     std::optional<std::size_t> alightingSeatIndex() const noexcept;
+    std::optional<std::size_t> alightingPathLinkIndex() const noexcept;
     double alightingProgressForSeat(std::size_t seatIndex) const noexcept;
     const std::vector<std::size_t>& queuedAlightingSeatIndices() const noexcept;
     std::optional<std::size_t> boardingPassengerModelIndex() const noexcept;
@@ -410,6 +411,7 @@ class MapPassengerServiceRuntime {
     std::optional<std::size_t>
     boardingPassengerModelIndexForSeat(std::size_t seatIndex) const noexcept;
     double boardingProgressForSeat(std::size_t seatIndex) const noexcept;
+    std::optional<std::size_t> boardingPathLinkIndexForSeat(std::size_t seatIndex) const noexcept;
     std::uint64_t passengerStopRequestSequence() const noexcept;
     bool hasUnrequestedPassengerStop(int stopId) const noexcept;
     void requestStopForPassengers(int stopId, double distanceMeters);

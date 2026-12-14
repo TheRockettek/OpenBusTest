@@ -2,6 +2,7 @@
 
 #include "core/Logger.h"
 #include "core/PerfTrace.h"
+#include "core/ThreadAffinity.h"
 #include "physics/RoadFeatures.h"
 
 #include <algorithm>
@@ -185,6 +186,7 @@ struct World::Impl {
     };
 
     OdeRuntime ode;
+    openbus::ThreadAffinity ownerThread;
     std::array<double, 3> physicsOrigin = {};
     dGeomID ground = nullptr;
     std::vector<dGeomID> roadGeometries;
@@ -208,6 +210,11 @@ struct World::Impl {
     std::unordered_set<dGeomID> poleCollisionContactsCurrent;
     std::unordered_map<dGeomID, PoleImpact> poleImpactsCurrent;
     std::uint64_t collisionRevision = 0;
+
+    void requireOwnerThread() const {
+        ownerThread.requireOwnerThread(
+            "Map collision mutation must run on the World owning thread");
+    }
 
     ~Impl() {
         if (ground) {
@@ -905,6 +912,7 @@ std::optional<double> World::raycastStatic(const std::array<double, 3>& origin,
 void World::addMapTileCollision(int tileX, int tileY, std::optional<TerrainCollisionGrid> terrain,
                                 std::vector<StaticCollisionMesh> staticCollision,
                                 std::vector<MapPoleCollision> poles) {
+    impl_->requireOwnerThread();
     const std::uint64_t key = mapTileKey(tileX, tileY);
     const auto [tile, inserted] = impl_->streamedTiles.try_emplace(key);
     if (!inserted) {
@@ -941,6 +949,7 @@ void World::addMapTileCollision(int tileX, int tileY, std::optional<TerrainColli
 void World::addMapTileStaticCollision(int tileX, int tileY,
                                       std::vector<StaticCollisionMesh> staticCollision,
                                       std::vector<MapPoleCollision> poles) {
+    impl_->requireOwnerThread();
     const auto tile = impl_->streamedTiles.find(mapTileKey(tileX, tileY));
     if (tile == impl_->streamedTiles.end()) {
         throw std::invalid_argument("Map tile collision must be published before static collision");
@@ -1001,6 +1010,7 @@ void World::addMapTileCollisionPrepared(int tileX, int tileY,
                                         std::optional<TerrainCollisionGrid> terrain,
                                         PreparedMapTileCollision&& staticCollision,
                                         std::vector<MapPoleCollision> poles) {
+    impl_->requireOwnerThread();
     if (!staticCollision.impl_) {
         throw std::invalid_argument("Prepared map collision data is empty");
     }
@@ -1040,6 +1050,7 @@ void World::addMapTileCollisionPrepared(int tileX, int tileY,
 void World::addMapTileStaticCollisionPrepared(int tileX, int tileY,
                                               PreparedMapTileCollision&& staticCollision,
                                               std::vector<MapPoleCollision> poles) {
+    impl_->requireOwnerThread();
     if (!staticCollision.impl_) {
         throw std::invalid_argument("Prepared map collision data is empty");
     }
@@ -1083,6 +1094,7 @@ void World::addMapTileStaticCollisionPrepared(int tileX, int tileY,
 }
 
 void World::addMapTileTerrainCollision(int tileX, int tileY, TerrainCollisionGrid terrain) {
+    impl_->requireOwnerThread();
     if (terrain.tileX != tileX || terrain.tileY != tileY) {
         throw std::invalid_argument("Map terrain collision tile coordinates do not match");
     }
@@ -1096,6 +1108,7 @@ void World::addMapTileTerrainCollision(int tileX, int tileY, TerrainCollisionGri
 }
 
 void World::removeMapTileCollision(int tileX, int tileY) {
+    impl_->requireOwnerThread();
     const auto tile = impl_->streamedTiles.find(mapTileKey(tileX, tileY));
     if (tile == impl_->streamedTiles.end()) {
         return;

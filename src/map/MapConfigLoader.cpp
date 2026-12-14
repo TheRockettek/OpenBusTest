@@ -1361,6 +1361,7 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
         "[version]",
         "[NextIDCode]",
         "[description]",
+        "[usrinfo]",
         "[worldcoordinates]",
         "[dynhelperactive]",
         "[realrail]",
@@ -1410,6 +1411,8 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
                     ignoredReason = "real-year offset is retained but not applied";
                 } else if (section == "[standarddepot]") {
                     ignoredReason = "standard depot is retained but not selected at runtime";
+                } else if (section == "[usrinfo]") {
+                    ignoredReason = "installation/user metadata is not consumed";
                 }
                 openbus::config::logConfigurationTagStatus(
                     "global.cfg", globalPath, sectionLine + 1, keyword,
@@ -1448,6 +1451,10 @@ MapDefinition loadMapDefinition(const std::filesystem::path& mapDirectory,
             }
             if (!foundEnd) {
                 throw std::runtime_error("Unterminated [description] in " + pathToUtf8(globalPath));
+            }
+        } else if (section == "[usrinfo]") {
+            while (cursor < lines.size() && !isSectionHeader(trim(lines[cursor]))) {
+                ++cursor;
             }
         } else if (section == "[worldcoordinates]") {
             definition.metadata.hasWorldCoordinates = true;
@@ -2085,6 +2092,39 @@ std::optional<double> mapTrafficDensityAtHour(const std::vector<MapTrafficDensit
 std::optional<double>
 mapGlobalTrafficDensityAtHour(const std::vector<MapTrafficDensityPoint>& schedule, double hour) {
     return evaluateTrafficDensityAtHour(schedule, hour, true);
+}
+
+std::size_t
+mapMaximumTrafficPopulationForDensitySchedule(std::size_t basePopulation,
+                                              const std::vector<MapTrafficDensityPoint>& schedule,
+                                              double densityMultiplier, double factorPercent) {
+    const auto populationForDensity = [&](std::optional<double> density) {
+        const std::optional<double> scaledDensity =
+            mapScaleTrafficDensityByPercent(density, factorPercent);
+        return mapTrafficPopulationForDensity(basePopulation,
+                                              scaledDensity.value_or(1.0) * densityMultiplier);
+    };
+    const std::size_t fallback = populationForDensity(std::nullopt);
+    if (schedule.empty() || !std::isfinite(schedule.front().hour) || schedule.front().hour < 0.0 ||
+        schedule.front().hour > 24.0) {
+        return fallback;
+    }
+
+    const std::optional<double> firstDensity =
+        mapGlobalTrafficDensityAtHour(schedule, schedule.front().hour);
+    if (!firstDensity.has_value()) {
+        return fallback;
+    }
+
+    std::size_t maximum = populationForDensity(firstDensity);
+    for (const MapTrafficDensityPoint& point : schedule) {
+        const std::optional<double> density = mapGlobalTrafficDensityAtHour(schedule, point.hour);
+        if (!density.has_value()) {
+            return maximum;
+        }
+        maximum = std::max(maximum, populationForDensity(density));
+    }
+    return maximum;
 }
 
 std::optional<double> mapScaleTrafficDensityByPercent(std::optional<double> density,

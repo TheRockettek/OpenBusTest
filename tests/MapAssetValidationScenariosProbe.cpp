@@ -128,11 +128,10 @@ void verifyScenarios(const std::filesystem::path& root,
             "empty ground-texture sidecar suffix was ignored");
 
     const auto unsupportedSupportMap = root / "Maps" / "UnsupportedSupport";
-    write(unsupportedSupportMap / "global.cfg",
-          "[map]\n0\n0\ntile_0_0.map\n"
-          "[backgroundimage]\n0\n0\n0\n0\n0\n0\n"
-          "[ticketpack]\nTicketPacks\\unsupported.otp\n"
-          "[moneysystem]\nMoney\\unsupported.cfg\n");
+    write(unsupportedSupportMap / "global.cfg", "[map]\n0\n0\ntile_0_0.map\n"
+                                                "[backgroundimage]\n0\n\n0\n0\n0\n0\n"
+                                                "[ticketpack]\nTicketPacks\\unsupported.otp\n"
+                                                "[moneysystem]\nMoney\\unsupported.cfg\n");
     write(unsupportedSupportMap / "tile_0_0.map", "[version]\n14\n[terrain]\n");
     write(unsupportedSupportMap / "tile_0_0.map.terrain", validTerrain);
     write(root / "TicketPacks" / "unsupported.otp",
@@ -141,33 +140,78 @@ void verifyScenarios(const std::filesystem::path& root,
           "[currency]\nCredits\n2\n[future_currency_section]\nFuture payload\n");
     const auto unsupportedSupportReport =
         openbus::map::validateMapAssets(unsupportedSupportMap, root);
-    require(std::any_of(unsupportedSupportReport.findings.begin(),
-                        unsupportedSupportReport.findings.end(), [&](const auto& finding) {
+    require(
+        std::any_of(unsupportedSupportReport.findings.begin(),
+                    unsupportedSupportReport.findings.end(),
+                    [&](const auto& finding) {
+                        return finding.unsupported && finding.category == "unsupported section" &&
+                               finding.source == root / "TicketPacks" / "unsupported.otp" &&
+                               finding.reference == "future_ticket_section";
+                    }) &&
+            std::any_of(unsupportedSupportReport.findings.begin(),
+                        unsupportedSupportReport.findings.end(),
+                        [&](const auto& finding) {
                             return finding.unsupported &&
                                    finding.category == "unsupported section" &&
-                                   finding.source == root / "TicketPacks" / "unsupported.otp" &&
-                                   finding.reference == "future_ticket_section";
+                                   finding.source == root / "Money" / "unsupported.cfg" &&
+                                   finding.reference == "future_currency_section";
                         }) &&
-                std::any_of(unsupportedSupportReport.findings.begin(),
-                            unsupportedSupportReport.findings.end(),
-                            [&](const auto& finding) {
-                                return finding.unsupported &&
-                                       finding.category == "unsupported section" &&
-                                       finding.source == root / "Money" / "unsupported.cfg" &&
-                                       finding.reference == "future_currency_section";
-                            }) &&
-                std::any_of(unsupportedSupportReport.findings.begin(),
-                            unsupportedSupportReport.findings.end(),
-                            [&](const auto& finding) {
-                                return finding.unsupported &&
-                                       finding.category == "unsupported section" &&
-                                       finding.source ==
-                                           unsupportedSupportMap / "global.cfg" &&
-                                       finding.reference == "backgroundimage" &&
-                                       finding.detail.find("asset references are not interpreted") !=
-                                           std::string::npos;
-                            }),
-            "unsupported support-config or unchecked background-image references were not reported");
+            std::any_of(
+                unsupportedSupportReport.findings.begin(), unsupportedSupportReport.findings.end(),
+                [&](const auto& finding) {
+                    return finding.unsupported && finding.category == "unsupported section" &&
+                           finding.source == unsupportedSupportMap / "global.cfg" &&
+                           finding.reference == "backgroundimage" &&
+                           finding.detail.find("rendering is not implemented") != std::string::npos;
+                }),
+        "unsupported support-config or background-image rendering status was not reported");
+
+    const auto backgroundImageMap = root / "Maps" / "BackgroundImage";
+    const auto backgroundImagePath = root / "External" / "map-background.bmp";
+    write(backgroundImageMap / "global.cfg", "[map]\n0\n0\ntile_0_0.map\n[backgroundimage]\n0\n" +
+                                                 openbus::pathToUtf8(backgroundImagePath) +
+                                                 "\n100\n100\n0\n0\n");
+    write(backgroundImageMap / "tile_0_0.map", "[version]\n14\n[terrain]\n");
+    write(backgroundImageMap / "tile_0_0.map.terrain", validTerrain);
+    write(backgroundImagePath, onePixelBmp());
+    const auto backgroundImageReport = openbus::map::validateMapAssets(backgroundImageMap, root);
+    require(std::find(backgroundImageReport.sourceFiles.begin(),
+                      backgroundImageReport.sourceFiles.end(),
+                      std::filesystem::absolute(backgroundImagePath).lexically_normal()) !=
+                    backgroundImageReport.sourceFiles.end() &&
+                std::none_of(
+                    backgroundImageReport.findings.begin(), backgroundImageReport.findings.end(),
+                    [](const auto& finding) { return finding.category == "background image"; }),
+            "absolute background-image path was not resolved, decoded, and inventoried");
+    std::filesystem::remove(backgroundImagePath);
+    const auto missingBackgroundImageReport =
+        openbus::map::validateMapAssets(backgroundImageMap, root);
+    require(std::any_of(missingBackgroundImageReport.findings.begin(),
+                        missingBackgroundImageReport.findings.end(),
+                        [&](const auto& finding) {
+                            return finding.category == "background image" &&
+                                   finding.reference == openbus::pathToUtf8(backgroundImagePath) &&
+                                   finding.detail == "Referenced file was not found";
+                        }),
+            "missing background-image path was not reported");
+
+    const auto relativeBackgroundImageMap = root / "Maps" / "RelativeBackgroundImage";
+    const auto relativeBackgroundImagePath = relativeBackgroundImageMap / "map-background.bmp";
+    write(relativeBackgroundImageMap / "global.cfg",
+          "[map]\n0\n0\ntile_0_0.map\n[backgroundimage]\n0\nmap-background.bmp\n100\n100\n0\n0\n");
+    write(relativeBackgroundImageMap / "tile_0_0.map", "[version]\n14\n[terrain]\n");
+    write(relativeBackgroundImageMap / "tile_0_0.map.terrain", validTerrain);
+    write(relativeBackgroundImagePath, onePixelBmp());
+    const auto relativeBackgroundImageReport =
+        openbus::map::validateMapAssets(relativeBackgroundImageMap, root);
+    require(std::any_of(relativeBackgroundImageReport.findings.begin(),
+                        relativeBackgroundImageReport.findings.end(),
+                        [](const auto& finding) {
+                            return finding.category == "background image" &&
+                                   finding.detail.find("search roots are unverified") !=
+                                       std::string::npos;
+                        }),
+            "relative background-image path was resolved using an unverified root");
 
     const auto malformedSourceMap = root / "Maps" / "MalformedSourceInventory";
     write(malformedSourceMap / "global.cfg",
@@ -177,8 +221,7 @@ void verifyScenarios(const std::filesystem::path& root,
     write(malformedSourceMap / "tile_0_0.map.terrain", "bad terrain");
     write(malformedSourceMap / "tile_0_0.map.water", "bad water");
     write(malformedSourceMap / "tile_0_0.map.LM.bmp", "bad bitmap");
-    const auto malformedSourceReport =
-        openbus::map::validateMapAssets(malformedSourceMap, root);
+    const auto malformedSourceReport = openbus::map::validateMapAssets(malformedSourceMap, root);
     const auto hasSourcePath = [&](const std::filesystem::path& path) {
         return std::any_of(malformedSourceReport.sourceFiles.begin(),
                            malformedSourceReport.sourceFiles.end(), [&](const auto& source) {

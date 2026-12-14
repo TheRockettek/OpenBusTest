@@ -1,5 +1,6 @@
 #pragma once
 
+#include "core/ThreadAffinity.h"
 #include "map/MapCoordinates.h"
 #include "map/MapRoadGeometry.h"
 #include "map/MapTileWindow.h"
@@ -59,15 +60,15 @@ class DiligentMapTileSet final {
     // free slots in the four-job worker limit. Call regularly to keep the requested window moving.
     // Uploads therefore stay on the renderer thread, and preparation failures are rethrown.
     std::size_t publishReadyTerrainTiles(std::size_t maxPublications = 1);
-    [[nodiscard]] bool terrainWindowReady() const noexcept;
+    [[nodiscard]] bool terrainWindowReady() const;
     void removeTile(int tileX, int tileY);
     void updateActiveTiles(double worldX, double worldY, int radius);
     // Keeps up to maxInactiveTiles recently used tiles within one tile of the requested window.
     // Excess assets are removed incrementally on the calling (renderer) thread.
     std::size_t removeInactiveTiles(std::size_t maxInactiveTiles = 8, std::size_t maxRemovals = 1);
 
-    [[nodiscard]] std::size_t tileCount() const noexcept;
-    [[nodiscard]] std::span<const DiligentMapTileAsset* const> activeTiles() const noexcept;
+    [[nodiscard]] std::size_t tileCount() const;
+    [[nodiscard]] std::span<const DiligentMapTileAsset* const> activeTiles() const;
 
     // Draws terrain in tile/layer order and sorts transparent water/road batches by projected
     // depth. Supplying both motionFrame and motionHistory derives previous clip transforms per
@@ -153,7 +154,9 @@ class DiligentMapTileSet final {
         const openbus::map::MapRoadConnectionIndex* roadConnections, bool distant = false);
     void addPreparedTerrainTile(PreparedTerrainTile&& prepared);
     std::size_t schedulePendingTerrainTiles();
+    void requireOwnerThread() const;
 
+    openbus::ThreadAffinity ownerThread_;
     Diligent::IRenderDevice& device_;
     openbus::map::MapCoordinates coordinates_;
     bool generateMipmaps_;

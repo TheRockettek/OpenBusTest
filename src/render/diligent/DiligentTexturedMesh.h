@@ -113,6 +113,8 @@ struct DiligentMaterialState {
     std::array<float, 4> baseColor = {1.0F, 1.0F, 1.0F, 1.0F};
     std::array<float, 2> textureScale = {1.0F, 1.0F};
     std::array<float, 2> textureOffset = {0.0F, 0.0F};
+    // Positive OMSI texture-detail factors map to mip bias with log2(factor).
+    float textureDetailLodBias = 0.0F;
     bool textureAlphaOnly = false;
     std::array<float, 3> specularColor = {};
     // Per-channel mask that restores the unlit base color after directional shading.

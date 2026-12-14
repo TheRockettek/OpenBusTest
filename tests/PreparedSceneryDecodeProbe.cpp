@@ -90,13 +90,68 @@ void checkMetadataOnlyPreparation() {
             "Metadata-only preparation did not retain scenery-object behavior");
 }
 
+void checkMouseEventPreparation() {
+    const std::filesystem::path root =
+        openbus::probe::makeProbeDirectory("openbus-scenery-mouse-event", false);
+    struct Cleanup {
+        std::filesystem::path path;
+        ~Cleanup() { openbus::probe::removeProbeDirectory(path); }
+    } cleanup{root};
+
+    const std::filesystem::path configPath = root / "interactive.sco";
+    const std::filesystem::path modelPath = root / "model.cfg";
+    const std::filesystem::path meshPath = root / "panel.x";
+    {
+        std::ofstream config(configPath, std::ios::binary);
+        config << "[model]\nmodel.cfg\n";
+        require(static_cast<bool>(config), "Failed to write interactive scenery configuration");
+
+        std::ofstream model(modelPath, std::ios::binary);
+        model << "[mesh]\npanel.x\n[mouseevent]\nCabinButton\n";
+        require(static_cast<bool>(model), "Failed to write interactive model configuration");
+
+        std::ofstream mesh(meshPath, std::ios::binary);
+        mesh << "xof 0303txt 0032\n"
+                "Frame Root {\n"
+                "  Mesh {\n"
+                "    3;\n"
+                "    0.0; 0.0; 0.0;,\n"
+                "    1.0; 0.0; 0.0;,\n"
+                "    0.0; 1.0; 0.0;;\n"
+                "    1;\n"
+                "    3; 0, 1, 2;;\n"
+                "    MeshMaterialList {\n"
+                "      1;\n"
+                "      1;\n"
+                "      0;\n"
+                "      Material Panel {\n"
+                "        1.0; 1.0; 1.0; 1.0;;\n"
+                "        8.0;\n"
+                "        0.0; 0.0; 0.0;;\n"
+                "        0.0; 0.0; 0.0;;\n"
+                "      }\n"
+                "    }\n"
+                "  }\n"
+                "}\n";
+        require(static_cast<bool>(mesh), "Failed to write interactive scenery mesh");
+    }
+
+    SharedMapTextureImages textureImages;
+    const PreparedSceneryAsset prepared =
+        openbus::rendering::prepareSceneryAsset(configPath, root, textureImages);
+    require(prepared.batches.size() == 1 &&
+                prepared.batches.front().batch.mouseEvent == "cabinbutton",
+            "Scenery mouse-event metadata did not reach its prepared material batch");
+}
+
 } // namespace
 
 int main() {
     try {
         checkPathOnlyPreparation();
         checkMetadataOnlyPreparation();
-        std::cout << "Path-only scenery preparation resolved texture paths without decoding\n";
+        checkMouseEventPreparation();
+        std::cout << "Prepared scenery decode and mouse-event metadata checks passed\n";
         return 0;
     } catch (const std::exception& error) {
         std::cerr << "Prepared scenery decode probe failed: " << error.what() << '\n';

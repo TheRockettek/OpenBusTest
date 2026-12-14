@@ -70,6 +70,26 @@ struct PassengerState {
         }
         return section.firstPathLinkIndex + localLinkIndex;
     }
+    [[nodiscard]] const std::vector<std::string>*
+    stepSoundPackForPathLink(std::size_t globalLinkIndex) const noexcept {
+        for (const PassengerCabinSection& section : sections) {
+            const VehicleConfig& config = section.definition->vehicleConfiguration;
+            if (globalLinkIndex < section.firstPathLinkIndex) {
+                continue;
+            }
+            const std::size_t localLinkIndex = globalLinkIndex - section.firstPathLinkIndex;
+            if (localLinkIndex >= config.passengerPathLinks.size()) {
+                continue;
+            }
+            const int packIndex = config.passengerPathLinks[localLinkIndex].stepSoundPackIndex;
+            if (packIndex < 0 ||
+                static_cast<std::size_t>(packIndex) >= config.passengerStepSoundPacks.size()) {
+                return nullptr;
+            }
+            return &config.passengerStepSoundPacks[static_cast<std::size_t>(packIndex)];
+        }
+        return nullptr;
+    }
     void bindSectionVehicle(std::size_t sectionIndex, Vehicle* vehicle) {
         sections.at(sectionIndex).vehicle = vehicle;
     }

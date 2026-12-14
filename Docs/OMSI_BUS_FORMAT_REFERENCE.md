@@ -383,12 +383,19 @@ orientation and exact limit parity remain unverified.
 ### `[couple_back]`
 
 References or configures a vehicle coupled behind the current vehicle. A
-filename and boolean are common, but optional family-specific lines may follow.
+filename and boolean are common. Installed AEG comments label the boolean as
+`reverse`; the installed examples inspected here use `false`, and a scan of
+installed `.bus` files found no `true` records. OpenBus retains this flag but
+does not apply reverse-orientation behavior. Optional family-specific lines may
+follow.
 
 ### `[couple_front_open_for_sound]`
 
 Marker enabling front-coupling sound behaviour. Some files place explanatory
-text after the keyword; it has no universal numeric payload.
+text after the keyword; it has no universal numeric payload. OpenBus retains
+the marker and makes a spawned player rear section follow the player's current
+interior/exterior sound viewpoint. Separate listener simulation, AI coupling
+sound propagation, and native gain/timing parity remain unverified.
 
 ### `[control_cable_front]` and `[control_cable_back]`
 
@@ -399,14 +406,16 @@ common five-line record is:
 2. Cable number
 3. Local read-variable identifier (receives the connected contact's signal)
 4. Local write-variable identifier (drives the connected contact's signal)
-5. Coupling variable identifier (must be `1` for the electrical contact to be active)
+5. Coupling variable identifier (the installed AEG example documents values above `0.5`
+   as active)
 
 `L` on one vehicle connects to `R` on the other; `C` connects centre cables.
 Cable numbers must match. A front/back pair transfers each endpoint's write
 value to the other endpoint's read variable; inactive or unmatched contacts
-read as zero. Community documentation describes this field behavior, but the
-installed OMSI executable's current Ghidra analysis has not resolved code
-references for these keyword strings.
+read as zero. The installed `Vehicles/AEG oldtimer205/AEG.bus` comments
+document this pairing, variable direction, and the `>0.5` connection threshold.
+This is installed-asset comment evidence, not an independently verified
+executable decompilation.
 
 ### `[new_attachment]`
 

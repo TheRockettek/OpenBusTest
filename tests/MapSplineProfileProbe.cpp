@@ -318,6 +318,7 @@ void runInstalledProfileSmoke(const std::filesystem::path& path) {
             ++renderableSections;
         }
     }
+    Logger::Flush();
     std::cout << "profile strips: " << profile.sections.size()
               << ", renderable: " << renderableSections << ", fewer than two points: "
               << shortSections << ", invalid texture index: " << invalidTextureSections << '\n';

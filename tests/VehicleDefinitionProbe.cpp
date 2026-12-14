@@ -123,7 +123,7 @@ int main() {
                      "[paths]\nmodel/paths.cfg\n"
                      "[cog]\n0.1\n0\n1.2\n"
                      "[rot_pnt_long]\n-2\n"
-                     "[rowdy_factor]\n0.5\n"
+                     "[rowdy_factor]\n0.5\n0.5\n"
                      "[unknown_probe_keyword]\n";
     vehicleConfig.close();
 
@@ -173,7 +173,7 @@ int main() {
             std::string::npos &&
         log.find("Configuration tag [pathpnt] recognized and active") !=
             std::string::npos &&
-        log.find("Configuration tag [stepsoundpack] recognized but ignored") !=
+        log.find("Configuration tag [stepsoundpack] recognized and active") !=
             std::string::npos &&
         log.find("Configuration tag [next_roomheight] recognized but ignored") !=
             std::string::npos &&
@@ -201,6 +201,14 @@ int main() {
         std::cerr << "Shared vehicle definition probe failed: loaded=" << loaded
                   << ", diagnosticsLogged=" << diagnosticsLogged
                   << ", nestedModelRootResolved=" << nestedModelRootResolved << '\n';
+        for (const ConfigurationDiagnostic& diagnostic :
+             definition->vehicleConfiguration.diagnostics.entries) {
+            std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
+        for (const ConfigurationDiagnostic& diagnostic :
+             definition->modelConfiguration.diagnostics.entries) {
+            std::cerr << "model " << diagnostic.keyword << ": " << diagnostic.message << '\n';
+        }
         return 1;
     }
     return 0;

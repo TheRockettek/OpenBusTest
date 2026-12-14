@@ -124,6 +124,7 @@ bool isKnownKeyword(const std::string& keyword) {
                                                              "entries",
                                                              "usescripttexture",
                                                              "usetexttexture",
+                                                             "usrinfo",
                                                              "vfdmaxmin",
                                                              "viewpoint",
                                                              "visible"};
@@ -186,6 +187,9 @@ bool isCompatibilityOnlyKeyword(const std::string& keyword) {
 }
 
 const char* ignoredKeywordReason(const std::string& keyword) {
+    if (keyword == "usrinfo") {
+        return "installation/user metadata is not consumed";
+    }
     if (isCompatibilityOnlyKeyword(keyword)) {
         return "recognized configuration record is not applied by the model loader";
     }
@@ -583,6 +587,10 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             ignoredReason == nullptr ? openbus::config::ConfigurationTagStatus::Active
                                      : openbus::config::ConfigurationTagStatus::Ignored,
             ignoredReason == nullptr ? "model CFG record has runtime handling" : ignoredReason);
+        if (keyword == "usrinfo") {
+            reader.skipSectionPayload();
+            continue;
+        }
         if (isCompatibilityOnlyKeyword(keyword)) {
             continue;
         }
@@ -1525,7 +1533,6 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             }
             continue;
         }
-        // [tex_detail_factor]: one numeric texture-detail blend factor.
         if (keyword == "detail_factor") {
             double value = 0.0;
             if (readDoubleValue(reader, keyword, value, result.diagnostics)) {
@@ -1541,10 +1548,15 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
         if (keyword == "tex_detail_factor") {
             double value = 0.0;
             if (readDoubleValue(reader, keyword, value, result.diagnostics)) {
-                result.textureDetailFactor = value;
-                result.diagnostics.warning(
-                    line.number, keyword,
-                    "factor retained; texture-detail rendering is not implemented");
+                if (value <= 0.0) {
+                    result.diagnostics.error(line.number, keyword,
+                                             "expected a finite value greater than zero");
+                } else {
+                    result.textureDetailFactor = value;
+                    result.diagnostics.warning(
+                        line.number, keyword,
+                        "factor retained; texture-detail rendering is not implemented");
+                }
             }
             continue;
         }
@@ -1579,11 +1591,43 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 }
                 record.payload.push_back(value.raw);
             }
+            if (keyword == "entries") {
+                bool hasCount = false;
+                bool validCount = true;
+                int declaredCount = 0;
+                std::size_t actualCount = 0;
+                for (const std::string& rawValue : record.payload) {
+                    const std::string valueText = trim(rawValue);
+                    if (valueText.empty()) {
+                        continue;
+                    }
+                    if (!hasCount) {
+                        hasCount = true;
+                        if (!parseInt(valueText, declaredCount) || declaredCount < 0) {
+                            result.diagnostics.error(line.number, keyword,
+                                                     "expected a non-negative entry count");
+                            validCount = false;
+                            break;
+                        }
+                    } else {
+                        ++actualCount;
+                    }
+                }
+                if (validCount && !hasCount) {
+                    result.diagnostics.error(line.number, keyword, "missing entry count");
+                } else if (validCount && actualCount != static_cast<std::size_t>(declaredCount)) {
+                    result.diagnostics.error(
+                        line.number, keyword,
+                        "declared entry count does not match the number of entries");
+                }
+            }
             result.textureChangeRecords.push_back(std::move(record));
             result.diagnostics.warning(
                 line.number, keyword,
-                "payload retained; texture-change count validation and replacement are not "
-                "implemented");
+                keyword == "entries"
+                    ? "payload retained; texture replacement is not implemented"
+                    : "payload retained; texture-change count validation and replacement are "
+                      "not implemented");
             continue;
         }
         // [ctc]: template name and source texture path, with an optional mode flag.

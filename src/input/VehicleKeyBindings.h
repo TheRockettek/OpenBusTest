@@ -16,6 +16,11 @@ namespace openbus::input {
 
 [[nodiscard]] const VehicleKeyBinding* findVehicleKeyBinding(const char* action);
 
+// Game actions currently supported by OpenBus, with native [game]/[entry]
+// assignments overriding the defaults.
+[[nodiscard]] const std::vector<VehicleKeyBinding>& gameKeyBindings();
+[[nodiscard]] const VehicleKeyBinding* findGameKeyBinding(const char* action);
+
 [[nodiscard]] bool vehicleBindingPressed(GLFWwindow* window, const VehicleKeyBinding& binding);
 
 } // namespace openbus::input

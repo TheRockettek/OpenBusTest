@@ -25,6 +25,7 @@ struct MapAssetValidationReport {
     std::size_t tilesScanned = 0;
     // This first-stage scan does not yet cover all transitive or chrono dependencies.
     bool complete = false;
+    bool cancelled = false;
     std::size_t chronoTilesScanned = 0;
     std::size_t chronoCombinedTilesScanned = 0;
     std::size_t chronoTimetableDatesScanned = 0;
@@ -38,6 +39,8 @@ struct MapAssetValidationProgress {
 
 struct MapAssetValidationOptions {
     std::function<void(const MapAssetValidationProgress&)> onProgress;
+    // Called on the scanning thread at progress checkpoints; the callback must be thread-safe.
+    std::function<bool()> shouldCancel;
 };
 
 MapAssetValidationReport validateMapAssets(const std::filesystem::path& mapDirectory,

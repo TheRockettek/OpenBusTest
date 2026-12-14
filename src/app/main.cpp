@@ -15,6 +15,7 @@
 #include "core/Utf8Path.h"
 #include "app/RenderLoop.h"
 #include "app/GameControlApi.h"
+#include "app/RenderBenchmarkStats.h"
 #include "app/SteamPresence.h"
 #include "app/vehicle/Vehicle.h"
 #include "render/CameraMath.h"
@@ -119,38 +120,6 @@ double nonnegativeEnvironmentDouble(const char* name, double fallback, double ma
         return fallback;
     }
     return std::min(parsed, maximum);
-}
-
-std::size_t
-maximumMapTrafficPopulation(std::size_t basePopulation,
-                            const std::vector<openbus::map::MapTrafficDensityPoint>& schedule,
-                            double densityMultiplier, double factorPercent = 100.0) {
-    const auto populationForDensity = [&](std::optional<double> density) {
-        const std::optional<double> scaledDensity =
-            openbus::map::mapScaleTrafficDensityByPercent(density, factorPercent);
-        return openbus::map::mapTrafficPopulationForDensity(
-            basePopulation, scaledDensity.value_or(1.0) * densityMultiplier);
-    };
-    const std::size_t fallback = populationForDensity(std::nullopt);
-    if (schedule.empty() || !std::isfinite(schedule.front().hour) || schedule.front().hour < 0.0 ||
-        schedule.front().hour > 24.0) {
-        return fallback;
-    }
-    const std::optional<double> firstDensity =
-        openbus::map::mapGlobalTrafficDensityAtHour(schedule, schedule.front().hour);
-    if (!firstDensity.has_value()) {
-        return fallback;
-    }
-    std::size_t maximum = populationForDensity(firstDensity);
-    for (const openbus::map::MapTrafficDensityPoint& point : schedule) {
-        const std::optional<double> density =
-            openbus::map::mapGlobalTrafficDensityAtHour(schedule, point.hour);
-        if (!density.has_value()) {
-            return maximum;
-        }
-        maximum = std::max(maximum, populationForDensity(density));
-    }
-    return maximum;
 }
 
 std::size_t mapTrafficPopulationForTestDensity(std::size_t basePopulation,
@@ -1257,6 +1226,7 @@ int main() {
                         rearConfigPath, modelConfigurationPathForBusFromConfig(rearConfigPath),
                         rearPlacement, loadingPolicy, false, {}, false);
                     rear.frontVehicle = &frontVehicle;
+                    rear.vehicle->usePlayerSoundViewpoint = rear.vehicle->coupleFrontOpenForSound;
                     rear.vehicle->setOdeSimulation(*rear.simulation);
                     rear.vehicle->setPassengerMassSimulation(*rear.simulation);
                     rear.vehicle->wheelsFromOde = true;
@@ -1472,10 +1442,11 @@ int main() {
                             roadVehiclePoolCount += groupPopulation.populationCount;
                         }
                     } else {
-                        roadVehiclePoolCount = maximumMapTrafficPopulation(
-                            static_cast<std::size_t>(mapAiBaseCount),
-                            mapDefinition.aiTraffic.roadDensity, mapTrafficDensityMultiplier,
-                            mapDefinition.metadata.aiMaxCountRandomPercent);
+                        roadVehiclePoolCount =
+                            openbus::map::mapMaximumTrafficPopulationForDensitySchedule(
+                                static_cast<std::size_t>(mapAiBaseCount),
+                                mapDefinition.aiTraffic.roadDensity, mapTrafficDensityMultiplier,
+                                mapDefinition.metadata.aiMaxCountRandomPercent);
                     }
                     const std::vector<openbus::map::MapAiRoadVehicle> aiRoadVehicles =
                         openbus::map::mapAiRoadVehiclesForPool(mapDefinition.aiTraffic);
@@ -2120,10 +2091,11 @@ int main() {
                     const std::size_t targetHumanCount = mapTrafficPopulationForTestDensity(
                         static_cast<std::size_t>(mapHumanBaseCount), passengerDensity,
                         mapTrafficDensityMultiplier);
-                    const std::size_t humanPoolCount = maximumMapTrafficPopulation(
-                        static_cast<std::size_t>(mapHumanBaseCount),
-                        mapDefinition.aiTraffic.passengerDensity, mapTrafficDensityMultiplier,
-                        mapDefinition.metadata.aiPassengerFactorPercent);
+                    const std::size_t humanPoolCount =
+                        openbus::map::mapMaximumTrafficPopulationForDensitySchedule(
+                            static_cast<std::size_t>(mapHumanBaseCount),
+                            mapDefinition.aiTraffic.passengerDensity, mapTrafficDensityMultiplier,
+                            mapDefinition.metadata.aiPassengerFactorPercent);
                     const std::vector<int> humanSplineIds =
                         renderer.trafficSplineIds(openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN);
                     struct HumanModel {
@@ -2452,14 +2424,36 @@ int main() {
                     {
                         openbus::rendering::TraceScope measurement("benchmark",
                                                                    "Benchmark.measure");
+                        std::vector<openbus::app::RenderBenchmarkStats> phaseFrameStats(
+                            phases.size());
+                        for (auto& stats : phaseFrameStats) {
+                            stats.reserve(static_cast<std::size_t>(phaseFrames) *
+                                          static_cast<std::size_t>(phaseRepeats));
+                        }
                         for (int repeat = 0; repeat < phaseRepeats; ++repeat) {
-                            for (const RenderBenchmarkPhase phase : phases) {
+                            for (std::size_t phaseIndex = 0; phaseIndex < phases.size();
+                                 ++phaseIndex) {
+                                const RenderBenchmarkPhase phase = phases[phaseIndex];
                                 openbus::rendering::TraceScope phaseTrace(
                                     "benchmark", benchmarkPhaseName(phase));
                                 for (int frame = 0; frame < phaseFrames; ++frame) {
+                                    const auto frameStart = std::chrono::steady_clock::now();
                                     renderBenchmarkFrame(phase, frame, phaseFrames);
+                                    phaseFrameStats[phaseIndex].addFrame(
+                                        std::chrono::duration<double, std::milli>(
+                                            std::chrono::steady_clock::now() - frameStart)
+                                            .count());
                                 }
                             }
+                        }
+                        for (std::size_t phaseIndex = 0; phaseIndex < phases.size(); ++phaseIndex) {
+                            const auto frameSummary = phaseFrameStats[phaseIndex].summary();
+                            std::cout << "BENCHMARK_FRAME_STATS phase="
+                                      << benchmarkPhaseName(phases[phaseIndex])
+                                      << " frames=" << frameSummary.frameCount
+                                      << " p50_ms=" << frameSummary.p50Milliseconds
+                                      << " p95_ms=" << frameSummary.p95Milliseconds
+                                      << " p99_ms=" << frameSummary.p99Milliseconds << '\n';
                         }
                     }
                     std::cout << "BENCHMARK_CLICK_TARGET="

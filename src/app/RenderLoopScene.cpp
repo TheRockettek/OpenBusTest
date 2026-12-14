@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdint>
 #include <numbers>
+#include <utility>
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
 struct RenderLoop::DiligentDirectionalShadowRefresh {
     struct ScenerySource {
@@ -333,67 +334,6 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     }
     cameraSetupTrace.finish();
 
-    const auto releaseMouseEvent = [this](const std::string& event) {
-        if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
-            playerVehicle_->scripts->invokeMouseRelease(event);
-        }
-    };
-    const auto dragMouseEvent = [this](const std::string& event, double deltaX, double deltaY,
-                                       double cursorX, double cursorY) {
-        if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
-            playerVehicle_->scripts->invokeMouseDrag(
-                event, static_cast<float>(deltaX), static_cast<float>(deltaY),
-                static_cast<float>(cursorX), static_cast<float>(cursorY));
-        }
-    };
-    const bool mouseInteractionEnabled = mouseInteractionPending_ && !paused_ &&
-                                         !gameMouseInputCaptured_ && !mouseControlEnabled_ &&
-                                         !mouseLookEnabled_ && !freeCameraEnabled_ &&
-                                         playerVehicle_ != nullptr && playerVehicle_->scripts;
-    if (!mouseInteractionEnabled) {
-        mouseInteraction_.cancel(releaseMouseEvent);
-        pendingMouseClick_ = false;
-    } else if (pendingMouseClick_ || (mouseInteraction_.active() && leftMousePressed_)) {
-        int windowWidth = 0;
-        int windowHeight = 0;
-        glfwGetWindowSize(window_, &windowWidth, &windowHeight);
-        if (windowWidth <= 0 || windowHeight <= 0) {
-            gameLog.Warning("Cannot process vehicle mouse interaction with a zero-sized window");
-            mouseInteraction_.cancel(releaseMouseEvent);
-            pendingMouseClick_ = false;
-        } else {
-            const double scaleX = static_cast<double>(framebufferWidth_) / windowWidth;
-            const double scaleY = static_cast<double>(framebufferHeight_) / windowHeight;
-            if (pendingMouseClick_) {
-                // Picking applies modelOffsetZ itself; pass the vehicle root pose only.
-                const Matrix4 playerRootTransform = openbus::rendering::multiplyMatrix4(
-                    vehicleWorldTransform(*playerVehicle_),
-                    openbus::rendering::translationMatrix(
-                        {0.0, 0.0, -playerVehicle_->modelOffsetZ}));
-                const Matrix4 playerModelView =
-                    openbus::rendering::multiplyMatrix4(view, playerRootTransform);
-                const std::string event = playerVehicle_->mouseEventAt(
-                    pendingMouseClickX_ * scaleX, pendingMouseClickY_ * scaleY, framebufferWidth_,
-                    framebufferHeight_, playerContext, playerModelView, projection);
-                mouseInteraction_.press(
-                    event, pendingMouseClickX_, pendingMouseClickY_,
-                    [this](const std::string& pressedEvent) {
-                        if (playerVehicle_ != nullptr) {
-                            static_cast<void>(playerVehicle_->handleMouseClick(pressedEvent));
-                        }
-                    },
-                    releaseMouseEvent);
-                pendingMouseClick_ = false;
-            } else {
-                mouseInteraction_.update(true, true, previousCursorX_, previousCursorY_,
-                                         dragMouseEvent, releaseMouseEvent);
-            }
-        }
-    } else if (mouseInteraction_.active()) {
-        mouseInteraction_.update(true, false, 0.0, 0.0, dragMouseEvent, releaseMouseEvent);
-    }
-    mouseInteractionPending_ = false;
-
     openbus::rendering::TraceScope reflectionSetupTrace(
         "render", "RenderLoop::drawDiligentScene.configureReflections");
     openbus::rendering::TraceScope reflectionRequirementsTrace(
@@ -545,6 +485,193 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         diligentMapSceneryUpdateCache_ != nullptr ? *diligentMapSceneryUpdateCache_
                                                   : emptySceneryUpdate;
     mapResourceTrace.finish();
+
+    const bool clickableHoverEnabled =
+        window_ != nullptr && !paused_ && !pauseMenuOpen_ && !mainMenuGraphicsOpen_ &&
+        !displayPreviewPending_ && !debugMenuOpen_ && !openPlayerTimetablePopup_ &&
+        !gameMouseInputCaptured_ && !mouseControlEnabled_ && !mouseLookEnabled_ &&
+        !freeCameraEnabled_ && playerVehicle_ != nullptr &&
+        (playerVehicle_->scripts || mapRenderer_ != nullptr);
+    if (!clickableHoverEnabled) {
+        clickableHoverCacheValid_ = false;
+        clickableHoverCacheHit_ = false;
+        if (window_ != nullptr && !mouseLookEnabled_) {
+            glfwSetCursor(window_, nullptr);
+        }
+    } else {
+        double cursorX = 0.0;
+        double cursorY = 0.0;
+        int windowWidth = 0;
+        int windowHeight = 0;
+        glfwGetCursorPos(window_, &cursorX, &cursorY);
+        glfwGetWindowSize(window_, &windowWidth, &windowHeight);
+        const double scaleX =
+            windowWidth > 0 ? static_cast<double>(framebufferWidth_) / windowWidth : 0.0;
+        const double scaleY =
+            windowHeight > 0 ? static_cast<double>(framebufferHeight_) / windowHeight : 0.0;
+        const double framebufferCursorX = cursorX * scaleX;
+        const double framebufferCursorY = cursorY * scaleY;
+        const int context = static_cast<int>(playerContext);
+        const std::uint64_t sceneryRevision =
+            sceneryUpdate.hasPlacementSnapshotRevision
+                ? sceneryUpdate.placementSnapshotRevision
+                : static_cast<std::uint64_t>(sceneryUpdate.placements.size());
+        const double now = glfwGetTime();
+        const bool cacheMatches =
+            clickableHoverCacheValid_ && framebufferWidth_ == clickableHoverCacheWidth_ &&
+            framebufferHeight_ == clickableHoverCacheHeight_ &&
+            context == clickableHoverCacheContext_ &&
+            cameraView_ == clickableHoverCacheCameraView_ &&
+            playerVehicle_->diligentAssetGeneration == clickableHoverCacheRevision_ &&
+            sceneryRevision == clickableHoverCacheSceneryRevision_ &&
+            std::abs(cameraYaw_ - clickableHoverCacheCameraYaw_) <= 1.0e-8 &&
+            std::abs(cameraPitch_ - clickableHoverCacheCameraPitch_) <= 1.0e-8 &&
+            std::abs(viewLookYaw_ - clickableHoverCacheLookYaw_) <= 1.0e-8 &&
+            std::abs(viewLookPitch_ - clickableHoverCacheLookPitch_) <= 1.0e-8 &&
+            std::abs(framebufferCursorX - clickableHoverCacheX_) < 1.0 &&
+            std::abs(framebufferCursorY - clickableHoverCacheY_) < 1.0 &&
+            now - clickableHoverCacheTimestamp_ < clickableHoverRefreshInterval_;
+        if (!cacheMatches) {
+            clickableHoverCacheHit_ = false;
+            if (windowWidth > 0 && windowHeight > 0) {
+                double vehicleDepth = std::numeric_limits<double>::max();
+                bool vehicleHit = false;
+                if (playerVehicle_->scripts) {
+                    const Matrix4 playerRootTransform = openbus::rendering::multiplyMatrix4(
+                        vehicleWorldTransform(*playerVehicle_),
+                        openbus::rendering::translationMatrix(
+                            {0.0, 0.0, -playerVehicle_->modelOffsetZ}));
+                    const Matrix4 playerModelView =
+                        openbus::rendering::multiplyMatrix4(view, playerRootTransform);
+                    vehicleHit =
+                        !playerVehicle_
+                             ->mouseEventAt(framebufferCursorX, framebufferCursorY,
+                                            framebufferWidth_, framebufferHeight_, playerContext,
+                                            playerModelView, projection, &vehicleDepth)
+                             .empty();
+                }
+                const auto sceneryPick =
+                    mapRenderer_ != nullptr
+                        ? openbus::app::pickDiligentMapSceneryMouseEvent(
+                              sceneryUpdate, framebufferCursorX, framebufferCursorY,
+                              framebufferWidth_, framebufferHeight_, view, projection,
+                              cameraPosition)
+                        : std::nullopt;
+                clickableHoverCacheHit_ = vehicleHit || (sceneryPick.has_value() &&
+                                                         sceneryPick->viewDepth < vehicleDepth);
+            }
+            clickableHoverCacheValid_ = true;
+            clickableHoverCacheX_ = framebufferCursorX;
+            clickableHoverCacheY_ = framebufferCursorY;
+            clickableHoverCacheWidth_ = framebufferWidth_;
+            clickableHoverCacheHeight_ = framebufferHeight_;
+            clickableHoverCacheContext_ = context;
+            clickableHoverCacheCameraView_ = cameraView_;
+            clickableHoverCacheCameraYaw_ = cameraYaw_;
+            clickableHoverCacheCameraPitch_ = cameraPitch_;
+            clickableHoverCacheLookYaw_ = viewLookYaw_;
+            clickableHoverCacheLookPitch_ = viewLookPitch_;
+            clickableHoverCacheRevision_ = playerVehicle_->diligentAssetGeneration;
+            clickableHoverCacheSceneryRevision_ = sceneryRevision;
+            clickableHoverCacheTimestamp_ = now;
+        }
+        glfwSetCursor(window_, clickableHoverCacheHit_ ? clickableCursor_ : nullptr);
+    }
+
+    const auto releaseMouseEvent = [this](const std::string& event) {
+        const std::uint64_t sceneryMotionId = std::exchange(activeSceneryMouseMotionObjectId_, 0);
+        if (sceneryMotionId != 0) {
+            if (mapRenderer_ != nullptr) {
+                static_cast<void>(mapRenderer_->invokeSceneryMouseRelease(sceneryMotionId, event));
+            }
+        } else if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            playerVehicle_->scripts->invokeMouseRelease(event);
+        }
+    };
+    const auto dragMouseEvent = [this](const std::string& event, double deltaX, double deltaY,
+                                       double cursorX, double cursorY) {
+        if (activeSceneryMouseMotionObjectId_ != 0) {
+            if (mapRenderer_ != nullptr) {
+                static_cast<void>(mapRenderer_->invokeSceneryMouseDrag(
+                    activeSceneryMouseMotionObjectId_, event, static_cast<float>(deltaX),
+                    static_cast<float>(deltaY), static_cast<float>(cursorX),
+                    static_cast<float>(cursorY)));
+            }
+        } else if (playerVehicle_ != nullptr && playerVehicle_->scripts) {
+            playerVehicle_->scripts->invokeMouseDrag(
+                event, static_cast<float>(deltaX), static_cast<float>(deltaY),
+                static_cast<float>(cursorX), static_cast<float>(cursorY));
+        }
+    };
+    const bool mouseInteractionEnabled =
+        mouseInteractionPending_ && !paused_ && !gameMouseInputCaptured_ && !mouseControlEnabled_ &&
+        !mouseLookEnabled_ && !freeCameraEnabled_ && playerVehicle_ != nullptr &&
+        (playerVehicle_->scripts || mapRenderer_ != nullptr);
+    if (!mouseInteractionEnabled) {
+        mouseInteraction_.cancel(releaseMouseEvent);
+        pendingMouseClick_ = false;
+    } else if (pendingMouseClick_ || (mouseInteraction_.active() && leftMousePressed_)) {
+        int windowWidth = 0;
+        int windowHeight = 0;
+        glfwGetWindowSize(window_, &windowWidth, &windowHeight);
+        if (windowWidth <= 0 || windowHeight <= 0) {
+            gameLog.Warning("Cannot process mouse interaction with a zero-sized window");
+            mouseInteraction_.cancel(releaseMouseEvent);
+            pendingMouseClick_ = false;
+        } else {
+            const double scaleX = static_cast<double>(framebufferWidth_) / windowWidth;
+            const double scaleY = static_cast<double>(framebufferHeight_) / windowHeight;
+            if (pendingMouseClick_) {
+                std::string vehicleEvent;
+                double vehicleDepth = std::numeric_limits<double>::max();
+                if (playerVehicle_->scripts) {
+                    const Matrix4 playerRootTransform = openbus::rendering::multiplyMatrix4(
+                        vehicleWorldTransform(*playerVehicle_),
+                        openbus::rendering::translationMatrix(
+                            {0.0, 0.0, -playerVehicle_->modelOffsetZ}));
+                    const Matrix4 playerModelView =
+                        openbus::rendering::multiplyMatrix4(view, playerRootTransform);
+                    vehicleEvent = playerVehicle_->mouseEventAt(
+                        pendingMouseClickX_ * scaleX, pendingMouseClickY_ * scaleY,
+                        framebufferWidth_, framebufferHeight_, playerContext, playerModelView,
+                        projection, &vehicleDepth);
+                }
+                const auto sceneryPick =
+                    mapRenderer_ != nullptr
+                        ? openbus::app::pickDiligentMapSceneryMouseEvent(
+                              sceneryUpdate, pendingMouseClickX_ * scaleX,
+                              pendingMouseClickY_ * scaleY, framebufferWidth_, framebufferHeight_,
+                              view, projection, cameraPosition)
+                        : std::nullopt;
+                const bool selectScenery =
+                    sceneryPick.has_value() && sceneryPick->viewDepth < vehicleDepth;
+                const std::string event = selectScenery ? sceneryPick->event : vehicleEvent;
+                mouseInteraction_.cancel(releaseMouseEvent);
+                activeSceneryMouseMotionObjectId_ = selectScenery ? sceneryPick->motionObjectId : 0;
+                mouseInteraction_.press(
+                    event, pendingMouseClickX_, pendingMouseClickY_,
+                    [this, selectScenery, sceneryMotionId = activeSceneryMouseMotionObjectId_](
+                        const std::string& pressedEvent) {
+                        if (selectScenery && mapRenderer_ != nullptr) {
+                            static_cast<void>(mapRenderer_->invokeSceneryMouseEvent(sceneryMotionId,
+                                                                                    pressedEvent));
+                        } else if (playerVehicle_ != nullptr) {
+                            static_cast<void>(playerVehicle_->handleMouseClick(pressedEvent));
+                        }
+                    },
+                    releaseMouseEvent);
+                pendingMouseClick_ = false;
+                clickableHoverCacheValid_ = false;
+            } else {
+                mouseInteraction_.update(true, true, previousCursorX_, previousCursorY_,
+                                         dragMouseEvent, releaseMouseEvent);
+            }
+        }
+    } else if (mouseInteraction_.active()) {
+        mouseInteraction_.update(true, false, 0.0, 0.0, dragMouseEvent, releaseMouseEvent);
+    }
+    mouseInteractionPending_ = false;
+
     int displayWidth = 0;
     int displayHeight = 0;
     glfwGetWindowSize(window_, &displayWidth, &displayHeight);

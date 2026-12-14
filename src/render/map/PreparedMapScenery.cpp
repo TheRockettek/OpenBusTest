@@ -379,6 +379,7 @@ PreparedSceneryAsset prepareSceneryAsset(const std::filesystem::path& configPath
                 resolveSceneryRenderType(part, prepared.objectConfiguration.renderType);
             batch.visibilityVariable = part.visibleVariable;
             batch.visibilityValue = part.visibleValue;
+            batch.mouseEvent = part.mouseEvent;
             if (state != nullptr) {
                 batch.scriptTextureIndex = state->scriptTextureIndex;
                 batch.textTextureIndex = state->textTextureIndex;

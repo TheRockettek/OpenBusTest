@@ -137,6 +137,7 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
         "passengercabin",
         "groups",
         "friendlyname",
+        "usrinfo",
         "model",
         "mesh",
         "new_attachment",
@@ -183,6 +184,8 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
                 ignoredReason = unsupportedReason;
             } else if (keyword == "groups") {
                 ignoredReason = "editor metadata is not used at runtime";
+            } else if (keyword == "usrinfo") {
+                ignoredReason = "installation/user metadata is not consumed";
             }
             openbus::config::logConfigurationTagStatus(
                 "scenery object (.sco)", configPath, line.number, line.keyword(),
@@ -223,6 +226,10 @@ SceneryObjectConfig loadSceneryObjectFile(const std::filesystem::path& configPat
             if (reader.readPayload(value, result.diagnostics, keyword)) {
                 result.friendlyName = value.text;
             }
+            continue;
+        }
+        if (keyword == "usrinfo") {
+            reader.skipSectionPayload();
             continue;
         }
         if (keyword == "helparrow") {

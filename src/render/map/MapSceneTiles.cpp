@@ -983,9 +983,9 @@ void MapSceneLoader::buildTileContent(const openbus::map::MapTileReference& tile
                         lane.pathRules =
                             openbus::map::mapTrafficRulesForPath(*placementRules, path.pathIndex);
                     }
-                    const auto indexedPaths =
-                        mapObjectId ? mapWideRailSceneryPathIndexes.find(*mapObjectId)
-                                    : mapWideRailSceneryPathIndexes.end();
+                    const auto indexedPaths = mapObjectId
+                                                  ? mapWideRailSceneryPathIndexes.find(*mapObjectId)
+                                                  : mapWideRailSceneryPathIndexes.end();
                     const bool indexedMapWide =
                         indexedPaths != mapWideRailSceneryPathIndexes.end() &&
                         indexedPaths->second.contains(path.pathIndex);

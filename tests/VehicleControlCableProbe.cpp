@@ -20,18 +20,18 @@ int main() {
          "front_unmatched_coupled"}};
 
     Variables rearVariables;
-    rearVariables.setValues({{"rear_coupled", 1.0F},
+    rearVariables.setValues({{"rear_coupled", 0.75F},
                              {"rear_write", 1.0F},
                              {"rear_read", 99.0F},
-                             {"rear_center_coupled", 1.0F},
+                             {"rear_center_coupled", 0.75F},
                              {"rear_center_write", 0.25F},
                              {"rear_center_read", 99.0F},
                              {"rear_unmatched_read", 99.0F}});
     Variables frontVariables;
-    frontVariables.setValues({{"front_coupled", 1.0F},
+    frontVariables.setValues({{"front_coupled", 0.75F},
                               {"front_write", 0.5F},
                               {"front_read", 99.0F},
-                              {"front_center_coupled", 1.0F},
+                              {"front_center_coupled", 0.75F},
                               {"front_center_write", 0.75F},
                               {"front_center_read", 99.0F},
                               {"front_unmatched_read", 99.0F}});
@@ -47,11 +47,20 @@ int main() {
         return 1;
     }
 
-    frontVariables.set("front_coupled", 0.0F);
+    frontVariables.set("front_coupled", 0.5F);
     synchronizeControlCables(rearVariables, rearCables, frontVariables, frontCables);
     if (rearVariables.get("rear_read") != 0.0F ||
         frontVariables.get("front_read") != 0.0F) {
-        std::cerr << "Inactive electrical coupling did not clear cable read variables\n";
+        std::cerr << "A cable at the 0.5 threshold was not disconnected\n";
+        return 1;
+    }
+
+    frontVariables.set("front_coupled", 0.75F);
+    rearVariables.set("rear_coupled", 0.5F);
+    synchronizeControlCables(rearVariables, rearCables, frontVariables, frontCables);
+    if (rearVariables.get("rear_read") != 0.0F ||
+        frontVariables.get("front_read") != 0.0F) {
+        std::cerr << "One disconnected cable endpoint did not break the pair\n";
         return 1;
     }
 

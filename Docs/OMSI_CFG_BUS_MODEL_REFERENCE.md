@@ -142,7 +142,10 @@ Marker selecting clamped texture addressing.
 
 ### `[tex_detail_factor]`
 
-One detail-texture strength/scaling value.
+One positive finite detail-texture strength/scaling value. OpenBus retains and
+serializes the value and applies `log2(value)` as mip LOD bias in Diligent
+vehicle material sampling. This is an approximation; native texture switching
+and the non-Diligent render path remain unverified.
 
 ### `[CTC]`
 
@@ -168,7 +171,9 @@ an identifier, and an `[entries]` count/list.
 ### `[entries]`
 
 Count-prefixed filenames or replacement values belonging to the preceding
-texture-change master.
+texture-change master. The parser validates that the declared non-negative
+count matches the nonblank payload lines, while retaining the original payload.
+Runtime replacement remains unimplemented.
 
 ## 3. Script textures and displays
 
@@ -205,9 +210,10 @@ One text-texture identifier/index applied to the current mesh/material.
 
 ### `[VFDmaxmin]`
 
-Six finite numeric values and an optional view-context flag. Values are retained
-verbatim; their ordering has not been verified, so the parser does not infer
-minimum/maximum relationships. Display-region behavior is not implemented.
+Six finite numeric values and an optional context flag. An installed E400
+model labels this record as a visibility bounding box, but its coordinate
+ordering and context behavior are not verified. OpenBus retains the values
+without using them for visibility or display clipping.
 
 ## 4. Camera definitions
 
@@ -512,9 +518,10 @@ OMSI parity remains unverified.
 
 ### `[spotlight]`
 
-Defines a spot light. The parser retains twelve numeric values, but exact field
-semantics and runtime rendering are not yet implemented. Valid records emit a
-diagnostic stating that the payload was retained without a runtime renderer.
+Defines a spot-light record. The parser retains twelve numeric values, and
+OpenBus renders approximate script-selected beams. The native field semantics,
+attenuation, and shadow behavior are not established; OpenBus rendering is not
+evidence of OMSI parity.
 
 The `[light_enh]` / `[light_enh_2]` field descriptions follow the
 [OMSI keyword reference](https://roadhog123.co.uk/omsi-wiki/keywords).

@@ -38,9 +38,14 @@ inline void synchronizeControlCables(Variables& rearVehicleVariables,
     for (const VehicleControlCable& rearCable : rearCables) {
         for (const VehicleControlCable& frontCable : frontCables) {
             if (rearCable.number != frontCable.number ||
-                !controlCableSidesConnect(rearCable.side, frontCable.side) ||
-                rearVehicleVariables.get(rearCable.couplingVariable) != 1.0F ||
-                frontVehicleVariables.get(frontCable.couplingVariable) != 1.0F) {
+                !controlCableSidesConnect(rearCable.side, frontCable.side)) {
+                continue;
+            }
+            const bool rearCableConnected =
+                rearVehicleVariables.get(rearCable.couplingVariable) > 0.5F;
+            const bool frontCableConnected =
+                frontVehicleVariables.get(frontCable.couplingVariable) > 0.5F;
+            if (!rearCableConnected || !frontCableConnected) {
                 continue;
             }
             assignments.push_back({&rearVehicleVariables, &rearCable.readVariable,

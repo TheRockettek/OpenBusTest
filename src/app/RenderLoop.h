@@ -695,6 +695,7 @@ class RenderLoop {
     double clickableHoverCacheLookYaw_ = 0.0;
     double clickableHoverCacheLookPitch_ = 0.0;
     std::uint64_t clickableHoverCacheRevision_ = 0;
+    std::uint64_t clickableHoverCacheSceneryRevision_ = 0;
     double clickableHoverCacheTimestamp_ = 0.0;
     bool renderingReflection_ = false;
     bool benchmarkClickDiscoveryPending_ = false;
@@ -711,6 +712,7 @@ class RenderLoop {
     double pendingMouseClickX_ = 0.0;
     double pendingMouseClickY_ = 0.0;
     bool mouseDragDiagnosticLogged_ = false;
+    std::uint64_t activeSceneryMouseMotionObjectId_ = 0;
     openbus::input::MouseInteraction mouseInteraction_;
     double frameTimeStep_ = 0.0;
     double lastDrivetrainDiagnosticTime_ = -1.0;

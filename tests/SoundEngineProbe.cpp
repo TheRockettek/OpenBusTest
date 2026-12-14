@@ -1,4 +1,5 @@
 #include "audio/VehicleSoundBank.h"
+#include "app/vehicle/VehicleSoundViewpoint.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "core/Variables.h"
@@ -95,6 +96,40 @@ bool expect(bool condition, const char* message) {
 
 bool close(float actual, float expected) {
     return std::abs(actual - expected) < 0.0001F;
+}
+
+bool checkKnownAssetEvents(const std::filesystem::path& configPath) {
+    constexpr std::array<const char*, 4> eventNames = {
+        "ev_bremse_hup", "ev_bremszischen", "ev_kompressor_ein", "ev_schluessel_steck"};
+    VehicleSoundBank bank;
+    bank.load(configPath);
+    Variables variables;
+    FakePlayback playback;
+    for (const char* name : eventNames) {
+        if (!expect(bank.hasTrigger(name), "installed vehicle sound event was not configured")) {
+            return false;
+        }
+        bank.trigger(playback, name, {}, 0.0F, variables, exterior);
+    }
+    return expect(playback.started.size() == eventNames.size(),
+                  "configured installed vehicle events must reach sound playback");
+}
+
+bool checkCoupledSoundViewpointRouting() {
+    using openbus::app::vehicle::resolveVehicleSoundViewpoint;
+    using openbus::rendering::ViewpointContext;
+    return expect(resolveVehicleSoundViewpoint(true, false, ViewpointContext::PlayerInterior) ==
+                       ViewpointContext::PlayerInterior,
+                   "player sound viewpoint must be preserved") &&
+           expect(resolveVehicleSoundViewpoint(false, true, ViewpointContext::PlayerInterior) ==
+                      ViewpointContext::PlayerInterior,
+                  "open-coupled rear sound must use the player's interior viewpoint") &&
+           expect(resolveVehicleSoundViewpoint(false, true, ViewpointContext::PlayerExterior) ==
+                      ViewpointContext::PlayerExterior,
+                  "open-coupled rear sound must follow the player's exterior viewpoint") &&
+           expect(resolveVehicleSoundViewpoint(false, false, ViewpointContext::PlayerInterior) ==
+                      ViewpointContext::NonPlayer,
+                  "unlinked vehicle sound must remain non-player");
 }
 
 bool checkOneShotLifecycle(const std::filesystem::path& configPath) {
@@ -987,6 +1022,14 @@ int main() {
     if (!checkFailedTriggeredLoopRecovery(root)) {
         return 1;
     }
+    const std::filesystem::path knownAssetEventsConfigPath = root / "known_asset_events.cfg";
+    {
+        std::ofstream config(knownAssetEventsConfigPath);
+        config << "[sound]\nbrake_hiss.wav\n1\n[trigger]\nev_bremszischen\n"
+                  "[sound]\ncompressor.wav\n1\n[trigger]\nev_kompressor_ein\n"
+                  "[sound]\nwheel_horn.wav\n1\n[trigger]\nev_bremse_hup\n"
+                  "[sound]\nkey_insert.wav\n1\n[trigger]\nev_schluessel_steck\n";
+    }
     const std::filesystem::path configPath = root / "sound.cfg";
     {
         std::ofstream config(configPath);
@@ -1125,7 +1168,9 @@ int main() {
     secondVehicle.trigger(playback, "ev_one_shot", {}, 0.0F, secondVariables, exterior);
     const bool oneShotStateIsVehicleLocal = playback.started.size() == 6;
 
-    bool extendedChecksPassed = checkOneShotLifecycle(configPath);
+    bool extendedChecksPassed = checkKnownAssetEvents(knownAssetEventsConfigPath);
+    extendedChecksPassed &= checkCoupledSoundViewpointRouting();
+    extendedChecksPassed &= checkOneShotLifecycle(configPath);
     extendedChecksPassed &= checkOpenWindowSound(root);
     extendedChecksPassed &= checkNonPlayerSoundsRespectListenerWindow(root);
     extendedChecksPassed &= checkIndependentSpatialAmbientLoops(root);

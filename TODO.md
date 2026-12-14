@@ -100,8 +100,16 @@ verified OMSI parity:
   handling. The traced path does not establish a conversion to an actual
   vertical layer or enough inputs to reproduce its lighting behavior, so OpenBus
   keeps the value unapplied rather than treating it as a world-space height.
-  Automatic station selection, cloud-type mapping, broader
-  precipitation support and offline caching remain open.
+  NOAA station reports now cache only after parser, freshness, and supported-
+  observation validation. On network failure, a cached report is revalidated
+  against the existing two-hour age and five-minute future-skew bounds before
+  use; stale or malformed cache entries are rejected. Cache-write failures are
+  logged without blocking valid online weather. The cache uses the platform
+  user cache directory and accepts `OPENBUS_METAR_CACHE_DIR` as an override.
+  `OpenBusMetarNoaaCacheProbe` covers validated online caching, fresh offline
+  fallback, stale rejection, malformed-response non-caching, and cache-write
+  failure. Automatic station selection, cloud-type mapping, and broader
+  precipitation support remain open.
 - [~] Compute sun direction and altitude from the simulation date/time and
   map geographic coordinates; determine the supported coordinate/time-zone
   source and keep an explicit manual override. Feed the same lighting state
@@ -149,17 +157,29 @@ verified OMSI parity:
   scenery snow visuals, wet/icy terrain classification and native tire-force
   parity remain open.
 - [~] Model window wetness and wiper clearing for `Rain_Window_Norm_Wetness`
-  and related script variables. Both script backends can run authored wetness
-  and wiper logic independently per vehicle, including zero-timegap behavior.
-  A fallback for vehicles without scripts, rain versus snow, sheltered/indoor
-  exposure, wind, vehicle motion and visual verification remain open.
+  and related script variables. Both script backends run authored wetness and
+  wiper logic independently per vehicle, including zero-timegap behavior.
+  Vehicles without authored scripts now use a separate per-vehicle fallback
+  for bounded front/normal/wiped wetness, three wiper modes, intermittent
+  timing, washer input and animated wiper variables. The fallback follows the
+  installed MAN DL05 rain/wiper script's distinction between the normal and
+  wiped wetness layers; it is not claimed as universal native behavior.
+  `OpenBusScriptInputRuntimeProbe` verifies scriptless accumulation, wiper
+  clearing, mode limits, intermittent timing, washer input, zero-timegap
+  stability, and preservation of authored script behavior on both backends.
+  Rain-versus-snow parity, sheltered/indoor exposure, wind, vehicle motion,
+  washer visuals and representative visual verification remain open.
 - [~] Implement per-vehicle cabin thermal state with ambient exchange, heating/
   ventilation inputs, doors/windows and passenger contribution, using authored
   scripts where they already supply behavior. Both script backends can run
   authored cabin updates with ambient initialization, bus isolation and
-  zero-timegap behavior. A fallback for vehicles without authored thermal
-  simulation, detailed thermal inputs, extreme values and visual verification
-  remain open; avoid double-applying heat.
+  zero-timegap behavior. Vehicles without authored scripts now initialize a
+  cabin temperature from ambient weather and exchange toward ambient with a
+  bounded 30-minute fallback time constant. This is an OpenBus approximation,
+  not a universal OMSI rate; it deliberately omits HVAC, doors/windows,
+  passengers and cabin humidity. Authored scripts retain precedence. Detailed
+  thermal inputs and representative visual verification remain open; avoid
+  double-applying heat.
 - [~] Validate the combined system on real maps and buses across clear, fog,
   rain, snow, ice, day/night and cabin heating. Record unsupported controls,
   missing data and native OMSI comparisons separately from local regressions.
@@ -205,6 +225,14 @@ verified OMSI parity:
   HTTP API and do not establish map/HOF incompatibility. The API now accepts a
   root-relative `hof_configuration`, reports the selected HOF in state, and
   refreshes the catalog before publishing its counts.
+  A subsequent Cotterell capture completed with five traffic vehicles and 196
+  waiting passengers and saved the standard exterior views plus driver view 7.
+  It again had no selected HOF, so timetable eligibility was not exercised.
+  The left view is obstructed by a nearby tree and the dashboard image is dark;
+  without a controlled camera/weather comparison these remain visual
+  observations, not confirmed defects. Logs also reported missing `Kennz.bmp`
+  textures for AI vehicles and one dropped 0.1167-second simulation interval
+  during capture; neither is attributed to the rendered player bus.
   A native HTTP capture also covers Berlin-Spandau with
   `MAN_DL05/MAN_DL05.bus`, `Vehicles/MAN_DL05/Spandau 94.hof`, and calendar
   year 1994 (matching the raw `[years]` metadata endpoint). The API reported
@@ -214,9 +242,46 @@ verified OMSI parity:
   for 25 scripts and loaded 71 HOF routes / 172 stops. The catalog matched 36
   map routes, with 84 having no matching sequence, 1 ambiguous, and 8 too
   short; stop-pose matching also reported 62 missing stops on 25 routes,
-  including 14 routes with no located stops. Timetable service is therefore
+  including 14 routes with no located stops. A focused controller regression
+  confirms a trip remains selectable from the HOF-matched catalog when an AI
+  route is absent and one stop pose is missing; player eligibility does not
+  depend on AI route registration or complete stop geometry. Timetable service
+  is therefore
   only partially validated, and this single pair does not close map or vehicle
-  coverage.
+  coverage. A current-branch API replay of the same installed pair on
+  1994-06-15 again reached running with `capture_ready=true`, an empty
+  `last_error`, 129 passenger routes, and 4 lines / 6 courses / 1,037 trips;
+  AI traffic was explicitly disabled for this catalog check. This confirms
+  repeatability for this one pair, not broader timetable coverage.
+  A same-map capture attempt then ran the MAN DL05 and E400 on Berlin-Spandau,
+  using the same Spandau 94 HOF, 1994-06-15 at noon, default clear weather, and
+  disabled AI populations. Both scenarios reached ready with `capture_ready`
+  and empty `last_error`; each reported 129 passenger routes and 4 lines / 6
+  courses / 1,037 trips, and each produced the standard views plus driver view
+  7. The initial E400 run advanced one second during setup, and some side views
+  were dominated by close scenery. A repeat at `Betriebshof Spandau` paused
+  each simulation and reset the clock before capture; both manifests record
+  1994-06-15 at 12:00:00 with `paused=true`. Parked depot buses still obscure
+  the side views, and the MAN dashboard is much darker than the E400 view.
+  Without an OMSI baseline these are unresolved visual observations, not
+  confirmed defects, and the pair does not close the screenshot release gate.
+  Session evidence (manifests, PNGs, and logs) is in
+  `files/same-map-bus-comparison` and
+  `files/same-map-bus-depot-comparison`.
+  Capture provenance: source HEAD `27ae50efce41cd16edf8c609c2e042308b0116cc`
+  (dirty worktree); `OpenBus.exe` SHA-256
+  `30B849AA4018C3D24A624AE95AB3557C2289F249D807729FAF4D2AE19D711B`;
+  OMSI Steam build `26942573`. SHA-256 of selected inputs:
+  Berlin-Spandau `global.cfg`
+  `785FB4472EC6FB3D574750606814B1C548BC0517233F0E4EE89D9551E6ADC8FE`,
+  MAN DL05 `.bus`
+  `D3BC386D3AD77FA4764E6D2ADF04E0F177E0A3DD3B0705488D6E3503226A486C`,
+  E400 `.bus`
+  `F29B9A8EF1EA441F807DBEF8324C050A7823055B3A89550A1E8BA0EE3AF5DE73`,
+  and Spandau 94 `.hof`
+  `3DA477189B015DC2A48DD9377932F9DFCC252C329C507A7657CAEDA668B20A30`.
+  These hashes pin the scenario/config inputs, not the complete transitive
+  scenery and texture asset closure.
 
 ## 1. Lock down physics and wheel stability
 
@@ -276,9 +341,10 @@ motion checks in both supported rendering modes.
   asset-validation, and installed-root audit checks pass. A native HTTP
   scenario with the mask-using Citaro on BRT Berlin reached `capture_ready` and
   completed six views; BotW reached the same state and logged an active scenery
-  mask. GPU assertions for mask and fallback alpha remain unreached because the
-  Vulkan probe fails an earlier primitive-readback check; native visual parity
-  remains unverified.
+  mask. Generated GPU assertions now verify zero- and half-alpha environment
+  masks and diffuse-alpha fallback; both `OpenBusDiligentVulkanProbe` and
+  `OpenBusDiligentVehicleRenderProbe` pass. Native visual parity remains
+  unverified.
 - [~] Transparent batches sort back-to-front with render type as a tie-breaker,
   and transmap triangles sort back-to-front within each batch. Probes cover
   overlapping alpha/no-Z-write behavior, both ordering rules, and separate
@@ -357,13 +423,25 @@ it.
   per-view point-light pass; scenery light-effect billboards remain incomplete.
   Starburst/fog/effect-only behavior, fog scattering, spotlight shadows and
   attenuation, and OMSI intensity/sunlight parity remain incomplete.
-- [~] A focused E400 display/light regression remains blocked on the external
-  E400 model CFG/assets, which are not included in this checkout; parser and
-  runtime probes do not replace the requested visual comparison.
+- [~] The installed E400 binds text-texture slot 3 to `cockpit_temperatur`,
+  which `cockpit.osc` writes from `Cabinair_Temp`; its `[interiorlight]`
+  records use named controllers such as `lights_beleuchtung_oberdeck` and
+  `lights_beleuchtung_unterdeck`, which `lights.osc` sets from electrical and
+  panel-switch state. A format-driven integration probe verifies a configured
+  display slot updates from initialization and frame-script string values
+  without replacing its texture manually. The vehicle draw-material probe
+  verifies that a named interior-light controller changes brightness and
+  clears stale draw state when switched off. Parser and GPU probes cover the
+  related configuration and lighting paths, but an integrated E400 runtime
+  comparison and OMSI baseline capture are still needed; the installed assets
+  alone do not establish image parity.
 - [~] In-game lighting flicker has been reported, but the bundled fixtures do
   not reproduce it and the affected light source (interior, nightmap, exterior,
-  or scenery) is not identified. Diagnose against the installed model/map
-  assets before changing light-controller timing or shader behavior.
+  or scenery) is not identified. The installed E400's named interior-light
+  variables are set from electrical and panel-switch state in `lights.osc`,
+  but that does not tie the report to this bus or source. No controlled OMSI
+  flicker capture is available, so changing light-controller timing or shader
+  behavior would be speculative.
 
 Done when a configured display changes from script input and interior lights
 change from their controlling variables without manual texture replacement.
@@ -371,8 +449,22 @@ change from their controlling variables without manual texture replacement.
 ### E400 OMSI/OpenBus comparison gaps
 
 - [~] Implement rendering semantics for retained `[VFDmaxmin]` display limits
-  and `[tex_detail_factor]`; verify the dashboard LCD, odometer, and center
-  display against the OMSI reference capture.
+  and `[tex_detail_factor]`. Positive finite detail factors now reach Diligent
+  vehicle materials and map to mip LOD bias with `log2(factor)`, so factors
+  below one favor finer mips and factors above one favor coarser mips. This is
+  an OpenBus approximation, not verified OMSI texture-switch behavior; the
+  non-Diligent path and native image parity remain unverified. A focused Vulkan
+  render probe samples an explicit seven-level mip chain at negative and
+  positive bias and verifies that the expected levels are selected; it passes
+  on the local device and skips when Vulkan or a hidden window is unavailable.
+  The installed
+  E400 model labels `[VFDmaxmin]` as a visibility bounding box, but its
+  coordinate ordering and view-context behavior remain unverified. Compare
+  dashboard LCD, odometer and center-display captures before claiming parity.
+  A BotW 2.9 / E400_NWFB_fictional runtime smoke reached `capture_ready` and
+  completed the standard-view capture with no reported runtime error; the
+  installed model uses factor 1.0, so this validates renderer startup and not
+  the non-neutral mip-bias behavior or OMSI parity.
 - [~] Startup appearance selection now applies CTI slot replacements through
   model `[CTCTexture]` entries to the mesh's base texture names; the bus
   `[friendlyname]` default paint uses its matching CTI item when present. CTI
@@ -381,10 +473,15 @@ change from their controlling variables without manual texture replacement.
   texture directories declared by model `[CTC]` templates when matching CTIs
   are found; otherwise it retains broad discovery for compatibility. Template
   index semantics and E400 dashboard/body variant parity remain unverified.
+  The installed E400 has one `[CTC]` template with index 0 pointing to
+  `Texture\Advert` and three CTI paints there. This confirms the scoped-folder
+  path but provides no evidence for multiple templates or nonzero indices; no
+  running Ghidra instance or decompilation documentation covers that behavior.
 - [~] Basic `[illumination_interior]`/`[interiorlight]` emission is active
   for assigned meshes, `[light_enh_2]` renders a base bloom, and `[spotlight]`
-  provides approximate beams. E400-specific
-  behavior and dashboard-lighting parity require the external model assets.
+  provides approximate beams. The installed E400 assets now exercise the
+  named-controller path in a focused material probe; integrated E400 render
+  comparison and dashboard-lighting parity still require an OMSI baseline.
 - [~] Complete `[matl_bumpmap]` and `[matl_envmap]` semantics, including
   strength and lighting interaction, then compare the dashboard binnacle and
   cab surfaces again. Basic shader paths and generated probes exist.
@@ -418,11 +515,18 @@ recognized but incomplete semantics.
 - [~] `[mouseevent]` identifiers are retained on model parts, and configured
   vehicle key bindings are dispatched to the player script runtime as key
   state and optional key-specific entry points. Exact transformed triangle
-  picking is active, including hand-cursor hover feedback, captured
+  picking drives hand-cursor hover feedback, rechecking within 75 ms and on
+  cursor, view, framebuffer, or vehicle-asset changes; clicks dispatch captured
   `trigger_<event>` / `trigger_<event>_drag` callbacks, matching
-  `trigger_<event>_off` release
-  callbacks, and the `I`-key clickable wireframe overlay. Scenery-object
-  mouse-event dispatch is not connected; configurable key maps remain
+  `trigger_<event>_off` release callbacks, and the `I`-key clickable wireframe
+  overlay. Scenery model-part `[mouseevent]` identifiers now survive prepared
+  material batches; CPU screen-space triangle picking selects the nearest
+  clickable scenery surface relative to vehicle clickables, then dispatches
+  captured press/drag/release events to that placement's script runtime.
+  Scenery clickables also drive the throttled hand-cursor hover feedback.
+  `OpenBusMousePickGeometryProbe` covers barycentric depth, edge hits, culling,
+  and degenerate triangles. Non-clickable scenery occlusion and live native
+  interaction parity remain unverified; configurable key maps remain
   incomplete.
 - [~] BUS asset references for `[paths]`, `[passengercabin]`, `[sound_ai]`,
   `[number]`, and `[registration_list]` are normalized and retained. The
@@ -632,9 +736,13 @@ recognized but incomplete semantics.
   fallback when it is absent; `VehicleConfigProbe` verifies both cases. Broader
   AI sound-event playback and sound-bank compatibility remain incomplete.
 - [~] Unknown sound triggers are ignored rather than played; `SoundEngineProbe`
-  verifies the unknown-event no-op. The listed Cotterell names and counts are
-  absent from this checkout and its retained captures, so mapping them to
-  configured events remains blocked on the source sound CFGs or an event trace.
+  verifies the unknown-event no-op and dispatch of `ev_bremse_hup`,
+  `ev_bremszischen`, `ev_kompressor_ein`, and `ev_schluessel_steck`. Installed
+  ADL E200 and AEG assets contain matching script events and sound-CFG trigger
+  records; `Vehicle` forwards script event names to the selected sound bank for
+  exact-name lookup. This establishes configured event handling, not the
+  vehicle/bank pairing, playback timing, or audible native parity for the
+  previously reported Cotterell run.
 - [x] Model, BUS/vehicle, passenger-cabin, path, and scenery-object CFG diagnostics emit
   deduplicated per-source-file, per-keyword active/ignored summaries, with reasons for
   retained-only behavior such as `[smoke]`, `[terrainmapping]`,
@@ -690,7 +798,9 @@ The implemented portions should not be mistaken for full native behavior:
   approximate, do not cast shadows, and are limited to eight nearest per view.
 - Complete OMSI input configuration and action semantics. Vehicle bindings
   can inherit `[vehicles]`/`[entry]` assignments from `Inputs/keyboard.cfg`,
-  with OpenBus defaults for unsupported or absent assignments.
+  with OpenBus defaults for unsupported or absent assignments. The game
+  `[game]`/`[entry]` `sim_pause` action also inherits its key and modifiers;
+  other game actions and controller/axis contexts still need runtime mapping.
 - Script macro HOF route, terminus, bus-stop, and global-string lookups are
   backed by the selected vehicle depot file. Ticket data comes from the active
   map ticket pack, vehicle seat counts from the passenger service, and timetable
@@ -755,17 +865,28 @@ for alignment is not mistaken for supporting it.
   synchronized physics, ODE-pose rendering, and lifecycle cleanup. The rear
   currently has no independent drive/steering; its physics braking and
   suspension consume its own section's script variables.
-  `[couple_front_open_for_sound]` remains
-  explicitly unsupported. Type 0 three-DOF truck coupling, `[couple_back]`
-  flag semantics, and coupling-sound behavior are not implemented; alpha/yaw
-  and beta/pitch mapping remains an OpenBus interpretation without native parity
-  validation.
+  `[couple_front_open_for_sound]` is now retained and makes the spawned player
+  rear section follow the player's interior/exterior sound viewpoint. This
+  covers the player-listener side of the installed trailer comment; OpenBus
+  does not model a separate trailer listener. AI coupling propagation and
+  native gain/timing parity remain unverified.
+  Installed AEG comments label the `[couple_back]` boolean `reverse`, but all
+  installed `.bus` records found in the local scan used `false`; reverse
+  orientation must remain unimplemented until a true example or runtime trace
+  establishes the behavior.
+  Type 0 three-DOF truck coupling, `[couple_back]` reverse-orientation behavior
+  and AI coupling-sound propagation are not implemented;
+  alpha/yaw and beta/pitch mapping remains an OpenBus interpretation without
+  native parity validation.
 - [~] Implement `[control_cable_front]` and `[control_cable_back]` for
   electrical/control-variable transfer between coupled vehicles. Their
   five-line records are validated and retained, and matching active cables
   transfer between uniquely referenced, already-loaded front/rear instances.
-  Rear physics consumes its section's axle-brake and spring-factor script
-  outputs; direct cable-to-axle mapping is not implemented.
+  The coupling-variable gate now follows the installed AEG example's documented
+  `> 0.5` threshold, with probe coverage for active `0.75` values and the
+  disconnected `0.5` boundary. Rear physics consumes its section's axle-brake
+  and spring-factor script outputs; direct cable-to-axle mapping is not
+  implemented.
 - [x] Keep vehicle `[new_attachment]` and the rail/trolley records
   `[contact_shoe]` and `[rail_body_osc]` outside the supported runtime scope.
   BUS and vehicle files recognize these records and report explicit
@@ -835,9 +956,13 @@ for alignment is not mistaken for supporting it.
   directories when those directories contain CTI files, but index semantics
   and representative-asset parity remain unverified. Template/mapping
   metadata is also retained in model-config JSON.
+- [x] `[entries]` validates its non-negative count against nonblank payload
+  lines while retaining the original payload in source order. Regression
+  coverage includes valid trailing blanks and malformed, missing, negative,
+  under-counted, and over-counted entries.
 - [~] `[texchanges]`, `[newtexchangemaster]`, and `[entries]` payloads are
-  retained in source order and serialized in model-config JSON. Count
-  validation and runtime replacement behavior remain unimplemented.
+  serialized in model-config JSON. Other texture-change counts and runtime
+  replacement behavior remain unimplemented.
 - [~] `[terrainmapping]` variable-length payloads are retained verbatim and
   serialized in model-config JSON; terrain/material rendering remains
   unsupported.
@@ -906,9 +1031,11 @@ for alignment is not mistaken for supporting it.
   scenery `[visible]` controllers are checked during map drawing. The inline
   SCO model parser leaves these resource records and `[model]` to the SCO
   parser instead of reporting them as unknown model directives; external model
-  CFG diagnostics are unchanged. Script-driven
-  animations, dynamic materials/textures, mouse-event dispatch, sound callbacks,
-  and general `[varparent]` state inheritance remain incomplete. `[varparent]`
+  CFG diagnostics are unchanged. Scenery `[mouseevent]` identifiers survive
+  prepared material batches and screen-space picking dispatches captured
+  press/drag/release events to the owning placement's script runtime. This does
+  not yet provide script-driven animations, dynamic materials/textures, sound
+  callbacks, or general `[varparent]` state inheritance. `[varparent]`
   is used to associate `[trafficlight]` signal heads with a parent controller's
   phase schedule; this does not provide general scenery-variable inheritance.
 - [~] `[stamper]` index and xyz position, and `[linkToNextVeh]`/
@@ -924,8 +1051,13 @@ for alignment is not mistaken for supporting it.
   passenger movement. Ticket interaction remains unimplemented.
 - [~] Load `[pathlink_oneway]` and preserve its directed-link flag alongside
   ordinary `[pathlink]` records; `OpenBusVehicleConfigProbe` distinguishes both
-  forms. Passenger movement follows connected directed cabin paths; extended
-  `[pathpnt]` records and `[stepsoundpack]` runtime use remain incomplete.
+  forms. Passenger movement follows connected directed cabin paths, and
+  `[next_stepsound]` selects the authored pack for subsequent links. The runtime
+  plays positioned one-shot footsteps from `Sounds/Passengers` while passengers
+  move along configured links, with focused parser and audio-scheduler probes.
+  Cadence (0.48 seconds), pack sample order (round-robin), exact native volume,
+  floor transitions, and extended `[pathpnt]` fields remain unverified or
+  incomplete.
 - [~] Player sound CFG runs untriggered `[sound]` records with `[volcurve]`
   controls as ambient loops and applies their configured base gain. This
   enables authored window-dependent ambience (for example, `cabwindowopen`)
@@ -956,8 +1088,11 @@ for alignment is not mistaken for supporting it.
 - [~] Vehicle keyboard `[entry]` assignments are inherited from the
   `[vehicles]` section of `Inputs/keyboard.cfg` and exercised by
   `OpenBusVehicleInputBindingsProbe`; missing/unsupported bindings retain
-  defaults. `[game]`, `[ctrl]`, `[axis]`, other input contexts, and complete
-  native input behavior remain unsupported or unverified.
+  defaults. The game `[game]` `sim_pause` action now uses its inherited
+  key/modifier binding, with a default fallback and section-isolation coverage.
+  The installed keyboard profile assigns scan code 25 with no modifiers, which
+  maps to P in OpenBus; other `[game]` actions, `[ctrl]`, `[axis]`, other input
+  contexts, and complete native input behavior remain unsupported or unverified.
 - [~] SCO `[nomaplighting]` is parsed and applied to suppress per-object map
   ambient, directional, upper-sky fill, and directional-shadow lighting;
   configuration and scenery-pass probes pass. Whether it also suppresses
@@ -1007,9 +1142,14 @@ for alignment is not mistaken for supporting it.
   non-keyword text; re-audit source records before publishing a count.
 - [~] BUS and map descriptions are retained; SCO descriptions are ignored by
   rendering and skipped as free-form blocks by both SCO and inline-model
-  loaders, including keyword-shaped text. Define remaining metadata handling
-  for `[friendlyname]` and `[usrinfo]`; never copy `[usrinfo]` values into
-  logs, diagnostics, or source control.
+  loaders, including keyword-shaped text. `[friendlyname]` is retained in
+  vehicle, map, and SCO metadata. Global `[usrinfo]` is recognized as ignored
+  installation/user metadata and its payload is skipped without retention or
+  logging; `OpenBusMapConfigProbe` checks that the fixture payload is absent
+  from diagnostics. BUS/vehicle, model CFG, and SCO loaders also recognize and
+  skip `[usrinfo]` payloads without retention or logging; other config-family
+  scopes and native handling remain unverified. Never copy real `[usrinfo]`
+  values into logs, diagnostics, or source control.
 
 #### Documented script API gaps
 
@@ -1137,7 +1277,16 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   rail motion now live in separate translation units.
   AI rail registration now logs line-specific diagnostics for malformed records
   and unsupported sections, rejecting that consist instead of partially
-  admitting it.
+  admitting it. Rail unit length prefers the authored bounding box and falls
+  back to the span between both authored coupling anchors when the box is
+  absent; the integration probe covers a no-bounds rail car. This is a
+  conservative OpenBus layout fallback, not proof of native coupling physics.
+  A short Bad Kinzau 3 benchmark loaded `Flirt.zug` and registered its four
+  `.ovh` units on the discovered rail network using this fallback; visual/native
+  coupling parity remains unverified. A 2026-12-13 OpenBus benchmark with 600
+  warmup frames also registered the four units and completed six view captures;
+  the inspected front and three-quarter views showed the player and road
+  vehicles, not the rail consist, so this run does not verify rail rendering.
   `.zug` flags remain
   uninterpreted; train scheduling, physical coupling, and player operation of
   `.zug` consists are not implemented. The available OMSIDecomp checkout
@@ -1663,14 +1812,39 @@ the outstanding implementation and validation tasks:
   transition (lower values raise the passenger). Voice behavior and native
   visual parity remain incomplete; verify human-path field meanings, route
   continuity, density behavior, and placement on representative maps.
-- [ ] **Define contact policy:** reconcile physical player-to-AI collision
-  response with the requirement that AI and human traffic remain independent of
-  the main bus's state; preserve avoidance without state mutation until that
-  behavior is explicitly resolved.
-- [ ] **Validate end-to-end behavior:** exercise live maps and in-game visuals
+- [~] **Define contact policy:** use avoidance-only interaction so AI and human
+  traffic remain independent of player-triggered state changes. The player bus
+  or on-foot pose is copied into traffic-worker obstacle snapshots; workers
+  return motion/pose results, and AI vehicles are kinematic actors rather than
+  ODE bodies. This supports avoidance without collision-triggered schedule,
+  lifecycle, or script-state mutation; it does not provide physical player-to-AI
+  collision response. The local decompilation documents an installed DBC
+  Chicago car configuration referencing `collision_horn.osc`, whose sample
+  contains `{trigger:collision}`; it does not establish that the script executes
+  or how native contact changes AI state. OpenBus policy is explicit, but native
+  contact parity remains unverified. The map-traffic runtime and deterministic
+  worker-replay probes pass; they cover obstacle clearance and value-snapshot
+  updates, not native physical contact.
+- [~] **Validate end-to-end behavior:** exercise live maps and in-game visuals
   for spawning, junctions, signals, pedestrian interactions, population
-  transitions, and scheduled dispatch. Synthetic probes alone do not establish
-  native OMSI parity.
+  transitions, and scheduled dispatch. A current Windows build loaded Cotterell
+  with MAN DL05 at 2026-06-15 07:30; it reached `capture_ready` with no runtime
+  error and produced the standard views plus driver view. Live traffic count
+  increased from 0 at scenario-ready to 116 after 3.5 simulation seconds and
+  217 after 63.17 seconds; 11 passenger routes and 196 waiting passengers were
+  reported. No HOF was selected, so timetable counts were zero and scheduled
+  dispatch was not exercised. The captured front view places the camera high
+  enough to expose much of the roof and the dashboard is dark; without a matched
+  OMSI capture these are observations, not confirmed parity defects. Junction,
+  signal, pedestrian interaction, HOF dispatch, and native visual parity checks
+  remain open. A second current-build run loaded Berlin-Spandau with
+  `Spandau 94.hof` on 1994-06-15 at noon: 129 passenger routes, 4 lines, 6
+  courses, and 1,037 trips. Traffic increased from 0 at ready to 134 after
+  63.88 simulation seconds, with 900 waiting passengers. The capture manifest
+  records 76.13 simulation seconds and no runtime error. No timetable line was
+  selected, and the control API does not expose trip selection, so this does
+  not verify scheduled player dispatch or prove that the observed traffic was
+  timetable-driven.
 
 - [~] `[description]` is now shown for the selected map in a bounded, scrollable
   setup-menu panel; multiline text continues to use the parser's retained
@@ -1689,10 +1863,12 @@ the outstanding implementation and validation tasks:
   or route match, and missing/ambiguous names warn before the existing
   automatic matching fallback. Explicit manual and no-HOF choices are
   unchanged. `[AIPassFactor]` is now parsed and applied as a percentage to the
-  global passenger curve, including maximum-pool reservation; its group/state
-  factors and seat-reservation behavior remain incomplete. Match road and
-  passenger curve validation/endpoints and missing-data behavior to OMSI, and
-  establish the complete actor lifecycle.
+  global passenger curve, including maximum-pool reservation; the maximum-pool
+  calculation now lives in the map module and `OpenBusMapConfigProbe` covers
+  factor scaling and the missing-schedule fallback. Its group/state factors
+  and seat-reservation behavior remain incomplete. Match road and passenger
+  curve validation/endpoints and missing-data behavior to OMSI, and establish
+  the complete actor lifecycle.
 - [~] Spline `skewStart`/`skewEnd` fields now drive a provisional longitudinal
   shear in rendered/collision road geometry. Verify the assumed units and
   formula against OMSI before treating it as compatible. `.sli`
@@ -1724,7 +1900,8 @@ the outstanding implementation and validation tasks:
   overrides. Isolated spline deletion is supported and shifts remaining
   attachment indexes; linked or attached splines are preserved with a
   diagnostic. Cross-tile references and native event precedence still need
-  validation against OMSI.
+  validation against OMSI. The focused `OpenBusMapChronoTileProbe` and
+  `OpenBusMapChronoTimetableProbe` both pass.
 - [~] A repeatable audit reproduced the 7 Cotterell attachments with no local
   placement. All are regular attachments with valid transforms, in-range local
   spline indexes, and valid owner geometry; none is blocked by a repeater
@@ -1874,8 +2051,12 @@ the outstanding implementation and validation tasks:
   Configured vehicle auxiliary maps and file-backed free-texture defaults for
   resolved meshes are checked using a fresh renderer-compatible resolver;
   generated textures are excluded and access failures are reported.
-  Used embedded vehicle mesh textures are checked only for parts without
-  material states in models without CTC substitutions.
+  Used embedded vehicle mesh textures now resolve through the matching
+  material-state override when present and are checked even in models with CTC
+  mappings; generated script/text textures remain excluded. A regression checks
+  a missing CTC default texture and confirms a later scan recognizes it after
+  the file is added. Repaint replacement textures continue to be checked
+  against declared slots.
   Base-tile car-park markers resolve their selected lists and validate all listed
   scenery objects, including their transitive dependencies.
   Chrono scenario tiles matching listed base tiles are also checked independently
@@ -1924,7 +2105,10 @@ the outstanding implementation and validation tasks:
   Chrono scenario-local `humans.txt` and `drivers.txt` files are checked when
   present, and non-comment lines that are not `.hum` paths are reported as
   unsupported; explicit `.hum` paths in `humans_#upd.cfg` and `drivers_#upd.cfg`
-  are also checked, though those update formats remain unsupported. Recognized
+  are also checked, though those update formats remain unsupported. A targeted
+  search found no matching installed-map examples or OMSI decomp notes, so the
+  update operation semantics remain blocked rather than inferred from the
+  filenames. Recognized
   Chrono tile, config, human/driver list and update paths, and timetable source
   paths that exist but are not regular files are reported explicitly.
   At the end of validation, otherwise-uninventoried regular files beneath the
@@ -1937,17 +2121,29 @@ the outstanding implementation and validation tasks:
   Configured Chrono scenarios without a matching tile overlay also check
   scenario-specific list indices used by base-map car-park markers.
   This reflects OpenBus parser behavior, not verified OMSI Chrono parity.
+  Absolute paths in the second `[backgroundimage]` field are now checked,
+  decoded, and inventoried as image dependencies; the focused probe covers an
+  absolute existing path, a missing path, and a relative path that remains
+  unresolved. Installed examples use absolute paths, so unavailable
+  author-machine images are reported as missing. The DBC_Map scan reported
+  `C:\m-r-software\Omsi\maps\DBC\map_c.jpg` missing; the referenced file is
+  absent at that path. The checker remains incomplete and cannot certify bake
+  readiness. Other field meanings and
+  background-image rendering remain unresolved.
   Reports explicitly remain
   incomplete: validate runtime-selected texture variants, references in
   unsupported sound directives beyond vehicle `[sound]`/`[loopsound]` and passenger
   `[stepsoundpack]`; unknown sound-config keywords are reported, but any asset
   references in their opaque payloads remain unchecked. Also incomplete are
-  `[backgroundimage]` asset-reference semantics, other
-  transitive dependencies, all Chrono
+  other transitive dependencies, all Chrono
   timetable formats, `chrono_#upd.cfg` contents, date-filtered Chrono traffic
   updates and human/driver update semantics beyond explicit `.hum` paths, plus
-  formats not represented by existing parsers. Report
-  parse and access failures without treating them as a clean scan; referenced
+  formats not represented by existing parsers. A targeted search found no
+  installed-map `chrono_*upd.cfg` examples or local/external decomp notes
+  establishing their update operations, and no Ghidra instance is currently
+  running; keep those semantics blocked rather than inferring them from the
+  filenames. Report parse and access failures without treating them as a clean
+  scan; referenced
   directories are distinguished from missing files, and invalid or inaccessible
   timetable-source directories are reported explicitly. The CLI now
   includes finding counts by category. The startup map-selection screen now
@@ -1955,8 +2151,16 @@ the outstanding implementation and validation tasks:
   retained from `global.cfg`, environment configs, base tiles, Chrono tile
   overlays, `Chrono.cfg`, base/Chrono AI lists, train consists, matched HOFs, scenery-object, model, vehicle,
   human, spline-profile, and timetable configs from missing assets. The in-game
-  window reports phase progress; cancellation and bake-operation progress
-  remain future work.
+  window reports phase progress and now supports cancellation from the scan
+  window or when it is closed. Cancellation is checked between validation
+  checkpoints and base-tile placement/spline checks, and while walking model
+  parts, materials, and collision meshes for base-tile scenery, human, and
+  vehicle dependencies. Chrono traversal retains its phase checkpoints. The
+  scan returns a partial report explicitly marked cancelled; probe coverage
+  includes immediate, mid-scan, and nested-model cancellation while preserving
+  dependencies collected so far.
+  Individual parsers, mesh decoders, and car-park list reads remain
+  non-interruptible, and bake-operation progress remains future work.
 - [~] The vehicle renderer's texture lookup is available as a reusable resolver;
   each resolver owns its caches so a new validation scan can see newly installed
   files. Primary base textures are checked by matching used mesh materials to
@@ -2018,10 +2222,14 @@ the outstanding implementation and validation tasks:
   destination text but a valid authored station/TTR path; it now loads with the
   trip key as its display destination rather than triggering bus-stop matching.
   The focused config and asset-validation probes
-  pass. Latest scans report 21 findings and no timetable warnings for Grundorf,
-  2,115 findings and no timetable-track findings for Berlin-Spandau, and 160
-  findings for Bad Karlstein, including three unresolved authored `.ttr` track
-  entry IDs. BOM-less text now preserves valid UTF-8
+  pass. A fresh installed-root scan of Grundorf with the current checker
+  scanned 19 tiles, one independent Chrono tile variant, and one date-selected
+  timetable state; it reported 162 findings, including 19 vehicle-texture
+  findings. The checker remains explicitly incomplete; this result is not
+  directly comparable to earlier, narrower Grundorf scan counts. Earlier
+  Berlin-Spandau and Bad Karlstein scans reported 2,115 and 160 findings
+  respectively, including three unresolved authored `.ttr` track entry IDs
+  for Bad Karlstein. BOM-less text now preserves valid UTF-8
   and decodes invalid UTF-8 through the Windows active code page before
   timetable matching; this clears all 23 missing-trip warnings there. Five
   existing `.ttp` files remain unsupported because they contain no
@@ -2126,12 +2334,35 @@ the outstanding implementation and validation tasks:
   same in-flight result. Work already queued for a stale tile is allowed to
   finish, but results are discarded unless another requested tile still needs
   the result.
-- [ ] Keep shared-cache mutation, placement state, and Diligent GPU resource
+- [~] Keep shared-cache mutation, placement state, and Diligent GPU resource
   creation/upload/destruction on their owning threads; bound publication work
   per frame and keep the previous active window drawable while new tile results
-  are incomplete.
-- [ ] Measure tile-boundary p95/p99 frame time, memory, and upload cost;
-  validate visual and collision continuity in-game.
+  are incomplete. A reusable `core/ThreadAffinity.h` guard now backs the World
+  collision-mutation checks and rejects off-owner access to public scenery-cache
+  and map-tile-set methods, including reads, publication, and drawing. Guarded
+  accessors are not `noexcept`, so misuse reports a `logic_error` rather than
+  terminating through an implicit exception-specification violation.
+  `OpenBusThreadAffinityProbe` checks owner-thread capture, off-owner rejection,
+  and the supplied diagnostic; `OpenBusDiligentVulkanProbe` now verifies that
+  off-owner scenery-cache publication and map-tile-set drawing throw the
+  expected diagnostic before touching GPU state. The World collision-thread
+  probe also passes.
+  Rebuilt Berlin-Spandau MAN/HOF and
+  Cotterell MAN scenarios both reached `ready` with `capture_ready=true` and no
+  runtime error. Destruction of Diligent cache and tile-set GPU resources now
+  logs and terminates on an off-owner-thread lifetime violation. A short
+  installed-map benchmark completed and shut down cleanly; the fail-fast
+  destructor path itself was not invoked. Tile-boundary frame-time, memory,
+  and upload measurements remain open.
+- [~] Measure tile-boundary p95/p99 frame time, memory, and upload cost;
+  validate visual and collision continuity in-game. The preliminary traced
+  benchmark found `updateDiligentMapTiles.publishAndRetireTiles` in 19 sampled
+  Berlin-Spandau frames and 4 Cotterell frames. Their containing-frame p95/p99
+  was 113/1,096 ms and 1,047/1,047 ms, respectively, but the samples include
+  initial loading and do not isolate a controlled tile-boundary crossing; the
+  very small counts make those tail values unsuitable as performance claims.
+  Memory and upload bytes were not measured. A steady-state route crossing with
+  before/after active-window and collision-continuity checks remains necessary.
 - [~] AI traffic driving, pedestrian movement, signal advancement, and
   population searches run on a dedicated worker using value snapshots for
   actors, routes, humans, obstacles, and signal requests. The worker advances
@@ -2140,18 +2371,52 @@ the outstanding implementation and validation tasks:
   vehicles, scripts, renderer state, or ODE objects. Fixed-step accumulation,
   generation changes, blocker identity, population planning, signal clocks,
   and worker progress under population load have focused probes. The worker is
-  active by default; stress/replay determinism and shutdown/failure behavior
-  under representative live traffic still need validation.
-- [ ] Keep collision mesh CPU preparation on workers and ODE publication/removal
-  on the simulation thread; measure publication cost and contact readiness,
-  then define safe behavior for fast travel, teleports, worker failures, and
-  contact continuity. Validate live driving across representative tile seams
-  before claiming hitch-free streaming.
+  active by default. A separate lifecycle probe verifies worker exceptions
+  reach simulation and population callers consistently and that failed and
+  idle workers shut down cleanly. Stress/replay determinism and lifecycle
+  behavior under representative live traffic still need validation. A separate
+  replay probe now advances a following/stopped-vehicle pair for 120 fixed
+  worker ticks twice, asserts blocker resolution, and compares hashes of every
+  returned motion, blocker, pose, heading, generation, and elapsed-time field;
+  it also repeats a 64-actor, 120-tick synthetic traffic stress replay with the
+  same full-result hash check. Representative live-traffic stress and replay
+  validation remain open.
+- [~] Collision mesh CPU preparation runs on workers; prepared static collision
+  and terrain publish, and ODE geometry is removed, through the owning
+  `MapCollisionStreamer::update` thread. `World` now rejects map-collision
+  publication/removal from any thread other than its construction thread; a
+  focused probe covers every mutation API and confirms rejected calls leave
+  state unchanged. Existing collision now remains resident during fast travel
+  until the destination geometry and collision are ready; the streaming probe
+  covers unavailable geometry for both a previously loaded and a new destination.
+  Worker failures now report attempt counts and make at most three total
+  attempts with increasing delays; spawn readiness waits through retries and
+  reports terminal failures. Retry budgets reset when the desired geometry
+  window or collision radius changes. Stale collision cleanup is limited to
+  one tile per update. Regressions cover that bound and repair a malformed
+  terrain sidecar during the wait to verify recovery. Measured publication
+  cost and live-map contact continuity still need validation before claiming
+  hitch-free streaming. A focused synthetic seam probe loads adjacent flat
+  terrain tiles through the streamer, verifies raycast height on both sides,
+  walks the on-foot collision capsule across the boundary without losing
+  contact, and drives a bus across it while checking chassis height and
+  per-step height changes. This does not establish representative installed-map
+  parity or player-visible streaming behavior.
 - [~] Complete HOF-backed map state and validate remaining timetable/traffic
   control semantics. Scheduled player trips use the spawned bus's HOF and
   matched timetable routes, with selection and cancellation covered by focused
   lifecycle probes. Scheduled AI dispatch uses parsed departures only when a
   route matches an endpoint; unmatched map itineraries remain unsupported.
+  A current-build compatibility probe using Berlin-Spandau, the selected
+  MAN_DL05 `Spandau 94.hof`, and the active date 1994-06-15 reported 129
+  scheduled/passenger routes, 36 HOF-matched routes, and 1,037 selectable trips
+  across four lines and six courses. It also selected a catalog trip through
+  `PlayerTimetableController` without constructing AI road routes. The same
+  map/HOF pair without the active date produced zero matches, so date selection
+  is required when validating this map; eligibility comes from timetable stops
+  and courses, not AI route availability. A synthetic regression now carries
+  that guarantee through catalog selection with no actor route and a missing
+  stop pose; `OpenBusMapTrafficRuntimeProbe` passes.
   Linked SCO signals use fixed phases and native-format conditional stop/jump
   controls, with cycle initialization from selected map time. Native stop-line
   placement, `signalroutes.cfg` routing, remaining timetable matches, and full
@@ -2165,10 +2430,21 @@ with the legacy renderer. The production Diligent Vulkan renderer uses CPU-side
 visibility and Diligent draw submission; no OpenGL compute-culling backend or
 query mode remains.
 
-- [ ] Profile Diligent visibility and draw submission on representative maps
-  before considering GPU-driven culling or batching. Preserve conservative
-  fallback behavior and verify raster output, ordering, and performance across
-  main and reflection views.
+- [~] Profile Diligent visibility and draw submission on representative maps
+  before considering GPU-driven culling or batching. A sampled Windows Release
+  trace now covers Berlin-Spandau and Cotterell with MAN DL05 at 1280x720:
+  60 warmup frames, 120 frames per phase, one repeat, every fourth frame
+  sampled, and a 500-us scope threshold. Each trace contains 165 `frame.main`
+  samples. Frame p50/p95/p99 was 14.21/50.03/74.09 ms on Berlin-Spandau and
+  8.56/34.45/60.71 ms on Cotterell. `DiligentFrameRenderer::renderFrame`
+  p50/p95/p99 was 8.10/17.12/22.14 ms and 5.63/15.44/24.98 ms, respectively.
+  Reflection scopes had 72 and 44 samples; their p95 was 15.16 ms and 22.16 ms.
+  These are traced, sparsely sampled measurements, not uninstrumented frame
+  baselines; the low sample count and reflection outliers prevent conclusions
+  about optimization priorities. Preserve conservative fallback behavior.
+  Raster output, ordering, main/reflection view parity, and repeatable
+  uninstrumented performance comparisons remain open before GPU-driven culling
+  or batching is considered.
 - [~] CPU trace JSON records its main-thread frame stride, minimum scope
   duration, and event cap so sampled captures remain self-describing; the
   render-benchmark parser ignores this extra metadata while reading trace events.
@@ -2180,9 +2456,25 @@ query mode remains.
 
 - [~] Reflection, async loading, texture scaling, and material batching are
   opt-in/performance-sensitive paths and need repeatable comparison runs.
-- [ ] Compare the vehicle draw-list/material-selection reuse and static
+- [~] Compare the vehicle draw-list/material-selection reuse and static
   ground/grid VBO changes using repeated, uninstrumented runs; report frame
-  p50/p95 and keep traced scope totals separate from frame time.
+  p50/p95 and keep traced scope totals separate from frame time. A
+  benchmark smoke run on Cotterell now reports per-phase p50/p95/p99 wall-clock
+  frame times, including `endFrame` presentation, and emitted all five phase
+  summaries with the expected sample counts. `OpenBusRenderBenchmarkStatsProbe`
+  covers empty, single-frame, odd/even sample sets, and nearest-rank upper
+  percentiles. This verifies reporting only; it does not replace repeatable
+  before/after runs or memory/upload measurements.
+  current-worktree Release baseline was collected at 1280x720 with tracing
+  disabled, 60 warmup frames, and 3 repeats of 120 frames per phase (360
+  samples per phase). Berlin-Spandau p50/p95 ms: baseline 22.44/29.78, camera
+  18.85/33.88, zoom 22.87/26.24, driving 22.49/24.68, dashboard 12.73/16.15.
+  Cotterell p50/p95 ms: baseline 15.09/16.67, camera 9.20/19.53, zoom
+  16.84/22.99, driving 15.70/16.89, dashboard 8.62/9.78. The working tree was
+  already dirty and no matching pre-change binary was available, so these
+  numbers cannot attribute gains or regressions to the draw-list/material or
+  VBO changes. Repeatable before/after runs and memory/upload measurements
+  remain open.
 - [~] Traffic driving reuses overlapping curvature samples and filters following
   and priority candidates with spatial indexes, retaining same-route leaders and
   conservative fallbacks. `OpenBusMapTrafficRuntimeProbe --benchmark-traffic-scale`
@@ -2321,6 +2613,11 @@ platforms have a reproducible build-and-smoke procedure.
   standard views, but logged 293 warnings and two error-level scenery-config
   skip diagnostics (13 skipped config diagnostics total), plus seven partial
   route-prefix fallbacks; its `[shadow]` placement remains unresolved.
+  The local shared-object-model decomp notes confirm a `[shadow]` parser branch
+  but leave its payload, state scope, ordering, and interaction with `[isshadow]`
+  unknown; no Ghidra instance is currently available to investigate further.
+  Keep the existing diagnostic for pre-mesh `[shadow]` rather than inferring
+  that it applies to the next mesh or the whole object.
   Project_Numazu reached ready and captured the standard views, but logged 80
   warnings and no complete AI route (10 partial prefix fallbacks); no HOF was
   selected. All of these remain startup/rendering checks, not timetable
@@ -2335,8 +2632,26 @@ platforms have a reproducible build-and-smoke procedure.
   was checked against window creation and corrected in README, the OpenGL API
   audit, the compute-culling guide, and the BGFX probe's GLSL compatibility
   note. Windows scenery-alias cache behavior is also documented in the
-  scenery-status page. The broader README and reference-document review remains
-  open.
+  scenery-status page. The map-status page's stale claim that `[AIPassFactor]`
+  was unapplied now matches the runtime and compatibility matrix; README also
+  states the current scaling and remaining native group/state gaps. README's
+  map-loading prose distinguishes asynchronous setup-menu preparation from the
+  synchronous direct-spawn initial-window and collision wait; the feature
+  summary table and streaming section now use the same distinction. The README
+  now describes active date-selected Chrono tile overlays and supported
+  `[selobject]`/`[selspline]` edits, while retaining the date-advance and
+  cross-tile/native-precedence limits. The compatibility matrix now separates
+  worker-based map-wide indexing, setup-menu preparation, and the direct-spawn
+  wait. The map implementation status no longer carries an obsolete
+  Cotterell-route diagnostic; it records the recovered 110/204 U18/X18 prefix,
+  the confirmed spline 14280-to-14292 graph break, and the limited line-12
+  dispatch validation. The BUS status page, native bus-model reference, and
+  consolidated keyword index now describe the approximate script-selected
+  `[spotlight]` renderer instead of claiming that it only warns or has no
+  runtime behavior. The timetable reference now distinguishes OpenBus
+  player/HOF eligibility from AI route construction and records the Berlin
+  selection evidence without implying OMSI parity. The broader README and
+  reference-document review remains open.
 - [x] Review generated JSON, texture logs, crash output, and profiling output
   for accidental repository artifacts. Removed the stale tracked crash report
   and dump, which included a machine-local path, and ignored future crash

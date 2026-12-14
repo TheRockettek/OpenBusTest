@@ -16,7 +16,7 @@ Scope: player/AI sound references in `.bus` files, sound CFG records, playback/t
 | Start/loop/end filename families | Heuristic | `_start`, `_loop`/`-loop`, and `_end` naming is used to infer loop pairing/stopping. This is an OpenBus heuristic, not confirmed OMSI behavior. |
 | Same-file retrigger | Partial | OpenBus defaults to a `KeepPlaying` policy and updates a live source; exact native OMSI retrigger behavior has not been validated. |
 
-Unknown authored triggers remain a content gap rather than a missing CFG keyword. A prior London run report identified `ev_bremse_hup`, `ev_bremszischen`, `ev_kompressor_ein`, and `ev_schluessel_steck` among the skipped names, but the source sound CFGs and event trace are not present in this checkout. `SoundEngineProbe` verifies that an unknown trigger does not start playback; it does not establish mappings for those authored names.
+Unknown authored triggers remain a content gap rather than a missing CFG keyword. The installed ADL E200 and AEG examples contain script events and sound-CFG `[trigger]` records for `ev_bremse_hup`, `ev_bremszischen`, `ev_kompressor_ein`, and `ev_schluessel_steck`. `Vehicle` forwards script event names to the selected sound bank, which performs case-insensitive lookup; `SoundEngineProbe` covers those names with a fake playback backend as well as the unknown-trigger no-op. This confirms OpenBus configuration-path handling, but not which bank the previously reported Cotterell vehicle selects, live event timing, or audible native parity.
 
 The DL05's sound-volume script derives `Snd_OutsideVol` from its doors and driver
 window. Ambient exterior loops update their gain as those openings move and stop

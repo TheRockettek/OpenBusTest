@@ -64,6 +64,7 @@ openbus_add_module(openbus_core
         core/Logger.cpp
         core/Metar.cpp
         core/MetarNoaa.cpp
+        core/MetarNoaaCache.cpp
         core/MetarNoaaHttp.cpp
         core/WeatherSelection.cpp
         core/OmsiRoot.cpp
@@ -211,6 +212,8 @@ openbus_add_module(openbus_scripting
         scripting/ScriptNativeBackend.cpp
         scripting/ScriptRuntimeImpl.cpp
         scripting/ScriptTextures.cpp
+        scripting/VehicleCabinThermalFallback.cpp
+        scripting/VehicleWeatherFallback.cpp
     DEPENDS
         openbus_config
         openbus_assets
@@ -239,6 +242,7 @@ openbus_add_module(openbus_bus_overrides
 
 openbus_add_module(openbus_input
     SOURCES
+        input/MousePickGeometry.cpp
         input/VehicleInputBindings.cpp
         input/VehicleKeyBindings.cpp
     DEPENDS
@@ -418,6 +422,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     add_library(openbus_diligent_app STATIC
         app/DiligentWindowBridge.cpp
         app/DiligentMapBridge.cpp
+        app/DiligentMapMousePicking.cpp
         app/DiligentHumanBridge.cpp
         app/DiligentHumanPreparationBridge.cpp
         app/DiligentFrameRenderer.cpp
@@ -435,6 +440,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         openbus_diligent_ui
         openbus_diligent_vulkan
         openbus_camera
+        openbus_input
         openbus_render
         openbus_scripting
         OpenBus::GLFW
@@ -466,6 +472,7 @@ add_executable(OpenBus
     app/RenderLoopTraffic.cpp
     app/SteamPresence.cpp
     app/traffic/PassengerNetwork.cpp
+    app/traffic/PassengerStepSoundRuntime.cpp
     app/traffic/PlayerTimetable.cpp
     app/traffic/PlayerTimetableController.cpp
     app/traffic/PlayerTimetableDiagnostics.cpp
