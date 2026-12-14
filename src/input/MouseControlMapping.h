@@ -20,6 +20,9 @@ inline MouseControlInputs mouseControlInputs(double cursorX, double cursorY, dou
         !std::isfinite(height) || width <= 0.0 || height <= 0.0) {
         return {};
     }
+    if (cursorX < 0.0 || cursorX >= width || cursorY < 0.0 || cursorY >= height) {
+        return {};
+    }
 
     const double horizontal = std::clamp(2.0 * cursorX / width - 1.0, -1.0, 1.0);
     const double vertical = std::clamp(2.0 * cursorY / height - 1.0, -1.0, 1.0);

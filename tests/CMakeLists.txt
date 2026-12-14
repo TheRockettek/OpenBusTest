@@ -126,6 +126,7 @@ target_include_directories(OpenBusAiDriverPlacementProbe PRIVATE "${OPENBUS_SOUR
 # Input
 openbus_add_probe(OpenBusScopedSwapIntervalProbe ScopedSwapIntervalProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMousePickGeometryProbe MousePickGeometryProbe.cpp LIBS openbus_input)
+openbus_add_probe(OpenBusMouseControlMappingProbe MouseControlMappingProbe.cpp LIBS openbus_input)
 openbus_add_probe(OpenBusVehicleInputBindingsProbe VehicleInputBindingsProbe.cpp
     LIBS openbus_input)
 openbus_add_probe(OpenBusRenderLoopInputPolicyProbe RenderLoopInputPolicyProbe.cpp
