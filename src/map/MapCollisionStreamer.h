@@ -6,7 +6,6 @@
 #include <chrono>
 #include <filesystem>
 #include <memory>
-#include <optional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -45,12 +44,10 @@ class MapCollisionStreamer {
     World& world_;
     int loadRadius_;
     int unloadRadius_;
-    std::optional<std::pair<int, int>> lastCenterTile_;
     std::unordered_map<std::uint64_t, std::pair<int, int>> loadedTiles_;
     std::unordered_set<std::uint64_t> preloadedTerrainKeys_;
     std::unordered_set<std::uint64_t> terrainLoadedKeys_;
     std::unordered_set<std::uint64_t> completedCollisionKeys_;
-    std::unordered_set<std::uint64_t> lastLoadedGeometryTileKeys_;
     std::unordered_map<std::uint64_t, RetryState> collisionRetries_;
     std::unordered_map<std::uint64_t, RetryState> terrainRetries_;
     std::unique_ptr<WorkerState> worker_;

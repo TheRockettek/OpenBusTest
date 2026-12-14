@@ -671,6 +671,9 @@ double RenderLoop::throttle() const {
     if (playerVehicle_ == nullptr) {
         return 0.0;
     }
+    if (playerControlInputOverride_) {
+        return playerControlInputOverride_->throttle;
+    }
     if (mouseControlEnabled_) {
         return gameMouseInputCaptured_ ? 0.0 : mouseThrottle_;
     }
@@ -684,6 +687,9 @@ double RenderLoop::throttle() const {
 double RenderLoop::steering() const {
     if (playerVehicle_ == nullptr) {
         return 0.0;
+    }
+    if (playerControlInputOverride_) {
+        return playerControlInputOverride_->steering;
     }
     if (mouseControlEnabled_) {
         return gameMouseInputCaptured_ ? 0.0 : mouseSteering_;
@@ -701,6 +707,9 @@ double RenderLoop::steering() const {
 double RenderLoop::brake() const {
     if (playerVehicle_ == nullptr) {
         return 0.0;
+    }
+    if (playerControlInputOverride_) {
+        return playerControlInputOverride_->brake;
     }
     if (mouseControlEnabled_) {
         return gameMouseInputCaptured_ ? 0.0 : mouseBrake_;

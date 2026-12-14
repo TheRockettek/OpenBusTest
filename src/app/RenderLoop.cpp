@@ -265,12 +265,95 @@ std::string RenderLoop::selectedPlayerTimetableLine() const {
     return selectedPlayerLineName_;
 }
 
+std::vector<openbus::app::PlayerTimetableCatalogLine>
+RenderLoop::playerTimetableCatalog() const {
+    return playerTimetableCatalog_.lines;
+}
+
 bool RenderLoop::selectDriverViewForControl(int driverViewIndex) {
     return selectDriverCameraView(driverViewIndex);
 }
 
 void RenderLoop::setPausedForControl(bool paused) {
     setPausedState(paused);
+}
+
+void RenderLoop::setPlayerControlsForControl(double steering, double throttle, double brake) {
+    if (playerVehicle_ == nullptr) {
+        throw std::runtime_error("player controls require an occupied player bus");
+    }
+    if (!std::isfinite(steering) || steering < -1.0 || steering > 1.0 ||
+        !std::isfinite(throttle) || throttle < 0.0 || throttle > 1.0 ||
+        !std::isfinite(brake) || brake < 0.0 || brake > 1.0) {
+        throw std::invalid_argument(
+            "player controls require steering in [-1, 1] and throttle/brake in [0, 1]");
+    }
+    playerControlInputOverride_ = RenderBenchmarkInput{throttle, steering, brake};
+}
+
+void RenderLoop::releasePlayerControlsForControl() {
+    playerControlInputOverride_.reset();
+}
+
+void RenderLoop::setPlayerEngineKeyForControl(bool pressed) {
+    if (playerVehicle_ == nullptr || !playerVehicle_->scripts) {
+        throw std::runtime_error("player engine key requires an occupied player bus");
+    }
+    if (playerEngineKeyPressedForControl_ == pressed) {
+        return;
+    }
+    if (pressed && paused_) {
+        throw std::runtime_error("player engine key cannot be pressed while simulation is paused");
+    }
+    playerVehicle_->scripts->invokeKeyBinding("kw_m_enginestart", pressed, false);
+    playerEngineKeyPressedForControl_ = pressed;
+}
+
+void RenderLoop::selectPlayerTimetableForControl(const std::string& line,
+                                                std::size_t courseIndex,
+                                                std::size_t tripIndex) {
+    if (playerVehicle_ == nullptr || !playerVehicle_->scripts) {
+        throw std::runtime_error("player timetable selection requires an occupied player bus");
+    }
+    RefreshPlayerTimetableCatalog();
+    const auto matchingLines = std::ranges::count_if(
+        playerTimetableCatalog_.lines, [&](const openbus::app::PlayerTimetableCatalogLine& option) {
+            return option.name == line;
+        });
+    if (matchingLines != 1) {
+        throw std::runtime_error(
+            "requested line is unavailable or ambiguous for the current map schedules and bus HOF");
+    }
+    const auto lineIt = std::ranges::find(playerTimetableCatalog_.lines, line,
+                                          &openbus::app::PlayerTimetableCatalogLine::name);
+    if (lineIt == playerTimetableCatalog_.lines.end())
+        throw std::logic_error("validated player timetable line disappeared");
+    const auto matchingCourses = std::ranges::count_if(
+        lineIt->courses, [courseIndex](const openbus::app::PlayerTimetableCatalogCourse& option) {
+            return option.courseIndex == courseIndex;
+        });
+    if (matchingCourses != 1) {
+        throw std::runtime_error(
+            "requested course is unavailable or ambiguous for the selected timetable line");
+    }
+    const auto courseIt = std::ranges::find(
+        lineIt->courses, courseIndex, &openbus::app::PlayerTimetableCatalogCourse::courseIndex);
+    if (courseIt == lineIt->courses.end())
+        throw std::logic_error("validated player timetable course disappeared");
+    const auto tripIt = std::ranges::find(
+        courseIt->trips, tripIndex, &openbus::app::PlayerTimetableCatalogTrip::tripIndex);
+    if (tripIt == courseIt->trips.end()) {
+        throw std::runtime_error("requested trip is unavailable for the selected timetable course");
+    }
+    const auto matchingTrips = std::ranges::count_if(
+        courseIt->trips, [tripIndex](const openbus::app::PlayerTimetableCatalogTrip& trip) {
+            return trip.tripIndex == tripIndex;
+        });
+    if (matchingTrips != 1) {
+        throw std::runtime_error("requested timetable trip selection is ambiguous");
+    }
+    SetPlayerTimetableSelection(SpawnBusRequest::TimetableSelection{
+        tripIt->routeIndex, courseIndex, tripIndex, 0, false});
 }
 
 void RenderLoop::EnableMetarRefresh(const std::string& station,
@@ -293,6 +376,12 @@ void RenderLoop::ConfigureDayNight(double latitudeDegrees) {
 void RenderLoop::SetPlayerVehicle(Vehicle* model) {
     const bool changedVehicle = model != playerVehicle_;
     if (changedVehicle) {
+        if (playerEngineKeyPressedForControl_ && playerVehicle_ != nullptr &&
+            playerVehicle_->scripts) {
+            playerVehicle_->scripts->invokeKeyBinding("kw_m_enginestart", false, false);
+        }
+        playerEngineKeyPressedForControl_ = false;
+        playerControlInputOverride_.reset();
         persistPlayerOdometer(true);
         if (model != nullptr) {
             if (!model->setupOptions.vehicleConfigurationPath.empty()) {

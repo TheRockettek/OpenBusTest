@@ -133,6 +133,26 @@ int integerField(const Json& body, const char* field) {
     return static_cast<int>(value);
 }
 
+std::size_t indexField(const Json& body, const char* field) {
+    const auto it = body.find(field);
+    if (it == body.end() || (!it->is_number_unsigned() && !it->is_number_integer())) {
+        throw std::invalid_argument(std::string(field) + " must be a non-negative integer");
+    }
+    if (it->is_number_unsigned()) {
+        const auto value = it->get<std::uint64_t>();
+        if (value > std::numeric_limits<std::size_t>::max()) {
+            throw std::invalid_argument(std::string(field) + " is outside the supported range");
+        }
+        return static_cast<std::size_t>(value);
+    }
+    const auto value = it->get<std::int64_t>();
+    if (value < 0 || static_cast<std::uint64_t>(value) >
+                         std::numeric_limits<std::size_t>::max()) {
+        throw std::invalid_argument(std::string(field) + " is outside the supported range");
+    }
+    return static_cast<std::size_t>(value);
+}
+
 bool isJsonContentType(std::string value) {
     const auto separator = value.find(';');
     value.resize(separator == std::string::npos ? value.size() : separator);
@@ -182,10 +202,46 @@ void optionalNumber(const Json& body, const char* field, std::optional<double>& 
     output = it->get<double>();
 }
 
+template <std::size_t Size>
+Json optionalArrayJson(const std::optional<std::array<double, Size>>& value) {
+    if (!value.has_value() ||
+        std::any_of(value->begin(), value->end(),
+                    [](double component) { return !std::isfinite(component); })) {
+        return nullptr;
+    }
+    return *value;
+}
+
 Json toJson(const ControlStateSnapshot& state) {
     const auto optionalNumberJson = [](const std::optional<double>& value) -> Json {
-        return value.has_value() ? Json(*value) : Json(nullptr);
+        return value.has_value() && std::isfinite(*value) ? Json(*value) : Json(nullptr);
     };
+    Json selectableTrips = Json::array();
+    for (const ControlTimetableTrip& trip : state.selectableTimetableTrips) {
+        selectableTrips.push_back({{"line", trip.line},
+                                   {"course_index", trip.courseIndex},
+                                   {"trip_index", trip.tripIndex}});
+    }
+    Json playerBus = nullptr;
+    if (state.playerBus.has_value()) {
+        Json wheels = Json::array();
+        for (const ControlWheelTelemetrySnapshot& wheel : state.playerBus->wheels) {
+            wheels.push_back(
+                {{"position_meters", optionalArrayJson(wheel.positionMeters)},
+                 {"orientation_matrix_row_major",
+                  optionalArrayJson(wheel.orientationMatrixRowMajor)},
+                 {"suspension_slider_travel_meters",
+                  optionalNumberJson(wheel.suspensionSliderTravelMeters)}});
+        }
+        playerBus = {{"position_meters", optionalArrayJson(state.playerBus->positionMeters)},
+                     {"orientation_matrix_row_major",
+                      optionalArrayJson(state.playerBus->orientationMatrixRowMajor)},
+                     {"speed_meters_per_second",
+                      optionalNumberJson(state.playerBus->speedMetersPerSecond)},
+                     {"velocity_meters_per_second",
+                      optionalArrayJson(state.playerBus->velocityMetersPerSecond)},
+                     {"wheels", std::move(wheels)}};
+    }
     return Json{
         {"ready", state.ready},
         {"phase", state.phase},
@@ -208,7 +264,11 @@ Json toJson(const ControlStateSnapshot& state) {
          {{"line_count", state.timetableLineCount},
           {"course_count", state.timetableCourseCount},
           {"trip_count", state.timetableTripCount},
-          {"selected_line", state.selectedTimetableLine}}},
+          {"selected_line", state.selectedTimetableLine},
+          {"selectable_trips", std::move(selectableTrips)}}},
+        {"player_bus", std::move(playerBus)},
+        {"main_display_powered",
+         state.mainDisplayPowered.has_value() ? Json(*state.mainDisplayPowered) : Json(nullptr)},
         {"weather",
          {{"precipitation_type", state.weather.precipitationType},
           {"precipitation_rate", state.weather.precipitationRate},
@@ -474,8 +534,8 @@ void GameControlApi::start(std::uint16_t requestedPort) {
             setJson(response, 400, Json{{"error", error.what()}});
         }
     });
-    impl_->server.Post("/api/v1/commands", [rejectHost, setJson, enqueue](const auto& request,
-                                                                          auto& response) {
+    impl_->server.Post("/api/v1/commands", [this, rejectHost, setJson, enqueue](const auto& request,
+                                                                               auto& response) {
         if (rejectHost(request, response)) {
             return;
         }
@@ -547,6 +607,61 @@ void GameControlApi::start(std::uint16_t requestedPort) {
             } else if (type == "capture_views") {
                 requireOnlyFields(body, {"type"});
                 payload = ControlCaptureRequest{};
+            } else if (type == "set_player_controls") {
+                requireOnlyFields(body, {"type", "steering", "throttle", "brake"});
+                ControlPlayerInputRequest controls;
+                controls.steering = numberField(body, "steering");
+                controls.throttle = numberField(body, "throttle");
+                controls.brake = numberField(body, "brake");
+                if (controls.steering < -1.0 || controls.steering > 1.0) {
+                    throw std::invalid_argument("steering must be in [-1, 1]");
+                }
+                if (controls.throttle < 0.0 || controls.throttle > 1.0) {
+                    throw std::invalid_argument("throttle must be in [0, 1]");
+                }
+                if (controls.brake < 0.0 || controls.brake > 1.0) {
+                    throw std::invalid_argument("brake must be in [0, 1]");
+                }
+                payload = controls;
+            } else if (type == "release_player_controls") {
+                requireOnlyFields(body, {"type"});
+                payload = ControlPlayerInputReleaseRequest{};
+            } else if (type == "set_player_engine_key") {
+                requireOnlyFields(body, {"type", "pressed"});
+                const auto pressed = body.find("pressed");
+                if (pressed == body.end() || !pressed->is_boolean()) {
+                    throw std::invalid_argument("pressed must be a boolean");
+                }
+                payload = ControlPlayerEngineKeyRequest{pressed->get<bool>()};
+            } else if (type == "select_player_trip") {
+                requireOnlyFields(body, {"type", "line", "course_index", "trip_index"});
+                ControlPlayerTimetableRequest selection;
+                selection.line = stringField(body, "line", 128);
+                selection.courseIndex = indexField(body, "course_index");
+                selection.tripIndex = indexField(body, "trip_index");
+                const ControlStateSnapshot snapshot = state();
+                const auto matches = std::count_if(
+                    snapshot.selectableTimetableTrips.begin(),
+                    snapshot.selectableTimetableTrips.end(), [&](const ControlTimetableTrip& trip) {
+                        return trip.line == selection.line &&
+                               trip.courseIndex == selection.courseIndex &&
+                               trip.tripIndex == selection.tripIndex;
+                    });
+                if (matches == 0) {
+                    setJson(response, 409,
+                            Json{{"error",
+                                  "trip is unavailable or ambiguous for the current map schedules "
+                                  "and selected bus HOF; refresh /api/v1/state and choose a listed "
+                                  "line/course_index/trip_index"}});
+                    return;
+                }
+                if (matches != 1) {
+                    setJson(response, 409,
+                            Json{{"error",
+                                  "trip selection is ambiguous in the current timetable catalog"}});
+                    return;
+                }
+                payload = std::move(selection);
             } else {
                 throw std::invalid_argument("unsupported command type");
             }

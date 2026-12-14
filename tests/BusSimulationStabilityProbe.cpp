@@ -3,6 +3,8 @@
 
 #include <cmath>
 #include <iostream>
+#include <limits>
+#include <stdexcept>
 #include <string>
 
 namespace {
@@ -47,6 +49,35 @@ double pitchAngle(const BodyPose& pose) {
 } // namespace
 
 int main(int argc, char** argv) {
+    {
+        World invalidElapsedWorld;
+        BusSimulation invalidElapsedSimulation(
+            invalidElapsedWorld, caetanoConfiguration(true),
+            VehiclePlacement{{-1000.0, 0.0, 0.0}, 0.0});
+        const double invalidElapsedValues[] = {
+            std::numeric_limits<double>::quiet_NaN(),
+            std::numeric_limits<double>::infinity(),
+        };
+        for (const double elapsed : invalidElapsedValues) {
+            bool rejected = false;
+            try {
+                invalidElapsedSimulation.update(elapsed, 0.0, 0.0, 0.0);
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            if (!rejected || invalidElapsedSimulation.simulationTime() != 0.0) {
+                std::cerr << "Single-bus update accepted non-finite elapsed time\n";
+                return 1;
+            }
+        }
+        invalidElapsedSimulation.update(1.0 / 60.0, 0.0, 0.0, 0.0);
+        if (invalidElapsedSimulation.lastStepCount() != 1 ||
+            std::abs(invalidElapsedSimulation.simulationTime() - 1.0 / 60.0) > 1e-9) {
+            std::cerr << "Rejected elapsed time corrupted the next valid physics update\n";
+            return 1;
+        }
+    }
+
     TerrainCollisionGrid terrain;
     terrain.tileX = -1;
     terrain.tileY = 2;

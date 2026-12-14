@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -138,6 +139,66 @@ void verifyTerrainRetry(const std::filesystem::path& root) {
             std::string::npos;
     }
     require(reportedTerminalFailure, "terrain failure must stop after the bounded retry count");
+}
+
+void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
+    const std::filesystem::path mapRoot = root / "changing-window-map";
+    const std::filesystem::path terrainPath = mapRoot / "tile_0.terrain";
+    writeText(terrainPath, "invalid");
+    openbus::map::MapDefinition map = makeTerrainRetryMap(mapRoot, terrainPath);
+    openbus::map::MapTileReference adjacentTile;
+    adjacentTile.x = 1;
+    adjacentTile.y = 0;
+    adjacentTile.textPath = mapRoot / "tile_1.map";
+    writeText(adjacentTile.textPath, "[version]\n12\n[terrain]\n");
+    map.tiles.push_back(std::move(adjacentTile));
+
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "changing-window-omsi", world);
+    const std::vector<openbus::map::MapTileCoordinate> firstWindow{{0, 0}};
+    const std::vector<openbus::map::MapTileCoordinate> secondWindow{{0, 0}, {1, 0}};
+    const auto pumpWindow = [&](const auto& window) {
+        for (int update = 0; update < 5; ++update) {
+            streamer.update(5.0, 5.0, window);
+            streamer.waitForPendingBuilds();
+        }
+    };
+
+    std::ostringstream retryLog;
+    std::streambuf* previousErrorBuffer = std::cerr.rdbuf(retryLog.rdbuf());
+    bool terminalFailure = false;
+    try {
+        pumpWindow(firstWindow);
+        std::this_thread::sleep_for(std::chrono::milliseconds(120));
+        pumpWindow(secondWindow);
+        std::this_thread::sleep_for(std::chrono::milliseconds(220));
+        pumpWindow(firstWindow);
+
+        try {
+            streamer.waitForTileCollision(5.0, 5.0, firstWindow);
+        } catch (const std::runtime_error& error) {
+            terminalFailure =
+                std::string(error.what()).find("Spawn terrain collision could not be loaded") !=
+                std::string::npos;
+        }
+    } catch (...) {
+        std::cerr.rdbuf(previousErrorBuffer);
+        throw;
+    }
+    std::cerr.rdbuf(previousErrorBuffer);
+
+    const std::string log = retryLog.str();
+    std::size_t terrainFailureCount = 0;
+    std::size_t position = 0;
+    while ((position = log.find("Map terrain collision load failed at", position)) !=
+           std::string::npos) {
+        ++terrainFailureCount;
+        ++position;
+    }
+    require(terrainFailureCount == 3,
+            "window changes must not reset a still-active tile's bounded terrain retry budget");
+    require(terminalFailure,
+            "a still-active terrain tile must report terminal failure after its bounded retries");
 }
 
 BusConfiguration probeConfiguration() {
@@ -283,6 +344,7 @@ void runProbe() {
     require(world.loadedMapCollisionTileCount() == 1,
             "teleport arrival should retain only collision near the destination");
     verifyTerrainRetry(root);
+    verifyRetryBudgetAcrossWindowChanges(root);
     openbus::probe::removeProbeDirectory(root);
 }
 

@@ -291,12 +291,6 @@ void MapCollisionStreamer::update(double worldX, double worldY,
     for (const auto& [tileX, tileY] : loadedGeometryTiles) {
         loadedGeometryTileKeys.insert(tileKey(tileX, tileY));
     }
-    if (lastCenterTile_ != std::pair{centerX, centerY} ||
-        lastLoadedGeometryTileKeys_ != loadedGeometryTileKeys) {
-        collisionRetries_.clear();
-        terrainRetries_.clear();
-    }
-
     std::unordered_set<std::uint64_t> desiredCollisionKeys;
     desiredCollisionKeys.reserve(loadedGeometryTileKeys.size());
     std::vector<const MapTileReference*> desiredTiles;
@@ -309,6 +303,18 @@ void MapCollisionStreamer::update(double worldX, double worldY,
             desiredTiles.push_back(&tile);
         }
     }
+    const auto discardRetriesOutsideWindow = [&desiredCollisionKeys](auto& retries) {
+        for (auto retry = retries.begin(); retry != retries.end();) {
+            if (!desiredCollisionKeys.contains(retry->first)) {
+                retry = retries.erase(retry);
+            } else {
+                ++retry;
+            }
+        }
+    };
+    discardRetriesOutsideWindow(collisionRetries_);
+    discardRetriesOutsideWindow(terrainRetries_);
+
     std::sort(desiredTiles.begin(), desiredTiles.end(),
               [centerX, centerY](const auto* left, const auto* right) {
                   const int leftX = std::abs(left->x - centerX);
@@ -471,8 +477,6 @@ void MapCollisionStreamer::update(double worldX, double worldY,
             loadedTiles_.erase(tile);
         }
     }
-    lastCenterTile_ = std::pair{centerX, centerY};
-    lastLoadedGeometryTileKeys_ = std::move(loadedGeometryTileKeys);
 }
 
 void MapCollisionStreamer::waitForPendingBuilds() {

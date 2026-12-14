@@ -143,6 +143,69 @@ These are deliberately narrower than the broader weather, display, and
 dependency-closure epics. Native cabin rates, OMSI font/image parity, unresolved
 asset semantics, and complete bake readiness remain separate evidence gates.
 
+#### Cycle 0 follow-up triage batch
+
+A second read-only triage swarm split the remaining checklist by ownership area.
+The cards below package representative high-priority evidence work; they do not
+close Cycle 0 or represent a complete decomposition of the TODO. Keep each
+runtime-only card separate from implementation completion.
+
+| Card | Priority / cycle | Outcome and owner area | Dependencies and verification | Status |
+|---|---|---|---|---|
+| **OB-C1-WHEEL-LIVE-POSE** | P1 / Cycle 1 | Capture MAN DL05 and E400 in stationary, steering, bump-traversal, and motion states in both rendering modes. Compare wheel mounts, rotation, and suspension; track tire/arch appearance separately as visual-fidelity evidence. Owner: vehicle wheel animation and capture probes. | Requires both installed vehicle assets, controllable driving inputs, and default/ODE capture modes. Run `OpenBusCameraMathProbe` and `OpenBusPhysicsStressProbe`; retain dynamic captures because probes do not prove model-specific poses. | Partial: both probes pass; generic pivot errors are 0.0812602 m (two-axle) and 0.150432 m (three-axle), with near-zero render-center error. Controlled stationary, steering-input, and low-throttle captures now exist for MAN DL05 and Studio Polygon E400 in default and ODE modes; manifests report `capture_ready` with no runtime error. The loopback state now publishes active-bus pose, speed/velocity, per-wheel transforms, and suspension slider travel, and the API probe covers its typed shape; no runtime telemetry replay has been done. Existing captures still do not prove steering response, wheel rotation, or suspension. Bump traversal was not attempted; tire/arch clearance remains unverified. |
+| **OB-C1-TRAFFIC-LIVE-EVIDENCE** | P2 / Cycle 2 | Repeat the documented Cotterell and Berlin-Spandau traffic captures at ready-state, 3.5 seconds, and about 60 seconds. Record populations, spawn/despawn, junction/signal and pedestrian observations, scheduled dispatch state, and runtime errors. Owner: map traffic runtime and capture harness. | Requires the map assets and live capture workflow. Use `OpenBusMapTrafficRuntimeProbe` and `OpenBusGameControlApiProbe` where applicable. A traffic capture does not establish player timetable eligibility; any unexercised HOF/trip path stays explicitly unknown. | Partial: both probes pass. Berlin-Spandau captured ready/4 s/60.4 s at 1/49/134 vehicles. Cotterell captured ready/4.65 s at 13/127 vehicles, but its repeat lost the API at 53.72 s; an older 68.68 s run had no HOF selected. Signals, junction behavior, dispatch events, and pedestrian crossing interactions remain unverified. |
+| **OB-C2-SCENERY-LOD-EVIDENCE** | P3 / Cycle 3 | Capture a multi-LOD scenery object while crossing each configured threshold; record visible transitions, missing parts/textures, and renderer errors, including the previously skipped Cotterell parts if present. Owner: map/scenery render path. | Requires a representative installed multi-LOD object and distance-sweep capture. Run `OpenBusDiligentMapSceneryPassProbe`; retain runtime captures because pass-probe success does not prove distance transitions. | Asset identified: `RowOld Small-10_Cotterell` has a 0.2 threshold mapping to 125 m; the probe passes. Runtime capture is blocked because the control API has no arbitrary camera-distance control. Visual transition remains unverified. |
+| **OB-C2-MAP-DESCRIPTION-UI** | P2 / Cycle 2 | Verify empty, single-line, and multiline map descriptions in the setup UI: text is retained and readable, wrapping is bounded, and selection is unchanged. Owner: map configuration and startup-menu UI. | Requires the startup menu and representative map configurations. Use the existing map-config/build probes and capture each UI case; add a focused fixture only if the installed maps do not cover the inputs. | Ready as evidence work. |
+| **OB-C3-MAN-DL05-DISPLAY-CAPTURE** | P1 / Cycle 3 | Verify that a deterministic script-driven value change refreshes a MAN DL05 display without restart or texture replacement. Track authored alignment and background/alpha as separate visual-fidelity evidence. Owner: vehicle display runtime and capture harness. | Requires MAN DL05 assets and a controllable script/display input. Run `OpenBusVehicleDisplayIntegrationProbe` and retain before/after runtime captures. Synthetic-font coverage is not visual vehicle evidence. | Probe passes 1/1. Controlled runtime attempt loaded Berlin-Spandau with MAN DL05 and `Spandau 94.hof`; the fixed engine-key press/release jobs succeeded. `set_clock` changed simulation time from 12:10 to 12:11 without restart, and both captures were ready with no API `last_error`; however, the dashboard readout remained blank in both frames. The API now has a nullable typed `main_display_powered` field, which remains `null` because no reliable typed main-busbar/display power source is available; arbitrary script-variable mutation remains unavailable. No runtime telemetry replay or new display-power evidence has been produced. Keep this partial/inconclusive, not a confirmed rendering defect. Existing evidence: `captures/OB-C3-MAN-DL05-DISPLAY-CAPTURE-20261214T224222Z-76497f13/` (`job-4/dashboard.png`, `job-4/manifest.json`, `job-6/dashboard.png`, `job-6/manifest.json`, `api-transcript.json`, `runtime-report.md`). |
+| **OB-C3-WEATHER-CAPTURE-MATRIX** | P2 / Cycle 3 | For one pinned map/bus pair, capture clear, fog, rain, and snow by day and night from consistent exterior, driver, and reflection views. Record capture readiness, weather state, runtime errors, precipitation/fog visibility, nightmap transition, and cabin behavior. | Requires a pinned asset revision and deterministic weather/time controls. Run `OpenBusWeatherEnvironmentProbe`, `OpenBusWeatherTransitionProbe`, and `OpenBusSolarLightingProbe`, then retain the runtime manifests and captures. Do not infer native visual parity from probes. | Ready after the map/bus pair and inputs are recorded; broader corpus coverage remains open. |
+| **OB-C1-PHYSICS-FINITE-ELAPSED** | P1 / Cycle 1 | Reject non-finite elapsed time before it enters the single-bus fixed-step accumulator; a subsequent valid update must still advance one step. Owner: physics update and stability probe. | Run `OpenBusStabilityProbe`. Full `OpenBus` runtime smoke is a separate Cycle 1 gate. | Implemented and verified: NaN and positive infinity are rejected, then a valid update advances; the focused probe passes. The full `OpenBus` target also built successfully after runtime sessions ended; representative runtime stability remains open. |
+| **OB-C1-MAP-RETRY-BUDGET** | P1 / Cycle 1 | Keep each desired collision tile's retry budget bounded despite unrelated geometry-window or vehicle-center changes; discard retry state when the tile leaves the desired collision window. Owner: map collision streamer. | Run `OpenBusMapCollisionStreamerProbe`, including repeat execution. Validate thread ownership and preserve the existing three-attempt terminal failure behavior. | Implemented and verified: focused probe passes 3/3. A separate configured build tree could not regenerate because it required Diligent; `build-review` built and tested the target. Representative map traversal remains open. |
+| **OB-C1-PLAYER-TRIP-CANCEL-MATCH** | P1 / Cycle 1 | With “Drive as an additional bus” disabled, match takeover by timetable key, departure time, and profile; cancel only one matching active bus or suppress one matching pending departure, preserving mismatches. Owner: player trip policy and lifecycle probe. | Run the existing `OpenBusMapTrafficRuntimeProbe`; retain selected map/HOF/date behavior independently of AI route construction. | Implemented and verified by the focused runtime probe; the full `OpenBus` target subsequently built. Indistinguishable duplicate departures with the same route, time, and profile remain unresolved. |
+| **OB-C1-PLAYER-TRIP-LIVE** | P1 / Cycle 1 | On a pinned map/bus/HOF/date pair, select an eligible timetable line/course, spawn the player trip, and complete or cancel it through the documented lifecycle. Record matching diagnostics and prove eligibility does not require AI route registration. Owner: player timetable and trip lifecycle. | Requires a controllable player-trip selection path and a map/HOF pair with a known matching trip. Use timetable catalog, player lifecycle, and game-control probes plus a retained runtime manifest. | Verified live: on 2026-12-14, Berlin-Spandau/MAN DL05/Spandau 94.hof exposed selectable line 130, course 1, trip 217; the queued selection succeeded and the player-timetable UI showed the active route/trip. The existing “Cancel trip now” action removed the panel with no runtime error. Diagnostics report 129 scheduled/registered routes, 24 courses, 71 HOF routes/172 stops, 36 matched routes with located stops, 33 matched routes with missing stops, 84 without matching sequences, 1 ambiguous line, and 8 with too few stops. AI traffic construction was reported separately; eligibility came from an actual timetable/HOF-selected entry, not AI-route registration. Natural terminus completion and manual driving were not tested; the cancellation path satisfies this card’s lifecycle criterion. Evidence: `captures/OB-C1-PLAYER-TRIP-LIVE-20261214T224620Z-505b9d29/`. |
+| **OB-C1-TEST-CONTROL-API** | P1 / Cycle 1 | Add opt-in, bounded loopback commands for player steering/throttle/brake, the existing engine-key action, and selection of a catalog-eligible player trip. Apply queued values only on the game thread; never accept arbitrary script-variable mutation. Owner: game-control API and render-loop command dispatch. | Preserve explicit opt-in, loopback/Host/Origin checks, queue limits, and error reporting. Test finite/range validation, unavailable/ambiguous trip rejection, and game-thread consumption. | Implemented and independently reviewed with no significant findings. API and traffic probes pass; all 8 selected P1 probes pass and the full `OpenBus` target builds. Runtime use also succeeded for live player-trip selection; the fixed engine-key action was exercised in the display capture, but that display result remains inconclusive. |
+
+**Focused P1 verification:** the combined `build-review` build completed for
+`OpenBusGameControlApiProbe`, `OpenBusStabilityProbe`,
+`OpenBusPhysicsStressProbe`, `OpenBusMapCollisionStreamerProbe`,
+`OpenBusMapTrafficRuntimeProbe`, `OpenBusVehicleDisplayIntegrationProbe`,
+`OpenBusCameraMathProbe`, and `OpenBusDiligentMapSceneryPassProbe`.
+The matching CTest selection passed **8/8**. The full `OpenBus` target also
+built successfully in `build-ninja`. This does not replace the Cycle 1
+representative runtime smoke or close the blocked player-trip, dynamic wheel,
+and display evidence cards.
+
+Runtime evidence is under `captures/OB-C1-TRAFFIC-LIVE-EVIDENCE/` and
+`captures/OB-C1-PLAYER-TRIP-LIVE-459ce0b3acca4765b97deaeed55a2484/`. The traffic
+folder includes display comparison jobs and an uncommanded initial wheel pose;
+those captures do not satisfy the missing interactive controls.
+
+The code-level P1 cards in this wave are complete and the focused probes plus
+full application build pass. The opt-in loopback API now provides validated
+steering/throttle/brake input, the fixed engine-key action, and eligible
+catalog trip selection, all applied on the game thread. The live wheel,
+display, and selected-trip scenarios are being retried with those controls;
+do not report the P1 set complete until each behavior has a controllable,
+retained scenario.
+
+Two vehicle-configuration areas remain **evidence blocked**, not ready for
+semantics-changing implementation cards: material keyword parity
+(`[matl_bumpmap]`, `[matl_envmap]`, `[matl_freetex]`, `[matl_lightmap]`,
+`[matl_nightmap]`) and model transform/pass behavior (`[rendertype]`,
+`[fixed]`, `[absheight]`). Before changing behavior, obtain representative
+asset evidence or an authoritative reference for texture binding, blending,
+pass ordering, inheritance, and height semantics. Existing parser or loader
+coverage is not evidence for those runtime contracts.
+
+Priority was rechecked against the policy after card acceptance became
+concrete: the broad AI traffic lifecycle capture is P2, and the LOD transition
+capture is P3 visual-fidelity work. Player timetable eligibility and vehicle
+control/display behavior remain P1; do not lower their priority to hide missing
+runtime evidence.
+
+The remaining TODO entries still need the same card-level pass. In particular,
+Cycle 0 stays open until active items across all sections have an owner,
+acceptance condition, dependencies, and an explicit ready/blocked status.
+
 ### Cycle 1 — Core runtime stability
 
 **Goal:** protect the source-loading gameplay path and core player experience.

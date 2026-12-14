@@ -341,7 +341,9 @@ verified OMSI parity:
   Each layout reverses steering six times during the bump window at 12.3 m/s or
   faster while remaining within the existing finite-pose, angular-speed,
   suspension-travel, wheel-pivot, and braking bounds; broader solver/contact
-  tuning remains.
+  tuning remains. Single-bus updates also reject non-finite elapsed time
+  before fixed-step accumulation; `OpenBusStabilityProbe` covers NaN and
+  positive infinity followed by a valid advancing update.
 - [~] The wheel/static contact defaults use the more compliant settings, and
   the deterministic stress probe passes for both axle configurations (maximum
   chassis angular speed 0.275 rad/s; suspension travel 0.208 m or less). The
@@ -375,8 +377,20 @@ both supported vehicles pass it without wheel shake or explosive motion.
   and the stress probe now checks dynamic simulated wheel poses through the
   render transform for both axle layouts. Static default/ODE captures run from
   isolated working directories, and `OPENBUS_CAPTURE_DIR` can direct captures
-  to distinct output directories. Model-specific steering, bump, and motion
-  comparisons remain unverified.
+  to distinct output directories. The stress probe reports generic wheel-pivot
+  errors of 0.0812602 m (two-axle) and 0.150432 m (three-axle), with near-zero
+  render-center error; it does not measure tire/arch clearance. Controlled
+  stationary, steering-input, and low-throttle captures now exist for MAN DL05
+  and Studio Polygon E400 in default and ODE modes; their manifests report
+  `capture_ready` with no runtime error. The captures do not provide numeric
+  runtime wheel pose, speed, or suspension data. The opt-in loopback state now
+  publishes typed active-bus pose, speed/velocity, per-wheel transforms, and
+  suspension slider travel from the simulation owner thread; the API probe
+  covers the schema and unavailable values. No runtime telemetry replay has
+  been performed yet. The captures still do not clearly verify steering
+  response, wheel rotation, or suspension. Bump traversal was not attempted.
+  Model-specific steering, bump, motion, and tire/arch clearance remain
+  unverified.
 
 Done when MAN DL05 and E400 wheel poses pass stationary, steering, bump, and
 motion checks in both supported rendering modes.
@@ -547,9 +561,20 @@ change from their controlling variables without manual texture replacement.
   `Refresh_Strings`; explicit refresh requests remain supported. Vehicle
   `[matl_transmap]` references using `\S:n` now bind the corresponding script
   texture through runtime material overrides. The focused probe covers slot
-  selection and draw-override propagation; the MAN DL05 displays still need
-  visual runtime confirmation. Fallback rasterization and remaining format
-  details still differ.
+  selection and draw-override propagation. A controlled MAN DL05 runtime
+  attempt loaded Berlin-Spandau with `Spandau 94.hof`, applied the fixed
+  engine-key press/release, and changed simulation time from 12:10 to 12:11
+  without a restart. Both API captures were ready with no runtime
+  `last_error`, but the dashboard readout remained blank in both frames. The
+  loopback API now provides a nullable typed `main_display_powered` field, but
+  it remains `null` because no reliable typed main-busbar/display power source
+  is available; the API still does not expose arbitrary script-variable
+  mutation. The power-gated clock mesh could not be independently confirmed as
+  energized; this remains inconclusive, not a confirmed rendering defect. The
+  new telemetry has not been runtime-validated. Evidence is in
+  `captures/OB-C3-MAN-DL05-DISPLAY-CAPTURE-20261214T224222Z-76497f13/` (API
+  transcript, before/after dashboard frames and manifests). Fallback
+  rasterization and remaining format details still differ.
 - [x] Pair the selected number-list entry with `[registration_list]`, expose
   the plate as `ident`, and rasterize its text texture on initialization; the
   default E400 plate was visible in the real-model capture.
@@ -778,9 +803,17 @@ recognized but incomplete semantics.
   mapped stop finishes its route. Indistinguishable duplicate
   departures cannot yet be matched to a particular course. Course parsing,
   trip progression, takeover-policy lifecycle, and stop-retirement handshakes
-  have focused probes. A BRT Berlin UI smoke test covered selection, spawning,
-  additional-bus mode, and the stop request; driving to the terminus remains
-  unverified end to end.
+  have focused probes. Takeover matching now includes timetable key, departure
+  time, and profile, with active and pending mismatch cases covered by
+  `OpenBusMapTrafficRuntimeProbe`. A BRT Berlin UI smoke test covered
+  selection, spawning, additional-bus mode, and the stop request; driving to
+  the terminus remains unverified end to end. A 2026-12-14 Berlin-Spandau
+  MAN DL05/HOF runtime reached `capture_ready` and reported timetable/HOF
+  matching diagnostics, but no line, course, or trip was selected. The control
+  API now provides an opt-in `select_player_trip` command over the eligible
+  catalog, with application-time revalidation. A live selection, specific
+  trip's eligibility, terminus behavior, and independence from AI route
+  registration still require runtime evidence.
 - [~] The spawn UI supports fleet number/registration selection and free-form
   overrides; the player’s choices persist in `OpenBus_vehicle_preferences.txt`
   in the launch working directory. Odometer state is persisted in
@@ -2554,12 +2587,16 @@ the outstanding implementation and validation tasks:
   covers unavailable geometry for both a previously loaded and a new destination.
   Worker failures now report attempt counts and make at most three total
   attempts with increasing delays; spawn readiness waits through retries and
-  reports terminal failures. Retry budgets reset when the desired geometry
-  window or collision radius changes. Stale collision cleanup is limited to
-  one tile per update. Regressions cover that bound and repair a malformed
-  terrain sidecar during the wait to verify recovery. Measured publication
-  cost and live-map contact continuity still need validation before claiming
-  hitch-free streaming. A focused synthetic seam probe loads adjacent flat
+  reports terminal failures. Retry budgets remain bounded for each tile while
+  it stays in the desired collision window, despite unrelated geometry-window
+  or vehicle-center changes; retry state is discarded when the tile leaves
+  that window. `OpenBusMapCollisionStreamerProbe` covers a failing terrain tile
+  across adjacent-window changes and passes three repeated runs. Stale
+  collision cleanup is limited to one tile per update. Regressions cover that
+  bound and repair a malformed terrain sidecar during the wait to verify
+  recovery. Measured publication cost and live-map contact continuity still
+  need validation before claiming hitch-free streaming. A focused synthetic
+  seam probe loads adjacent flat
   terrain tiles through the streamer, verifies raycast height on both sides,
   walks the on-foot collision capsule across the boundary without losing
   contact, and drives a bus across it while checking chassis height and
@@ -2580,6 +2617,14 @@ the outstanding implementation and validation tasks:
   and courses, not AI route availability. A synthetic regression now carries
   that guarantee through catalog selection with no actor route and a missing
   stop pose; `OpenBusMapTrafficRuntimeProbe` passes.
+  A separate live run on 2026-12-14 selected actual entry `130 / course 1 /
+  trip 217` from `/api/v1/state` for Berlin-Spandau, MAN_DL05, and
+  `Spandau 94.hof`; the game-thread command succeeded and the player-timetable
+  UI showed the active trip. The existing “Cancel trip now” action removed the
+  panel without a runtime error. AI traffic diagnostics were recorded
+  separately, and no driving input was sent. Natural trip completion was not
+  tested; the cancellation path satisfies the lifecycle check. Evidence:
+  `captures/OB-C1-PLAYER-TRIP-LIVE-20261214T224620Z-505b9d29/`.
   Linked SCO signals use fixed phases and native-format conditional stop/jump
   controls, with cycle initialization from selected map time. Native stop-line
   placement, `signalroutes.cfg` routing, remaining timetable matches, and full

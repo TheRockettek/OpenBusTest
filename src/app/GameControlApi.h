@@ -2,6 +2,7 @@
 
 #include "core/WeatherState.h"
 
+#include <array>
 #include <cstdint>
 #include <deque>
 #include <filesystem>
@@ -12,6 +13,7 @@
 #include <string>
 #include <thread>
 #include <variant>
+#include <vector>
 
 namespace httplib {
 class Server;
@@ -53,9 +55,49 @@ struct ControlPauseRequest {
 
 struct ControlCaptureRequest {};
 
+struct ControlPlayerInputRequest {
+    double steering = 0.0;
+    double throttle = 0.0;
+    double brake = 0.0;
+};
+
+struct ControlPlayerInputReleaseRequest {};
+
+struct ControlPlayerEngineKeyRequest {
+    bool pressed = false;
+};
+
+struct ControlPlayerTimetableRequest {
+    std::string line;
+    std::size_t courseIndex = 0;
+    std::size_t tripIndex = 0;
+};
+
+struct ControlTimetableTrip {
+    std::string line;
+    std::size_t courseIndex = 0;
+    std::size_t tripIndex = 0;
+};
+
+struct ControlWheelTelemetrySnapshot {
+    std::optional<std::array<double, 3>> positionMeters;
+    std::optional<std::array<double, 9>> orientationMatrixRowMajor;
+    std::optional<double> suspensionSliderTravelMeters;
+};
+
+struct ControlPlayerBusTelemetrySnapshot {
+    std::optional<std::array<double, 3>> positionMeters;
+    std::optional<std::array<double, 9>> orientationMatrixRowMajor;
+    std::optional<double> speedMetersPerSecond;
+    std::optional<std::array<double, 3>> velocityMetersPerSecond;
+    std::vector<ControlWheelTelemetrySnapshot> wheels;
+};
+
 using ControlCommandPayload =
     std::variant<ControlScenarioRequest, ControlCalendarRequest, ControlWeatherRequest,
-                 ControlCameraRequest, ControlPauseRequest, ControlCaptureRequest>;
+                 ControlCameraRequest, ControlPauseRequest, ControlCaptureRequest,
+                 ControlPlayerInputRequest, ControlPlayerInputReleaseRequest,
+                 ControlPlayerEngineKeyRequest, ControlPlayerTimetableRequest>;
 
 struct ControlCommand {
     std::string jobId;
@@ -97,6 +139,9 @@ struct ControlStateSnapshot {
     std::size_t timetableCourseCount = 0;
     std::size_t timetableTripCount = 0;
     std::string selectedTimetableLine;
+    std::vector<ControlTimetableTrip> selectableTimetableTrips;
+    std::optional<ControlPlayerBusTelemetrySnapshot> playerBus;
+    std::optional<bool> mainDisplayPowered;
     openbus::WeatherState weather;
     std::string lastError;
 };

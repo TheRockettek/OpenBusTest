@@ -2545,6 +2545,59 @@ int main() {
                         state.timetableCourseCount = renderer.playerTimetableCourseCount();
                         state.timetableTripCount = renderer.playerTimetableTripCount();
                         state.selectedTimetableLine = renderer.selectedPlayerTimetableLine();
+                        for (const auto& line : renderer.playerTimetableCatalog()) {
+                            for (const auto& course : line.courses) {
+                                for (const auto& trip : course.trips) {
+                                    state.selectableTimetableTrips.push_back(
+                                        {line.name, course.courseIndex, trip.tripIndex});
+                                }
+                            }
+                        }
+                        if (playerVehicle != nullptr && simulation != nullptr) {
+                            const auto isFinite = [](const auto& values) {
+                                return std::all_of(values.begin(), values.end(),
+                                                   [](double value) {
+                                                       return std::isfinite(value);
+                                                   });
+                            };
+                            openbus::app::ControlPlayerBusTelemetrySnapshot bus;
+                            const BodyPose chassisPose = simulation->chassisPose();
+                            if (isFinite(chassisPose.position)) {
+                                bus.positionMeters = chassisPose.position;
+                            }
+                            if (isFinite(chassisPose.rotation)) {
+                                bus.orientationMatrixRowMajor = chassisPose.rotation;
+                            }
+                            const double speed = simulation->speed();
+                            if (std::isfinite(speed)) {
+                                bus.speedMetersPerSecond = speed;
+                            }
+                            const auto velocity = simulation->linearVelocity();
+                            if (isFinite(velocity)) {
+                                bus.velocityMetersPerSecond = velocity;
+                            }
+                            const std::size_t wheelCount = simulation->wheelCount();
+                            bus.wheels.reserve(wheelCount);
+                            for (std::size_t index = 0; index < wheelCount; ++index) {
+                                openbus::app::ControlWheelTelemetrySnapshot wheel;
+                                const BodyPose wheelPose = simulation->wheelPose(index);
+                                if (isFinite(wheelPose.position)) {
+                                    wheel.positionMeters = wheelPose.position;
+                                }
+                                if (isFinite(wheelPose.rotation)) {
+                                    wheel.orientationMatrixRowMajor = wheelPose.rotation;
+                                }
+                                const double suspensionTravel =
+                                    simulation->wheelSuspensionSliderTravel(index);
+                                if (std::isfinite(suspensionTravel)) {
+                                    wheel.suspensionSliderTravelMeters = suspensionTravel;
+                                }
+                                bus.wheels.push_back(std::move(wheel));
+                            }
+                            state.playerBus = std::move(bus);
+                        }
+                        // The main display power gate has no reliable typed source here;
+                        // leave mainDisplayPowered unset rather than reading arbitrary script vars.
                         state.weather = renderer.currentWeather();
                         controlApi.publishState(std::move(state));
                         if (!controlScenarioJobId.empty()) {
@@ -2633,6 +2686,33 @@ int main() {
                                                 std::is_same_v<Request,
                                                                openbus::app::ControlPauseRequest>) {
                                                 renderer.setPausedForControl(request.paused);
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request,
+                                                    openbus::app::ControlPlayerInputRequest>) {
+                                                renderer.setPlayerControlsForControl(
+                                                    request.steering, request.throttle,
+                                                    request.brake);
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request,
+                                                    openbus::app::
+                                                        ControlPlayerInputReleaseRequest>) {
+                                                renderer.releasePlayerControlsForControl();
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request,
+                                                    openbus::app::ControlPlayerEngineKeyRequest>) {
+                                                renderer.setPlayerEngineKeyForControl(
+                                                    request.pressed);
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request,
+                                                    openbus::app::
+                                                        ControlPlayerTimetableRequest>) {
+                                                renderer.selectPlayerTimetableForControl(
+                                                    request.line, request.courseIndex,
+                                                    request.tripIndex);
                                             } else if constexpr (
                                                 std::is_same_v<
                                                     Request, openbus::app::ControlCaptureRequest>) {

@@ -271,6 +271,7 @@ class RenderLoop {
     std::size_t playerTimetableCourseCount() const noexcept;
     std::size_t playerTimetableTripCount() const noexcept;
     std::string selectedPlayerTimetableLine() const;
+    std::vector<openbus::app::PlayerTimetableCatalogLine> playerTimetableCatalog() const;
     void RefreshPlayerTimetableCatalog();
     void SetWeather(int precipitationType, double precipitationRate);
     void SetWeather(int precipitationType, double precipitationRate, double temperatureCelsius,
@@ -286,6 +287,11 @@ class RenderLoop {
     void SetSunAltitude(double altitudeDegrees);
     bool selectDriverViewForControl(int driverViewIndex);
     void setPausedForControl(bool paused);
+    void setPlayerControlsForControl(double steering, double throttle, double brake);
+    void releasePlayerControlsForControl();
+    void setPlayerEngineKeyForControl(bool pressed);
+    void selectPlayerTimetableForControl(const std::string& line, std::size_t courseIndex,
+                                         std::size_t tripIndex);
 
     void SetPlayerVehicle(Vehicle* vehicle);
     void SetParkedPlayerBus(Vehicle* vehicle);
@@ -614,6 +620,8 @@ class RenderLoop {
     bool previousProfileToggleState_ = false;
     bool previousMouseLookToggleState_ = false;
     bool paused_ = false;
+    std::optional<RenderBenchmarkInput> playerControlInputOverride_;
+    bool playerEngineKeyPressedForControl_ = false;
     double calendarElapsedSeconds_ = 0.0;
     double previousCalendarSimulationTime_ = 0.0;
     bool hasPreviousCalendarSimulationTime_ = false;

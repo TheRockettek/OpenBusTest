@@ -108,6 +108,7 @@ class BusSimulation {
     double wheelRadius(std::size_t index) const;
     double wheelHalfWidth() const;
     double speed() const;
+    std::array<double, 3> linearVelocity() const;
     double physicsHz() const;
     int lastStepCount() const;
     bool droppedTime() const;

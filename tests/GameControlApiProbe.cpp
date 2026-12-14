@@ -4,11 +4,16 @@
 #include <nlohmann/json.hpp>
 
 #include <chrono>
+#include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -46,6 +51,71 @@ class TemporaryDirectory {
     std::filesystem::path path_;
 };
 
+class ScopedControlHttpEnvironment {
+  public:
+    ScopedControlHttpEnvironment() {
+#ifdef _WIN32
+        char* value = nullptr;
+        std::size_t length = 0;
+        if (_dupenv_s(&value, &length, "OPENBUS_CONTROL_HTTP") == 0 && value != nullptr) {
+            previous_ = value;
+            std::free(value);
+        }
+        value = nullptr;
+        length = 0;
+        if (_dupenv_s(&value, &length, "OPENBUS_CONTROL_HTTP_PORT") == 0 &&
+            value != nullptr) {
+            previousPort_ = value;
+            std::free(value);
+        }
+#else
+        if (const char* value = std::getenv("OPENBUS_CONTROL_HTTP")) {
+            previous_ = value;
+        }
+        if (const char* value = std::getenv("OPENBUS_CONTROL_HTTP_PORT")) {
+            previousPort_ = value;
+        }
+#endif
+#ifdef _WIN32
+        _putenv_s("OPENBUS_CONTROL_HTTP", "");
+        _putenv_s("OPENBUS_CONTROL_HTTP_PORT", "");
+#else
+        unsetenv("OPENBUS_CONTROL_HTTP");
+        unsetenv("OPENBUS_CONTROL_HTTP_PORT");
+#endif
+    }
+
+    ~ScopedControlHttpEnvironment() {
+#ifdef _WIN32
+        _putenv_s("OPENBUS_CONTROL_HTTP", previous_.value_or("").c_str());
+        _putenv_s("OPENBUS_CONTROL_HTTP_PORT", previousPort_.value_or("").c_str());
+#else
+        if (previous_) {
+            setenv("OPENBUS_CONTROL_HTTP", previous_->c_str(), 1);
+        } else {
+            unsetenv("OPENBUS_CONTROL_HTTP");
+        }
+        if (previousPort_) {
+            setenv("OPENBUS_CONTROL_HTTP_PORT", previousPort_->c_str(), 1);
+        } else {
+            unsetenv("OPENBUS_CONTROL_HTTP_PORT");
+        }
+#endif
+    }
+
+    void enable() {
+#ifdef _WIN32
+        _putenv_s("OPENBUS_CONTROL_HTTP", "true");
+#else
+        setenv("OPENBUS_CONTROL_HTTP", "true", 1);
+#endif
+    }
+
+  private:
+    std::optional<std::string> previous_;
+    std::optional<std::string> previousPort_;
+};
+
 std::string responseJobId(const httplib::Result& response) {
     require(response != nullptr, "HTTP request should return a response");
     const Json body = Json::parse(response->body);
@@ -57,11 +127,16 @@ std::string responseJobId(const httplib::Result& response) {
 
 int main() {
     try {
+        ScopedControlHttpEnvironment controlHttpEnvironment;
         TemporaryDirectory fixture;
         const auto captureRoot = fixture.path() / "captures";
         openbus::app::GameControlApi api(fixture.path(), captureRoot);
         require(!api.enabled(), "HTTP API should be disabled until explicitly started");
-        api.start(0);
+        require(!api.startFromEnvironment() && !api.enabled(),
+                "HTTP API must remain disabled unless explicitly opted in");
+        controlHttpEnvironment.enable();
+        require(api.startFromEnvironment(),
+                "HTTP API should start when its explicit opt-in environment flag is enabled");
         require(api.enabled() && api.port() != 0, "HTTP API should bind an ephemeral loopback port");
 
         httplib::Client client("127.0.0.1", api.port());
@@ -81,6 +156,11 @@ int main() {
         const auto rejectedOrigin = client.Get("/api/v1/state", hostileOrigin);
         require(rejectedOrigin && rejectedOrigin->status == 403,
                 "browser-origin requests should be rejected");
+        const auto initialState = client.Get("/api/v1/state");
+        require(initialState && initialState->status == 200 &&
+                    Json::parse(initialState->body)["player_bus"].is_null() &&
+                    Json::parse(initialState->body)["main_display_powered"].is_null(),
+                "unavailable player-bus and display-power state should be explicit nulls");
 
         const std::string scenarioBody =
             R"({"map":"Fixture","bus_configuration":"Vehicles/Test/Test.bus","hof_configuration":"Vehicles/Test/Test.hof","spawn_entry_point":"Depot","year":2026,"month":12,"day":6,"time_seconds":43200})";
@@ -161,15 +241,78 @@ int main() {
         state.year = 2026;
         state.month = 12;
         state.day = 6;
+        state.selectableTimetableTrips.push_back({"42", 3, 5});
+        openbus::app::ControlPlayerBusTelemetrySnapshot playerBus;
+        playerBus.positionMeters = std::array<double, 3>{1.25, -2.0, 3.5};
+        playerBus.orientationMatrixRowMajor =
+            std::array<double, 9>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+        playerBus.speedMetersPerSecond = 4.5;
+        playerBus.velocityMetersPerSecond = std::array<double, 3>{4.0, -1.0, 0.5};
+        openbus::app::ControlWheelTelemetrySnapshot wheel;
+        wheel.positionMeters = std::array<double, 3>{1.0, 0.5, 0.75};
+        wheel.orientationMatrixRowMajor =
+            std::array<double, 9>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+        wheel.suspensionSliderTravelMeters = 0.025;
+        playerBus.wheels.push_back(wheel);
+        openbus::app::ControlWheelTelemetrySnapshot unavailableWheel;
+        unavailableWheel.positionMeters =
+            std::array<double, 3>{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+        unavailableWheel.suspensionSliderTravelMeters = std::nullopt;
+        playerBus.wheels.push_back(unavailableWheel);
+        state.playerBus = playerBus;
+        state.mainDisplayPowered = false;
         api.publishState(state);
         const auto stateResponse = client.Get("/api/v1/state");
+        const Json stateJson =
+            stateResponse ? Json::parse(stateResponse->body) : Json::object();
+        const Json playerBusJson = stateJson.value("player_bus", Json(nullptr));
         require(stateResponse && stateResponse->status == 200 &&
-                    Json::parse(stateResponse->body)["map_year_metadata"] ==
+                    stateJson["map_year_metadata"] ==
                         Json::array({"2005", "2016"}) &&
-                    Json::parse(stateResponse->body)["hof_configuration"] ==
+                    stateJson["hof_configuration"] ==
                         "Vehicles/Test/Test.hof" &&
-                    Json::parse(stateResponse->body)["capture_ready"] == false,
+                    stateJson["capture_ready"] == false &&
+                    stateJson["timetable"]["selectable_trips"] ==
+                        Json::array({{{"line", "42"}, {"course_index", 3}, {"trip_index", 5}}}),
                 "state should expose map metadata and selected HOF configuration");
+        require(playerBusJson.is_object() &&
+                    playerBusJson["position_meters"].size() == 3 &&
+                    playerBusJson["orientation_matrix_row_major"].size() == 9 &&
+                    playerBusJson["velocity_meters_per_second"].size() == 3 &&
+                    playerBusJson["speed_meters_per_second"].is_number() &&
+                    std::isfinite(playerBusJson["speed_meters_per_second"].get<double>()) &&
+                    playerBusJson["wheels"].size() == 2 &&
+                    playerBusJson["wheels"][0]["position_meters"].size() == 3 &&
+                    playerBusJson["wheels"][0]["orientation_matrix_row_major"].size() == 9 &&
+                    playerBusJson["wheels"][0]["suspension_slider_travel_meters"] == 0.025 &&
+                    playerBusJson["wheels"][1]["position_meters"].is_null() &&
+                    playerBusJson["wheels"][1]["suspension_slider_travel_meters"].is_null() &&
+                    stateJson["main_display_powered"] == false,
+                "state should expose bounded typed bus telemetry and explicit unavailable values");
+        for (const auto& field : {"position_meters", "orientation_matrix_row_major",
+                                  "velocity_meters_per_second"}) {
+            for (const Json& value : playerBusJson[field]) {
+                require(value.is_number() && std::isfinite(value.get<double>()),
+                        "player-bus pose and velocity components should be finite numbers");
+            }
+        }
+        for (const Json& wheelJson : playerBusJson["wheels"]) {
+            for (const auto& field : {"position_meters", "orientation_matrix_row_major"}) {
+                if (wheelJson[field].is_null()) {
+                    continue;
+                }
+                for (const Json& value : wheelJson[field]) {
+                    require(value.is_number() && std::isfinite(value.get<double>()),
+                            "wheel transform components should be finite numbers");
+                }
+            }
+            if (!wheelJson["suspension_slider_travel_meters"].is_null()) {
+                const double travel =
+                    wheelJson["suspension_slider_travel_meters"].get<double>();
+                require(std::isfinite(travel),
+                        "available suspension travel should be a finite number");
+            }
+        }
         const auto captureNotReady =
             client.Post("/api/v1/commands", R"({"type":"capture_views"})",
                         "application/json");
@@ -199,6 +342,136 @@ int main() {
         require(jobResponse && jobResponse->status == 200 &&
                     Json::parse(jobResponse->body)["status"] == "succeeded",
                 "job endpoint should report command completion");
+
+        int controlsStatus = 0;
+        std::string controlsResponseBody;
+        std::thread::id requestThread;
+        const std::thread::id gameThread = std::this_thread::get_id();
+        std::thread requestProducer([&] {
+            requestThread = std::this_thread::get_id();
+            httplib::Client producerClient("127.0.0.1", api.port());
+            producerClient.set_connection_timeout(1, 0);
+            producerClient.set_read_timeout(1, 0);
+            const auto response =
+                producerClient.Post("/api/v1/commands",
+                                    R"({"type":"set_player_controls","steering":-0.75,"throttle":0.6,"brake":0.2})",
+                                    "application/json");
+            if (response) {
+                controlsStatus = response->status;
+                controlsResponseBody = response->body;
+            }
+        });
+        requestProducer.join();
+        require(controlsStatus == 202 && requestThread != gameThread,
+                "bounded player controls should be queued");
+        const std::string controlsJobId = Json::parse(controlsResponseBody)["id"].get<std::string>();
+        const auto controlsCommand = api.takeRuntimeCommand();
+        require(controlsCommand && controlsCommand->jobId == controlsJobId &&
+                    std::this_thread::get_id() == gameThread &&
+                    std::holds_alternative<openbus::app::ControlPlayerInputRequest>(
+                        controlsCommand->payload),
+                "HTTP controls should be immutable queue values consumed by the game thread");
+        const auto& controls =
+            std::get<openbus::app::ControlPlayerInputRequest>(controlsCommand->payload);
+        require(controls.steering == -0.75 && controls.throttle == 0.6 && controls.brake == 0.2,
+                "accepted controls should preserve their exact validated values");
+        api.complete(controlsJobId, true, "controls applied");
+
+        for (const std::string& invalidControls : {
+                 R"({"type":"set_player_controls","steering":1.01,"throttle":0,"brake":0})",
+                 R"({"type":"set_player_controls","steering":0,"throttle":-0.01,"brake":0})",
+                 R"({"type":"set_player_controls","steering":0,"throttle":0,"brake":1.01})",
+                 R"({"type":"set_player_controls","steering":1e309,"throttle":0,"brake":0})",
+                 R"({"type":"set_player_controls","steering":0,"throttle":"0.5","brake":0})",
+                 R"({"type":"set_player_controls","steering":0,"throttle":0})"}) {
+            const auto invalid = client.Post("/api/v1/commands", invalidControls,
+                                             "application/json");
+            require(invalid && invalid->status == 400,
+                    "invalid player control ranges and missing values should be rejected");
+        }
+        const auto releaseControls =
+            client.Post("/api/v1/commands", R"({"type":"release_player_controls"})",
+                        "application/json");
+        require(releaseControls && releaseControls->status == 202,
+                "physical player controls should be restorable");
+        const auto releaseCommand = api.takeRuntimeCommand();
+        require(releaseCommand &&
+                    std::holds_alternative<openbus::app::ControlPlayerInputReleaseRequest>(
+                        releaseCommand->payload),
+                "control release should be delivered as a distinct game-thread command");
+        api.complete(releaseCommand->jobId, true, "controls released");
+
+        const auto engineKey =
+            client.Post("/api/v1/commands",
+                        R"({"type":"set_player_engine_key","pressed":true})",
+                        "application/json");
+        require(engineKey && engineKey->status == 202,
+                "the fixed player engine key state should be accepted");
+        const auto engineKeyCommand = api.takeRuntimeCommand();
+        require(engineKeyCommand &&
+                    std::get<openbus::app::ControlPlayerEngineKeyRequest>(
+                        engineKeyCommand->payload)
+                        .pressed,
+                "engine key state should be queued without accepting arbitrary script actions");
+        api.complete(engineKeyCommand->jobId, true, "engine key state applied");
+        const auto engineKeyRelease =
+            client.Post("/api/v1/commands",
+                        R"({"type":"set_player_engine_key","pressed":false})",
+                        "application/json");
+        require(engineKeyRelease && engineKeyRelease->status == 202,
+                "the fixed player engine key should support an explicit release");
+        const auto engineKeyReleaseCommand = api.takeRuntimeCommand();
+        require(engineKeyReleaseCommand &&
+                    !std::get<openbus::app::ControlPlayerEngineKeyRequest>(
+                         engineKeyReleaseCommand->payload)
+                         .pressed,
+                "engine key releases should be delivered through the same game-thread path");
+        api.complete(engineKeyReleaseCommand->jobId, true, "engine key released");
+        const auto invalidEngineKey =
+            client.Post("/api/v1/commands",
+                        R"({"type":"set_player_engine_key","pressed":"yes"})",
+                        "application/json");
+        require(invalidEngineKey && invalidEngineKey->status == 400,
+                "engine key state must be an explicit boolean");
+
+        const auto tripResponse =
+            client.Post("/api/v1/commands",
+                        R"({"type":"select_player_trip","line":"42","course_index":3,"trip_index":5})",
+                        "application/json");
+        require(tripResponse && tripResponse->status == 202,
+                "a currently eligible map-schedule/HOF trip should be queued");
+        const auto tripCommand = api.takeRuntimeCommand();
+        require(tripCommand &&
+                    std::holds_alternative<openbus::app::ControlPlayerTimetableRequest>(
+                        tripCommand->payload),
+                "trip selection should be delivered using an immutable controller selection");
+        const auto& trip =
+            std::get<openbus::app::ControlPlayerTimetableRequest>(tripCommand->payload);
+        require(trip.line == "42" && trip.courseIndex == 3 && trip.tripIndex == 5,
+                "trip selection should preserve existing catalog indices");
+        api.complete(tripCommand->jobId, true, "trip selection applied");
+        const auto unavailableTrip =
+            client.Post("/api/v1/commands",
+                        R"({"type":"select_player_trip","line":"99","course_index":3,"trip_index":5})",
+                        "application/json");
+        require(unavailableTrip && unavailableTrip->status == 409,
+                "unavailable trips must be rejected against the published eligibility catalog");
+        const auto negativeTripIndex =
+            client.Post("/api/v1/commands",
+                        R"({"type":"select_player_trip","line":"42","course_index":-1,"trip_index":5})",
+                        "application/json");
+        require(negativeTripIndex && negativeTripIndex->status == 400,
+                "trip indices must be non-negative integers");
+        state.selectableTimetableTrips.push_back({"42", 3, 5});
+        api.publishState(state);
+        const auto ambiguousTrip =
+            client.Post("/api/v1/commands",
+                        R"({"type":"select_player_trip","line":"42","course_index":3,"trip_index":5})",
+                        "application/json");
+        require(ambiguousTrip && ambiguousTrip->status == 409 &&
+                    Json::parse(ambiguousTrip->body)["error"].get<std::string>().find(
+                        "ambiguous") != std::string::npos,
+                "ambiguous trip selectors must be rejected with an actionable error");
 
         const auto weatherResponse =
             client.Post("/api/v1/commands",

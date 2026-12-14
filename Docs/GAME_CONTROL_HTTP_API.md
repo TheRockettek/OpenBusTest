@@ -1,7 +1,8 @@
 # Game Control HTTP API
 
 The optional HTTP API supports repeatable local validation by selecting a map
-and bus, changing selected runtime settings, reading diagnostic state, and
+and bus, changing selected runtime settings, applying bounded player input,
+selecting an eligible player timetable trip, reading diagnostic state, and
 capturing a fixed screenshot set. It is a test-control surface, not a general
 remote administration API.
 
@@ -31,7 +32,9 @@ non-loopback `Host` values and all requests carrying an `Origin` header, and
 does not enable CORS. Do not expose it through a proxy, tunnel, or port forward.
 Any local process that can connect to the chosen port can control the running
 game. The API queues game mutations for the application thread; its HTTP
-handlers do not mutate physics or rendering state directly.
+handlers do not mutate physics or rendering state directly. State telemetry is
+collected on the simulation/application thread and published as a copied
+snapshot; request handlers only serialize that snapshot.
 
 The default capture root is `control-captures` under the process working
 directory. A relative `OPENBUS_CONTROL_CAPTURE_DIR` is also resolved from the
@@ -60,8 +63,32 @@ Returns a snapshot containing readiness and phase, selected map and bus,
 selected HOF configuration, calendar and simulation time, pause and
 `capture_ready` state, traffic and passenger counts, timetable catalog counts
 and selected line, selected weather values, and the last reported runtime
-error. `hof_configuration` is relative to the OMSI root and is empty when no
-HOF is selected. Weather values that are unavailable are `null`.
+error. It also includes `player_bus`, which is `null` when no active player bus
+is present, or contains the bus world position in meters, a row-major 3×3
+orientation matrix, horizontal speed and world velocity in meters per second,
+and one entry per configured wheel with its world position, row-major
+orientation matrix, and suspension slider travel in meters. Unavailable numeric
+values are `null`; no values are synthesized. `main_display_powered` is a
+nullable boolean for the existing main electrical busbar/display gate. It is
+currently `null` because the runtime has no reliable typed source for that
+gate; arbitrary script-variable reads are not exposed. `hof_configuration` is
+relative to the OMSI root and is empty when no HOF is selected. Weather values
+that are unavailable are `null`.
+`timetable.selectable_trips` lists line/course/trip identifiers that passed
+player eligibility matching for the selected map schedules and bus HOF. It is
+not derived from AI route registration. Each entry contains the catalog line
+name and zero-based course/trip indices. The relevant portion of the state
+response may look like:
+
+```json
+{
+  "timetable": {
+    "selectable_trips": [{"line": "42", "course_index": 3, "trip_index": 5}]
+  },
+  "player_bus": null,
+  "main_display_powered": null
+}
+```
 `map_year_metadata` contains the two raw values from the map's `[years]`
 section; their meaning is not verified by OpenBus, so the API does not infer a
 supported date range from them.
@@ -152,6 +179,47 @@ Supported weather properties are `precipitation_type`,
 `sun_altitude_degrees` is an optional OpenBus control from `-90` to `90`.
 Weather values are validated before they are queued.
 
+Set bounded player steering, throttle, and brake input:
+
+```json
+{"type":"set_player_controls","steering":-1.0,"throttle":0.5,"brake":0.0}
+```
+
+All three fields are required and finite. `steering` must be in `[-1, 1]`;
+`throttle` and `brake` must each be in `[0, 1]`. Invalid values are rejected,
+not clamped. The override persists until it is released or the player vehicle
+changes. Release it to restore keyboard/mouse input:
+
+```json
+{"type":"release_player_controls"}
+```
+
+Press or release the fixed existing engine-key action:
+
+```json
+{"type":"set_player_engine_key","pressed":true}
+{"type":"set_player_engine_key","pressed":false}
+```
+
+This command only controls `kw_m_enginestart`; it cannot invoke arbitrary
+script actions or set script variables. Pressing while simulation is paused
+fails explicitly. It is a state transition: repeating the current `pressed`
+value does nothing, and changing player vehicles while pressed releases the
+key from the old vehicle.
+
+Select an eligible player trip using identifiers from
+`timetable.selectable_trips` in `/api/v1/state`:
+
+```json
+{"type":"select_player_trip","line":"42","course_index":3,"trip_index":5}
+```
+
+The line name and course/trip indices must identify an eligible entry for the
+selected map schedule and bus HOF. Missing, ambiguous, or stale selections
+fail with `409`; eligibility is checked again when the command is applied on
+the game thread. This path does not require the trip's route to be registered
+for AI traffic.
+
 Select a driver camera by the bus's driver-view index (`0` through `255` is
 accepted by the API; the job fails if that view is unavailable):
 
@@ -197,12 +265,13 @@ Common status codes are `400` for malformed or invalid input, `403` for a
 rejected host/origin, `404` for an unknown route or job, `409` for conflicting
 scenario/runtime requests, `415` for a non-JSON POST, and `503` when the
 command queue is full. A capture requested before `capture_ready` becomes true
-also returns `409`. Oversized bodies return `413`. Errors include a JSON
-`error` field.
+also returns `409`; an unavailable, ambiguous, or stale player trip also
+returns `409`. Oversized bodies return `413`. Errors include a JSON `error`
+field.
 
 The API does not currently expose direct ticketing, passenger boarding,
-timetable-trip selection, arbitrary AI-traffic mutation, log retrieval, or
-asset/build revision identifiers. State counts are diagnostics, not proof of
-visual or behavioral parity. Use the screenshot validation procedure in
-[SCREENSHOT_VALIDATION_PLAN.md](SCREENSHOT_VALIDATION_PLAN.md) alongside these
-controls.
+arbitrary script-variable mutation, arbitrary AI-traffic mutation, log
+retrieval, or asset/build revision identifiers. State counts are diagnostics,
+not proof of visual or behavioral parity. Use the screenshot validation
+procedure in [SCREENSHOT_VALIDATION_PLAN.md](SCREENSHOT_VALIDATION_PLAN.md)
+alongside these controls.

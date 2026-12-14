@@ -1158,6 +1158,9 @@ struct BusSimulation::Impl {
                 const std::vector<double>& wheelBrakeForces,
                 const std::vector<double>& wheelSpringFactors, bool scriptDriven) {
         openbus::rendering::TraceScope trace("physics", "BusSimulation::update");
+        if (!std::isfinite(elapsedSeconds)) {
+            throw std::invalid_argument("Simulation elapsed time must be finite");
+        }
         accumulator += std::clamp(elapsedSeconds, 0.0, MAX_FRAME_SECONDS);
         lastSteps = 0;
         dropped = false;
@@ -1707,6 +1710,11 @@ double BusSimulation::wheelHalfWidth() const {
 double BusSimulation::speed() const {
     const dReal* velocity = dBodyGetLinearVel(impl_->chassis);
     return std::sqrt(velocity[0] * velocity[0] + velocity[1] * velocity[1]);
+}
+
+std::array<double, 3> BusSimulation::linearVelocity() const {
+    const dReal* velocity = dBodyGetLinearVel(impl_->chassis);
+    return {velocity[0], velocity[1], velocity[2]};
 }
 
 double BusSimulation::physicsHz() const {

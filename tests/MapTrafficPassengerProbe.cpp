@@ -532,14 +532,28 @@ void verifyPlayerTripPolicyLifecycle() {
             "the selected departure is consumed once and the next trip remains available");
     const std::array firstTarget{PlayerTripPolicyTarget{first, firstGeneration}};
     applyPlayerTripPolicy(firstTarget, trip, false);
-    require(first.suppressedDeparture && first.suppressedDeparture->departureIndex == 1,
-            "pending takeover matches the route despite a different departure time");
+    require(!first.suppressedDeparture,
+            "pending takeover does not match a different departure time");
     clearPlayerTripPolicy(firstTarget);
     advanceScheduledBusDeparture(first, 0.0, 29400.0);
     require(first.nextScheduledDepartureIndex == 0 &&
                 first.nextScheduledDepartureElapsedSeconds == 115200.0 &&
                 !consumeSuppressedDeparture(first, 0.0, 115200.0),
             "the same departure runs normally on the following day");
+
+    ScheduledBusState differentPendingProfile;
+    differentPendingProfile.timetableKey = "route";
+    differentPendingProfile.scheduledDepartureMinutes = {480.0};
+    differentPendingProfile.scheduledDepartureProfileIndices = {3};
+    differentPendingProfile.nextScheduledDepartureElapsedSeconds = 28800.0;
+    std::uint64_t differentPendingProfileGeneration = 0;
+    const std::array differentPendingProfileTarget{
+        PlayerTripPolicyTarget{differentPendingProfile, differentPendingProfileGeneration}};
+    applyPlayerTripPolicy(differentPendingProfileTarget, trip, false);
+    require(!differentPendingProfile.suppressedDeparture &&
+                differentPendingProfileGeneration == 0,
+            "pending takeover does not match a different profile");
+
     first.scheduledTripActive = true;
     first.activeTimetableDepartureIndex = 1;
     first.activeScheduledDepartureElapsedSeconds = 1.0;
@@ -548,16 +562,41 @@ void verifyPlayerTripPolicyLifecycle() {
     second.activeTimetableDepartureIndex = 0;
     second.timetableKey = "other";
     applyPlayerTripPolicy(targets, trip, false);
-    require(first.scheduledServiceCancelled && !second.scheduledServiceCancelled,
-            "active buses on unrelated trip routes continue normally");
+    require(!first.scheduledServiceCancelled && !second.scheduledServiceCancelled,
+            "active buses on unrelated route or departure continue normally");
     second.timetableKey = "route";
     applyPlayerTripPolicy(targets, trip, false);
-    require(first.scheduledServiceCancelled && second.scheduledServiceCancelled &&
+    require(!first.scheduledServiceCancelled && second.scheduledServiceCancelled &&
                 !second.suppressedDeparture,
-            "active matching buses retire regardless of their departure time or profile");
+            "only the active bus matching route, departure time, and profile is retired");
     clearPlayerTripPolicy(targets);
-    require(first.scheduledServiceCancelled,
+    require(!first.scheduledServiceCancelled && second.scheduledServiceCancelled,
             "an already active takeover remains committed when the player advances");
+
+    ScheduledBusState differentDeparture;
+    differentDeparture.timetableKey = "route";
+    differentDeparture.scheduledDepartureMinutes = {490.0};
+    differentDeparture.scheduledDepartureProfileIndices = {1};
+    differentDeparture.scheduledTripActive = true;
+    std::uint64_t differentDepartureGeneration = 0;
+    const std::array differentDepartureTarget{
+        PlayerTripPolicyTarget{differentDeparture, differentDepartureGeneration}};
+    applyPlayerTripPolicy(differentDepartureTarget, trip, false);
+    require(!differentDeparture.scheduledServiceCancelled,
+            "active takeover does not cancel a different departure time");
+
+    ScheduledBusState differentProfile;
+    differentProfile.timetableKey = "route";
+    differentProfile.scheduledDepartureMinutes = {480.0};
+    differentProfile.scheduledDepartureProfileIndices = {3};
+    differentProfile.scheduledTripActive = true;
+    std::uint64_t differentProfileGeneration = 0;
+    const std::array differentProfileTarget{
+        PlayerTripPolicyTarget{differentProfile, differentProfileGeneration}};
+    applyPlayerTripPolicy(differentProfileTarget, trip, false);
+    require(!differentProfile.scheduledServiceCancelled,
+            "active takeover does not cancel a different profile");
+
     openbus::map::MapTrafficPassengerStop firstStop;
     firstStop.routeDistanceMeters = 50.0;
     openbus::map::MapTrafficPassengerStop lastStop;
