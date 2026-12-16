@@ -61,9 +61,13 @@ int main() {
 
     const auto centerMouse = openbus::input::mouseControlInputs(400.0, 300.0, 800.0, 600.0);
     const auto topMouse = openbus::input::mouseControlInputs(400.0, 0.0, 800.0, 600.0);
-    const auto bottomMouse = openbus::input::mouseControlInputs(400.0, 600.0, 800.0, 600.0);
+    const auto bottomMouse = openbus::input::mouseControlInputs(400.0, 599.0, 800.0, 600.0);
     const auto leftMouse = openbus::input::mouseControlInputs(0.0, 300.0, 800.0, 600.0);
-    const auto rightMouse = openbus::input::mouseControlInputs(800.0, 300.0, 800.0, 600.0);
+    const auto rightMouse = openbus::input::mouseControlInputs(799.0, 300.0, 800.0, 600.0);
+    const auto outsideRightMouse =
+        openbus::input::mouseControlInputs(800.0, 300.0, 800.0, 600.0);
+    const auto outsideBottomMouse =
+        openbus::input::mouseControlInputs(400.0, 600.0, 800.0, 600.0);
     const auto partialMouse = openbus::input::mouseControlInputs(600.0, 150.0, 800.0, 600.0);
     const auto slightlyLeftOfCenter =
         openbus::input::mouseControlInputs(396.0, 300.0, 800.0, 600.0);
@@ -84,8 +88,12 @@ int main() {
         1.0, -1.0, 1.0 / 60.0, openbus::input::DEFAULT_MOUSE_STEERING_SMOOTHING_RATE);
     if (centerMouse.throttle != 0.0 || centerMouse.steering != 0.0 ||
         centerMouse.brake != 0.0 || topMouse.throttle != 1.0 || topMouse.brake != 0.0 ||
-        bottomMouse.throttle != 0.0 || bottomMouse.brake != 1.0 || leftMouse.steering != -1.0 ||
-        rightMouse.steering != 1.0 || partialMouse.throttle != 0.5 ||
+        std::abs(bottomMouse.brake - (2.0 * 599.0 / 600.0 - 1.0)) > 1.0e-9 ||
+        leftMouse.steering != -1.0 || std::abs(rightMouse.steering - 0.9975) > 1.0e-9 ||
+        outsideRightMouse.throttle != 0.0 || outsideRightMouse.steering != 0.0 ||
+        outsideRightMouse.brake != 0.0 || outsideBottomMouse.throttle != 0.0 ||
+        outsideBottomMouse.steering != 0.0 || outsideBottomMouse.brake != 0.0 ||
+        partialMouse.throttle != 0.5 ||
         partialMouse.steering != 0.5 || invalidMouse.throttle != 0.0 ||
         invalidMouse.steering != 0.0 || invalidMouse.brake != 0.0 ||
         std::abs(slightlyLeftOfCenter.steering + 0.01) > 1.0e-9 ||
@@ -299,6 +307,16 @@ int main() {
     World immediateSteeringCheckWorld;
 
     BusSimulation immediateSteeringCheck(immediateSteeringCheckWorld, testConfiguration(), VehiclePlacement{{0.0, 0.0, 0.0}, 0.0});
+    if (immediateSteeringCheck.isFrozen()) {
+        std::cerr << "new bus simulation should start unfrozen\n";
+        return 1;
+    }
+    immediateSteeringCheck.setFrozen(true);
+    if (!immediateSteeringCheck.isFrozen()) {
+        std::cerr << "physics frozen state should reflect setFrozen(true)\n";
+        return 1;
+    }
+    immediateSteeringCheck.setFrozen(false);
     immediateSteeringCheck.step(0.0, 1.0, 0.0);
     if (immediateSteeringCheck.wheelSteeringAngle(0) < 0.20) {
         std::cerr << "steering actuator response was too slow in one physics tick: got "

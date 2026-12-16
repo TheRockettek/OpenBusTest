@@ -472,6 +472,23 @@ void runFixtureProbe() {
                                             std::string::npos;
                                  }),
                 "global map identity, description, version, and marker metadata captured");
+        const auto loadDescription = [&](const std::string& caseName,
+                                          const std::string& globalConfig) {
+            const std::filesystem::path descriptionMap = root / ("description-" + caseName);
+            std::filesystem::create_directories(descriptionMap);
+            writeUtf16Le(descriptionMap / "global.cfg",
+                         globalConfig + "[map]\n0\n0\ntile_0_0.map\n");
+            writeUtf16Le(descriptionMap / "tile_0_0.map", "");
+            return openbus::map::loadMapDefinition(descriptionMap).metadata.description;
+        };
+        require(loadDescription("missing", "[name]\nMissing description\n").empty(),
+                "map without a description section has empty description metadata");
+        require(loadDescription("empty", "[description]\n[end]\n").empty(),
+                "empty map description section is retained as empty metadata");
+        require(loadDescription("single-line",
+                                "[description]\nA short map description.\n[end]\n") ==
+                    "A short map description.",
+                "single-line map description is retained without added line breaks");
         const std::filesystem::path rightHandTrafficMap = root / "right-hand-traffic";
         std::filesystem::create_directories(rightHandTrafficMap);
         writeUtf16Le(rightHandTrafficMap / "global.cfg", "[map]\n0\n0\ntile_0_0.map\n");

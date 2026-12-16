@@ -67,6 +67,8 @@ struct ControlPlayerEngineKeyRequest {
     bool pressed = false;
 };
 
+struct ControlPlayerCockpitKeyToggleRequest {};
+
 struct ControlPlayerTimetableRequest {
     std::string line;
     std::size_t courseIndex = 0;
@@ -82,6 +84,8 @@ struct ControlTimetableTrip {
 struct ControlWheelTelemetrySnapshot {
     std::optional<std::array<double, 3>> positionMeters;
     std::optional<std::array<double, 9>> orientationMatrixRowMajor;
+    std::optional<double> steeringAngleRadians;
+    std::optional<double> rotationAngleRadians;
     std::optional<double> suspensionSliderTravelMeters;
 };
 
@@ -90,6 +94,8 @@ struct ControlPlayerBusTelemetrySnapshot {
     std::optional<std::array<double, 9>> orientationMatrixRowMajor;
     std::optional<double> speedMetersPerSecond;
     std::optional<std::array<double, 3>> velocityMetersPerSecond;
+    std::optional<double> steeringTargetAngleRadians;
+    bool physicsFrozen = false;
     std::vector<ControlWheelTelemetrySnapshot> wheels;
 };
 
@@ -97,7 +103,8 @@ using ControlCommandPayload =
     std::variant<ControlScenarioRequest, ControlCalendarRequest, ControlWeatherRequest,
                  ControlCameraRequest, ControlPauseRequest, ControlCaptureRequest,
                  ControlPlayerInputRequest, ControlPlayerInputReleaseRequest,
-                 ControlPlayerEngineKeyRequest, ControlPlayerTimetableRequest>;
+                 ControlPlayerEngineKeyRequest, ControlPlayerCockpitKeyToggleRequest,
+                 ControlPlayerTimetableRequest>;
 
 struct ControlCommand {
     std::string jobId;

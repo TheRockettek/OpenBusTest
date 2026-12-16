@@ -66,12 +66,20 @@ and selected line, selected weather values, and the last reported runtime
 error. It also includes `player_bus`, which is `null` when no active player bus
 is present, or contains the bus world position in meters, a row-major 3×3
 orientation matrix, horizontal speed and world velocity in meters per second,
-and one entry per configured wheel with its world position, row-major
-orientation matrix, and suspension slider travel in meters. Unavailable numeric
-values are `null`; no values are synthesized. `main_display_powered` is a
-nullable boolean for the existing main electrical busbar/display gate. It is
-currently `null` because the runtime has no reliable typed source for that
-gate; arbitrary script-variable reads are not exposed. `hof_configuration` is
+and the simulation steering target angle in `steering_target_angle_radians`,
+the ODE physics frozen state in `physics_frozen`, and one entry per configured
+wheel with `position_meters`,
+`orientation_matrix_row_major`, `steering_angle_radians`,
+`rotation_angle_radians`, and `suspension_slider_travel_meters`. The matrix is
+the wheel-body orientation; the bus-level steering target and measured wheel
+steering/rolling angles are distinct values reported in radians because the
+matrix does not include those animation angles.
+`physics_frozen` is distinct from the top-level render-loop `paused` state.
+Unavailable numeric values are `null`; no values are synthesized.
+`main_display_powered`
+is a nullable boolean for the existing `elec_busbar_main` display power gate;
+it is populated only when that fixed vehicle variable is present and finite.
+This does not expose arbitrary script-variable reads. `hof_configuration` is
 relative to the OMSI root and is empty when no HOF is selected. Weather values
 that are unavailable are `null`.
 `timetable.selectable_trips` lists line/course/trip identifiers that passed
@@ -206,6 +214,18 @@ script actions or set script variables. Pressing while simulation is paused
 fails explicitly. It is a state transition: repeating the current `pressed`
 value does nothing, and changing player vehicles while pressed releases the
 key from the old vehicle.
+
+Toggle the player's fixed cockpit-key insertion/electrical-detent event:
+
+```json
+{"type":"toggle_player_cockpit_key"}
+```
+
+This invokes only the existing `cp_batterietrennschalter_toggle` event. On
+vehicles that define it, the event toggles between key position 0 and the
+first electrical detent; the command fails if the player vehicle does not
+define the event or the simulation is paused. It does not expose arbitrary
+script-event or variable access.
 
 Select an eligible player trip using identifiers from
 `timetable.selectable_trips` in `/api/v1/state`:

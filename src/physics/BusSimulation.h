@@ -79,6 +79,7 @@ class BusSimulation {
                                double elapsedSeconds);
     static ArticulatedBusCoupling coupleRearSection(BusSimulation& front, BusSimulation& rear);
     void setFrozen(bool frozen);
+    bool isFrozen() const;
     void setRoadWeather(const openbus::RoadWeatherConditions& conditions);
     void setPassengerMassPoints(const std::vector<BusPassengerMassPoint>& points);
     double totalMassKg() const;

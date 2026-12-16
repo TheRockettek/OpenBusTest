@@ -309,6 +309,20 @@ void RenderLoop::setPlayerEngineKeyForControl(bool pressed) {
     playerEngineKeyPressedForControl_ = pressed;
 }
 
+void RenderLoop::togglePlayerCockpitKeyForControl() {
+    if (playerVehicle_ == nullptr || !playerVehicle_->scripts) {
+        throw std::runtime_error("player cockpit key requires an occupied player bus");
+    }
+    if (paused_) {
+        throw std::runtime_error("player cockpit key cannot be toggled while simulation is paused");
+    }
+    constexpr char eventName[] = "cp_batterietrennschalter_toggle";
+    if (!playerVehicle_->scripts->hasScriptEntryPoint("trigger_cp_batterietrennschalter_toggle")) {
+        throw std::runtime_error("player bus does not define the fixed cockpit-key toggle event");
+    }
+    playerVehicle_->scripts->invokeMouseEvent(eventName);
+}
+
 void RenderLoop::selectPlayerTimetableForControl(const std::string& line,
                                                 std::size_t courseIndex,
                                                 std::size_t tripIndex) {

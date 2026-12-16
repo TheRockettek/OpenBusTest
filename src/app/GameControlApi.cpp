@@ -230,6 +230,8 @@ Json toJson(const ControlStateSnapshot& state) {
                 {{"position_meters", optionalArrayJson(wheel.positionMeters)},
                  {"orientation_matrix_row_major",
                   optionalArrayJson(wheel.orientationMatrixRowMajor)},
+                 {"steering_angle_radians", optionalNumberJson(wheel.steeringAngleRadians)},
+                 {"rotation_angle_radians", optionalNumberJson(wheel.rotationAngleRadians)},
                  {"suspension_slider_travel_meters",
                   optionalNumberJson(wheel.suspensionSliderTravelMeters)}});
         }
@@ -240,6 +242,9 @@ Json toJson(const ControlStateSnapshot& state) {
                       optionalNumberJson(state.playerBus->speedMetersPerSecond)},
                      {"velocity_meters_per_second",
                       optionalArrayJson(state.playerBus->velocityMetersPerSecond)},
+                     {"steering_target_angle_radians",
+                      optionalNumberJson(state.playerBus->steeringTargetAngleRadians)},
+                     {"physics_frozen", state.playerBus->physicsFrozen},
                      {"wheels", std::move(wheels)}};
     }
     return Json{
@@ -633,6 +638,9 @@ void GameControlApi::start(std::uint16_t requestedPort) {
                     throw std::invalid_argument("pressed must be a boolean");
                 }
                 payload = ControlPlayerEngineKeyRequest{pressed->get<bool>()};
+            } else if (type == "toggle_player_cockpit_key") {
+                requireOnlyFields(body, {"type"});
+                payload = ControlPlayerCockpitKeyToggleRequest{};
             } else if (type == "select_player_trip") {
                 requireOnlyFields(body, {"type", "line", "course_index", "trip_index"});
                 ControlPlayerTimetableRequest selection;

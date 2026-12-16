@@ -248,15 +248,21 @@ int main() {
             std::array<double, 9>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
         playerBus.speedMetersPerSecond = 4.5;
         playerBus.velocityMetersPerSecond = std::array<double, 3>{4.0, -1.0, 0.5};
+        playerBus.steeringTargetAngleRadians = 0.3;
+        playerBus.physicsFrozen = true;
         openbus::app::ControlWheelTelemetrySnapshot wheel;
         wheel.positionMeters = std::array<double, 3>{1.0, 0.5, 0.75};
         wheel.orientationMatrixRowMajor =
             std::array<double, 9>{1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+        wheel.steeringAngleRadians = 0.15;
+        wheel.rotationAngleRadians = 1.2;
         wheel.suspensionSliderTravelMeters = 0.025;
         playerBus.wheels.push_back(wheel);
         openbus::app::ControlWheelTelemetrySnapshot unavailableWheel;
         unavailableWheel.positionMeters =
             std::array<double, 3>{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+        unavailableWheel.steeringAngleRadians =
+            std::numeric_limits<double>::quiet_NaN();
         unavailableWheel.suspensionSliderTravelMeters = std::nullopt;
         playerBus.wheels.push_back(unavailableWheel);
         state.playerBus = playerBus;
@@ -281,11 +287,17 @@ int main() {
                     playerBusJson["velocity_meters_per_second"].size() == 3 &&
                     playerBusJson["speed_meters_per_second"].is_number() &&
                     std::isfinite(playerBusJson["speed_meters_per_second"].get<double>()) &&
+                    playerBusJson["steering_target_angle_radians"] == 0.3 &&
+                    playerBusJson["physics_frozen"] == true &&
                     playerBusJson["wheels"].size() == 2 &&
                     playerBusJson["wheels"][0]["position_meters"].size() == 3 &&
                     playerBusJson["wheels"][0]["orientation_matrix_row_major"].size() == 9 &&
+                    playerBusJson["wheels"][0]["steering_angle_radians"] == 0.15 &&
+                    playerBusJson["wheels"][0]["rotation_angle_radians"] == 1.2 &&
                     playerBusJson["wheels"][0]["suspension_slider_travel_meters"] == 0.025 &&
                     playerBusJson["wheels"][1]["position_meters"].is_null() &&
+                    playerBusJson["wheels"][1]["steering_angle_radians"].is_null() &&
+                    playerBusJson["wheels"][1]["rotation_angle_radians"].is_null() &&
                     playerBusJson["wheels"][1]["suspension_slider_travel_meters"].is_null() &&
                     stateJson["main_display_powered"] == false,
                 "state should expose bounded typed bus telemetry and explicit unavailable values");
@@ -312,7 +324,24 @@ int main() {
                 require(std::isfinite(travel),
                         "available suspension travel should be a finite number");
             }
+            for (const auto& field : {"steering_angle_radians", "rotation_angle_radians"}) {
+                if (!wheelJson[field].is_null()) {
+                    require(std::isfinite(wheelJson[field].get<double>()),
+                            "available wheel angles should be finite numbers");
+                }
+            }
         }
+        playerBus.steeringTargetAngleRadians = std::numeric_limits<double>::quiet_NaN();
+        state.playerBus = playerBus;
+        api.publishState(state);
+        const auto unavailableSteeringResponse = client.Get("/api/v1/state");
+        const Json unavailableSteeringState =
+            unavailableSteeringResponse ? Json::parse(unavailableSteeringResponse->body)
+                                            : Json::object();
+        require(unavailableSteeringResponse && unavailableSteeringResponse->status == 200 &&
+                        unavailableSteeringState["player_bus"]["steering_target_angle_radians"]
+                            .is_null(),
+                    "non-finite steering target angles should be reported as unavailable");
         const auto captureNotReady =
             client.Post("/api/v1/commands", R"({"type":"capture_views"})",
                         "application/json");
@@ -433,6 +462,26 @@ int main() {
                         "application/json");
         require(invalidEngineKey && invalidEngineKey->status == 400,
                 "engine key state must be an explicit boolean");
+
+        const auto cockpitKey =
+            client.Post("/api/v1/commands",
+                        R"({"type":"toggle_player_cockpit_key"})",
+                        "application/json");
+        require(cockpitKey && cockpitKey->status == 202,
+                "the fixed cockpit-key toggle should be accepted");
+        const auto cockpitKeyCommand = api.takeRuntimeCommand();
+        require(cockpitKeyCommand &&
+                    std::holds_alternative<
+                        openbus::app::ControlPlayerCockpitKeyToggleRequest>(
+                        cockpitKeyCommand->payload),
+                "the fixed cockpit-key event should be queued as a typed game-thread command");
+        api.complete(cockpitKeyCommand->jobId, true, "cockpit key toggled");
+        const auto cockpitKeyWithExtraField =
+            client.Post("/api/v1/commands",
+                        R"({"type":"toggle_player_cockpit_key","event":"arbitrary"})",
+                        "application/json");
+        require(cockpitKeyWithExtraField && cockpitKeyWithExtraField->status == 400,
+                "the fixed cockpit-key command must reject extra event fields");
 
         const auto tripResponse =
             client.Post("/api/v1/commands",

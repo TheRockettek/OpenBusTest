@@ -290,6 +290,7 @@ class RenderLoop {
     void setPlayerControlsForControl(double steering, double throttle, double brake);
     void releasePlayerControlsForControl();
     void setPlayerEngineKeyForControl(bool pressed);
+    void togglePlayerCockpitKeyForControl();
     void selectPlayerTimetableForControl(const std::string& line, std::size_t courseIndex,
                                          std::size_t tripIndex);
 

@@ -242,6 +242,14 @@ verified OMSI parity:
   nighttime images were inspected. The run exercises one map/bus pair only and
   does not validate accumulated ice, cabin heating, or OMSI parity; additional
   map/vehicle pairs and those remaining checks are still open.
+  A later Berlin-Spandau/MAN DL05 matrix also produced eight successful
+  day/night capture jobs and 48 PNGs with no runtime error, but API/manifests
+  reported precipitation type 0 for every requested condition; visibility,
+  brightness, cloud, fog-top and wind values were null, while precipitation
+  rate and temperature drifted. The standard view set had no reflection-
+  specific camera. This latest run is inconclusive for weather separation,
+  nightmap transitions, and cabin behavior. Details:
+  `captures/OB-C3-WEATHER-CAPTURE-MATRIX-20261216T0128Z/runtime-report.md`.
   A native HTTP capture also loaded Bad Karlstein with
   `Vehicles/MAN_DL05/MAN_DL05.bus`; the state had 20 passenger routes, two
   traffic vehicles, 208 waiting passengers, no selected HOF, and no timetable
@@ -379,18 +387,38 @@ both supported vehicles pass it without wheel shake or explosive motion.
   isolated working directories, and `OPENBUS_CAPTURE_DIR` can direct captures
   to distinct output directories. The stress probe reports generic wheel-pivot
   errors of 0.0812602 m (two-axle) and 0.150432 m (three-axle), with near-zero
-  render-center error; it does not measure tire/arch clearance. Controlled
-  stationary, steering-input, and low-throttle captures now exist for MAN DL05
-  and Studio Polygon E400 in default and ODE modes; their manifests report
-  `capture_ready` with no runtime error. The captures do not provide numeric
-  runtime wheel pose, speed, or suspension data. The opt-in loopback state now
-  publishes typed active-bus pose, speed/velocity, per-wheel transforms, and
-  suspension slider travel from the simulation owner thread; the API probe
-  covers the schema and unavailable values. No runtime telemetry replay has
-  been performed yet. The captures still do not clearly verify steering
-  response, wheel rotation, or suspension. Bump traversal was not attempted.
-  Model-specific steering, bump, motion, and tire/arch clearance remain
-  unverified.
+  render-center error; it does not measure tire/arch clearance. A controlled
+  telemetry replay reached `capture_ready` for MAN DL05 and Studio Polygon
+  E400 in both default and ODE modes. Its bounded steering/throttle commands
+  returned successful jobs, but all four cases remained at 0 m/s, 0 m
+  displacement, and zero suspension travel. Wheel-body pose did not change
+  under steering; that matrix excludes the separate steering/rolling angles,
+  which are now exposed by the opt-in loopback snapshot. A follow-up diagnostic
+  found `physics_frozen=true` despite render-loop `paused=false` during an
+  in-bus startup. Normal initial startup froze the simulation even when
+  `spawnInBus=true`; the articulated rear shared that incorrect freeze policy.
+  The initial front/rear freeze decision now follows
+  `!benchmarkMode && !startupSelection.spawnInBus`. The API publishes fixed
+  `physics_frozen` and `steering_target_angle_radians` fields. The post-fix
+  replay verified an unfrozen simulation and responsive steering target/front
+  wheel angles for MAN DL05 and Studio Polygon E400 in default and ODE modes:
+  about ±0.3013 rad for MAN DL05 and ±0.4293 rad for E400, returning to center.
+  Inputs were steering-only with zero throttle/brake. Measured peak speeds of
+  0.0085–0.0139 m/s were passive settling, not a deliberate motion test. No
+  safe bump target was identified, so no motion or bump traversal was
+  attempted. A read-only review of the available map/runtime evidence could
+  not establish a safe reproducible route or named bump target. Motion and bump
+  checks are blocked pending an evidence-backed route and target with a
+  permitted speed boundary. Stationary and steering response are evidenced; motion, bump,
+  visual parity, and tire/arch clearance remain unverified.
+  A passive Berlin-Spandau/MAN DL05 startup smoke later reached
+  `capture_ready=true` with `physics_frozen=false`, `paused=false`, and no
+  runtime error; it sent no controls and does not verify motion. Evidence:
+  `captures/OB-P1-PASSIVE-SMOKE-20261215T015845Z/runtime-report.md`.
+  Evidence: `captures/OB-C1-WHEEL-LIVE-POSE-20261214T231051Z-b8b51e50/`,
+  `captures/OB-C1-WHEEL-LIVE-POSE-20261214T234731Z-angle-replay/`,
+  `captures/OB-C1-WHEEL-LIVE-POSE-20261215T000531Z-physics-frozen-check/`,
+  `captures/OB-C1-WHEEL-LIVE-POSE-20261215T000850Z-unfrozen-validation/`.
 
 Done when MAN DL05 and E400 wheel poses pass stationary, steering, bump, and
 motion checks in both supported rendering modes.
@@ -566,14 +594,34 @@ change from their controlling variables without manual texture replacement.
   engine-key press/release, and changed simulation time from 12:10 to 12:11
   without a restart. Both API captures were ready with no runtime
   `last_error`, but the dashboard readout remained blank in both frames. The
-  loopback API now provides a nullable typed `main_display_powered` field, but
-  it remains `null` because no reliable typed main-busbar/display power source
-  is available; the API still does not expose arbitrary script-variable
-  mutation. The power-gated clock mesh could not be independently confirmed as
-  energized; this remains inconclusive, not a confirmed rendering defect. The
-  new telemetry has not been runtime-validated. Evidence is in
+  API now derives a nullable boolean from the fixed `elec_busbar_main` variable
+  when present and finite; it does not expose arbitrary script-variable access.
+  A build-review runtime replay reported `false` before and after the engine-key
+  action and clock change, so the bus remained unpowered and the display was
+  not evaluated. A cockpit-key drag retry also stayed `false`; its logged
+  screen target exceeds the captured 1936×1119 window image and may not have
+  reached the key. A later coordinate-verified retry used client point
+  `(960,919)`, insertion drag `(-20,0)`, and first-detent drag `(0,-90)`, but
+  the   field remained false throughout. No further controls or clock change were
+  sent. User-authorized fixed engine-key press and press/release attempts both
+  left `main_display_powered=false`. A narrowly scoped fixed control now invokes
+  only the installed `cp_batterietrennschalter_toggle` event. In the approved
+  refresh run it changed the fixed power gate to true, and captures show the
+  dashboard change from a blank green screen at 12:10 to the “Willkommen bei
+  MAN” splash after the one-minute clock update, with no application restart.
+  Both manifests report powered, capture-ready state and no runtime error.
+  This verifies an in-place display update, not time-specific content,
+  alignment, font, background/alpha, or broader visual parity. Evidence:
+  `captures/OB-C3-MAN-DL05-DISPLAY-REFRESH-20261216T0105Z/runtime-report.md`,
+  `captures/OB-C3-MAN-DL05-KEY-TOGGLE-20261216T0055Z/runtime-report.md`,
+  `captures/display-power-20261215-194726/runtime-report.md`,
+  `captures/display-power-check-20261215-195348278/runtime-report.md`, and prior
+  runtime records:
   `captures/OB-C3-MAN-DL05-DISPLAY-CAPTURE-20261214T224222Z-76497f13/` (API
-  transcript, before/after dashboard frames and manifests). Fallback
+  transcript, before/after dashboard frames and manifests),
+  `captures/OB-C3-MAN-DL05-DISPLAY-POWER-20261214T232427Z-76bf041d/`,
+  `captures/OB-C3-MAN-DL05-COCKPIT-KEY-20261214T232759Z-96062482/`, and
+  `captures/OB-C3-MAN-DL05-COORD-RETRY-20261214T233606Z-1516588e/`. Fallback
   rasterization and remaining format details still differ.
 - [x] Pair the selected number-list entry with `[registration_list]`, expose
   the plate as `ident`, and rasterize its text texture on initialization; the
@@ -1961,14 +2009,21 @@ the outstanding implementation and validation tasks:
   courses, and 1,037 trips. Traffic increased from 0 at ready to 134 after
   63.88 simulation seconds, with 900 waiting passengers. The capture manifest
   records 76.13 simulation seconds and no runtime error. No timetable line was
-  selected, and the control API does not expose trip selection, so this does
-  not verify scheduled player dispatch or prove that the observed traffic was
-  timetable-driven.
+  selected, so scheduled dispatch was not verified or inferred from traffic
+  counts. A 2026-12-16 repeat captured Berlin-Spandau at ready/4.20/60.08
+  simulation seconds with 0/48/66 traffic vehicles and Cotterell at
+  ready/4.25/60.42 seconds with 0/74/77 vehicles. All six manifests reached
+  capture-ready with no runtime error. The API did not expose explicit
+  individual despawns, dispatch events, live signal/junction phases, or
+  pedestrian interactions in these runs; those behaviors remain open. Details:
+  `captures/OB-C1-TRAFFIC-LIVE-EVIDENCE-20261216/runtime-report.md`.
 
-- [~] `[description]` is now shown for the selected map in a bounded, scrollable
+- [~] `[description]` is shown for the selected map in a bounded, scrollable
   setup-menu panel; multiline text continues to use the parser's retained
-  contents. Build and map-config probes pass, but visual verification with
-  installed maps remains open.
+  contents. `OpenBusMapConfigProbe` covers absent, explicitly empty,
+  single-line, and multiline descriptions, including a blank line. Build and
+  CTest pass, but setup-menu captures are still needed to verify visual
+  readability, wrapping, and selection stability with installed maps.
 - [~] Implement or explicitly scope out the remaining runtime effects of
   retained `global.cfg` settings: `[NextIDCode]`,
   `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]` beyond its

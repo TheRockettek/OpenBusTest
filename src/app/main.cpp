@@ -1095,9 +1095,11 @@ int main() {
                 auto collisionStreamer = std::make_unique<openbus::map::MapCollisionStreamer>(
                     mapDefinition, omsiRootPath(), *world, renderer.activeMapTileRadius(),
                     renderer.activeMapTileRadius(), std::move(preloadedTerrainTiles));
+                const bool freezeInitialSimulation =
+                    !benchmarkMode && !startupSelection.spawnInBus;
                 auto simulation =
                     std::make_unique<BusSimulation>(*world, configuration, busPlacement, 60.0, 8);
-                simulation->setFrozen(!benchmarkMode);
+                simulation->setFrozen(freezeInitialSimulation);
                 const auto updateCollisionStreaming =
                     [&renderer, &collisionStreamer](
                         double worldX, double worldY,
@@ -1336,7 +1338,8 @@ int main() {
                     playerBusConfigPath = busConfigPath;
                     articulatedRear = createArticulatedRear(
                         *playerVehicle, playerBusConfigPath, busPlacement, *simulation,
-                        !benchmarkMode, {AssetLoadingMode::Deferred, AssetLoadingMode::Eager});
+                        freezeInitialSimulation,
+                        {AssetLoadingMode::Deferred, AssetLoadingMode::Eager});
                     if (articulatedRear.vehicle != nullptr) {
                         playerVehicle->attachPassengerServiceSection(*articulatedRear.vehicle);
                     }
@@ -2561,6 +2564,7 @@ int main() {
                                                    });
                             };
                             openbus::app::ControlPlayerBusTelemetrySnapshot bus;
+                            bus.physicsFrozen = simulation->isFrozen();
                             const BodyPose chassisPose = simulation->chassisPose();
                             if (isFinite(chassisPose.position)) {
                                 bus.positionMeters = chassisPose.position;
@@ -2576,6 +2580,10 @@ int main() {
                             if (isFinite(velocity)) {
                                 bus.velocityMetersPerSecond = velocity;
                             }
+                            const double steeringTargetAngle = simulation->steeringAngle();
+                            if (std::isfinite(steeringTargetAngle)) {
+                                bus.steeringTargetAngleRadians = steeringTargetAngle;
+                            }
                             const std::size_t wheelCount = simulation->wheelCount();
                             bus.wheels.reserve(wheelCount);
                             for (std::size_t index = 0; index < wheelCount; ++index) {
@@ -2587,6 +2595,15 @@ int main() {
                                 if (isFinite(wheelPose.rotation)) {
                                     wheel.orientationMatrixRowMajor = wheelPose.rotation;
                                 }
+                                const double steeringAngle =
+                                    simulation->wheelSteeringAngle(index);
+                                if (std::isfinite(steeringAngle)) {
+                                    wheel.steeringAngleRadians = steeringAngle;
+                                }
+                                const double rotationAngle = simulation->wheelRotation(index);
+                                if (std::isfinite(rotationAngle)) {
+                                    wheel.rotationAngleRadians = rotationAngle;
+                                }
                                 const double suspensionTravel =
                                     simulation->wheelSuspensionSliderTravel(index);
                                 if (std::isfinite(suspensionTravel)) {
@@ -2596,8 +2613,15 @@ int main() {
                             }
                             state.playerBus = std::move(bus);
                         }
-                        // The main display power gate has no reliable typed source here;
-                        // leave mainDisplayPowered unset rather than reading arbitrary script vars.
+                        constexpr const char* mainDisplayPowerVariable = "elec_busbar_main";
+                        if (playerVehicle != nullptr &&
+                            playerVehicle->variables.has(mainDisplayPowerVariable)) {
+                            const float mainDisplayPower =
+                                playerVehicle->variables.get(mainDisplayPowerVariable);
+                            if (std::isfinite(mainDisplayPower)) {
+                                state.mainDisplayPowered = mainDisplayPower > 0.5F;
+                            }
+                        }
                         state.weather = renderer.currentWeather();
                         controlApi.publishState(std::move(state));
                         if (!controlScenarioJobId.empty()) {
@@ -2705,6 +2729,12 @@ int main() {
                                                     openbus::app::ControlPlayerEngineKeyRequest>) {
                                                 renderer.setPlayerEngineKeyForControl(
                                                     request.pressed);
+                                            } else if constexpr (
+                                                std::is_same_v<
+                                                    Request,
+                                                    openbus::app::
+                                                        ControlPlayerCockpitKeyToggleRequest>) {
+                                                renderer.togglePlayerCockpitKeyForControl();
                                             } else if constexpr (
                                                 std::is_same_v<
                                                     Request,

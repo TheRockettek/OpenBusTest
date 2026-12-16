@@ -1437,6 +1437,10 @@ void BusSimulation::setFrozen(bool frozen) {
     impl_->accumulator = 0.0;
 }
 
+bool BusSimulation::isFrozen() const {
+    return impl_->frozen;
+}
+
 void BusSimulation::setRoadWeather(const openbus::RoadWeatherConditions& conditions) {
     openbus::validateRoadWeatherConditions(conditions);
     impl_->roadConditions = conditions;

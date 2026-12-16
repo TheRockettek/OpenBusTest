@@ -156,6 +156,8 @@ void RenderLoop::logDrivetrainDiagnosticVariables() const {
         return;
     }
     static constexpr const char* variableNames[] = {"throttle",
+                                                    "steering",
+                                                    "steeringangle",
                                                     "brake",
                                                     "velocity",
                                                     "engine_on",
@@ -200,6 +202,7 @@ void RenderLoop::logDrivetrainDiagnosticVariables() const {
                                                     "axle_brakeforce_actual_1_r"};
     std::ostringstream line;
     line << "Native drivetrain variables" << std::setprecision(7);
+    line << " input_steering=" << steering() << " physics_steering=" << physicsSteering();
     for (const char* name : variableNames) {
         line << ' ' << name << '=' << playerVehicle_->variables.get(name);
     }
