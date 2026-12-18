@@ -165,7 +165,8 @@ reported configuration context; no semantics or aliases are inferred:
 | `[collision-mesh]`, `[collison_mesh]`, `[collsion_mesh]` in SCO/model CFG | Unresolved installed spellings | Observed in Yorkshire assets; none is assumed to alias `[collision_mesh]` or another spelling. |
 | `[animparent]` in SCO, `[registration_free]` in SCO records | Unresolved installed keywords | Observed in Yorkshire assets; no animation-parent or registration semantics are inferred. |
 | `[pos_x]`, `[pos_y]`, `[dir_x]`, `[dir_y]`, `[up_x]`, `[up_y]` in scenery-object attachments | Not implemented | Attachment operations are not applied; coordinate and direction semantics remain unverified. |
-| `[path_2]`, `[patchwork_chain]` in spline profiles | Unresolved installed keywords | They appear in installed `.sli` files but are not recognized or applied; no relationship to existing `[path]` records is assumed. |
+| `[path_2]` in spline profiles | Parsed only | The native parser shares five fields with `[path]` and reads a sixth float. Native code copies this float into the path object and uses its negative arctangent in a Z-rotation when constructing a path transform. OpenBus retains six fields and reports unsupported behavior; it does not add these paths to the runtime graph because complete orientation and mirroring behavior remain unverified. Ordinary paths retain their authored indices across intervening `[path_2]` records so path rules address the intended paths. |
+| `[patchwork_chain]` in spline profiles | Unsupported | Retained as an unsupported directive; texture behavior is not established. |
 | `[rail_enh]`, `[signal]`, `[switch]`, `[switchdir]`, `[terrainhole]`, `[third_rail]`, `[triggerbox_new]`, `[triggerbox_setreverb]` in scenery objects | Unresolved installed keywords | Observed in installed rail/scenery assets; behavior and relationships are not established. |
 
 ### Native AI-list settings

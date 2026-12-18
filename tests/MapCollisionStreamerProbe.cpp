@@ -169,8 +169,10 @@ void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
     bool terminalFailure = false;
     try {
         pumpWindow(firstWindow);
+        streamer.setRadius(2);
         std::this_thread::sleep_for(std::chrono::milliseconds(120));
         pumpWindow(secondWindow);
+        streamer.setRadius(1);
         std::this_thread::sleep_for(std::chrono::milliseconds(220));
         pumpWindow(firstWindow);
 
@@ -181,6 +183,8 @@ void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
                 std::string(error.what()).find("Spawn terrain collision could not be loaded") !=
                 std::string::npos;
         }
+        streamer.update(5.0, 5.0, {});
+        pumpWindow(firstWindow);
     } catch (...) {
         std::cerr.rdbuf(previousErrorBuffer);
         throw;
@@ -195,8 +199,11 @@ void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
         ++terrainFailureCount;
         ++position;
     }
-    require(terrainFailureCount == 3,
-            "window changes must not reset a still-active tile's bounded terrain retry budget");
+    require(terrainFailureCount == 4 &&
+                log.find("Map terrain collision load failed at tile (0,0) (attempt 1/3)") !=
+                    log.rfind("Map terrain collision load failed at tile (0,0) (attempt 1/3)"),
+            "a desired tile must keep its three-attempt budget across window and radius changes, "
+            "and start a new budget only after leaving the desired window");
     require(terminalFailure,
             "a still-active terrain tile must report terminal failure after its bounded retries");
 }

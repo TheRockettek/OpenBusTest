@@ -489,6 +489,17 @@ void runFixtureProbe() {
                                 "[description]\nA short map description.\n[end]\n") ==
                     "A short map description.",
                 "single-line map description is retained without added line breaks");
+        bool unterminatedDescriptionRejected = false;
+        try {
+            static_cast<void>(
+                loadDescription("unterminated", "[description]\nMissing end marker\n"));
+        } catch (const std::runtime_error& error) {
+            unterminatedDescriptionRejected =
+                std::string(error.what()).find("Unterminated [description]") !=
+                std::string::npos;
+        }
+        require(unterminatedDescriptionRejected,
+                "map description without an end marker is rejected with a focused error");
         const std::filesystem::path rightHandTrafficMap = root / "right-hand-traffic";
         std::filesystem::create_directories(rightHandTrafficMap);
         writeUtf16Le(rightHandTrafficMap / "global.cfg", "[map]\n0\n0\ntile_0_0.map\n");

@@ -1620,31 +1620,31 @@ void MapSceneLoader::indexMapContent() {
                             }
                         }
                     }
-                    if (openbus::map::mapSplineProfileHasPathType(
-                            *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL)) {
-                        railTrafficSplines.push_back(spline);
-                        auto pathOffsets = openbus::map::mapSplineProfilePathOffsets(
-                            *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL, spline.mirrored);
-                        impl_->railTrafficSplinePathOffsets[spline.splineId] = pathOffsets;
-                        if (spline.geometryValid && std::isfinite(spline.length) &&
-                            spline.length > 0.0) {
-                            for (const auto& pathOffset : pathOffsets) {
-                                openbus::map::MapTrafficRouteSegment segment;
-                                segment.spline = {spline, tileReference.x, tileReference.y,
-                                                  map.coordinates};
-                                segment.reversed = pathOffset.reversed;
-                                segment.pathLateralMeters = pathOffset.lateralMeters;
-                                segment.pathHeightMeters = pathOffset.heightMeters;
-                                segment.pathRules = openbus::map::mapTrafficRulesForPath(
-                                    spline.rules, pathOffset.pathIndex);
-                                if (pathOffset.bidirectional) {
-                                    impl_->railTrafficLaneNetwork.addSegment(segment);
-                                    impl_->railTrafficLaneNetwork.addSegment(
-                                        openbus::map::reverseMapTrafficRouteSegment(
-                                            std::move(segment), spline.length));
-                                } else {
-                                    impl_->railTrafficLaneNetwork.addSegment(std::move(segment));
-                                }
+                }
+                if (openbus::map::mapSplineProfileHasPathType(
+                        *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL)) {
+                    railTrafficSplines.push_back(spline);
+                    auto pathOffsets = openbus::map::mapSplineProfilePathOffsets(
+                        *profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL, spline.mirrored);
+                    impl_->railTrafficSplinePathOffsets[spline.splineId] = pathOffsets;
+                    if (spline.geometryValid && std::isfinite(spline.length) &&
+                        spline.length > 0.0) {
+                        for (const auto& pathOffset : pathOffsets) {
+                            openbus::map::MapTrafficRouteSegment segment;
+                            segment.spline = {spline, tileReference.x, tileReference.y,
+                                              map.coordinates};
+                            segment.reversed = pathOffset.reversed;
+                            segment.pathLateralMeters = pathOffset.lateralMeters;
+                            segment.pathHeightMeters = pathOffset.heightMeters;
+                            segment.pathRules = openbus::map::mapTrafficRulesForPath(
+                                spline.rules, pathOffset.pathIndex);
+                            if (pathOffset.bidirectional) {
+                                impl_->railTrafficLaneNetwork.addSegment(segment);
+                                impl_->railTrafficLaneNetwork.addSegment(
+                                    openbus::map::reverseMapTrafficRouteSegment(
+                                        std::move(segment), spline.length));
+                            } else {
+                                impl_->railTrafficLaneNetwork.addSegment(std::move(segment));
                             }
                         }
                     }

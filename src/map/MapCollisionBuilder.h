@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -26,6 +27,14 @@ struct MapRoadCollisionResult {
     std::size_t skippedProfiles = 0;
     std::size_t skippedSplines = 0;
 };
+
+// Returns the optional collision height map using the runtime's texture search order.
+// Strict access reports filesystem errors and bypasses cached path resolutions.
+std::filesystem::path resolveRoadSurfaceHeightMap(const std::filesystem::path& mapRoot,
+                                                  const std::filesystem::path& omsiRoot,
+                                                  const std::filesystem::path& profilePath,
+                                                  const std::string& texturePath,
+                                                  bool strictAccess = false);
 
 struct MapSceneryCollisionObject {
     int mapObjectId = 0;

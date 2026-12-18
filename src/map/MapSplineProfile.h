@@ -41,6 +41,17 @@ struct MapSplinePathDefinition {
     std::vector<double> numericFields;
     bool numericFieldsValid = false;
     std::optional<int> pathTypeCode;
+    // Ordinal in the authored sequence of [path] and [path_2] records.
+    std::optional<std::size_t> sourcePathIndex;
+};
+
+struct MapSplineExtendedPath {
+    std::array<std::string, 6> rawFields;
+    std::array<double, 6> values = {};
+    std::size_t sourceLine = 0;
+    std::size_t sourcePathIndex = 0;
+    // Completeness and finite numeric parsing only, not native semantic validation.
+    bool valid = false;
 };
 
 struct MapSplinePathOffset {
@@ -67,6 +78,8 @@ struct MapSplineProfile {
     std::vector<MapSplineProfileSection> sections;
     std::vector<MapSplineHeightProfile> heightProfiles;
     std::vector<MapSplinePathDefinition> paths;
+    // Retained separately until the sixth field and runtime semantics are verified.
+    std::vector<MapSplineExtendedPath> extendedPaths;
     std::optional<double> explicitCantHalfWidth;
     bool editorOnly = false;
     // Preserve the spline for rendering; omit its profile strips from map collision.

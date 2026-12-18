@@ -21,6 +21,7 @@
 #include "core/Utf8Path.h"
 #include "core/Variables.h"
 #include "map/MapCarparkList.h"
+#include "map/MapCollisionBuilder.h"
 #include "map/MapConfigLoader.h"
 #include "map/MapSplineProfile.h"
 #include "map/SceneryMaterialBinding.h"
@@ -1604,6 +1605,22 @@ void checkSpline(MapAssetValidationReport& report, const std::filesystem::path& 
         }
         const auto profileRoot = profilePath.parent_path();
         for (const auto& texture : profile.textures) {
+            try {
+                const auto surfacePath =
+                    resolveRoadSurfaceHeightMap(mapRoot, omsiRoot, profilePath, texture, true);
+                if (!surfacePath.empty()) {
+                    recordSourceFile(report, surfacePath);
+                    rendering::Image surface;
+                    if (!rendering::TextureLoader::readImage(surfacePath, surface)) {
+                        report.findings.push_back(
+                            {"spline surface height map", profilePath, pathToUtf8(surfacePath),
+                             "Collision surface height map could not be decoded as an image"});
+                    }
+                }
+            } catch (const std::exception& error) {
+                report.findings.push_back(
+                    {"spline surface height map", profilePath, texture, error.what()});
+            }
             const auto relative = assetPath(texture);
             const std::vector<std::filesystem::path> textureRoots = {
                 profileRoot / "texture", profileRoot, omsiRoot / "Texture", omsiRoot};

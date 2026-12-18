@@ -185,7 +185,14 @@ Supported weather properties are `precipitation_type`,
 `wind_direction_degrees`, `wind_speed_meters_per_second`,
 `cloud_base_above_ground_meters`, and `fog_top_above_ground_meters`.
 `sun_altitude_degrees` is an optional OpenBus control from `-90` to `90`.
-Weather values are validated before they are queued.
+Weather values are validated before they are queued. A successful job means
+the transition was started on the game thread, not that the target weather has
+been reached. The transition takes 30 seconds of simulation time and does not
+advance while paused. Numeric values blend during the transition; precipitation
+type changes at completion. Optional observations that are unknown in either
+the starting or target state retain their starting value until completion.
+Read `/api/v1/state` after sufficient simulation time before capturing or
+asserting the target weather.
 
 Set bounded player steering, throttle, and brake input:
 
@@ -294,4 +301,6 @@ arbitrary script-variable mutation, arbitrary AI-traffic mutation, log
 retrieval, or asset/build revision identifiers. State counts are diagnostics,
 not proof of visual or behavioral parity. Use the screenshot validation
 procedure in [SCREENSHOT_VALIDATION_PLAN.md](SCREENSHOT_VALIDATION_PLAN.md)
-alongside these controls.
+and the operator-assisted native capture workflow in
+[OMSI_COMPARISON_HARNESS.md](OMSI_COMPARISON_HARNESS.md) alongside these
+controls.

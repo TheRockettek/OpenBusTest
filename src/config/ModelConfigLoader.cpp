@@ -330,6 +330,15 @@ bool parseNewAnimation(Reader& reader, const std::filesystem::path& configPath,
                        ConfigurationDiagnostics& diagnostics) {
     // [newanim] is a variable-length block terminated by the next keyword or '--'.
     static_cast<void>(keywordLine);
+    const auto isAnimationBoundary = [](const Line& line) {
+        static const std::unordered_set<std::string> animationFields = {
+            "origin_from_mesh", "origin_trans", "origin_rot_x", "origin_rot_y",
+            "origin_rot_z",     "delay",        "maxspeed",     "offset",
+            "anim_rot",         "anim_trans"};
+        return line.isKeyword() || animationFields.contains(lower(line.text)) ||
+               line.text.starts_with("--") || isSeparatorLine(line.text) ||
+               (!line.text.empty() && (line.text.front() == '#' || line.text.front() == '\''));
+    };
     ModelAnimation animation;
     std::vector<ModelAnimation> drivenAnimations;
     Line field;
@@ -407,19 +416,7 @@ bool parseNewAnimation(Reader& reader, const std::filesystem::path& configPath,
                                     "ignored animation operation without a variable and scale");
                 break;
             }
-            if (variableLine.isKeyword()) {
-                reader.pushBack(std::move(variableLine));
-                diagnostics.warning(field.number, name,
-                                    "ignored animation operation without a variable and scale");
-                break;
-            }
-            const std::string candidate = lower(trim(variableLine.text));
-            static const std::unordered_set<std::string> animationFields = {
-                "origin_from_mesh", "origin_trans", "origin_rot_x", "origin_rot_y",
-                "origin_rot_z",     "delay",        "maxspeed",     "offset",
-                "anim_rot",         "anim_trans"};
-            if (animationFields.find(candidate) != animationFields.end() ||
-                variableLine.text == "--" || isSeparatorLine(variableLine.text)) {
+            if (isAnimationBoundary(variableLine)) {
                 reader.pushBack(std::move(variableLine));
                 diagnostics.warning(field.number, name,
                                     "ignored animation operation without a variable and scale");
@@ -432,11 +429,11 @@ bool parseNewAnimation(Reader& reader, const std::filesystem::path& configPath,
                                     "ignored animation operation without a numeric scale");
                 break;
             }
-            if (scaleLine.isKeyword()) {
+            if (isAnimationBoundary(scaleLine)) {
                 reader.pushBack(std::move(scaleLine));
                 diagnostics.warning(field.number, name,
                                     "ignored animation operation without a numeric scale");
-                break;
+                continue;
             }
             const std::string variable = lower(trim(variableLine.text));
             double scale = 0.0;

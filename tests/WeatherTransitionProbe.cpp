@@ -88,6 +88,37 @@ int main() {
                           weather.omsiPrecipitationParameters == target.omsiPrecipitationParameters,
                       "weather transition did not finish at its target state");
 
+    SystemVariables unknownObservations;
+    auto newlyObserved = initial;
+    newlyObserved.precipitationType = 2;
+    newlyObserved.precipitationRate = 0.6;
+    unknownObservations.transitionWeather(newlyObserved);
+    unknownObservations.advanceRoadWeather(0.0);
+    weather = unknownObservations.weather();
+    passed &= require(weather.precipitationType == 0 && !weather.visibilityMeters &&
+                          !weather.brightness && !weather.windDirectionDegrees,
+                      "zero elapsed time advanced unknown weather observations");
+    unknownObservations.advanceRoadWeather(29.0);
+    weather = unknownObservations.weather();
+    passed &= require(weather.precipitationType == 0 && !weather.visibilityMeters &&
+                          !weather.brightness && !weather.windDirectionDegrees &&
+                          !weather.windSpeedMetersPerSecond &&
+                          !weather.cloudBaseAboveGroundMeters && !weather.fogTopAboveGroundMeters,
+                      "unknown observations or precipitation type changed before completion");
+    unknownObservations.advanceRoadWeather(1.0);
+    weather = unknownObservations.weather();
+    passed &= require(weather.precipitationType == newlyObserved.precipitationType &&
+                          near(weather.precipitationRate, newlyObserved.precipitationRate) &&
+                          weather.visibilityMeters == newlyObserved.visibilityMeters &&
+                          weather.brightness == newlyObserved.brightness &&
+                          weather.windDirectionDegrees == newlyObserved.windDirectionDegrees &&
+                          weather.windSpeedMetersPerSecond ==
+                              newlyObserved.windSpeedMetersPerSecond &&
+                          weather.cloudBaseAboveGroundMeters ==
+                              newlyObserved.cloudBaseAboveGroundMeters &&
+                          weather.fogTopAboveGroundMeters == newlyObserved.fogTopAboveGroundMeters,
+                      "newly known observations did not appear at transition completion");
+
     auto retarget = target;
     retarget.precipitationType = 2;
     retarget.temperatureCelsius = 20.0;

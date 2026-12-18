@@ -1,4 +1,5 @@
 #include "MapAssetValidationProbeSupport.h"
+#include "map/MapCollisionBuilder.h"
 
 #include <string_view>
 
@@ -227,6 +228,9 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
           "[future_spline_directive]\nopaque value\n");
     write(root / "Splines" / "sub" / "texture" / "present.bmp", onePixelBmp());
     write(root / "Splines" / "sub" / "texture" / "broken.bmp", "invalid image");
+    write(root / "Splines" / "texture" / "sub" / "present.bmp.surf", onePixelBmp());
+    write(root / "Splines" / "sub" / "texture" / "present.bmp.surf", "lower priority");
+    write(root / "Splines" / "sub" / "texture" / "broken.bmp.surf", "invalid image");
     write(root / "Texture" / "grass.dds", "");
     write(map / "ailists.cfg", "[aigroup_2]\nNormalCars\nVehicles\\missing.bus\n"
                                "Vehicles\\car\\car.ovh\nVehicles\\car\\car.ovh\n"
@@ -722,6 +726,13 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
             "unsupported bus-stop or station-link sections were not reported");
     require(containsSource(root / "Splines" / "sub" / "texture" / "present.bmp"),
             "source inventory omitted a spline texture");
+    require(containsSource(root / "Splines" / "texture" / "sub" / "present.bmp.surf") &&
+                !containsSource(root / "Splines" / "sub" / "texture" / "present.bmp.surf"),
+            "collision surface inventory did not use runtime search precedence");
+    require(hasFinding(report, "spline surface height map", "broken.bmp.surf"),
+            "undecodable collision surface height map was not reported");
+    require(!hasFinding(report, "spline surface height map", "missing-road.bmp.surf"),
+            "an absent optional collision surface height map was reported as missing");
     require(containsSource(root / "Vehicles" / "ctc" / openbus::pathFromUtf8("p\xc3\xa4int.cti")),
             "source inventory omitted a CTI appearance file");
     require(containsSource(root / "Vehicles" / "ctc" / "empty.cti"),
@@ -1101,12 +1112,24 @@ openbus::map::MapAssetValidationReport verifyBase(const std::filesystem::path& r
     write(root / "Vehicles" / "embedded" / "texture" / "missing-vehicle-x.dds", onePixelBmp());
     write(root / "Vehicles" / "ctc" / "texture" / "repaint-source.bmp", onePixelBmp());
     write(root / "Scenery" / "script" / "missing-vars.txt", "installed\n");
+    require(openbus::map::resolveRoadSurfaceHeightMap(map, root, root / "Splines" / "road.sli",
+                                                       "missing-road.bmp")
+                .empty(),
+            "absent optional surface height map unexpectedly resolved");
+    write(root / "Splines" / "texture" / "missing-road.bmp.surf", onePixelBmp());
     const auto refreshedReport = openbus::map::validateMapAssets(map, root);
     require(!hasFinding(refreshedReport, "vehicle texture", "missing-alpha-vehicle.bmp") &&
                 !hasFinding(refreshedReport, "vehicle texture", "missing-vehicle-x.bmp") &&
                 !hasFinding(refreshedReport, "vehicle texture", "repaint-source.bmp") &&
                 !hasFinding(refreshedReport, "variable list", "missing-vars.txt"),
             "new validation scan did not see installed vehicle textures");
+    require(std::any_of(refreshedReport.sourceFiles.begin(), refreshedReport.sourceFiles.end(),
+                        [&](const auto& source) {
+                            return source.lexically_normal() ==
+                                   (root / "Splines" / "texture" / "missing-road.bmp.surf")
+                                       .lexically_normal();
+                        }),
+            "new validation scan did not discover an installed collision surface height map");
     require(hasFinding(report, "mesh", "missing-trailer.o3d") &&
                 hasFinding(report, "script", "missing-trailer.osc"),
             "coupled vehicle dependencies were not checked");

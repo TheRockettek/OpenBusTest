@@ -1247,6 +1247,32 @@ int main(int argc, char** argv) {
         std::cerr << "lax material or animation records were not recovered\n";
         return 1;
     }
+    const std::filesystem::path missingAnimationScalePath = root / "missing-animation-scale.cfg";
+    std::ofstream missingAnimationScale(missingAnimationScalePath);
+    missingAnimationScale << "[mesh]\ndisplay.obj\n[newanim]\n"
+                             "anim_rot\nmissing_scale\norigin_rot_y\n90\n"
+                             "anim_trans\nmissing_scale_too\nanim_rot\nrecovered_rot\n2\n"
+                             "anim_trans\nrecovered_trans\n3\n"
+                             "anim_rot\nmissing_before_mesh\n"
+                             "[mesh]\ndisplay.obj\n";
+    missingAnimationScale.close();
+    const ModelConfig recoveredAnimations =
+        loadModelConfig(missingAnimationScalePath, root, ModelConfigKind::Bus, variables);
+    if (recoveredAnimations.diagnostics.hasErrors() ||
+        recoveredAnimations.diagnostics.entries.size() != 3 ||
+        recoveredAnimations.diagnostics.entries[0].keyword != "anim_rot" ||
+        recoveredAnimations.diagnostics.entries[1].keyword != "anim_trans" ||
+        recoveredAnimations.diagnostics.entries[2].keyword != "anim_rot" ||
+        recoveredAnimations.parts.size() != 2 ||
+        recoveredAnimations.parts[0].animations.size() != 2 ||
+        recoveredAnimations.parts[0].animations[0].variable != "recovered_rot" ||
+        recoveredAnimations.parts[0].animations[0].scale != 2.0 ||
+        recoveredAnimations.parts[0].animations[0].originRotation[1] != 90.0 ||
+        recoveredAnimations.parts[0].animations[1].variable != "recovered_trans" ||
+        recoveredAnimations.parts[0].animations[1].scale != 3.0) {
+        std::cerr << "animation operations following missing scales were not recovered\n";
+        return 1;
+    }
     const std::filesystem::path animationLabelsConfigPath = root / "animation-labels.cfg";
     std::ofstream animationLabelsConfig(animationLabelsConfigPath);
     animationLabelsConfig << "[mesh]\nfirst.obj\n"

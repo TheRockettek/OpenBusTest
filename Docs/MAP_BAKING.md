@@ -11,8 +11,12 @@ runtime input. Unknown or partially understood references must block readiness,
 not be silently omitted.
 
 The original source-map loading path remains authoritative and must continue to
-work whether or not a bake exists. The in-game asset check currently reports
-phase progress. Cancellation is not yet available.
+work whether or not a bake exists. The in-game asset check reports phase
+progress and supports cooperative scan cancellation, including cancellation
+from its window or when that window is closed. Cancellation is checked at scan
+checkpoints; individual parsers, mesh decoders, and car-park list reads remain
+non-interruptible. Bake-operation progress and cancellation are not yet
+available.
 
 ## Intended in-game workflow
 

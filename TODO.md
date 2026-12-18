@@ -81,8 +81,17 @@ verified OMSI parity:
   values. `OpenBusWeatherTransitionProbe` covers midpoint interpolation,
   shortest-path wind direction, unknown optional observations, retargeting,
   immediate assignment, invalid inputs, and deferred/cancelled preset surface
-  seeding. All 167 registered CTest cases pass, with one intentional
-  environment-dependent skip. Per-vehicle exposure remains incomplete.
+  seeding. An earlier 167-case CTest run had one environment-dependent skip.
+  The transition probe also checks that previously
+  unknown observations and precipitation type remain unchanged until the
+  30-second boundary, including zero elapsed time. A Berlin-Spandau/MAN DL05
+  replay waited over 31 simulation seconds per weather request and captured
+  clear, fog, rain, and snow by day and night. All eight manifests report the
+  requested weather and no runtime error; inspected views show fog, rain, snow,
+  and a day/night lighting difference. Reflection-specific capture, cabin
+  behavior, accumulation, and native visual parity remain open. Details:
+  `captures/OB-C3-WEATHER-TRANSITION-20261216/runtime-report.md`.
+  Per-vehicle exposure remains incomplete.
 - [~] Add user-defined weather configuration and a METAR adapter. Specify
   station selection, report age, refresh, timeouts, offline behavior, units,
   missing/variable observations and error reporting; test parsing independently
@@ -1425,6 +1434,12 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   verifies ordered `.zug` parsing through `.ovh` footprints into consist motion
   and rail-pose-to-vehicle placement conversion. Registration and per-frame
   rail motion now live in separate translation units.
+  Rail spline indexing no longer requires a pedestrian path in the same
+  profile. A production scene-loader probe exercises rail-only and mixed
+  spline fixtures and builds a rail route. Passive Berlin-Spandau and
+  Cotterell runs reached capture-ready and advanced 31 simulation seconds
+  without error-level log entries; they did not validate train movement or
+  establish native rail parity.
   AI rail registration now logs line-specific diagnostics for malformed records
   and unsupported sections, rejecting that consist instead of partially
   admitting it. Rail unit length prefers the authored bounding box and falls
@@ -2021,9 +2036,10 @@ the outstanding implementation and validation tasks:
 - [~] `[description]` is shown for the selected map in a bounded, scrollable
   setup-menu panel; multiline text continues to use the parser's retained
   contents. `OpenBusMapConfigProbe` covers absent, explicitly empty,
-  single-line, and multiline descriptions, including a blank line. Build and
-  CTest pass, but setup-menu captures are still needed to verify visual
-  readability, wrapping, and selection stability with installed maps.
+  single-line, and multiline descriptions, including a blank line, and checks
+  that an unterminated description reports an error. Build and CTest pass, but
+  setup-menu captures are still needed to verify visual readability, wrapping,
+  and selection stability with installed maps.
 - [~] Implement or explicitly scope out the remaining runtime effects of
   retained `global.cfg` settings: `[NextIDCode]`,
   `[worldcoordinates]`, `[dynhelperactive]`, `[realrail]`, `[LHT]` beyond its
@@ -2054,7 +2070,25 @@ the outstanding implementation and validation tasks:
   as two renderable strips with two points apiece and no invalid texture
   indices. This does not
   reproduce the retained log or identify its exact source asset/version; rerun
-  a representative map and investigate any remaining short strips.
+  a representative map and investigate any remaining short strips. A bounded,
+  stationary Cotterell/MAN DL05 replay indexed 27 tiles and reported no short
+  profile-strip warning after 31.43 simulation seconds. It did not establish
+  that all tiles' road geometry was prepared; the earlier 951-strip report
+  remains unexplained. The log also identified 13 unsupported spline
+  `[nightmapmode]` warnings across 13 files; native semantics are not inferred.
+  Details: `captures/OB-C2-SPLINE-PROFILES-20261216/runtime-report.md`.
+  Native `.sli` parser inspection now shows `[path_2]` shares five numeric
+  fields with `[path]` and adds a sixth float. The loader retains complete,
+  malformed, and truncated six-field records separately and keeps them
+  explicitly unsupported. Native path-transform code uses the sixth field
+  for a Z-rotation, but complete orientation and mirroring effects are not
+  established, so the records do not enter the traffic graph. Supported paths
+  retain their authored indices across extended paths; spline and scene-loader
+  probes cover mixed ordering and a rule targeting a subsequent rail path.
+  Complete ordinary `[path]` records stop at the five fields read by the native
+  parser, so following descriptive labels no longer invalidate them. Probes
+  exercise those labels and preserve the existing short-record fallback; native
+  behavior for malformed and truncated paths remains unverified.
 - [~] `[water]` tile quads are decoded, validated, rendered, and covered by
   `OpenBusMapWaterGeometryProbe`; map-local water textures are used when
   available. OMSI water shading/animation parity and water collision remain
@@ -2119,8 +2153,8 @@ the outstanding implementation and validation tasks:
   covers mixed-case tags, textures, road geometry, paths, and disabled records.
   Malformed points and profile indices now produce line-numbered diagnostics
   rather than being silently dropped; recovery and logging have focused probes.
-  The earlier aggregate skipped-strip count has not been rechecked on a live
-  map.
+  A stationary Cotterell replay did not reproduce the earlier aggregate
+  skipped-strip warning, but did not exercise every tile's road geometry.
   Retain `[nocollision]` to exclude marked profiles from road collision while
   preserving their render geometry; native OMSI profile semantics are still
   unverified. Apply explicit `[halfcantwidth]` to cant clamping as well. Spline
@@ -2237,6 +2271,11 @@ the outstanding implementation and validation tasks:
   sidecars, placed SCOs,
   splines and spline textures, ground textures, environment sky and cloud
   textures, AI vehicles, humans and drivers.
+  Spline collision height-map `.surf` companions use the runtime's search
+  precedence, enter the source inventory when present, and are decoded with
+  the runtime image loader; malformed images and access errors are findings.
+  Absent companions remain optional. The validation probe covers precedence,
+  invalid images, optional absence, and discovery on a later scan.
   It follows supported scenery, vehicle and human model CFGs to their meshes,
   scenery/human CFG and supported mesh-embedded material textures; scenery
   material and embedded mesh textures are decoded after path resolution. OBJ material
@@ -2646,7 +2685,10 @@ the outstanding implementation and validation tasks:
   it stays in the desired collision window, despite unrelated geometry-window
   or vehicle-center changes; retry state is discarded when the tile leaves
   that window. `OpenBusMapCollisionStreamerProbe` covers a failing terrain tile
-  across adjacent-window changes and passes three repeated runs. Stale
+  across adjacent-window and radius changes, plus a fresh budget after a tile
+  leaves and re-enters the window; it passes three repeated runs. Passive
+  Cotterell and Berlin-Spandau MAN DL05 startups reached capture readiness
+  without a runtime error, but did not traverse a seam. Stale
   collision cleanup is limited to one tile per update. Regressions cover that
   bound and repair a malformed terrain sidecar during the wait to verify
   recovery. Measured publication cost and live-map contact continuity still
@@ -2854,13 +2896,56 @@ platforms have a reproducible build-and-smoke procedure.
 
 ## 7. Final release gate
 
+- [~] The Windows `test.bat` run now passes 169 of 170 registered CTests;
+  `OpenBusLoggerProbe.write-failure` skips because `/dev/full` is unavailable.
+  The first full run exposed a stale Diligent daylight assertion and, after
+  correcting it, a fixture that returned temporary scenery placements despite
+  the bridge retaining borrowed paths. The assertion now matches the tested
+  production policy, the fixture retains its placements, and the bridge
+  requires an lvalue source with reference-returning placements. The renderer
+  and scene-lighting probes also passed three repeated runs each. This is not
+  a clean Linux build or a substitute for the remaining runtime and
+  native-parity gates.
 - [~] Run the complete screenshot matrix for MAN DL05 and E400, retaining the
   build revision, asset revision, logs, and expected results. MAN DL05 has
   native HTTP captures for clear, fog, rain, and snow at noon and 23:00 on BRT
   Berlin; a post-fix E400 capture on BotW 2.9 also completed with all standard
-  views. The E400 run used the installed OMSI root and code at `bd523c24`, but
-  the two buses do not yet have a paired same-map/weather comparison, and the
-  asset revision and expected-result baseline are not recorded. Additional
+  views. A later paired Berlin-Spandau matrix captured MAN DL05 and Studio
+  Polygon 400MMC at the same default spawn, on 2026-12-14, for clear, fog,
+  rain, and snow at 12:00 and 22:00. Each weather transition advanced at
+  least 31 simulation seconds before capture. The same executable produced
+  48 decodable 1920x1080 images per bus, with no error-level log entries but
+  3,279 MAN and 3,271 E400 warnings, including an unavailable E400 destination
+  texture and unsupported map directives. No HOF was selected for either bus,
+  so this is not timetable evidence. Views are not a controlled pixel
+  comparison. OMSI app build
+  26942573 is recorded, but a full transitive asset revision and expected
+  native-image baseline remain unavailable. Reflection-specific capture,
+  native visual parity, and a complete screenshot gate remain open. A tested
+  operator-assisted harness now launches OMSI minimized, requires a fresh
+  window-mode log entry, bounds the owned window before showing it, and
+  restores captured settings after exit; see
+  [OMSI_COMPARISON_HARNESS.md](Docs/OMSI_COMPARISON_HARNESS.md). The preflight
+  verified a 1280x800 window and exact restoration, but Windows foreground
+  ownership prevented menu interaction, so no native map capture or paired
+  comparison was produced. A separate experimental MCP stdio sidecar exposes
+  selected OMSI SDK operations and raw memory access; a read-only OMSI startup
+  test and a disposable-process memory read/write probe passed. The launcher
+  also verified a requested 960x640 Windows client area, but this is not
+  evidence of the game's D3D viewport or the reported centering issue being
+  fixed. A modified native RPC plugin verifies pipe ownership and pairing;
+  synthetic calls pass, and an opt-in window-thread dispatcher enabled native
+  allocation, memory write/read, and freeing at the OMSI startup menu. The
+  generic function invoker also returned the correct PID from a harmless
+  Windows function inside OMSI. A foreground menu helper loaded a disposable
+  Grundorf copy and measured a 960x640 D3D9 backbuffer and viewport at (0,0),
+  but another run reported an OMSI floating-point error. A later manual vehicle
+  placement left the fixture unresponsive with player vehicle index -1; a
+  time-dialog experiment also failed SDK and log readback. Loaded-map rendering,
+  bus/time/camera automation and paired captures
+  remain open. See [OMSI_MCP_VALIDATION.md](Docs/OMSI_MCP_VALIDATION.md). Evidence:
+  `captures/OB-RC-MAN-WEATHER-20261217-paired/` and
+  `captures/OB-RC-E400-WEATHER-20261217-ready-retry/`. Additional
   native HTTP captures now cover Baumgarten with MAN DL05 and Gemini G1,
   Berlin-Spandau with a Gemini Roadcar, Bowdenham V5, Borzsony-Fictional,
   Bristol Airport, Cranleigh, DBC_Map, Express 91.06, Project_Numazu, London,

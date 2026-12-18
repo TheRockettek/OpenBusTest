@@ -296,6 +296,68 @@ void runPatchworkFallbackProbe(const std::filesystem::path& fixture) {
             "road rendering resolves the patchwork base material texture");
 }
 
+void runExtendedPathProbe(const std::filesystem::path& fixture) {
+    {
+        std::ofstream output(fixture);
+        output << "[path]\n0\n-3\n0.2\n2.5\n0\n"
+                  "[path_2]\n0\n-1.5\n0.2\n2.5\n1\n-0.05\n"
+                  "[path_2]\n0\n1.5\ninvalid\n2.5\n0\n0.05\n"
+                  "[path_2]\n0\n1.5\nnan\n2.5\n0\n0.05\n"
+                  "[path_2]\n0\n2\n[path]\n0\n3\n0.2\n2.5\n0\n"
+                  "[texture]\nroad.bmp\n";
+        require(output.good(), "extended path fixture is written");
+    }
+    const auto profile = openbus::map::loadMapSplineProfile(fixture);
+    require(profile.extendedPaths.size() == 4 && profile.extendedPaths[0].valid &&
+                profile.extendedPaths[0].values ==
+                    std::array<double, 6>{0.0, -1.5, 0.2, 2.5, 1.0, -0.05},
+            "extended path retains the six native parser fields");
+    require(!profile.extendedPaths[1].valid &&
+                profile.extendedPaths[1].rawFields[2] == "invalid" &&
+                !profile.extendedPaths[2].valid &&
+                profile.extendedPaths[2].rawFields[2] == "nan" &&
+                !profile.extendedPaths[3].valid &&
+                profile.extendedPaths[3].rawFields[1] == "2" &&
+                profile.extendedPaths[3].rawFields[2].empty() &&
+                profile.extendedPaths[3].sourceLine == 28 &&
+                profile.extendedPaths[0].sourcePathIndex == 1 &&
+                profile.extendedPaths[3].sourcePathIndex == 4,
+            "malformed and truncated extended paths remain visible but invalid");
+    const auto offsets = mapSplineProfilePathOffsets(profile, 0);
+    require(profile.paths.size() == 2 && profile.paths[0].numericFieldsValid &&
+                profile.paths[1].numericFieldsValid && profile.textures.size() == 1 &&
+                offsets.size() == 2 && offsets[0].pathIndex == 0 && offsets[1].pathIndex == 5,
+            "extended paths preserve authored indices without entering runtime paths");
+    require(profile.unsupportedDirectives.size() == 4,
+            "every extended path remains diagnosed as unsupported");
+}
+
+void runPathRecordBoundaryProbe(const std::filesystem::path& fixture) {
+    {
+        std::ofstream output(fixture);
+        output << "[path]\n0\n-1.5\n0.1\n3\n1\n\n"
+                  "Pedestrians on the right:\n42\n"
+                  "[path]\n1\n2\n0.2\n1\n0\n\nNext section\n"
+                  "[path]\n0\n3\n0.3\n"
+                  "[texture]\nroad.bmp\n";
+        require(output.good(), "path boundary fixture is written");
+    }
+    const auto profile = openbus::map::loadMapSplineProfile(fixture);
+    require(profile.paths.size() == 3 && profile.paths[0].numericFieldsValid &&
+                profile.paths[0].rawFields.size() == 5 &&
+                profile.paths[1].numericFieldsValid && profile.paths[1].rawFields.size() == 5,
+            "text after five authored path fields is not part of the record");
+    require(profile.paths[2].numericFieldsValid && profile.paths[2].rawFields.size() == 3 &&
+                profile.textures.size() == 1,
+            "short-path compatibility and the following section are preserved");
+    const auto roads = mapSplineProfilePathOffsets(profile, 0);
+    const auto pedestrians = mapSplineProfilePathOffsets(profile, 1);
+    require(roads.size() == 2 && roads[0].pathIndex == 0 && roads[1].pathIndex == 2 &&
+                pedestrians.size() == 1 && pedestrians[0].pathIndex == 1 &&
+                roads[0].reversed,
+            "paths followed by labels retain their authored offsets, indices, and direction");
+}
+
 void runInstalledProfileSmoke(const std::filesystem::path& path) {
     const openbus::map::MapSplineProfile profile = openbus::map::loadMapSplineProfile(path);
     require(!profile.editorOnly, "selected installed road profile is runtime-visible");
@@ -305,6 +367,23 @@ void runInstalledProfileSmoke(const std::filesystem::path& path) {
     for (const openbus::map::MapSplineHeightProfile& heightProfile : profile.heightProfiles) {
         require(heightProfile.valid, "installed profile height records are numeric and complete");
     }
+    std::size_t validExtendedPaths = 0;
+    for (const auto& path : profile.extendedPaths) {
+        validExtendedPaths += path.valid ? 1 : 0;
+    }
+    std::cout << "extended paths retained: " << profile.extendedPaths.size()
+              << ", complete and numeric: " << validExtendedPaths << '\n';
+    std::cout << "ordinary paths retained: " << profile.paths.size()
+              << ", routable road: "
+              << mapSplineProfilePathOffsets(profile, openbus::map::MAP_SPLINE_PATH_TYPE_ROAD)
+                     .size()
+              << ", human: "
+              << mapSplineProfilePathOffsets(profile, openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN)
+                     .size()
+              << ", rail: "
+              << mapSplineProfilePathOffsets(profile, openbus::map::MAP_SPLINE_PATH_TYPE_RAIL)
+                     .size()
+              << '\n';
     std::size_t renderableSections = 0;
     std::size_t shortSections = 0;
     std::size_t invalidTextureSections = 0;
@@ -351,6 +430,8 @@ int main(int argc, char** argv) {
                 runMalformedProfileProbe(
                     std::filesystem::path(argv[1]).parent_path() / "map_spline_profile_malformed.sli");
                 runPatchworkFallbackProbe(diagnosticsDirectory / "patchwork_fallback.sli");
+                runExtendedPathProbe(diagnosticsDirectory / "extended_path.sli");
+                runPathRecordBoundaryProbe(diagnosticsDirectory / "path_record_boundary.sli");
 
                 const std::filesystem::path statusPath = diagnosticsDirectory / "status.sli";
                 {

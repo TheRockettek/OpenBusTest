@@ -277,8 +277,6 @@ void MapCollisionStreamer::setRadius(int radius) {
     }
     loadRadius_ = radius;
     unloadRadius_ = radius + 1;
-    collisionRetries_.clear();
-    terrainRetries_.clear();
 }
 
 void MapCollisionStreamer::update(double worldX, double worldY,

@@ -25,6 +25,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_set>
 #include <unordered_map>
 #include <utility>
@@ -318,11 +319,14 @@ updateDiligentMapTiles(openbus::rendering::DiligentFrameRenderer& frameRenderer,
                                   mapSource.activeTileRadius());
 }
 
+// Borrowed placement paths and the asset root must remain valid while snapshots are used.
 // Call outside scene submission after MapRenderer has updated its active window.
 template <typename MapSource>
 DiligentMapSceneryUpdate&
 updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                         const MapSource& mapSource, DiligentMapSceneryUpdate& update) {
+                         MapSource& mapSource, DiligentMapSceneryUpdate& update) {
+    static_assert(std::is_lvalue_reference_v<decltype(mapSource.activeSceneryPlacements())>,
+                  "Map scenery placements must have a stable lifetime");
     openbus::rendering::TraceScope sourceTrace("map",
                                                "updateDiligentMapScenery.collectAssetSources");
     const auto& sources = mapSource.activeSceneryAssetSources();
@@ -598,7 +602,7 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
 template <typename MapSource>
 DiligentMapSceneryUpdate
 updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                         const MapSource& mapSource) {
+                         MapSource& mapSource) {
     DiligentMapSceneryUpdate update;
     updateDiligentMapScenery(frameRenderer, mapSource, update);
     return update;
@@ -609,7 +613,7 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
 template <typename MapSource>
 DiligentMapFrameResourceUpdate
 updateDiligentMapFrameResources(openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                                const MapSource& mapSource, double worldX, double worldY) {
+                                MapSource& mapSource, double worldX, double worldY) {
     DiligentMapFrameResourceUpdate update;
     update.tiles = updateDiligentMapTiles(frameRenderer, mapSource, worldX, worldY);
     if (!update.tiles.roadIndexReady) {

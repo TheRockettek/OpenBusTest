@@ -64,31 +64,6 @@ std::filesystem::path resolveProfile(const MapDefinition& map,
     return {};
 }
 
-std::filesystem::path resolveSurfaceMap(const MapDefinition& map,
-                                        const std::filesystem::path& omsiRoot,
-                                        const std::filesystem::path& profilePath,
-                                        const std::string& texturePath) {
-    const std::filesystem::path relative = normalizedAssetPath(texturePath);
-    const std::filesystem::path profileRoot = profilePath.parent_path();
-    for (const std::filesystem::path& textureCandidate :
-         {profileRoot / "texture" / relative, profileRoot / relative,
-          openbus::assets::textureSubdirectoryPath(profileRoot, relative),
-          omsiRoot / "Texture" / relative, omsiRoot / "texture" / relative, omsiRoot / relative,
-          map.rootPath / relative}) {
-        if (textureCandidate.empty()) {
-            continue;
-        }
-        std::filesystem::path surfaceCandidate = textureCandidate;
-        surfaceCandidate += ".surf";
-        const std::filesystem::path resolved =
-            openbus::assets::resolveCaseInsensitivePath(surfaceCandidate);
-        if (std::filesystem::is_regular_file(resolved)) {
-            return resolved.lexically_normal();
-        }
-    }
-    return {};
-}
-
 std::optional<CollisionSurface> loadRoadSurface(const MapDefinition& map,
                                                 const std::filesystem::path& omsiRoot,
                                                 const std::filesystem::path& profilePath,
@@ -774,6 +749,32 @@ SceneryCollisionDefinition readSceneryCollisionDefinition(const std::filesystem:
 
 } // namespace
 
+std::filesystem::path resolveRoadSurfaceHeightMap(const std::filesystem::path& mapRoot,
+                                                  const std::filesystem::path& omsiRoot,
+                                                  const std::filesystem::path& profilePath,
+                                                  const std::string& texturePath,
+                                                  bool strictAccess) {
+    const std::filesystem::path relative = normalizedAssetPath(texturePath);
+    const std::filesystem::path profileRoot = profilePath.parent_path();
+    for (const std::filesystem::path& textureCandidate :
+         {profileRoot / "texture" / relative, profileRoot / relative,
+          openbus::assets::textureSubdirectoryPath(profileRoot, relative),
+          omsiRoot / "Texture" / relative, omsiRoot / "texture" / relative, omsiRoot / relative,
+          mapRoot / relative}) {
+        if (textureCandidate.empty()) {
+            continue;
+        }
+        std::filesystem::path surfaceCandidate = textureCandidate;
+        surfaceCandidate += ".surf";
+        const std::filesystem::path resolved =
+            openbus::assets::resolveCaseInsensitivePath(surfaceCandidate, strictAccess);
+        if (std::filesystem::is_regular_file(resolved)) {
+            return resolved.lexically_normal();
+        }
+    }
+    return {};
+}
+
 std::shared_ptr<const MapSceneryCollisionIndex>
 buildMapSceneryCollisionIndex(const MapDefinition& map, const std::filesystem::path& omsiRoot,
                               MapSceneryCollisionIndexOptions options) {
@@ -1407,7 +1408,7 @@ static MapRoadCollisionResult buildMapRoadCollisionImpl(const MapDefinition& map
                 auto surfacePath = surfaceMapPaths.find(surfaceRequestKey);
                 if (surfacePath == surfaceMapPaths.end()) {
                     std::filesystem::path resolved =
-                        resolveSurfaceMap(map, omsiRoot, profilePath, texturePath);
+                        resolveRoadSurfaceHeightMap(map.rootPath, omsiRoot, profilePath, texturePath);
                     surfacePath =
                         surfaceMapPaths
                             .emplace(surfaceRequestKey, resolved.empty()

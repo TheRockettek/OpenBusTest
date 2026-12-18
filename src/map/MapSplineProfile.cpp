@@ -199,10 +199,34 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
             profile.heightProfiles.push_back(std::move(heightProfile));
             logStatus(sectionLine, "heightprofile", openbus::config::ConfigurationTagStatus::Active,
                       "height-profile record is retained for spline geometry");
+        } else if (section == "[path_2]") {
+            MapSplineExtendedPath extendedPath;
+            extendedPath.sourceLine = sectionLine;
+            extendedPath.sourcePathIndex = profile.paths.size() + profile.extendedPaths.size();
+            bool complete = true;
+            bool numeric = true;
+            for (std::size_t index = 0; index < extendedPath.rawFields.size(); ++index) {
+                std::string field;
+                if (!readPayload(lines, cursor, field)) {
+                    complete = false;
+                    break;
+                }
+                extendedPath.rawFields[index] = std::move(field);
+                numeric = parseReal(extendedPath.rawFields[index], extendedPath.values[index]) &&
+                          numeric;
+            }
+            extendedPath.valid = complete && numeric;
+            profile.extendedPaths.push_back(std::move(extendedPath));
+            profile.unsupportedDirectives.push_back({"path_2", sectionLine});
+            openbus::config::logUnhandledConfigurationTag(
+                "spline profile (.sli)", path, sectionLine, "path_2",
+                complete && numeric ? "extended spline path is retained but not applied"
+                                    : "expected six finite numeric fields; extended path not applied");
         } else if (section == "[path]") {
             MapSplinePathDefinition pathDefinition;
+            pathDefinition.sourcePathIndex = profile.paths.size() + profile.extendedPaths.size();
             bool numeric = true;
-            while (cursor < lines.size()) {
+            while (cursor < lines.size() && pathDefinition.rawFields.size() < 5) {
                 const std::string& field = lines[cursor];
                 if (field.size() > 2 && field.front() == '[' && field.back() == ']') {
                     break;
@@ -455,9 +479,10 @@ std::vector<MapSplinePathOffset> mapSplineProfilePathOffsets(const MapSplineProf
             const bool hasDirection = path.numericFields.size() >= 5;
             const bool forward = hasDirection && path.numericFields[4] == 0.0;
             const bool reverse = hasDirection && path.numericFields[4] == 1.0;
-            offsets.push_back({pathIndex, lateral, path.numericFields[2],
-                               correctDirections && (forward || reverse) ? !reverse : reverse,
-                               hasDirection && path.numericFields[4] == 2.0});
+            offsets.push_back(
+                {path.sourcePathIndex.value_or(pathIndex), lateral, path.numericFields[2],
+                 correctDirections && (forward || reverse) ? !reverse : reverse,
+                 hasDirection && path.numericFields[4] == 2.0});
         }
     }
     return offsets;
