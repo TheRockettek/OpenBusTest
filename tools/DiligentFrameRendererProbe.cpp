@@ -428,8 +428,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const auto daylight = buildDiligentSceneLighting(identity, std::nullopt, std::nullopt, false);
     require(daylight.directionalEnabled && daylight.lightDirectionView ==
                 std::array<float, 3>{-0.35F, 0.5F, 0.8F} &&
-                std::abs(daylight.ambientIntensity - 0.58F) < 1.0e-6F &&
-                std::abs(daylight.diffuseIntensity - 0.42F) < 1.0e-6F &&
+                std::abs(daylight.ambientIntensity - 0.68F) < 1.0e-6F &&
+                std::abs(daylight.diffuseIntensity - 0.32F) < 1.0e-6F &&
+                std::abs(daylight.skyLightIntensity - 0.12F) < 1.0e-6F &&
                 daylight.weatherBrightness == 1.0F,
             "Diligent scene-light bridge did not preserve the production daylight policy");
     const auto nightLighting =
@@ -1335,13 +1336,13 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
             std::vector<std::filesystem::path> seasonalTextures;
         };
         std::vector<SceneryPlacement> placements;
+        std::vector<SceneryPlacement> noPlacements;
         std::size_t seasonIndex = 0;
         ScenerySources activeSceneryAssetSources() const {
             return {};
         }
-        std::vector<SceneryPlacement> activeSceneryPlacements() const {
-            return streamingAdvanced ? placements
-                                     : std::vector<SceneryPlacement>{};
+        const std::vector<SceneryPlacement>& activeSceneryPlacements() const {
+            return streamingAdvanced ? placements : noPlacements;
         }
     };
     require(renderer.requestMapTileWindow(TestMapSource{map, {}, {}}, 0.0, 0.0, 0) == 0,
@@ -1392,8 +1393,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 productionRadiusUpdate.publishedTiles == 0 &&
                 productionRadiusUpdate.removedTiles == 0,
             "Diligent map bridge could not use the production tile-radius accessor");
+    TestMapSource emptyScenerySource{map, {}, readyRoadIndex, 0};
     const auto emptySceneryUpdate =
-        openbus::app::updateDiligentMapScenery(renderer, TestMapSource{map, {}, readyRoadIndex, 0});
+        openbus::app::updateDiligentMapScenery(renderer, emptyScenerySource);
     require(emptySceneryUpdate.requestedAssets == 0 &&
                 emptySceneryUpdate.requestedSeasonalTextures == 0 &&
                 emptySceneryUpdate.publishedResources == 0 &&
@@ -1422,6 +1424,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 placedScenerySource.lastStreamingY == 36.0 &&
                 placedSceneryUpdate.placements.front().motionObjectId == 5001 &&
                 placedSceneryUpdate.placements.front().worldTransform[12] == 45.0 &&
+                placedSceneryUpdate.placements.front().configPath ==
+                    &placedScenerySource.placements.front().configPath &&
+                placedSceneryUpdate.placements.front().configPathValue() ==
+                    std::filesystem::path("objects\\tree.sco") &&
                 placedSceneryUpdate.placements.front().variables == &placedSceneryVariables &&
                 placedSceneryUpdate.placements.front().seasonIndex == 4 &&
                 placedSceneryUpdate.placements.front().assetRootValue() ==
@@ -2358,8 +2364,17 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                   "[matl_alpha]\n1\n"
                   "[profile]\n0\n"
                   "[profilepnt]\n-1\n0\n0\n0\n"
-                  "[profilepnt]\n1\n0\n1\n0\n";
+                  "[profilepnt]\n1\n0\n1\n0\n"
+                  "[path_2]\n0\n1\n0.1\n3\n0\n0.05\n"
+                  "[path]\n2\n0\n0.2\n1.5\n2\n\nTrack annotation\n";
         require(static_cast<bool>(output), "Failed to write Diligent bridge road profile fixture");
+    }
+    const auto mixedProfilePath = roadFixtureDirectory / "Splines" / "mixed.sli";
+    std::filesystem::copy_file(roadProfilePath, mixedProfilePath);
+    {
+        std::ofstream output(mixedProfilePath, std::ios::app);
+        output << "[path]\n1\n0.5\n0.25\n1\n0\n";
+        require(static_cast<bool>(output), "Failed to write mixed-path profile fixture");
     }
     const auto roadMapTextPath = roadFixtureDirectory / "road.map";
     {
@@ -2368,7 +2383,8 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                << "[spline]\n0\n"
                << roadProfilePath.string()
                << "\n1\n0\n2\n0\n0\n290\n0\n"
-                  "10\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
+                  "10\n0\n0\n0\n0\n0\n0\n0\n0\n"
+                  "[rule]\n1\nspeedlimit\n36\n0\n\n";
         require(static_cast<bool>(output), "Failed to write Diligent bridge map fixture");
     }
     const auto neighborRoadMapTextPath = roadFixtureDirectory / "road-neighbor.map";
@@ -2376,7 +2392,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         std::ofstream output(neighborRoadMapTextPath);
         output << "Diligent bridge neighboring road tile\n[version]\n14\n[terrain]\n"
                << "[spline]\n0\n"
-               << roadProfilePath.string()
+               << mixedProfilePath.string()
                << "\n2\n1\n0\n0\n0\n0\n90\n"
                   "10\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
         require(static_cast<bool>(output),
@@ -2664,6 +2680,26 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         const auto productionRoadIndex = noGlMapRenderer.roadConnectionIndex();
         require(noGlMapRenderer.initialWindowReady() && productionRoadIndex != nullptr,
                 "Diligent map renderer did not initialize CPU map resources without GPU resources");
+        const auto railPaths = noGlMapRenderer.trafficSplinePathOffsets(
+            roadBridgeMapData.splines.front().splineId,
+            openbus::map::MAP_SPLINE_PATH_TYPE_RAIL);
+        const auto railSplineIds =
+            noGlMapRenderer.trafficSplineIds(openbus::map::MAP_SPLINE_PATH_TYPE_RAIL);
+        const auto humanSplineIds =
+            noGlMapRenderer.trafficSplineIds(openbus::map::MAP_SPLINE_PATH_TYPE_HUMAN);
+        require(noGlMapRenderer.railTrafficLaneNetworkReady(),
+                "rail lane network was not ready after initial map loading");
+        const auto railRoute =
+            noGlMapRenderer.buildRailRoute(roadBridgeMapData.splines.front().splineId);
+        require(railPaths.size() == 1 && railPaths.front().pathIndex == 1 &&
+                    railPaths.front().bidirectional && railSplineIds.size() == 2 &&
+                    railRoute.has_value() && !railRoute->segments.empty() &&
+                    openbus::map::mapTrafficPathSpeedLimitForVehicle(
+                        railRoute->segments.front().pathRules, {0, std::nullopt, false, 0}) ==
+                        36.0 &&
+                    humanSplineIds.size() == 1 &&
+                    humanSplineIds.front() == neighborRoadBridgeMapData.splines.front().splineId,
+                "rail-only spline paths were not indexed independently of pedestrian paths");
         const auto tileRoadJoins = productionRoadIndex->joinsFor(
             roadBridgeMapData.splines.front(), roadBridgeTile.x, roadBridgeTile.y);
         const auto neighborRoadJoins = productionRoadIndex->joinsFor(

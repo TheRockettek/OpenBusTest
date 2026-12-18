@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <PlatformTarget>x86</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <OmsiSdkRoot Condition="'$(OmsiSdkRoot)' == ''">$(MSBuildProjectDirectory)\..\..\build-omsi-runner\Omsi-Extensions</OmsiSdkRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="NativePlugin\**\*.cs" />
+    <Compile Include="$(OmsiSdkRoot)\OmsiHook\**\*.cs"
+             Exclude="$(OmsiSdkRoot)\OmsiHook\obj\**;$(OmsiSdkRoot)\OmsiHook\bin\**" />
+    <None Update="OpenMap.ps1" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+  <Target Name="CheckOmsiSdk" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(OmsiSdkRoot)\OmsiHook\OmsiHook.cs')"
+           Text="Pinned Omsi-Extensions source is missing. Run tools\OmsiRunner\Build.ps1." />
+  </Target>
+</Project>

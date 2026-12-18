@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OmsiPluginTargetFramework Condition="'$(OmsiPluginTargetFramework)' == ''">net6.0-windows</OmsiPluginTargetFramework>
+    <TargetFramework>$(OmsiPluginTargetFramework)</TargetFramework>
+    <LangVersion>10.0</LangVersion>
+    <AssemblyName>OmsiHookRPCPlugin</AssemblyName>
+    <PlatformTarget>x86</PlatformTarget>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <DnneGenerateExports>true</DnneGenerateExports>
+    <DnneBuildExports>true</DnneBuildExports>
+    <DnneRuntimeIdentifier>win-x86</DnneRuntimeIdentifier>
+    <OmsiSdkRoot Condition="'$(OmsiSdkRoot)' == ''">$(MSBuildProjectDirectory)\..\..\..\build-omsi-runner\Omsi-Extensions</OmsiSdkRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="DNNE" Version="2.0.6" />
+    <Compile Include="$(OmsiSdkRoot)\OmsiHookRPCPlugin\*.cs"
+             Exclude="$(OmsiSdkRoot)\OmsiHookRPCPlugin\OmsiHookRPCPlugin.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)\obj\OpenBusOmsiHookRPCPlugin.cs" />
+    <Compile Include="$(MSBuildProjectDirectory)\obj\OpenBusOmsiHookRPCMethods.cs" />
+    <None Include="$(OmsiSdkRoot)\OmsiHookRPCPlugin\OmsiHookRPCPlugin.opl" CopyToOutputDirectory="Always" />
+  </ItemGroup>
+  <Target Name="CheckPreparedRpcSource" BeforeTargets="CoreCompile">
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\obj\OpenBusOmsiHookRPCPlugin.cs')"
+           Text="Prepared RPC plugin source is missing. Run BuildNative.ps1." />
+    <Error Condition="!Exists('$(MSBuildProjectDirectory)\obj\OpenBusOmsiHookRPCMethods.cs')"
+           Text="Prepared RPC protocol source is missing. Run BuildNative.ps1." />
+  </Target>
+</Project>

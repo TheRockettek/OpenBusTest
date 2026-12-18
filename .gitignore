@@ -11,8 +11,10 @@ openbus_trace*.json
 uno3d_trace*.json
 
 build*
-
 render-benchmark-results
 screenshots
 
 OpenBus_odometer_preferences.txt
+
+**/bin/Release/
+**/bin/x86/Release/

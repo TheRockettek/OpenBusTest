@@ -164,6 +164,164 @@ runtime-only card separate from implementation completion.
 | **OB-C1-PLAYER-TRIP-LIVE** | P1 / Cycle 1 | On a pinned map/bus/HOF/date pair, select an eligible timetable line/course, spawn the player trip, and complete or cancel it through the documented lifecycle. Record matching diagnostics and prove eligibility does not require AI route registration. Owner: player timetable and trip lifecycle. | Requires a controllable player-trip selection path and a map/HOF pair with a known matching trip. Use timetable catalog, player lifecycle, and game-control probes plus a retained runtime manifest. | Verified live: on 2026-12-14, Berlin-Spandau/MAN DL05/Spandau 94.hof exposed selectable line 130, course 1, trip 217; the queued selection succeeded and the player-timetable UI showed the active route/trip. The existing “Cancel trip now” action removed the panel with no runtime error. Diagnostics report 129 scheduled/registered routes, 24 courses, 71 HOF routes/172 stops, 36 matched routes with located stops, 33 matched routes with missing stops, 84 without matching sequences, 1 ambiguous line, and 8 with too few stops. AI traffic construction was reported separately; eligibility came from an actual timetable/HOF-selected entry, not AI-route registration. Natural terminus completion and manual driving were not tested; the cancellation path satisfies this card’s lifecycle criterion. Evidence: `captures/OB-C1-PLAYER-TRIP-LIVE-20261214T224620Z-505b9d29/`. |
 | **OB-C1-TEST-CONTROL-API** | P1 / Cycle 1 | Add opt-in, bounded loopback commands for player steering/throttle/brake, the fixed engine-key action, the fixed cockpit-key electrical toggle, and selection of a catalog-eligible player trip. Apply queued values only on the game thread; never accept arbitrary script-variable or event access. Owner: game-control API and render-loop command dispatch. | Preserve explicit opt-in, loopback/Host/Origin checks, queue limits, and error reporting. Test finite/range validation, unavailable/ambiguous trip rejection, and game-thread consumption. | Implemented and verified: `toggle_player_cockpit_key` queues a typed command and invokes only `cp_batterietrennschalter_toggle` on the game thread, rejecting paused/unoccupied use and vehicles without the fixed event. `OpenBusGameControlApiProbe` passes and `OpenBus` builds. One runtime invocation changed `main_display_powered` from false to true with no runtime error. Existing code-control review and other focused probes remain passing; no arbitrary script-variable/event access was added. |
 
+**Follow-up evidence and coverage:** a Berlin-Spandau/MAN DL05 weather replay
+waited 32.15–32.45 simulation seconds per transition before capturing each
+day/night case. All eight manifests record the requested precipitation and
+visibility with no runtime error; inspected views show fog, rain, snow, and a
+day/night difference. The previous report's unchanged state is consistent with
+sampling before transition completion, but its exact timing is not established.
+Reflection-specific views, cabin behavior, accumulation, and native visual
+parity remain open. `OpenBusWeatherTransitionProbe` now covers previously
+unknown observations at zero, before, and at transition completion; the control
+API documentation explains the asynchronous job semantics. Evidence:
+`captures/OB-C3-WEATHER-TRANSITION-20261216/runtime-report.md`.
+
+The map-description probe also checks explicit rejection of an unterminated
+description; setup-menu visual evidence remains open. A separate stationary
+Cotterell replay did not reproduce the previously reported 951 short spline
+strips, but did not establish that every indexed tile's road geometry was
+prepared. It recorded 13 unsupported spline `[nightmapmode]` warnings across
+13 files. Evidence:
+`captures/OB-C2-SPLINE-PROFILES-20261216/runtime-report.md`.
+
+The native `.sli` parser shares five fields between `[path]` and `[path_2]`
+and reads a sixth float for `[path_2]`. OpenBus now retains these records
+separately, including malformed or truncated input, while continuing to
+diagnose them as unsupported and excluding them from runtime routing. The
+application and six spline/asset-validation CTests pass; inspection of an
+installed Spandau spline retained two complete numeric extended paths.
+Ordinary paths retain their authored indices across intervening `[path_2]`
+records. The spline probe verifies mixed ordering, and the scene-loader probe
+verifies that an authored speed-limit rule reaches a supported rail path
+following an unsupported extended path.
+The ordinary `[path]` parser now stops after the five fields read by the
+native parser, rather than absorbing subsequent descriptive text into the
+record. Focused spline and scene-loader fixtures cover annotations after a
+path; inspection of an installed Berlin spline found two routable road and
+two human paths. The existing partial-record fallback remains unchanged and
+is not a claim of native malformed-input parity.
+Post-fix passive Berlin-Spandau and Cotterell runs each reached capture-ready,
+advanced over 31 simulation seconds, and logged no error-level entries:
+`captures/OB-PATH-BOUNDARY-SMOKE-20261217-Berlin-Spandau/` and
+`captures/OB-PATH-BOUNDARY-SMOKE-20261217-Cotterell/`. No traffic motion or
+native comparison was verified.
+After this index change, passive Berlin-Spandau and Cotterell runs reached
+capture-ready and advanced at least 31 simulation seconds without error-level
+log entries: `captures/OB-PATH-ORDINAL-SMOKE-20261217-Berlin-Spandau/` and
+`captures/OB-PATH-ORDINAL-SMOKE-20261217-Cotterell/`. These stationary runs
+do not establish traffic behavior or native parity.
+Further native inspection found the sixth field copied into an `mc_path`
+object at `0x7a14e2` and used as a negative arctangent in a Z-rotation in
+`FUN_00714ee8`. Complete orientation and mirroring semantics remain
+unverified, so this is not runtime support or parity.
+An OMSI 2.3.004 launch with `-windowed` initially created a desktop-sized
+borderless window on the 5120x1440 desktop. A follow-up test launched the
+owned process minimized, waited for a fresh `logfile.txt` line confirming
+window mode, set the window to 1280x800 before showing it, and verified the
+visible window was not maximized and was below 80% of display dimensions.
+The `-PreflightOnly` harness run verified restoration of both files' captured
+bytes, attributes, and write timestamps; after graceful close timed out, it
+terminated only the OMSI process it had started. The previously recorded
+`options.cfg` timestamp was restored to 2026-12-06 13:06:38 local. The original
+`logfile.txt` timestamp predates the retained backup and remains unknown. The
+reusable operator-assisted procedure is
+[`OMSI_COMPARISON_HARNESS.md`](./OMSI_COMPARISON_HARNESS.md).
+The non-interactive tool session could not activate OMSI as the foreground
+window. A single `Enter` message posted to the owned bounded window did not
+load a map; no keyboard or mouse input was sent before bounds verification.
+Screenshots while OMSI was not foreground were blank or showed the unrelated
+foreground desktop and were discarded. Map-menu interaction and native
+comparison remain blocked in this session, not assumed complete.
+Read-only executable inspection found the startup branch at `0x838b24` which
+searches for `-windowed`, logs window mode, and stores zero in the window-mode
+flag; the other branch logs fullscreen mode and stores one. The mode-selection
+evidence alone does not bound the native window; the documented launcher adds
+the process-window geometry check.
+An experimental, opt-in x86 MCP stdio sidecar now builds the pinned
+Omsi-Extensions source and exposes SDK object inspection plus raw process
+memory reads and writes. The protocol and a disposable x86 process
+read/write regression pass; a bounded OMSI startup also passed read-only SDK
+and raw reads. The launcher verified a requested 960x640 Windows client area
+and records client versus outer geometry. This does not verify the D3D
+viewport or fix the reported in-game offset. A modified native RPC plugin now
+checks pipe owners and pairing and supports bounded raw calls. Synthetic RPC
+tests pass; with an opt-in experimental window-thread timer, a bounded OMSI
+startup executed allocation, memory write/read, and freeing. The generic native
+function invoker also returned the expected PID from a harmless Windows
+function inside a bounded OMSI startup session. An experimental foreground
+menu helper loaded Grundorf in a disposable copy; one run measured a 960x640
+D3D9 backbuffer and viewport at (0,0), while another reported an OMSI
+floating-point error and was correctly rejected by the helper. Complete visual
+centering, bus spawning, time/camera mutation, and a matched capture remain unverified
+or unimplemented. In the partial fixture, a manual vehicle placement left OMSI
+unresponsive with player vehicle index -1, and manually entered time values did
+not match the log or SDK readback. Setup, risks, and limitations:
+[`OMSI_MCP_VALIDATION.md`](./OMSI_MCP_VALIDATION.md).
+The model-animation parser also preserves following recognized operations or
+section boundaries when an `anim_rot` or `anim_trans` scale is missing, and
+reports a warning for each malformed operation. The model-configuration probe
+covers recovery of subsequent origin and driven-animation fields; this does
+not implement otherwise unsupported animation operations.
+The map scene loader now indexes rail `[path]` records independently of
+pedestrian paths. `OpenBusDiligentFrameRendererProbe` verifies rail-only and
+mixed rail/pedestrian spline fixtures, including construction of a rail route.
+The rail vehicle, consist, and traffic-runtime probes also pass. Passive
+Berlin-Spandau and Cotterell runs each reached capture-ready, advanced at
+least 31 simulation seconds, and reported no error-level log entries:
+`captures/OB-RAIL-PATH-INDEX-SMOKE-20261217-Berlin-Spandau/` and
+`captures/OB-RAIL-PATH-INDEX-SMOKE-20261217-Cotterell/`. No train movement
+was verified; these checks do not establish installed-map rail or OMSI parity.
+
+The collision streamer no longer resets a resident tile's retry budget when
+the configured radius changes. `OpenBusMapCollisionStreamerProbe` covers
+radius changes during repeated failures and a new budget after the tile leaves
+and re-enters the desired window. `OpenBusMapAssetValidationProbe` now covers
+runtime-ordered lookup, inventory, decoding, optional absence, and later
+discovery of spline collision `.surf` companions. The application and the
+asset-validation, collision-builder, streamer, and seam probes built; the
+four matching CTests passed. Passive Cotterell and Berlin-Spandau MAN DL05
+startups each advanced over 31 simulation seconds, captured six views, and
+reported ready with no runtime error. No controls were sent: these are smoke
+tests, not wheel-motion or installed-map seam-traversal evidence. Captures:
+`captures/OB-COLLISION-ASSET-REPLAY-20261216-Cotterell/` and
+`captures/OB-COLLISION-ASSET-REPLAY-20261216-Berlin-Spandau/`.
+Post-change `OpenBusMapAssetCheck` scans against the installed OMSI root
+returned exit 1 and incomplete reports for Grundorf (19 tiles, 162 findings,
+unchanged from the pre-change count) and TestMap (3 tiles, 191 findings).
+The Berlin-Spandau scan was stopped after more than five minutes and has no
+completed report. None of these scans certifies bake readiness.
+
+The release screenshot matrix now has same-build, same-map/weather captures
+for MAN DL05 and Studio Polygon 400MMC on Berlin-Spandau. Clear, fog, rain,
+and snow were each captured at 12:00 and 22:00 after at least 31 simulation
+seconds of weather transition; all 16 jobs reached capture readiness, reported
+their target type/rate/visibility, and produced six decodable 1920x1080
+images. No driving controls were sent and no HOF was selected. Neither log
+has error-level entries, but the MAN and E400 logs have 3,279 and 3,271
+warnings, respectively, principally unsupported map directives; the E400 log
+includes a missing destination texture. These captures do not establish native
+parity or pixel-exact comparability. Executable
+SHA-256: `17F70F48161AA6543857D50A1E75E078C485B0BD67E8105C493BAFE4B3215CAD`;
+base revision `c4443287` with uncommitted changes; OMSI Steam app build
+`26942573`. MAN bus, E400 bus and map-global file SHA-256 values are
+`D3BC386D3AD77FA4764E6D2ADF04E0F177E0A3DD3B0705488D6E3503226A486C`,
+`3924668E50CB6ACCC9B1E95514EE18E120AC42AAB0403011C5C9ADBD84E11F55`, and
+`785FB4472EC6FB3D574750606814B1C548BC0517233F0E4EE89D9551E6ADC8FE`,
+respectively; these do not fingerprint all transitive assets. The first E400
+attempt stopped before capture readiness; the retry waited for readiness.
+Evidence: `captures/OB-RC-E400-WEATHER-20261217-ready-retry/` and
+`captures/OB-RC-MAN-WEATHER-20261217-paired/`. Dedicated reflection,
+nightmap, cabin, and native-reference checks remain open.
+
+The following lighting/weather cards separate known evidence prerequisites
+from implementation; none is permission to infer native behavior:
+
+| Card | Priority | Scope and acceptance | Status |
+|---|---|---|---|
+| **OB-C3-SOLAR-LOCATION** | P2 | TODO solar-location work; owner: core solar state and app/render lighting. Record an authoritative map location/time-zone source, then verify the computed solar state reaches vehicle, scenery, terrain, and reflection passes and compare pinned day/twilight/night captures. Run `OpenBusSolarLightingProbe` and `OpenBusDiligentSceneLightingProbe`. | Evidence blocked on a sourced map location/time zone and controlled native comparison; existing latitude override and approximate solar time do not establish parity. |
+| **OB-C3-GROUNDWET-MAPPING** | P2 | TODO weather accumulation and preset work; owner: weather preset/state and road-contact physics. Establish and independently test each authored `[groundwet]` value's effect on surfaces and contact, preserving the existing first-value approximation. Run `OpenBusWeatherPresetProbe` and `OpenBusPhysicsContactProbe`. | Evidence blocked on a documented mapping or controlled native experiments for the remaining values; retained inputs alone do not establish their effects. |
+| **OB-C3-PRESET-FOG-HEIGHT** | P3 | TODO weather preset work; owner: preset/state and renderer lighting. Establish field units and native visual effect before testing a fixture through the renderer. Run `OpenBusWeatherPresetProbe` and `OpenBusWeatherEnvironmentProbe`, plus a pinned runtime comparison. | Evidence blocked on native/reference units and effect; keep the value retained but unapplied. |
+
 **Focused P1 verification:** the combined `build-review` build completed for
 `OpenBusGameControlApiProbe`, `OpenBusStabilityProbe`,
 `OpenBusPhysicsStressProbe`, `OpenBusMapCollisionStreamerProbe`,
@@ -281,6 +439,23 @@ Do not weaken the bake readiness gate to meet a calendar date.
 
 **Goal:** establish what can be released and what remains explicitly
 unsupported.
+
+On the current Windows Clang build, `test.bat` completed with 169 passing
+CTest cases and one skip: the logger write-failure probe requires `/dev/full`,
+which is unavailable here. The first run exposed an outdated Diligent
+daylight assertion; fixing it revealed a scenery probe fixture returning
+temporary placement data while the bridge retained borrowed paths. The
+fixture now retains that data, the bridge requires an lvalue source with
+reference-returning placements, and the renderer and scene-lighting probes
+each passed three consecutive runs. Passive MAN DL05 smoke runs on Cotterell and
+Berlin-Spandau reached capture readiness, advanced over 31 simulation
+seconds, and logged no errors. Evidence:
+`captures/OB-SCENERY-LIFETIME-SMOKE-20261217-Cotterell/` and
+`captures/OB-SCENERY-LIFETIME-SMOKE-20261217-Berlin-Spandau/`. These do not
+close the Linux, traversal, or native-parity gates. A local `wsl --list
+--quiet` check reports that Windows Subsystem for Linux is not installed;
+Docker and Podman are also unavailable. The existing `build-linux` directory
+alone is not a runnable Linux environment or evidence of a current Linux build.
 
 **Work**
 

@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net7.0-windows</TargetFramework>
+    <AssemblyName>Omsi</AssemblyName>
+    <PlatformTarget>x86</PlatformTarget>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="..\..\tools\OmsiRunner\NativePlugin\PipePairing.cs" Link="PipePairing.cs" />
+    <Compile Include="..\..\tools\OmsiRunner\NativePlugin\ThreadProbe.cs" Link="ThreadProbe.cs" />
+    <Compile Include="..\..\tools\OmsiRunner\NativePlugin\WindowDispatcher.cs" Link="WindowDispatcher.cs" />
+  </ItemGroup>
+</Project>

@@ -45,7 +45,8 @@ reference from the same E400 variant and `Panel-Zoom` view, keeping display,
 warning-lamp, and illumination conditions consistent with OpenBus. Compare the
 LCD, odometer, warning lamps, illuminated surfaces, and text rendering
 individually; do not treat the automated OpenBus capture alone as OMSI parity
-evidence.
+evidence. The operator-assisted bounded-window and OpenBus API workflow is
+documented in [OMSI_COMPARISON_HARNESS.md](./OMSI_COMPARISON_HARNESS.md).
 
 The automated capture is a smoke check for model orientation, mirrored-mesh
 winding, materials, wheel binding, and loading completeness. It does not
