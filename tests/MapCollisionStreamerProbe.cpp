@@ -350,6 +350,23 @@ void runProbe() {
                        "destination collision must publish before distant collision is removed");
     require(world.loadedMapCollisionTileCount() == 1,
             "teleport arrival should retain only collision near the destination");
+
+    World preloadedWorld(0.0, {{0, 0, map.coordinates.tileSize, 1, {0, 0, 0, 0}}}, {}, false);
+    openbus::map::MapCollisionStreamer preloadedStreamer(map, omsiRoot, preloadedWorld, 0, 0,
+                                                         {{0, 0}});
+    const auto hasPreloadedStation = [&]() {
+        const auto meshes = preloadedWorld.collisionDebugMeshes();
+        return std::any_of(meshes.begin(), meshes.end(), [](const StaticCollisionMesh& mesh) {
+            return mesh.vertices.size() == 9 && mesh.indices.size() == 3;
+        });
+    };
+    preloadedStreamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    require(hasPreloadedStation(), "preloaded tile static collision should load");
+    preloadedStreamer.waitForTileCollision(905.0, 5.0, {{3, 0}});
+    preloadedStreamer.update(905.0, 5.0, {{3, 0}});
+    require(!hasPreloadedStation(), "preloaded tile static collision should unload");
+    preloadedStreamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    require(hasPreloadedStation(), "returning to preloaded terrain should restore static collision");
     verifyTerrainRetry(root);
     verifyRetryBudgetAcrossWindowChanges(root);
     openbus::probe::removeProbeDirectory(root);

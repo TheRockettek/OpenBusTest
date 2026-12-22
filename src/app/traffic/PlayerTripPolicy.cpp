@@ -42,18 +42,35 @@ void applyPlayerTripPolicy(std::span<const PlayerTripPolicyTarget> targets,
     }
     const PlayerTripPolicyTarget* selectedTarget = nullptr;
     double selectedTime = std::numeric_limits<double>::infinity();
+    std::size_t selectedIndex = 0;
     for (const PlayerTripPolicyTarget& target : targets) {
         ScheduledBusState& bus = target.bus.get();
-        if (!bus.scheduledTripActive && matches(bus) &&
-            matchesDeparture(bus, bus.nextScheduledDepartureIndex) &&
-            bus.nextScheduledDepartureElapsedSeconds < selectedTime) {
-            selectedTarget = &target;
-            selectedTime = bus.nextScheduledDepartureElapsedSeconds;
+        if (!matches(bus) ||
+            bus.nextScheduledDepartureIndex >= bus.scheduledDepartureMinutes.size()) {
+            continue;
+        }
+        const double nextMinutes = bus.scheduledDepartureMinutes[bus.nextScheduledDepartureIndex];
+        for (std::size_t index = 0; index < bus.scheduledDepartureMinutes.size(); ++index) {
+            if (!matchesDeparture(bus, index)) {
+                continue;
+            }
+            const double minutesUntilDeparture =
+                scheduledDepartureMinutesAfter(nextMinutes, bus.scheduledDepartureMinutes[index]);
+            if (minutesUntilDeparture < 0.0) {
+                continue;
+            }
+            const double departureTime =
+                bus.nextScheduledDepartureElapsedSeconds + minutesUntilDeparture * 60.0;
+            if (departureTime < selectedTime) {
+                selectedTarget = &target;
+                selectedTime = departureTime;
+                selectedIndex = index;
+            }
         }
     }
     if (selectedTarget != nullptr) {
-        selectedTarget->bus.get().suppressedDeparture = ScheduledDepartureSuppression{
-            selectedTarget->bus.get().nextScheduledDepartureIndex, selectedTime};
+        selectedTarget->bus.get().suppressedDeparture =
+            ScheduledDepartureSuppression{selectedIndex, selectedTime};
         ++selectedTarget->generation.get();
     }
 }

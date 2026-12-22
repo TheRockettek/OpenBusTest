@@ -20,6 +20,15 @@ struct ScheduledDepartureSuppression {
     double departureElapsedSeconds;
 };
 
+// Timetable clocks use the nearest day when a departure crosses midnight.
+inline double scheduledDepartureMinutesAfter(double nextMinutes, double selectedMinutes) {
+    double difference = std::fmod(selectedMinutes, 1440.0) - std::fmod(nextMinutes, 1440.0);
+    if (difference < -720.0) {
+        difference += 1440.0;
+    }
+    return difference;
+}
+
 struct ScheduledBusState {
     std::vector<double> scheduledDepartureMinutes;
     std::vector<int> scheduledDepartureProfileIndices;
@@ -64,8 +73,17 @@ inline void rebaseScheduledBusClock(ScheduledBusState& bus, double startHour,
     bus.nextScheduledDepartureElapsedSeconds = openbus::map::mapTrafficNextDepartureElapsedSeconds(
         startHour, 0.0, bus.scheduledDepartureMinutes[bus.nextScheduledDepartureIndex]);
     if (bus.suppressedDeparture) {
-        bus.suppressedDeparture = ScheduledDepartureSuppression{
-            bus.nextScheduledDepartureIndex, bus.nextScheduledDepartureElapsedSeconds};
+        const std::size_t suppressedIndex = bus.suppressedDeparture->departureIndex;
+        if (suppressedIndex >= bus.scheduledDepartureMinutes.size() ||
+            scheduledDepartureMinutesAfter(
+                bus.scheduledDepartureMinutes[bus.nextScheduledDepartureIndex],
+                bus.scheduledDepartureMinutes[suppressedIndex]) < 0.0) {
+            bus.suppressedDeparture.reset();
+        } else {
+            bus.suppressedDeparture->departureElapsedSeconds =
+                openbus::map::mapTrafficNextDepartureElapsedSeconds(
+                    startHour, 0.0, bus.scheduledDepartureMinutes[suppressedIndex]);
+        }
     }
 }
 
@@ -100,8 +118,8 @@ inline bool shouldSuppressScheduledDeparture(const ScheduledBusState& bus,
                                              double simulationTimeSeconds) {
     return bus.suppressedDeparture && !bus.scheduledTripActive &&
            bus.nextScheduledDepartureIndex == bus.suppressedDeparture->departureIndex &&
-           bus.nextScheduledDepartureElapsedSeconds ==
-               bus.suppressedDeparture->departureElapsedSeconds &&
+           std::abs(bus.nextScheduledDepartureElapsedSeconds -
+                    bus.suppressedDeparture->departureElapsedSeconds) <= 1.0e-6 &&
            openbus::map::mapTrafficScheduledDepartureDue(simulationTimeSeconds,
                                                          bus.nextScheduledDepartureElapsedSeconds);
 }

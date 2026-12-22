@@ -1,6 +1,7 @@
 // Mouse picking of clickable parts and the clickable debug overlay.
 
 #include "app/vehicle/Vehicle.h"
+#include "input/MousePickGeometry.h"
 
 namespace {
 
@@ -97,11 +98,11 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
     std::size_t selectedTriangle = 0;
     const double normalizedX = cursorX / static_cast<double>(viewportWidth) * 2.0 - 1.0;
     const double normalizedY = 1.0 - cursorY / static_cast<double>(viewportHeight) * 2.0;
-    // Only clip x/y/w and view z are needed per vertex, so each part's local->clip
-    // transform is collapsed into four rows instead of two full 4x4 transforms.
+    // Collapse the local->clip and local->view transforms into their needed rows.
     struct PickTransform {
         std::array<double, 4> clipX{};
         std::array<double, 4> clipY{};
+        std::array<double, 4> clipZ{};
         std::array<double, 4> clipW{};
         std::array<double, 4> viewZ{};
     };
@@ -111,32 +112,20 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
             return std::array<double, 4>{matrix[index], matrix[index + 4], matrix[index + 8],
                                          matrix[index + 12]};
         };
-        return PickTransform{row(clip, 0), row(clip, 1), row(clip, 3), row(modelViewPart, 2)};
+        return PickTransform{row(clip, 0), row(clip, 1), row(clip, 2), row(clip, 3),
+                             row(modelViewPart, 2)};
     };
-    struct ProjectedVertex {
-        double x = 0.0;
-        double y = 0.0;
-        double depth = 0.0;
-    };
-    const auto projectVertex = [](const PickTransform& transform, const Vertex& vertex,
-                                  ProjectedVertex& projected) {
+    const auto projectVertex = [](const PickTransform& transform, const Vertex& vertex) {
         const double x = vertex.x;
         const double y = vertex.y;
         const double z = vertex.z;
         const auto dot = [&](const std::array<double, 4>& row) {
             return row[0] * x + row[1] * y + row[2] * z + row[3];
         };
-        const double w = dot(transform.clipW);
-        if (w <= 1.0e-8) {
-            return false;
-        }
-        projected.x = dot(transform.clipX) / w;
-        projected.y = dot(transform.clipY) / w;
-        projected.depth = -dot(transform.viewZ);
-        return true;
-    };
-    const auto cross2d = [](double ax, double ay, double bx, double by) {
-        return ax * by - ay * bx;
+        return openbus::input::ClipSpacePickVertex{
+            {dot(transform.clipX), dot(transform.clipY), dot(transform.clipZ),
+             dot(transform.clipW)},
+            -dot(transform.viewZ)};
     };
     constexpr double triangleTolerance = 1.0e-7;
     // Same slack as the per-triangle bounds test below: a triangle's projection lies
@@ -265,39 +254,16 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
     };
     const auto triangleDepthAtCursor = [&](const PickTransform& transform, const DisplayPart& part,
                                            const Vertex* vertices, double& depth) {
-        ProjectedVertex first;
-        ProjectedVertex second;
-        ProjectedVertex third;
-        if (!projectVertex(transform, vertices[0], first) ||
-            !projectVertex(transform, vertices[1], second) ||
-            !projectVertex(transform, vertices[2], third)) {
+        const auto hit = openbus::input::clippedTriangleHitDepth(
+            normalizedX, normalizedY,
+            {projectVertex(transform, vertices[0]), projectVertex(transform, vertices[1]),
+             projectVertex(transform, vertices[2])},
+            part.backFaceCulling);
+        if (!hit) {
             return false;
         }
-        // Cheap screen-space bounds rejection. Barycentric weights >= -t can only reach
-        // 2t * extent outside the triangle bounds, so the slack keeps edge hits identical.
-        if (!cursorWithinSlackBounds(
-                std::min({first.x, second.x, third.x}), std::max({first.x, second.x, third.x}),
-                std::min({first.y, second.y, third.y}), std::max({first.y, second.y, third.y}))) {
-            return false;
-        }
-        const double denominator =
-            cross2d(second.x - first.x, second.y - first.y, third.x - first.x, third.y - first.y);
-        if (std::abs(denominator) <= 1.0e-12 || (part.backFaceCulling && denominator >= 0.0)) {
-            return false;
-        }
-        const double firstWeight = cross2d(second.x - normalizedX, second.y - normalizedY,
-                                           third.x - normalizedX, third.y - normalizedY) /
-                                   denominator;
-        const double secondWeight = cross2d(third.x - normalizedX, third.y - normalizedY,
-                                            first.x - normalizedX, first.y - normalizedY) /
-                                    denominator;
-        const double thirdWeight = 1.0 - firstWeight - secondWeight;
-        if (firstWeight < -triangleTolerance || secondWeight < -triangleTolerance ||
-            thirdWeight < -triangleTolerance) {
-            return false;
-        }
-        depth = firstWeight * first.depth + secondWeight * second.depth + thirdWeight * third.depth;
-        return depth >= 0.0;
+        depth = *hit;
+        return true;
     };
     const auto cursorWithinProjectedBounds =
         [&](const Matrix4& modelViewPart, const DisplayPart& part,
@@ -339,8 +305,7 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
             if (!hasProjectedCorner) {
                 return true;
             }
-            return normalizedX >= minimumNdcX && normalizedX <= maximumNdcX &&
-                   normalizedY >= minimumNdcY && normalizedY <= maximumNdcY;
+            return cursorWithinSlackBounds(minimumNdcX, maximumNdcX, minimumNdcY, maximumNdcY);
         };
     double closestDepth = std::numeric_limits<double>::max();
     const DisplayPart* selected = nullptr;
@@ -352,9 +317,6 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
         std::array<double, 4> viewCenter = {};
         std::array<double, 4> clipCenter = {};
         if (!cursorWithinProjectedBounds(modelViewPart, part, viewCenter, clipCenter)) {
-            continue;
-        }
-        if (std::abs(clipCenter[3]) <= 1.0e-8) {
             continue;
         }
         const PickTransform transform = makePickTransform(modelViewPart);

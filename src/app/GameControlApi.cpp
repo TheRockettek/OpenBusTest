@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cctype>
 #include <chrono>
@@ -335,6 +336,7 @@ struct GameControlApi::Impl {
     std::uint64_t nextJobNumber = 1;
     std::uint16_t boundPort = 0;
     bool isRunning = false;
+    std::atomic<bool> listenerExited{false};
     httplib::Server server;
     std::thread listener;
 };
@@ -708,13 +710,25 @@ void GameControlApi::start(std::uint16_t requestedPort) {
     }
     impl_->boundPort = static_cast<std::uint16_t>(boundPort);
     impl_->isRunning = true;
+    impl_->listenerExited = false;
     impl_->listener = std::thread([this] {
         if (!impl_->server.listen_after_bind()) {
             std::lock_guard lock(impl_->mutex);
             impl_->currentState.lastError = "game control HTTP listener stopped unexpectedly";
             impl_->currentState.phase = "listener_error";
         }
+        impl_->listenerExited.store(true, std::memory_order_release);
     });
+    while (!impl_->server.is_running() &&
+           !impl_->listenerExited.load(std::memory_order_acquire)) {
+        std::this_thread::yield();
+    }
+    if (impl_->listenerExited.load(std::memory_order_acquire)) {
+        impl_->listener.join();
+        impl_->isRunning = false;
+        impl_->boundPort = 0;
+        throw std::runtime_error("game control HTTP listener failed to start");
+    }
 }
 
 void GameControlApi::stop() {

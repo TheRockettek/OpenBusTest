@@ -494,6 +494,32 @@ void verifyDiligentColorPresent(Diligent::IRenderDevice& device,
                   << '\n';
     }
     require(warped, "Panini projection did not warp scene color about the image center");
+    TextureDesc differentFormatDesc;
+    differentFormatDesc.Name = "Panini differently formatted source";
+    differentFormatDesc.Type = RESOURCE_DIM_TEX_2D;
+    differentFormatDesc.Width = 8;
+    differentFormatDesc.Height = 8;
+    differentFormatDesc.MipLevels = 1;
+    differentFormatDesc.Format = TEX_FORMAT_BGRA8_UNORM;
+    differentFormatDesc.BindFlags = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
+    RefCntAutoPtr<ITexture> differentFormatSource;
+    device.CreateTexture(differentFormatDesc, nullptr, &differentFormatSource);
+    require(static_cast<bool>(differentFormatSource), "Failed to create different-format source");
+    auto* differentFormatRtv = differentFormatSource->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+    auto* differentFormatSrv = differentFormatSource->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    require(differentFormatRtv != nullptr && differentFormatSrv != nullptr,
+            "Different-format source views are missing");
+    const float differentColor[] = {0.25F, 0.5F, 0.75F, 1.0F};
+    context.ClearRenderTarget(differentFormatRtv, differentColor,
+                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+    presenter.draw(context, *differentFormatSrv, *rtv, DiligentColorFilter::None, &panini);
+    mapped = readback(target, staging);
+    const bool differentFormatPreserved =
+        std::abs(static_cast<int>(channel(mapped, 4, 4, 0)) - 64) <= 2 &&
+        std::abs(static_cast<int>(channel(mapped, 4, 4, 1)) - 128) <= 2 &&
+        std::abs(static_cast<int>(channel(mapped, 4, 4, 2)) - 191) <= 2;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(differentFormatPreserved, "Panini failed with a different source format");
     const auto identity = makePaniniProjection(8.0, 8.0, 90.0, 0.0);
     presenter.draw(context, gradientSource.shaderResourceView(), *rtv, DiligentColorFilter::None,
                    &identity);

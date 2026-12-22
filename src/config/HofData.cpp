@@ -3,7 +3,6 @@
 #include "config/ConfigurationParser.h"
 
 #include <algorithm>
-#include <fstream>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -12,24 +11,23 @@
 namespace openbus::config {
 
 HofData loadHofData(const std::filesystem::path& path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input.is_open()) {
-        throw std::runtime_error("unable to open selected HOF file: " + path.string());
+    Reader input(path);
+    if (!input.isOpen()) {
+        throw std::runtime_error("unable to read selected HOF file: " + path.string() + ": " +
+                                 input.errorMessage());
     }
 
     std::vector<std::string> lines;
-    std::string line;
-    while (std::getline(input, line)) {
-        if (lines.empty() && line.starts_with("\xEF\xBB\xBF")) {
-            line.erase(0, 3);
-        }
+    Line record;
+    while (input.nextRawLine(record)) {
+        std::string line = std::move(record.raw);
         while (!line.empty() &&
                (line.back() == '\r' || line.back() == '\t' || line.back() == ' ')) {
             line.pop_back();
         }
         lines.push_back(std::move(line));
     }
-    if (input.bad()) {
+    if (input.readFailed()) {
         throw std::runtime_error("failed while reading selected HOF file: " + path.string());
     }
 

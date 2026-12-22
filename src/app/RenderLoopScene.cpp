@@ -238,16 +238,17 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
         currentFieldOfView(), cameraNearPlane);
-    const bool paniniEnabled = graphicsOptions.paniniProjection && !renderingReflection_ &&
+    const auto& paniniPreferences = activeGraphicsPreferences_;
+    const bool paniniEnabled = paniniPreferences.paniniProjection && !renderingReflection_ &&
                                diligentDebugView_ == openbus::rendering::DiligentDebugView::None &&
-                               graphicsOptions.paniniStrength > 0.0;
+                               paniniPreferences.paniniStrength > 0.0;
     const std::optional<openbus::rendering::PaniniProjection> paniniProjection =
         paniniEnabled
             ? std::optional<openbus::rendering::PaniniProjection>(
                   openbus::rendering::makePaniniProjection(static_cast<double>(framebufferWidth_),
                                                            static_cast<double>(framebufferHeight_),
                                                            currentFieldOfView(),
-                                                           graphicsOptions.paniniStrength))
+                                                           paniniPreferences.paniniStrength))
             : std::nullopt;
     trafficCameraViewProjection_ = openbus::rendering::multiplyMatrix4(projection, view);
     const auto mainCameraPose = openbus::rendering::cameraPoseFromViewMatrix(view);
@@ -553,7 +554,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             std::abs(viewLookYaw_ - clickableHoverCacheLookYaw_) <= 1.0e-8 &&
             std::abs(viewLookPitch_ - clickableHoverCacheLookPitch_) <= 1.0e-8 &&
             paniniEnabled == clickableHoverCachePaniniEnabled_ &&
-            (!paniniEnabled || std::abs(graphicsOptions.paniniStrength -
+            (!paniniEnabled || std::abs(paniniPreferences.paniniStrength -
                                         clickableHoverCachePaniniStrength_) <= 1.0e-8) &&
             std::abs(framebufferCursorX - clickableHoverCacheX_) < 1.0 &&
             std::abs(framebufferCursorY - clickableHoverCacheY_) < 1.0 &&
@@ -598,7 +599,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             clickableHoverCacheLookYaw_ = viewLookYaw_;
             clickableHoverCacheLookPitch_ = viewLookPitch_;
             clickableHoverCachePaniniEnabled_ = paniniEnabled;
-            clickableHoverCachePaniniStrength_ = graphicsOptions.paniniStrength;
+            clickableHoverCachePaniniStrength_ = paniniPreferences.paniniStrength;
             clickableHoverCacheRevision_ = playerVehicle_->diligentAssetGeneration;
             clickableHoverCacheSceneryRevision_ = sceneryRevision;
             clickableHoverCacheTimestamp_ = now;

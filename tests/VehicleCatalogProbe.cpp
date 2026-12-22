@@ -72,6 +72,17 @@ int main() try {
     const std::vector<openbus::config::VehicleDepot> allDepots =
         openbus::config::discoverAllVehicleDepots(vehiclesDirectory);
     const openbus::config::HofData parsedHof = openbus::config::loadHofData(hofPath);
+    const auto utf16HofPath = root / "utf16.hof";
+    {
+        std::ofstream utf16(utf16HofPath, std::ios::binary);
+        utf16.put(static_cast<char>(0xff));
+        utf16.put(static_cast<char>(0xfe));
+        for (const char character : std::string("[global_strings]\n3\nFirst\n\nThird\n")) {
+            utf16.put(character);
+            utf16.put('\0');
+        }
+    }
+    const auto utf16Hof = openbus::config::loadHofData(utf16HofPath);
     const auto redAppearance =
         std::find_if(appearances.begin(), appearances.end(),
                      [](const openbus::config::VehicleAppearance& appearance) {
@@ -134,6 +145,7 @@ int main() try {
         openbus::pathToUtf8(std::filesystem::absolute(unicodeTexturePath).lexically_normal());
     std::replace(expectedUnicodeTexturePath.begin(), expectedUnicodeTexturePath.end(), '\\', '/');
     const bool passed =
+        utf16Hof.globalStrings == std::vector<std::string>{"First", "", "Third"} &&
         invalidSetvarRejected &&
 #ifdef _WIN32
         differentlyCasedAppearances.size() == appearances.size() &&

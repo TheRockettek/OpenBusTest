@@ -629,12 +629,24 @@ int main(int argc, char** argv) {
         openbus::app::ScheduledBusState rebasedSuppression;
         rebasedSuppression.scheduledDepartureMinutes = {390.0, 780.0};
         rebasedSuppression.suppressedDeparture =
-            openbus::app::ScheduledDepartureSuppression{0, 1800.0};
+            openbus::app::ScheduledDepartureSuppression{1, 1800.0};
         openbus::app::rebaseScheduledBusClock(rebasedSuppression, 8.0, 3600.0);
         require(rebasedSuppression.suppressedDeparture.has_value() &&
                     rebasedSuppression.suppressedDeparture->departureIndex == 1 &&
                     rebasedSuppression.suppressedDeparture->departureElapsedSeconds == 18000.0,
                 "rebasing keeps player-trip suppression aligned with its next departure");
+        rebasedSuppression.suppressedDeparture =
+            openbus::app::ScheduledDepartureSuppression{0, 1800.0};
+        openbus::app::rebaseScheduledBusClock(rebasedSuppression, 8.0, 0.0);
+        require(!rebasedSuppression.suppressedDeparture,
+                "rebasing does not transfer a past selected trip to an unrelated departure");
+        rebasedSuppression.scheduledDepartureMinutes = {10.0, 1435.0};
+        rebasedSuppression.suppressedDeparture =
+            openbus::app::ScheduledDepartureSuppression{0, 0.0};
+        openbus::app::rebaseScheduledBusClock(rebasedSuppression, 23.0, 0.0);
+        require(rebasedSuppression.suppressedDeparture &&
+                    rebasedSuppression.suppressedDeparture->departureElapsedSeconds == 4200.0,
+                "rebasing preserves the selected trip across midnight");
         require(!mapTrafficScheduledDepartureDue(2699.0, 2700.0),
                 "a queued bus is held before its departure time");
         require(mapTrafficScheduledDepartureDue(2700.0, 2700.0) &&

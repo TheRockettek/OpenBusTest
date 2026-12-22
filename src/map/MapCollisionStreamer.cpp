@@ -469,7 +469,9 @@ void MapCollisionStreamer::update(double worldX, double worldY,
             const auto [tileX, tileY] = tile->second;
             world_.removeMapTileCollision(tileX, tileY);
             completedCollisionKeys_.erase(tile->first);
-            terrainLoadedKeys_.erase(tile->first);
+            if (!preloadedTerrainKeys_.contains(tile->first)) {
+                terrainLoadedKeys_.erase(tile->first);
+            }
             collisionRetries_.erase(tile->first);
             terrainRetries_.erase(tile->first);
             loadedTiles_.erase(tile);

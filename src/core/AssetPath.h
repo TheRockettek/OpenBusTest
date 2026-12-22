@@ -30,6 +30,11 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
                                                         bool strictAccess = false) {
     openbus::rendering::TraceScope trace("filesystem", "AssetPath.resolveCaseInsensitivePath");
     const std::filesystem::path requested = requestedPath.lexically_normal();
+    if (requested.empty()) {
+        return requested;
+    }
+    const bool useResolutionCache = !strictAccess && requested.is_absolute();
+    const std::filesystem::path cacheKey = std::filesystem::absolute(requested).lexically_normal();
     struct DirectoryIndex {
         std::unordered_map<std::string, std::filesystem::path> pathsByLowercaseName;
     };
@@ -50,9 +55,9 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
         cachedResolutions.insert_or_assign(key, resolved);
     };
     std::error_code error;
-    if (!strictAccess) {
+    if (useResolutionCache) {
         std::shared_lock<std::shared_mutex> lock(cacheMutex);
-        const auto entry = cachedResolutions.find(requested);
+        const auto entry = cachedResolutions.find(cacheKey);
         if (entry != cachedResolutions.end()) {
             return entry->second;
         }
@@ -60,8 +65,8 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
 
     error.clear();
     if (std::filesystem::exists(requested, error) && !error) {
-        if (!strictAccess) {
-            cacheResolution(requested, requested);
+        if (useResolutionCache) {
+            cacheResolution(cacheKey, requested);
         }
         return requested;
     }
@@ -81,11 +86,12 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
 
     const auto findCaseInsensitiveChild = [&](const std::filesystem::path& directory,
                                               const std::string& targetName) {
+        const auto directoryKey = std::filesystem::absolute(directory).lexically_normal();
         if (!strictAccess) {
             std::shared_ptr<const DirectoryIndex> index;
             {
                 std::shared_lock<std::shared_mutex> lock(directoryCacheMutex);
-                const auto entry = cachedDirectoryIndexes.find(directory);
+                const auto entry = cachedDirectoryIndexes.find(directoryKey);
                 if (entry != cachedDirectoryIndexes.end()) {
                     index = entry->second;
                 }
@@ -97,10 +103,10 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
                     const std::string candidateName = openbus::pathToUtf8(entry->path().filename());
                     const std::string lowercaseName = lowercase(candidateName);
                     auto [candidate, inserted] =
-                        newIndex->pathsByLowercaseName.emplace(lowercaseName, entry->path());
+                        newIndex->pathsByLowercaseName.emplace(lowercaseName, entry->path().filename());
                     if (!inserted &&
                         candidateName < openbus::pathToUtf8(candidate->second.filename())) {
-                        candidate->second = entry->path();
+                        candidate->second = entry->path().filename();
                     }
                 }
                 if (error) {
@@ -113,7 +119,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
                     std::unique_lock<std::shared_mutex> lock(directoryCacheMutex);
                     constexpr std::size_t maximumCachedDirectories = 4096;
                     constexpr std::size_t maximumCachedDirectoryEntries = 262144;
-                    const auto existing = cachedDirectoryIndexes.find(directory);
+                    const auto existing = cachedDirectoryIndexes.find(directoryKey);
                     if (existing != cachedDirectoryIndexes.end()) {
                         index = existing->second;
                     } else if (builtIndex->pathsByLowercaseName.size() <=
@@ -125,7 +131,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
                             cachedDirectoryEntryCount = 0;
                         }
                         const auto cached =
-                            cachedDirectoryIndexes.emplace(directory, builtIndex).first;
+                            cachedDirectoryIndexes.emplace(directoryKey, builtIndex).first;
                         cachedDirectoryEntryCount += cached->second->pathsByLowercaseName.size();
                         index = cached->second;
                     } else {
@@ -135,7 +141,7 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
             }
             const auto child = index->pathsByLowercaseName.find(targetName);
             return child == index->pathsByLowercaseName.end() ? std::filesystem::path{}
-                                                              : child->second;
+                                                              : directory / child->second;
         }
 
         std::filesystem::path matchedPath;
@@ -155,6 +161,9 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
     };
 
     std::filesystem::path resolved = requested.root_path();
+    if (resolved.empty()) {
+        resolved = ".";
+    }
     for (const std::filesystem::path& component : requested.relative_path()) {
         const std::filesystem::path exact = resolved / component;
         error.clear();
@@ -168,16 +177,16 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
         const bool directory = std::filesystem::is_directory(resolved, error);
         checkError(resolved);
         if (!directory || error) {
-            if (!strictAccess) {
-                cacheResolution(requested, requested);
+            if (useResolutionCache) {
+                cacheResolution(cacheKey, requested);
             }
             return requested;
         }
         const std::string targetName = lowercase(openbus::pathToUtf8(component));
         std::filesystem::path matchedPath = findCaseInsensitiveChild(resolved, targetName);
         if (matchedPath.empty()) {
-            if (!strictAccess) {
-                cacheResolution(requested, requested);
+            if (useResolutionCache) {
+                cacheResolution(cacheKey, requested);
             }
             return requested;
         }
@@ -188,13 +197,13 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
     const bool exists = std::filesystem::exists(resolved, error);
     checkError(resolved);
     if (!exists || error) {
-        if (!strictAccess) {
-            cacheResolution(requested, requested);
+        if (useResolutionCache) {
+            cacheResolution(cacheKey, requested);
         }
         return requested;
     }
-    if (!strictAccess) {
-        cacheResolution(requested, resolved);
+    if (useResolutionCache) {
+        cacheResolution(cacheKey, resolved);
     }
     return resolved;
 }

@@ -540,6 +540,37 @@ void verifyPlayerTripPolicyLifecycle() {
                 first.nextScheduledDepartureElapsedSeconds == 115200.0 &&
                 !consumeSuppressedDeparture(first, 0.0, 115200.0),
             "the same departure runs normally on the following day");
+    ScheduledBusState later;
+    later.timetableKey = "route";
+    later.scheduledDepartureMinutes = {480.0, 490.0};
+    later.scheduledDepartureProfileIndices = {1, 1};
+    later.nextScheduledDepartureElapsedSeconds = 28800.0;
+    later.scheduledTripActive = true;
+    std::uint64_t laterGeneration = 0;
+    const std::array laterTarget{PlayerTripPolicyTarget{later, laterGeneration}};
+    applyPlayerTripPolicy(laterTarget, {"route", 1, 490.0}, false);
+    require(later.suppressedDeparture && later.suppressedDeparture->departureIndex == 1 &&
+                later.suppressedDeparture->departureElapsedSeconds == 29400.0,
+            "selecting a later trip reserves its departure while an earlier trip runs");
+    finishScheduledBusTrip(later, 29000.0);
+    advanceScheduledBusDeparture(later, 0.0, 28800.0);
+    require(consumeSuppressedDeparture(later, 0.0, 29400.0),
+            "the later reserved departure is suppressed when it becomes due");
+    ScheduledBusState overnight;
+    overnight.timetableKey = "route";
+    overnight.scheduledDepartureMinutes = {10.0, 1435.0};
+    overnight.scheduledDepartureProfileIndices = {1, 1};
+    overnight.nextScheduledDepartureIndex = 1;
+    overnight.nextScheduledDepartureElapsedSeconds = 86100.0;
+    std::uint64_t overnightGeneration = 0;
+    const std::array overnightTarget{PlayerTripPolicyTarget{overnight, overnightGeneration}};
+    applyPlayerTripPolicy(overnightTarget, {"route", 1, 10.0}, false);
+    require(overnight.suppressedDeparture &&
+                overnight.suppressedDeparture->departureElapsedSeconds == 87000.0,
+            "a selected trip after midnight is reserved after an earlier late-night departure");
+    advanceScheduledBusDeparture(overnight, 0.0, 86100.0);
+    require(consumeSuppressedDeparture(overnight, 0.0, 87000.0),
+            "the overnight selected departure is suppressed when due");
 
     ScheduledBusState differentPendingProfile;
     differentPendingProfile.timetableKey = "route";

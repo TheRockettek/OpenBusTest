@@ -84,6 +84,13 @@ int main() {
     }
 
     using openbus::app::DebugOverlayPoint;
+    const auto edgePoint = openbus::app::debugOverlayClipPointToNdc(
+        {1.0000000000000002, 0.0, 0.8000180001800019, 1.0});
+    if (!edgePoint || (*edgePoint)[0] != 1.0 ||
+        openbus::app::debugOverlayClipPointToNdc({1.000001, 0.0, 0.8, 1.0})) {
+        std::cerr << "Debug overlay clipping did not handle edge rounding correctly\n";
+        return 1;
+    }
     constexpr double width = 1920.0;
     constexpr double height = 1080.0;
     const auto overlayProjection = makePaniniProjection(width, height, 120.0, 1.0);

@@ -284,7 +284,11 @@ const std::string& Reader::errorMessage() const noexcept {
     return errorMessage_;
 }
 
-bool Reader::readRaw(Line& line, bool skipBlank) {
+bool Reader::readFailed() const noexcept {
+    return stream_ != nullptr ? stream_->bad() : input_.bad();
+}
+
+bool Reader::readRaw(Line& line, bool skipBlank, bool honorDisabled) {
     // Skip disabled sections and, for ordinary records, blank lines while
     // retaining source line numbers for useful diagnostics.
     std::string raw;
@@ -299,15 +303,15 @@ bool Reader::readRaw(Line& line, bool skipBlank) {
         }
         raw = openbus::decodeUtf8OrWindows1252(std::move(raw));
         const std::string text = trim(raw);
-        if (text == "-<DISABLED>-") {
+        if (honorDisabled && text == "-<DISABLED>-") {
             disabled_ = true;
             continue;
         }
-        if (text == "-<ENABLED>-") {
+        if (honorDisabled && text == "-<ENABLED>-") {
             disabled_ = false;
             continue;
         }
-        if (disabled_ || (skipBlank && text.empty())) {
+        if ((honorDisabled && disabled_) || (skipBlank && text.empty())) {
             continue;
         }
         line = {nextLineNumber_, raw, text};
@@ -323,6 +327,15 @@ bool Reader::next(Line& line) {
         return true;
     }
     return readRaw(line);
+}
+
+bool Reader::nextRawLine(Line& line) {
+    if (hasPushback_) {
+        line = pushback_;
+        hasPushback_ = false;
+        return true;
+    }
+    return readRaw(line, false, false);
 }
 
 bool Reader::nextIncludingBlank(Line& line) {

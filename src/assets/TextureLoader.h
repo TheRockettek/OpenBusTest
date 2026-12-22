@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <span>
 #include <vector>
 
 namespace openbus::rendering {
@@ -43,6 +44,7 @@ class TextureLoader {
                           TextureFileFormat format);
     static bool scaleImage(const Image& image, double scale, Image& scaledImage);
     static bool isSafeCompressedDds(const std::filesystem::path& path);
+    static bool isSafeCompressedDds(std::span<const char> bytes);
     static bool isDxt5Dds(const std::filesystem::path& path);
     static bool isDdsTextureArray(const std::filesystem::path& path);
     static bool readDxt5CompressedDds(const std::filesystem::path& path, CompressedDds& image);

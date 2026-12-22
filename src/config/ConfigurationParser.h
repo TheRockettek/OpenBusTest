@@ -28,8 +28,11 @@ class Reader {
     bool isOpen() const;
     // Returns the reason path input could not be opened or decoded.
     [[nodiscard]] const std::string& errorMessage() const noexcept;
+    [[nodiscard]] bool readFailed() const noexcept;
     bool next(Line& line);
     bool nextIncludingBlank(Line& line);
+    // Reads every decoded line, including blank lines and disabled-section markers.
+    bool nextRawLine(Line& line);
     void pushBack(Line line);
     // Discard a section's payload while leaving its next bracketed header unread.
     void skipSectionPayload();
@@ -40,7 +43,7 @@ class Reader {
                       ConfigurationDiagnostics& diagnostics, const std::string& ownerKeyword);
 
   private:
-    bool readRaw(Line& line, bool skipBlank = true);
+    bool readRaw(Line& line, bool skipBlank = true, bool honorDisabled = true);
 
     std::ifstream input_;
     std::istringstream decodedInput_;

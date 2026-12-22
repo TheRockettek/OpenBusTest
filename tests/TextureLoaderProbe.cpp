@@ -128,6 +128,12 @@ int main(int argc, char** argv) {
                      "area resampler averages all source texels");
     valid &= require(!openbus::rendering::TextureLoader::scaleImage(sourceImage, 0.0, scaledImage),
                      "area resampler rejects a zero scale");
+    const openbus::rendering::Image roundingImage{99, 99,
+                                                  std::vector<std::uint8_t>(99 * 99 * 4, 127)};
+    valid &= require(openbus::rendering::TextureLoader::scaleImage(roundingImage, 0.75, scaledImage) &&
+                         scaledImage.width == 74 && scaledImage.height == 74 &&
+                         scaledImage.rgba.back() == 127,
+                     "area resampler keeps rounded edge samples within the image");
     valid &= require(openbus::rendering::preferredMipLevelForScale(0.5, 5) == 1 &&
                          openbus::rendering::preferredMipLevelForScale(0.25, 5) == 2 &&
                          openbus::rendering::preferredMipLevelForScale(0.75, 5) == 0 &&
@@ -139,6 +145,42 @@ int main(int argc, char** argv) {
                      "texture asset loader rejects an empty path");
 
     const auto signatureDirectory = openbus::probe::makeProbeDirectory("openbus_texture_signature");
+    std::array<std::uint8_t, 148> dx10Header = {};
+    dx10Header[0] = 'D';
+    dx10Header[1] = 'D';
+    dx10Header[2] = 'S';
+    dx10Header[3] = ' ';
+    writeU32(dx10Header, 4, 124);
+    writeU32(dx10Header, 8, 0x21007);
+    writeU32(dx10Header, 12, 4);
+    writeU32(dx10Header, 16, 4);
+    writeU32(dx10Header, 28, 2);
+    writeU32(dx10Header, 76, 32);
+    writeU32(dx10Header, 80, 4);
+    dx10Header[84] = 'D';
+    dx10Header[85] = 'X';
+    dx10Header[86] = '1';
+    dx10Header[87] = '0';
+    writeU32(dx10Header, 128, 98);
+    writeU32(dx10Header, 132, 3);
+    writeU32(dx10Header, 140, 2);
+    std::vector<std::uint8_t> dx10Bytes(dx10Header.begin(), dx10Header.end());
+    const auto dx10Path = signatureDirectory / "dx10.dds";
+    valid &= require(writeBytes(dx10Path, dx10Bytes) &&
+                         !openbus::rendering::TextureLoader::isSafeCompressedDds(dx10Path),
+                     "header-only DX10 DDS is rejected");
+    dx10Bytes.resize(148 + 2 * 2 * 16);
+    valid &= require(writeBytes(dx10Path, dx10Bytes) &&
+                         openbus::rendering::TextureLoader::isSafeCompressedDds(dx10Path),
+                     "complete DX10 array mip chain is accepted");
+    openbus::rendering::TextureAsset dx10Asset;
+    valid &= require(openbus::rendering::loadTextureAsset(dx10Path, dx10Asset) &&
+                         dx10Asset.compressedTexture,
+                     "complete DX10 compressed array loads");
+    dx10Bytes.pop_back();
+    valid &= require(writeBytes(dx10Path, dx10Bytes) &&
+                         !openbus::rendering::TextureLoader::isSafeCompressedDds(dx10Path),
+                     "truncated DX10 array mip chain is rejected");
     const std::filesystem::path texturePathDirectory =
         openbus::probe::makeProbeDirectory("openbus_texture_path");
     const std::filesystem::path configuredGroundTexture =
@@ -204,6 +246,18 @@ int main(int argc, char** argv) {
     }
     valid &= require(concurrentResolutionSucceeded.load(),
                      "cached case-insensitive paths resolve correctly from concurrent workers");
+    const auto originalDirectory = std::filesystem::current_path();
+    std::filesystem::current_path(texturePathDirectory);
+    const auto relativeResolution =
+        openbus::assets::resolveCaseInsensitivePath(std::filesystem::path("assets") / "model.cfg");
+    valid &= require(std::filesystem::is_regular_file(relativeResolution),
+                     "relative case-insensitive lookup resolves its first component");
+    const auto absoluteResolution = openbus::assets::resolveCaseInsensitivePath(
+        texturePathDirectory / "assets" / "model.cfg");
+    std::filesystem::current_path(originalDirectory);
+    valid &= require(absoluteResolution.is_absolute() &&
+                         std::filesystem::is_regular_file(absoluteResolution),
+                     "absolute lookup remains absolute after a relative lookup");
 
     const std::filesystem::path missingSiblingPath =
         texturePathDirectory / "assets" / "missing-sibling.cfg";

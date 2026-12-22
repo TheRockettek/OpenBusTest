@@ -39,26 +39,19 @@ pickDiligentMapSceneryMouseEvent(const DiligentMapSceneryUpdate& update, double 
         const std::size_t activeLod = assetEntry->second->selectLod(distance);
         const auto modelView = openbus::rendering::multiplyMatrix4(view, placement.worldTransform);
         const auto clipFromModel = openbus::rendering::multiplyMatrix4(projection, modelView);
-        const auto project = [&](const openbus::rendering::ModelVertex& vertex, double& x,
-                                 double& y, double& depth) {
+        const auto project = [&](const openbus::rendering::ModelVertex& vertex) {
             const double localX = vertex.x;
             const double localY = vertex.y;
             const double localZ = vertex.z;
-            const double clipW = clipFromModel[3] * localX + clipFromModel[7] * localY +
-                                 clipFromModel[11] * localZ + clipFromModel[15];
-            if (!std::isfinite(clipW) || clipW <= 1.0e-8) {
-                return false;
+            openbus::input::ClipSpacePickVertex result;
+            for (std::size_t row = 0; row < result.clip.size(); ++row) {
+                result.clip[row] = clipFromModel[row] * localX + clipFromModel[row + 4] * localY +
+                                   clipFromModel[row + 8] * localZ + clipFromModel[row + 12];
             }
-            const double clipX = clipFromModel[0] * localX + clipFromModel[4] * localY +
-                                 clipFromModel[8] * localZ + clipFromModel[12];
-            const double clipY = clipFromModel[1] * localX + clipFromModel[5] * localY +
-                                 clipFromModel[9] * localZ + clipFromModel[13];
             const double viewZ = modelView[2] * localX + modelView[6] * localY +
                                  modelView[10] * localZ + modelView[14];
-            x = clipX / clipW;
-            y = clipY / clipW;
-            depth = -viewZ;
-            return std::isfinite(x) && std::isfinite(y) && std::isfinite(depth);
+            result.depth = -viewZ;
+            return result;
         };
         for (const auto& batch : assetEntry->second->batches()) {
             const auto& source = batch.source.batch;
@@ -71,17 +64,11 @@ pickDiligentMapSceneryMouseEvent(const DiligentMapSceneryUpdate& update, double 
             }
             const std::vector<openbus::rendering::ModelVertex>& vertices = batch.mousePickVertices;
             for (std::size_t index = 0; index + 2 < vertices.size(); index += 3) {
-                std::array<openbus::input::ScreenSpacePickVertex, 3> triangle;
-                bool projected = true;
+                std::array<openbus::input::ClipSpacePickVertex, 3> triangle;
                 for (std::size_t vertexIndex = 0; vertexIndex < triangle.size(); ++vertexIndex) {
-                    projected = project(vertices[index + vertexIndex], triangle[vertexIndex].x,
-                                        triangle[vertexIndex].y, triangle[vertexIndex].depth) &&
-                                projected;
+                    triangle[vertexIndex] = project(vertices[index + vertexIndex]);
                 }
-                if (!projected) {
-                    continue;
-                }
-                const auto hitDepth = openbus::input::screenSpaceTriangleHitDepth(
+                const auto hitDepth = openbus::input::clippedTriangleHitDepth(
                     normalizedX, normalizedY, triangle, source.cullBackFaces);
                 if (!hitDepth.has_value() || *hitDepth >= closestDepth) {
                     continue;

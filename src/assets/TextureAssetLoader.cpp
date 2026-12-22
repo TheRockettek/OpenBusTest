@@ -39,6 +39,9 @@ bool loadTextureAsset(const std::filesystem::path& path, TextureAsset& asset) {
                 if (!input.read(fileContents.data(), static_cast<std::streamsize>(fileSize))) {
                     throw std::runtime_error("could not read complete file");
                 }
+                if (!TextureLoader::isSafeCompressedDds(std::span<const char>(fileContents))) {
+                    throw std::runtime_error("compressed DDS changed or has an invalid payload");
+                }
                 gli::texture loadedTexture = gli::load(fileContents.data(), fileContents.size());
                 if (!loadedTexture.empty() && gli::is_compressed(loadedTexture.format())) {
                     asset.compressedTexture =

@@ -750,12 +750,12 @@ bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledIm
         const double sourceTop = y * scaleY;
         const double sourceBottom = (y + 1) * scaleY;
         const int firstSourceY = static_cast<int>(std::floor(sourceTop));
-        const int lastSourceY = static_cast<int>(std::ceil(sourceBottom));
+        const int lastSourceY = std::min(image.height, static_cast<int>(std::ceil(sourceBottom)));
         for (int x = 0; x < width; ++x) {
             const double sourceLeft = x * scaleX;
             const double sourceRight = (x + 1) * scaleX;
             const int firstSourceX = static_cast<int>(std::floor(sourceLeft));
-            const int lastSourceX = static_cast<int>(std::ceil(sourceRight));
+            const int lastSourceX = std::min(image.width, static_cast<int>(std::ceil(sourceRight)));
             std::array<double, 4> channels = {};
             for (int sourceY = firstSourceY; sourceY < lastSourceY; ++sourceY) {
                 const double overlapY =
@@ -885,46 +885,73 @@ bool TextureLoader::readImageWithFormat(const std::filesystem::path& path, Image
     return readBmpImage(path, image);
 }
 
-bool TextureLoader::isSafeCompressedDds(const std::filesystem::path& path) {
-    TraceScope trace("texture", "isSafeCompressedDds");
-    std::ifstream input(path, std::ios::binary);
-    if (!input) {
+static bool isSafeCompressedDdsHeader(std::span<const char> bytes, std::size_t fileSize) {
+    if (bytes.size() < 128 || fileSize > MAX_TEXTURE_BUFFER_BYTES ||
+        std::string_view(bytes.data(), 4) != "DDS ") {
         return false;
     }
-    std::array<std::uint8_t, 128> header = {};
-    input.read(reinterpret_cast<char*>(header.data()), static_cast<std::streamsize>(header.size()));
-    if (!input || std::string(header.begin(), header.begin() + 4) != "DDS ") {
-        return false;
-    }
-    const auto readHeaderU32 = [&header](std::size_t offset) {
-        return static_cast<std::uint32_t>(header[offset]) |
-               (static_cast<std::uint32_t>(header[offset + 1]) << 8) |
-               (static_cast<std::uint32_t>(header[offset + 2]) << 16) |
-               (static_cast<std::uint32_t>(header[offset + 3]) << 24);
+    const auto readHeaderU32 = [&bytes](std::size_t offset) {
+        const auto byte = [&bytes](std::size_t index) {
+            return static_cast<std::uint32_t>(static_cast<unsigned char>(bytes[index]));
+        };
+        return byte(offset) | (byte(offset + 1) << 8) | (byte(offset + 2) << 16) |
+               (byte(offset + 3) << 24);
     };
     const std::uint32_t width = readHeaderU32(16);
     const std::uint32_t height = readHeaderU32(12);
-    const std::string fourCC(header.begin() + 84, header.begin() + 88);
-    if (fourCC == "DX10") {
-        input.seekg(0, std::ios::end);
-        const std::streamoff fileSize = input.tellg();
-        return width > 0 && height > 0 && fileSize >= 148;
+    const std::string_view fourCC(bytes.data() + 84, 4);
+    const std::uint32_t pixelFlags = readHeaderU32(80);
+    const std::uint32_t caps2 = readHeaderU32(112);
+    if (width == 0 || height == 0 || (pixelFlags & 0x4U) == 0 ||
+        ((pixelFlags & (0x1U | 0x2U | 0x40U | 0x200U | 0x20000U)) != 0 &&
+         readHeaderU32(88) != 0) ||
+        (caps2 & (0x200U | 0x200000U)) != 0 || (readHeaderU32(8) & 0x800000U) != 0) {
+        return false;
     }
-    const std::size_t blockSize =
-        fourCC == "DXT1" || fourCC == "ATI1" || fourCC == "AT1N"
-            ? 8
-            : (fourCC == "DXT3" || fourCC == "DXT5" || fourCC == "ATI2" || fourCC == "AT2N" ? 16
-                                                                                            : 0);
-    if (width == 0 || height == 0 || blockSize == 0) {
+    std::size_t blockSize = 0;
+    std::size_t layers = 1;
+    std::size_t requiredSize = 128;
+    if (fourCC == "DX10") {
+        if (bytes.size() < 148 || readHeaderU32(132) != 3 || readHeaderU32(140) == 0 ||
+            (readHeaderU32(136) & 0x4U) != 0 ||
+            (readHeaderU32(140) > 1 && (readHeaderU32(8) & 0x2U) == 0)) {
+            return false;
+        }
+        switch (readHeaderU32(128)) {
+        case 71: case 72: case 80: case 81:
+            blockSize = 8;
+            break;
+        case 74: case 75: case 77: case 78: case 83: case 84:
+        case 95: case 96: case 98: case 99:
+            blockSize = 16;
+            break;
+        default:
+            return false;
+        }
+        layers = readHeaderU32(140);
+        requiredSize = 148;
+    } else {
+        blockSize =
+            fourCC == "DXT1" || fourCC == "ATI1" || fourCC == "AT1N"
+                ? 8
+                : (fourCC == "DXT3" || fourCC == "DXT5" || fourCC == "ATI2" || fourCC == "AT2N"
+                       ? 16
+                       : 0);
+    }
+    if (blockSize == 0) {
         return false;
     }
     const std::uint32_t flags = readHeaderU32(8);
     const std::uint32_t declaredLevels = readHeaderU32(28);
     const std::size_t levelCount = (flags & 0x20000U) != 0 ? declaredLevels : 1;
-    if (levelCount == 0 || levelCount > 32) {
+    std::size_t maximumLevels = 1;
+    for (std::uint32_t dimension = std::max(width, height); dimension > 1; dimension >>= 1U) {
+        ++maximumLevels;
+    }
+    if (levelCount == 0 || levelCount > maximumLevels) {
         return false;
     }
-    std::size_t requiredSize = 128;
+    std::size_t layerSize = 0;
     std::uint32_t levelWidth = width;
     std::uint32_t levelHeight = height;
     for (std::size_t level = 0; level < levelCount; ++level) {
@@ -932,17 +959,37 @@ bool TextureLoader::isSafeCompressedDds(const std::filesystem::path& path) {
         const std::size_t blocksY = (static_cast<std::size_t>(levelHeight) + 3) / 4;
         if (blocksX > std::numeric_limits<std::size_t>::max() / blocksY ||
             blocksX * blocksY > std::numeric_limits<std::size_t>::max() / blockSize ||
-            requiredSize >
+            layerSize >
                 std::numeric_limits<std::size_t>::max() - blocksX * blocksY * blockSize) {
             return false;
         }
-        requiredSize += blocksX * blocksY * blockSize;
+        layerSize += blocksX * blocksY * blockSize;
         levelWidth = std::max(1U, levelWidth / 2);
         levelHeight = std::max(1U, levelHeight / 2);
     }
-    input.seekg(0, std::ios::end);
-    const std::streamoff fileSize = input.tellg();
-    return fileSize >= 0 && static_cast<std::uintmax_t>(fileSize) >= requiredSize;
+    return fileSize >= requiredSize && layerSize <= (fileSize - requiredSize) / layers &&
+           requiredSize + layerSize * layers == fileSize;
+}
+
+bool TextureLoader::isSafeCompressedDds(const std::filesystem::path& path) {
+    TraceScope trace("texture", "isSafeCompressedDds");
+    std::ifstream input(path, std::ios::binary | std::ios::ate);
+    if (!input) {
+        return false;
+    }
+    std::size_t size = 0;
+    if (!checkedFileSize(input.tellg(), size) || size < 128) {
+        return false;
+    }
+    std::array<char, 148> header{};
+    const std::size_t headerSize = std::min(size, header.size());
+    input.seekg(0);
+    return input.read(header.data(), static_cast<std::streamsize>(headerSize)) &&
+           isSafeCompressedDdsHeader(std::span<const char>(header.data(), headerSize), size);
+}
+
+bool TextureLoader::isSafeCompressedDds(std::span<const char> bytes) {
+    return isSafeCompressedDdsHeader(bytes, bytes.size());
 }
 
 bool TextureLoader::isDxt5Dds(const std::filesystem::path& path) {

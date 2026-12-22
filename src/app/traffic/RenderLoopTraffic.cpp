@@ -155,89 +155,6 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                             loadedVehicle->scripts->invokeSystemTrigger("ai_scheduled_setbusstop");
                         }
                     }
-                    for (TrafficVehicleState& state : trafficFleet_.vehicles) {
-                        if (state.vehicle == nullptr || !state.hasCoupledVehicle ||
-                            state.coupledVehicle != nullptr || state.coupledVehicleLoadFailed ||
-                            state.vehicleLoadFailed) {
-                            continue;
-                        }
-                        try {
-                            if (!state.pendingCoupledInitializationVehicle) {
-                                if (!state.pendingCoupledVehicle.valid() ||
-                                    state.pendingCoupledVehicle.wait_for(std::chrono::seconds(0)) !=
-                                        std::future_status::ready) {
-                                    continue;
-                                }
-                                state.pendingCoupledInitializationVehicle =
-                                    state.pendingCoupledVehicle.get();
-                                if (!state.pendingCoupledInitializationVehicle) {
-                                    throw std::runtime_error(
-                                        "Coupled traffic vehicle loader returned no vehicle");
-                                }
-                                applyGraphicsPreferences(
-                                    *state.pendingCoupledInitializationVehicle);
-                                if (state.bus) {
-                                    state.pendingCoupledInitializationVehicle->variables.setString(
-                                        "tt_line_string", state.bus->timetableLineName);
-                                    state.pendingCoupledInitializationVehicle->variables.setString(
-                                        "tt_busstop_name", state.bus->timetableDestinationName);
-                                    state.pendingCoupledInitializationVehicle->variables.set(
-                                        "tt_busstop_count",
-                                        static_cast<float>(state.bus->passengerStops.size()));
-                                    state.pendingCoupledInitializationVehicle->variables.set(
-                                        "tt_busstop_index", 0.0F);
-                                    for (std::size_t stopIndex = 0;
-                                         stopIndex < state.bus->passengerStops.size();
-                                         ++stopIndex) {
-                                        state.pendingCoupledInitializationVehicle->variables
-                                            .setString("tt_busstop_name_" +
-                                                           std::to_string(stopIndex),
-                                                       state.bus->passengerStops[stopIndex].name);
-                                    }
-                                    publishTrafficTimetableData(
-                                        *state.pendingCoupledInitializationVehicle, state,
-                                        state.bus->nextScheduledDepartureIndex);
-                                }
-                            }
-                            applyGraphicsPreferences(*state.pendingCoupledInitializationVehicle);
-                            state.pendingCoupledInitializationVehicle->variables.updateEnvironment(
-                                simulationState_.sharedVariables());
-                            const DeferredStep step = state.pendingCoupledInitializationVehicle
-                                                          ->finishDeferredTrafficInitialization();
-                            if (step == DeferredStep::Complete) {
-                                state.pendingCoupledInitializationVehicle->followsMapTrafficRoute =
-                                    true;
-                                state.pendingCoupledInitializationVehicle->mapTrafficRouteFinished =
-                                    true;
-                                state.pendingCoupledInitializationVehicle->mapTrafficTileActive =
-                                    false;
-                                Vehicle* const loadedVehicle =
-                                    state.pendingCoupledInitializationVehicle.get();
-                                if (state.vehicle == nullptr) {
-                                    throw std::logic_error(
-                                        "Scheduled articulated bus lost its lead vehicle");
-                                }
-                                state.vehicle->attachPassengerServiceSection(*loadedVehicle);
-                                vehicles_.push_back(
-                                    std::move(state.pendingCoupledInitializationVehicle));
-                                state.coupledVehicle = loadedVehicle;
-                                gameLog.Log(
-                                    "Loaded scheduled map AI bus rear section for " +
-                                    state.actor.modelPath + ": " +
-                                    loadedVehicle->setupOptions.vehicleConfigurationPath.string());
-                                break;
-                            }
-                            if (step == DeferredStep::Progressed) {
-                                break;
-                            }
-                        } catch (const std::exception& error) {
-                            state.pendingCoupledInitializationVehicle.reset();
-                            state.coupledVehicleLoadFailed = true;
-                            gameLog.Warning("Could not asynchronously load scheduled map AI bus "
-                                            "rear section '" +
-                                            state.actor.modelPath + "': " + error.what());
-                        }
-                    }
                 }
                 break;
             }
@@ -248,6 +165,83 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
             state.pendingInitializationVehicle.reset();
             state.vehicleLoadFailed = true;
             gameLog.Warning("Could not asynchronously load map traffic vehicle '" +
+                            state.actor.modelPath + "': " + error.what());
+        }
+    }
+    for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+        if (state.vehicle == nullptr || !state.hasCoupledVehicle ||
+            state.coupledVehicle != nullptr || state.coupledVehicleLoadFailed ||
+            state.vehicleLoadFailed) {
+            continue;
+        }
+        try {
+            if (!state.pendingCoupledInitializationVehicle) {
+                if (!state.pendingCoupledVehicle.valid() ||
+                    state.pendingCoupledVehicle.wait_for(std::chrono::seconds(0)) !=
+                        std::future_status::ready) {
+                    continue;
+                }
+                state.pendingCoupledInitializationVehicle = state.pendingCoupledVehicle.get();
+                if (!state.pendingCoupledInitializationVehicle) {
+                    throw std::runtime_error("Coupled traffic vehicle loader returned no vehicle");
+                }
+                applyGraphicsPreferences(*state.pendingCoupledInitializationVehicle);
+                if (state.bus) {
+                    state.pendingCoupledInitializationVehicle->variables.setString(
+                        "tt_line_string", state.bus->timetableLineName);
+                    state.pendingCoupledInitializationVehicle->variables.setString(
+                        "tt_busstop_name", state.bus->timetableDestinationName);
+                    state.pendingCoupledInitializationVehicle->variables.set(
+                        "tt_busstop_count", static_cast<float>(state.bus->passengerStops.size()));
+                    state.pendingCoupledInitializationVehicle->variables.set("tt_busstop_index",
+                                                                             0.0F);
+                    for (std::size_t stopIndex = 0; stopIndex < state.bus->passengerStops.size();
+                         ++stopIndex) {
+                        state.pendingCoupledInitializationVehicle->variables.setString(
+                            "tt_busstop_name_" + std::to_string(stopIndex),
+                            state.bus->passengerStops[stopIndex].name);
+                    }
+                    publishTrafficTimetableData(
+                        *state.pendingCoupledInitializationVehicle, state,
+                        state.bus->scheduledTripActive ? state.bus->activeTimetableDepartureIndex
+                                                        : state.bus->nextScheduledDepartureIndex);
+                }
+            }
+            applyGraphicsPreferences(*state.pendingCoupledInitializationVehicle);
+            state.pendingCoupledInitializationVehicle->variables.updateEnvironment(
+                simulationState_.sharedVariables());
+            const DeferredStep step =
+                state.pendingCoupledInitializationVehicle->finishDeferredTrafficInitialization();
+            if (step == DeferredStep::Complete) {
+                if (state.bus) {
+                    publishTrafficTimetableData(
+                        *state.pendingCoupledInitializationVehicle, state,
+                        state.bus->scheduledTripActive ? state.bus->activeTimetableDepartureIndex
+                                                       : state.bus->nextScheduledDepartureIndex);
+                }
+                state.pendingCoupledInitializationVehicle->followsMapTrafficRoute = true;
+                state.pendingCoupledInitializationVehicle->mapTrafficRouteFinished = true;
+                state.pendingCoupledInitializationVehicle->mapTrafficTileActive = false;
+                Vehicle* const loadedVehicle = state.pendingCoupledInitializationVehicle.get();
+                if (state.vehicle == nullptr) {
+                    throw std::logic_error("Scheduled articulated bus lost its lead vehicle");
+                }
+                state.vehicle->attachPassengerServiceSection(*loadedVehicle);
+                vehicles_.push_back(std::move(state.pendingCoupledInitializationVehicle));
+                state.coupledVehicle = loadedVehicle;
+                gameLog.Log("Loaded scheduled map AI bus rear section for " +
+                            state.actor.modelPath + ": " +
+                            loadedVehicle->setupOptions.vehicleConfigurationPath.string());
+                break;
+            }
+            if (step == DeferredStep::Progressed) {
+                break;
+            }
+        } catch (const std::exception& error) {
+            state.pendingCoupledInitializationVehicle.reset();
+            state.coupledVehicleLoadFailed = true;
+            gameLog.Warning("Could not asynchronously load scheduled map AI bus "
+                            "rear section '" +
                             state.actor.modelPath + "': " + error.what());
         }
     }
@@ -1270,6 +1264,10 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                         state.bus->nextScheduledDepartureElapsedSeconds;
                     publishTrafficTimetableData(*state.vehicle, state,
                                                 state.bus->activeTimetableDepartureIndex);
+                    if (state.coupledVehicle != nullptr) {
+                        publishTrafficTimetableData(*state.coupledVehicle, state,
+                                                    state.bus->activeTimetableDepartureIndex);
+                    }
                     if (state.vehicle->scripts) {
                         state.vehicle->scripts->invokeSystemTrigger("ai_scheduled_settarget");
                         if (state.bus->nextPassengerStopIndex < state.bus->passengerStops.size()) {

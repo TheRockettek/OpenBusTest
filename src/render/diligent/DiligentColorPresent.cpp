@@ -247,14 +247,14 @@ struct DiligentColorPresent::Impl {
         }
         if (!paniniTarget || paniniTarget->GetDesc().Width != width ||
             paniniTarget->GetDesc().Height != height ||
-            paniniTarget->GetDesc().Format != sourceDesc.Format) {
+            paniniTarget->GetDesc().Format != targetFormat) {
             TextureDesc targetDesc;
             targetDesc.Name = "OpenBus Panini projection target";
             targetDesc.Type = RESOURCE_DIM_TEX_2D;
             targetDesc.Width = width;
             targetDesc.Height = height;
             targetDesc.MipLevels = 1;
-            targetDesc.Format = sourceDesc.Format;
+            targetDesc.Format = targetFormat;
             targetDesc.BindFlags = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
             RefCntAutoPtr<ITexture> replacement;
             device->CreateTexture(targetDesc, nullptr, &replacement);

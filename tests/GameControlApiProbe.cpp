@@ -579,6 +579,12 @@ int main() {
 
         api.stop();
         require(!api.enabled(), "HTTP API should stop cleanly");
+        for (int iteration = 0; iteration < 20; ++iteration) {
+            openbus::app::GameControlApi shortLived(fixture.path(), captureRoot);
+            shortLived.start(0);
+            shortLived.stop();
+            require(!shortLived.enabled(), "immediate shutdown should complete");
+        }
         std::cout << "Game control API probe passed\n";
         return 0;
     } catch (const std::exception& error) {

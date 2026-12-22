@@ -31,19 +31,12 @@ namespace {
 
 std::optional<ImVec2> projectDebugOverlayClipPoint(const std::array<double, 4>& clip,
                                                    const ImVec2& displaySize) {
-    if (!std::all_of(clip.begin(), clip.end(), [](double value) { return std::isfinite(value); }) ||
-        clip[3] <= 1.0e-6 || clip[0] < -clip[3] || clip[0] > clip[3] || clip[1] < -clip[3] ||
-        clip[1] > clip[3] || clip[2] < -clip[3] || clip[2] > clip[3]) {
+    const auto ndc = openbus::app::debugOverlayClipPointToNdc(clip);
+    if (!ndc) {
         return std::nullopt;
     }
-
-    const double ndcX = clip[0] / clip[3];
-    const double ndcY = clip[1] / clip[3];
-    if (!std::isfinite(ndcX) || !std::isfinite(ndcY)) {
-        return std::nullopt;
-    }
-    return ImVec2(static_cast<float>((ndcX * 0.5 + 0.5) * displaySize.x),
-                  static_cast<float>((0.5 - ndcY * 0.5) * displaySize.y));
+    return ImVec2(static_cast<float>(((*ndc)[0] * 0.5 + 0.5) * displaySize.x),
+                  static_cast<float>((0.5 - (*ndc)[1] * 0.5) * displaySize.y));
 }
 
 std::optional<std::pair<ImVec2, ImVec2>>
