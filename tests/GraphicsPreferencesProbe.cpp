@@ -12,13 +12,15 @@
 namespace {
 
 void require(bool condition, const char* message) {
-    if (!condition) throw std::runtime_error(message);
+    if (!condition)
+        throw std::runtime_error(message);
 }
 
 void write(const std::filesystem::path& path, const std::string& value) {
     std::ofstream output(path);
     output << value;
-    if (!output) throw std::runtime_error("Unable to write test INI");
+    if (!output)
+        throw std::runtime_error("Unable to write test INI");
 }
 
 std::string read(const std::filesystem::path& path) {
@@ -54,12 +56,13 @@ int main() {
                 "directional shadows must default to medium quality");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
-        require(!empty.values.showHelpArrows,
-                "help arrows must be hidden by default");
+        require(!empty.values.showHelpArrows, "help arrows must be hidden by default");
         require(!empty.values.sceneryComplexityLimit.has_value(),
                 "scenery complexity must show all objects by default");
         require(empty.values.minimumObjectSizeMainPercent == 2.0,
                 "main-view scenery fading must default to two percent");
+        require(!empty.values.paniniProjection && empty.values.paniniStrength == 1.0,
+                "Panini projection must default off at standard strength");
         write(path, "[visibility]\nscenery_complexity_limit = all\n");
         require(!loadGraphicsPreferences(path).values.sceneryComplexityLimit.has_value(),
                 "the all-complexity setting must disable filtering");
@@ -71,30 +74,26 @@ int main() {
                     "[lighting]\nscenery_light_limit = 128\ndirectional_shadows = false\n"
                     "directional_shadow_quality = high\n"
                     "[antialiasing]\nmode = smaa\n"
-                    "[rendering]\nscale = 2.0\n"
+                    "[rendering]\nscale = 2.0\npanini = true\npanini_strength = 0.4\n"
                     "[streaming]\nmap_chunk_radius = 3\n"
                     "[visibility]\nscenery_complexity_limit = 2\nshow_help_arrows = true\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
                     "[debug]\ntemporal_view = motion_magnitude\n");
         auto file = loadGraphicsPreferences(path);
-        require(file.values.windowMode == "exclusive" && file.values.width == 2560 &&
-                    file.values.height == 1440 && file.values.refreshRate == 144 &&
-                    file.values.monitor == 1 && file.values.anisotropicFiltering == 8 &&
-                    file.values.generateTextureMipmaps &&
-                    file.values.mapTextureScale == 0.75 &&
-                    file.values.sceneryLightLimit == 128 &&
-                    !file.values.directionalShadows &&
-                    file.values.directionalShadowQuality == DirectionalShadowQuality::High &&
-                    file.values.vehicleTextureScale == 0.5 &&
-                    file.values.antiAliasingMode == "smaa" &&
-                    file.values.renderScale == 2.0 &&
-                    file.values.mapChunkRadius == 3 &&
-                    file.values.showHelpArrows &&
-                    !file.values.vehicleFrustumCulling &&
-                    file.values.sceneryComplexityLimit == std::optional<int>(2) &&
-                    !file.values.vsync && file.values.fpsCap == 60.0 &&
-                    file.values.temporalDebugView == "motion_magnitude",
-                "known settings were not loaded");
+        require(
+            file.values.windowMode == "exclusive" && file.values.width == 2560 &&
+                file.values.height == 1440 && file.values.refreshRate == 144 &&
+                file.values.monitor == 1 && file.values.anisotropicFiltering == 8 &&
+                file.values.generateTextureMipmaps && file.values.mapTextureScale == 0.75 &&
+                file.values.sceneryLightLimit == 128 && !file.values.directionalShadows &&
+                file.values.directionalShadowQuality == DirectionalShadowQuality::High &&
+                file.values.vehicleTextureScale == 0.5 && file.values.antiAliasingMode == "smaa" &&
+                file.values.renderScale == 2.0 && file.values.paniniProjection &&
+                file.values.paniniStrength == 0.4 && file.values.mapChunkRadius == 3 &&
+                file.values.showHelpArrows && !file.values.vehicleFrustumCulling &&
+                file.values.sceneryComplexityLimit == std::optional<int>(2) && !file.values.vsync &&
+                file.values.fpsCap == 60.0 && file.values.temporalDebugView == "motion_magnitude",
+            "known settings were not loaded");
         auto allComplexity = file;
         allComplexity.values.sceneryComplexityLimit.reset();
         saveGraphicsPreferences(path, allComplexity);
@@ -158,6 +157,8 @@ int main() {
         editedValues.fpsCap = 75.0;
         editedValues.vehicleTextureScale = 0.75;
         editedValues.renderScale = 0.85;
+        editedValues.paniniProjection = true;
+        editedValues.paniniStrength = 0.75;
         editedValues.vehicleFrustumCulling = true;
         editedValues.temporalDebugView = "motion_vectors";
         editedValues.mapChunkRadius = 1;
@@ -168,16 +169,14 @@ int main() {
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
-                    merged.mapTextureScale == 1.0 &&
-                    merged.sceneryLightLimit == 0 &&
-                    merged.width == 1280 &&
-                    merged.vehicleTextureScale == 0.75 &&
+                    merged.mapTextureScale == 1.0 && merged.sceneryLightLimit == 0 &&
+                    merged.width == 1280 && merged.vehicleTextureScale == 0.75 &&
                     merged.antiAliasingMode == "off" && merged.fpsCap == 75.0 &&
                     merged.renderScale == 0.85 && merged.vehicleFrustumCulling &&
+                    merged.paniniProjection && merged.paniniStrength == 0.75 &&
                     merged.mapChunkRadius == 1 &&
                     merged.sceneryComplexityLimit == std::optional<int>(4) &&
-                    !merged.showHelpArrows &&
-                    merged.directionalShadows &&
+                    !merged.showHelpArrows && merged.directionalShadows &&
                     merged.directionalShadowQuality == DirectionalShadowQuality::Medium &&
                     merged.temporalDebugView == "motion_vectors",
                 "saving an edit must retain unrelated external changes");
@@ -189,8 +188,7 @@ int main() {
         changedValues.directionalShadowQuality = DirectionalShadowQuality::Low;
         changedValues.mapChunkRadius = 0;
         changedValues.sceneryComplexityLimit = 1;
-        const auto editedMerge =
-            mergeGraphicsPreferences(file.values, changedValues, file.values);
+        const auto editedMerge = mergeGraphicsPreferences(file.values, changedValues, file.values);
         require(!editedMerge.generateTextureMipmaps && editedMerge.mapTextureScale == 0.5 &&
                     editedMerge.sceneryLightLimit == 1024 && editedMerge.mapChunkRadius == 0 &&
                     editedMerge.sceneryComplexityLimit == std::optional<int>(1) &&
@@ -224,6 +222,9 @@ int main() {
                                           "[advanced]\nvehicle_frustum_culling = maybe\n",
                                           "[antialiasing]\nmode = dlss\n",
                                           "[rendering]\nscale = 2.01\n",
+                                          "[rendering]\npanini = maybe\n",
+                                          "[rendering]\npanini_strength = -0.01\n",
+                                          "[rendering]\npanini_strength = 1.01\n",
                                           "[display]\nvsync = true\nvsync = false\n",
                                           "[reflections]\nsize = 400\n",
                                           "[debug]\ntemporal_view = unknown\n",

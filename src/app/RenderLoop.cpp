@@ -265,8 +265,7 @@ std::string RenderLoop::selectedPlayerTimetableLine() const {
     return selectedPlayerLineName_;
 }
 
-std::vector<openbus::app::PlayerTimetableCatalogLine>
-RenderLoop::playerTimetableCatalog() const {
+std::vector<openbus::app::PlayerTimetableCatalogLine> RenderLoop::playerTimetableCatalog() const {
     return playerTimetableCatalog_.lines;
 }
 
@@ -282,9 +281,8 @@ void RenderLoop::setPlayerControlsForControl(double steering, double throttle, d
     if (playerVehicle_ == nullptr) {
         throw std::runtime_error("player controls require an occupied player bus");
     }
-    if (!std::isfinite(steering) || steering < -1.0 || steering > 1.0 ||
-        !std::isfinite(throttle) || throttle < 0.0 || throttle > 1.0 ||
-        !std::isfinite(brake) || brake < 0.0 || brake > 1.0) {
+    if (!std::isfinite(steering) || steering < -1.0 || steering > 1.0 || !std::isfinite(throttle) ||
+        throttle < 0.0 || throttle > 1.0 || !std::isfinite(brake) || brake < 0.0 || brake > 1.0) {
         throw std::invalid_argument(
             "player controls require steering in [-1, 1] and throttle/brake in [0, 1]");
     }
@@ -323,9 +321,8 @@ void RenderLoop::togglePlayerCockpitKeyForControl() {
     playerVehicle_->scripts->invokeMouseEvent(eventName);
 }
 
-void RenderLoop::selectPlayerTimetableForControl(const std::string& line,
-                                                std::size_t courseIndex,
-                                                std::size_t tripIndex) {
+void RenderLoop::selectPlayerTimetableForControl(const std::string& line, std::size_t courseIndex,
+                                                 std::size_t tripIndex) {
     if (playerVehicle_ == nullptr || !playerVehicle_->scripts) {
         throw std::runtime_error("player timetable selection requires an occupied player bus");
     }
@@ -354,8 +351,8 @@ void RenderLoop::selectPlayerTimetableForControl(const std::string& line,
         lineIt->courses, courseIndex, &openbus::app::PlayerTimetableCatalogCourse::courseIndex);
     if (courseIt == lineIt->courses.end())
         throw std::logic_error("validated player timetable course disappeared");
-    const auto tripIt = std::ranges::find(
-        courseIt->trips, tripIndex, &openbus::app::PlayerTimetableCatalogTrip::tripIndex);
+    const auto tripIt = std::ranges::find(courseIt->trips, tripIndex,
+                                          &openbus::app::PlayerTimetableCatalogTrip::tripIndex);
     if (tripIt == courseIt->trips.end()) {
         throw std::runtime_error("requested trip is unavailable for the selected timetable course");
     }
@@ -366,8 +363,8 @@ void RenderLoop::selectPlayerTimetableForControl(const std::string& line,
     if (matchingTrips != 1) {
         throw std::runtime_error("requested timetable trip selection is ambiguous");
     }
-    SetPlayerTimetableSelection(SpawnBusRequest::TimetableSelection{
-        tripIt->routeIndex, courseIndex, tripIndex, 0, false});
+    SetPlayerTimetableSelection(
+        SpawnBusRequest::TimetableSelection{tripIt->routeIndex, courseIndex, tripIndex, 0, false});
 }
 
 void RenderLoop::EnableMetarRefresh(const std::string& station,

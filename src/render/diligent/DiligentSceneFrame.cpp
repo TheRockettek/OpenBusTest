@@ -104,13 +104,14 @@ void DiligentSceneFrame::beginScene(Diligent::IDeviceContext& context, const Mot
 
 void DiligentSceneFrame::finishScene(Diligent::IDeviceContext& context,
                                      Diligent::ITextureView& destination,
-                                     DiligentColorFilter filter, DiligentDebugView debugView) {
+                                     DiligentColorFilter filter, DiligentDebugView debugView,
+                                     const PaniniProjection* panini) {
     if (state_ != State::Scene) {
         throw std::logic_error("Diligent scene must be active before composition");
     }
     targets_->resolve(context);
     if (debugView == DiligentDebugView::None) {
-        colorPresent_.draw(context, targets_->colorTexture(), destination, filter);
+        colorPresent_.draw(context, targets_->colorTexture(), destination, filter, panini);
     } else {
         Diligent::ITextureView* linearDepth =
             debugView == DiligentDebugView::LinearDepth ? targets_->linearDepthTexture() : nullptr;

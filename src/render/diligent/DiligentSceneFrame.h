@@ -39,7 +39,8 @@ class DiligentSceneFrame final {
     // A selected debug view replaces normal color filtering during composition.
     void finishScene(Diligent::IDeviceContext& context, Diligent::ITextureView& destination,
                      DiligentColorFilter filter = DiligentColorFilter::None,
-                     DiligentDebugView debugView = DiligentDebugView::None);
+                     DiligentDebugView debugView = DiligentDebugView::None,
+                     const PaniniProjection* panini = nullptr);
     // Call after composition and any UI/presentation work for this frame has completed.
     void completeFrame();
     // Discard a failed submission and make the next frame's temporal history invalid.

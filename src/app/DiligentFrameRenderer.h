@@ -413,7 +413,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                     int displayHeight = 0, const std::array<float, 4>& clearColor = {0, 0, 0, 1});
     bool beginFrame(MotionHistory& history, std::uint64_t frameId, double timestampSeconds,
                     const openbus::app::DiligentCameraView& camera, int displayWidth,
-                    int displayHeight, const DiligentSceneEnvironment& environment);
+                    int displayHeight, const DiligentSceneEnvironment& environment,
+                    const PaniniProjection* panini = nullptr);
     bool beginFrame(MotionHistory& history, std::uint64_t frameId, double timestampSeconds,
                     int width, int height, const Matrix4& view, const Matrix4& projection,
                     int displayWidth = 0, int displayHeight = 0,
@@ -432,19 +433,22 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void cancelPendingCapture() noexcept;
     void endFrame();
     void endFrame(DiligentColorFilter filter);
-    void endFrame(DiligentColorFilter filter, DiligentDebugView debugView);
+    void endFrame(DiligentColorFilter filter, DiligentDebugView debugView,
+                  std::optional<openbus::rendering::PaniniProjection> panini = std::nullopt);
 
     template <typename DrawScene>
     bool renderFrame(MotionHistory& history, std::uint64_t frameId, double timestampSeconds,
                      const openbus::app::DiligentCameraView& camera, int displayWidth,
                      int displayHeight, const DiligentSceneEnvironment& environment,
                      DrawScene&& drawScene, DiligentColorFilter filter = DiligentColorFilter::None,
-                     DiligentDebugView debugView = DiligentDebugView::None) {
+                     DiligentDebugView debugView = DiligentDebugView::None,
+                     std::optional<openbus::rendering::PaniniProjection> panini = std::nullopt) {
         openbus::rendering::TraceScope frameTrace("render", "DiligentFrameRenderer::renderFrame");
         openbus::rendering::TraceScope beginTrace("render",
                                                   "DiligentFrameRenderer::renderFrame.begin");
         if (!beginFrame(history, frameId, timestampSeconds, camera, displayWidth, displayHeight,
-                        environment)) {
+                        environment, debugView == DiligentDebugView::None && panini ? &*panini
+                                                                                  : nullptr)) {
             return false;
         }
         beginTrace.finish();
@@ -455,7 +459,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
             sceneTrace.finish();
             openbus::rendering::TraceScope endTrace("render",
                                                     "DiligentFrameRenderer::renderFrame.end");
-            endFrame(filter, debugView);
+            endFrame(filter, debugView, panini);
             endTrace.finish();
         } catch (...) {
             abortFrame();
@@ -467,7 +471,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
-    void resizeSceneTargetsForDisplay(int width, int height);
+    void resizeSceneTargetsForDisplay(int width, int height,
+                                      const PaniniProjection* panini = nullptr);
 };
 
 } // namespace openbus::rendering

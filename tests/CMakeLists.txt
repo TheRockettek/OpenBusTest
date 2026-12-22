@@ -363,6 +363,7 @@ target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/Me
 target_include_directories(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp
     LIBS openbus_camera openbus_human_geometry)
+openbus_add_probe(OpenBusPaniniProjectionProbe PaniniProjectionProbe.cpp LIBS openbus_camera)
 if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentSceneLightingProbe DiligentSceneLightingProbe.cpp
         LIBS openbus_diligent_render openbus_render)
@@ -379,7 +380,8 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentTextureDetailLodBiasProbe
         DiligentTextureDetailLodBiasProbe.cpp LIBS openbus_diligent_app)
     target_sources(OpenBusDiligentTextureDetailLodBiasProbe PRIVATE
-        DiligentTextureDetailLodBiasRendering.cpp)
+        DiligentTextureDetailLodBiasRendering.cpp
+        DiligentColorPresent.cpp)
     target_include_directories(OpenBusDiligentTextureDetailLodBiasProbe PRIVATE
         "${OPENBUS_SOURCE_ROOT}")
     set_tests_properties(OpenBusDiligentTextureDetailLodBiasProbe PROPERTIES

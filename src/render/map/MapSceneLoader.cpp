@@ -1641,8 +1641,8 @@ void MapSceneLoader::indexMapContent() {
                             if (pathOffset.bidirectional) {
                                 impl_->railTrafficLaneNetwork.addSegment(segment);
                                 impl_->railTrafficLaneNetwork.addSegment(
-                                    openbus::map::reverseMapTrafficRouteSegment(
-                                        std::move(segment), spline.length));
+                                    openbus::map::reverseMapTrafficRouteSegment(std::move(segment),
+                                                                                spline.length));
                             } else {
                                 impl_->railTrafficLaneNetwork.addSegment(std::move(segment));
                             }

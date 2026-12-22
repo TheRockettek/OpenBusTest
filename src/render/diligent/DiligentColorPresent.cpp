@@ -13,6 +13,8 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
+#include <cstring>
 #include <stdexcept>
 
 namespace openbus::rendering {
@@ -104,6 +106,29 @@ float4 main(float2 uv : TEXCOORD0) : SV_TARGET
 }
 )";
 
+constexpr char paniniPixelSource[] = R"(
+Texture2D SceneColor;
+SamplerState SceneColor_sampler;
+cbuffer PaniniParameters
+{
+    float4 PaniniOptions;
+};
+float4 main(float2 uv : TEXCOORD0) : SV_TARGET
+{
+    float2 position = float2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    float strength = PaniniOptions.y;
+    float horizontalExtent = PaniniOptions.x;
+    float crop = PaniniOptions.z;
+    float u = position.x * horizontalExtent * crop / (1.0 + strength);
+    float angle = atan(u) + asin(clamp(u * strength / sqrt(1.0 + u * u), -1.0, 1.0));
+    float cosine = cos(angle);
+    float2 perspective = float2(tan(angle) / horizontalExtent,
+        position.y * crop * (strength + cosine) / ((1.0 + strength) * cosine));
+    float2 sourceUv = float2(0.5 + perspective.x * 0.5, 0.5 - perspective.y * 0.5);
+    return SceneColor.Sample(SceneColor_sampler, sourceUv);
+}
+)";
+
 void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
@@ -121,6 +146,9 @@ struct DiligentColorPresent::Impl {
         Diligent::RefCntAutoPtr<Diligent::IShaderResourceBinding> binding;
     };
     std::array<Pipeline, 2> pipelines;
+    Pipeline paniniPipeline;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> paniniParameters;
+    Diligent::RefCntAutoPtr<Diligent::ITexture> paniniTarget;
     Pipeline debugPipeline;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> debugParameters;
 
@@ -169,6 +197,106 @@ struct DiligentColorPresent::Impl {
             require(static_cast<bool>(pipeline.binding),
                     "Failed to create Diligent color present bindings");
         }
+        const ShaderResourceVariableDesc paniniVariables[] = {
+            {SHADER_TYPE_PIXEL, "SceneColor", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+            {SHADER_TYPE_PIXEL, "PaniniParameters", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
+        };
+        const ImmutableSamplerDesc paniniSampler{SHADER_TYPE_PIXEL, "SceneColor_sampler", sampler};
+        auto paniniPixel = diligent_detail::createShader(
+            device, SHADER_TYPE_PIXEL, "OpenBus Panini projection PS", paniniPixelSource);
+        info.PSODesc.Name = "OpenBus Panini projection";
+        info.PSODesc.ResourceLayout.Variables = paniniVariables;
+        info.PSODesc.ResourceLayout.NumVariables = static_cast<Uint32>(std::size(paniniVariables));
+        info.PSODesc.ResourceLayout.ImmutableSamplers = &paniniSampler;
+        info.PSODesc.ResourceLayout.NumImmutableSamplers = 1;
+        info.pPS = paniniPixel;
+        device.CreateGraphicsPipelineState(info, &paniniPipeline.state);
+        require(static_cast<bool>(paniniPipeline.state),
+                "Failed to create Diligent Panini projection pipeline");
+        paniniPipeline.state->CreateShaderResourceBinding(&paniniPipeline.binding, true);
+        require(static_cast<bool>(paniniPipeline.binding),
+                "Failed to create Diligent Panini projection bindings");
+        BufferDesc paniniBufferDesc;
+        paniniBufferDesc.Name = "OpenBus Panini projection parameters";
+        paniniBufferDesc.Size = sizeof(float) * 4;
+        paniniBufferDesc.Usage = USAGE_DYNAMIC;
+        paniniBufferDesc.BindFlags = BIND_UNIFORM_BUFFER;
+        paniniBufferDesc.CPUAccessFlags = CPU_ACCESS_WRITE;
+        device.CreateBuffer(paniniBufferDesc, nullptr, &paniniParameters);
+        require(static_cast<bool>(paniniParameters),
+                "Failed to create Diligent Panini projection parameters");
+    }
+
+    Diligent::ITextureView& warpPanini(Diligent::IDeviceContext& context,
+                                       Diligent::ITextureView& source,
+                                       const PaniniProjection& projection, Diligent::Uint32 width,
+                                       Diligent::Uint32 height) {
+        using namespace Diligent;
+        ITexture* sourceTexture = source.GetTexture();
+        if (sourceTexture == nullptr) {
+            throw std::invalid_argument("Panini projection source texture is missing");
+        }
+        const auto& sourceDesc = sourceTexture->GetDesc();
+        if (sourceDesc.SampleCount != 1 || sourceDesc.Width == 0 || sourceDesc.Height == 0 ||
+            sourceDesc.Format == TEX_FORMAT_UNKNOWN ||
+            !std::isfinite(projection.horizontalExtent) || projection.horizontalExtent <= 0.0 ||
+            !std::isfinite(projection.strength) || projection.strength <= 0.0 ||
+            projection.strength > 1.0 || !std::isfinite(projection.crop) ||
+            projection.crop <= 0.0 || projection.crop > 1.0) {
+            throw std::invalid_argument("Panini projection parameters or source are invalid");
+        }
+        if (!paniniTarget || paniniTarget->GetDesc().Width != width ||
+            paniniTarget->GetDesc().Height != height ||
+            paniniTarget->GetDesc().Format != sourceDesc.Format) {
+            TextureDesc targetDesc;
+            targetDesc.Name = "OpenBus Panini projection target";
+            targetDesc.Type = RESOURCE_DIM_TEX_2D;
+            targetDesc.Width = width;
+            targetDesc.Height = height;
+            targetDesc.MipLevels = 1;
+            targetDesc.Format = sourceDesc.Format;
+            targetDesc.BindFlags = BIND_RENDER_TARGET | BIND_SHADER_RESOURCE;
+            RefCntAutoPtr<ITexture> replacement;
+            device->CreateTexture(targetDesc, nullptr, &replacement);
+            require(static_cast<bool>(replacement),
+                    "Failed to create Diligent Panini projection target");
+            paniniTarget = std::move(replacement);
+        }
+
+        auto* sourceVariable =
+            paniniPipeline.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SceneColor");
+        auto* parametersVariable =
+            paniniPipeline.binding->GetVariableByName(SHADER_TYPE_PIXEL, "PaniniParameters");
+        require(sourceVariable != nullptr && parametersVariable != nullptr,
+                "Diligent Panini projection bindings are missing");
+        sourceVariable->Set(&source);
+        const std::array<float, 4> parameters{static_cast<float>(projection.horizontalExtent),
+                                              static_cast<float>(projection.strength),
+                                              static_cast<float>(projection.crop), 0.0F};
+        void* mapped = nullptr;
+        context.MapBuffer(paniniParameters, MAP_WRITE, MAP_FLAG_DISCARD, mapped);
+        require(mapped != nullptr, "Failed to map Diligent Panini projection parameters");
+        std::memcpy(mapped, parameters.data(), sizeof(parameters));
+        context.UnmapBuffer(paniniParameters, MAP_WRITE);
+        parametersVariable->Set(paniniParameters);
+
+        auto* target = paniniTarget->GetDefaultView(TEXTURE_VIEW_RENDER_TARGET);
+        auto* result = paniniTarget->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+        require(target != nullptr && result != nullptr,
+                "Diligent Panini projection target views are missing");
+        ITextureView* renderTarget = target;
+        context.SetRenderTargets(1, &renderTarget, nullptr,
+                                 RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const Viewport viewport{0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height),
+                                0.0F, 1.0F};
+        context.SetViewports(1, &viewport, width, height);
+        context.SetPipelineState(paniniPipeline.state);
+        context.CommitShaderResources(paniniPipeline.binding,
+                                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        DrawAttribs draw;
+        draw.NumVertices = 3;
+        context.Draw(draw);
+        return *result;
     }
 
     void ensureDebugPipeline() {
@@ -233,8 +361,34 @@ DiligentColorPresent::DiligentColorPresent(Diligent::IRenderDevice& device,
 DiligentColorPresent::~DiligentColorPresent() = default;
 
 void DiligentColorPresent::draw(Diligent::IDeviceContext& context, Diligent::ITextureView& source,
-                                Diligent::ITextureView& destination, DiligentColorFilter filter) {
+                                Diligent::ITextureView& destination, DiligentColorFilter filter,
+                                const PaniniProjection* panini) {
     using namespace Diligent;
+    ITexture* originalSourceTexture = source.GetTexture();
+    ITexture* destinationTexture = destination.GetTexture();
+    if (originalSourceTexture == nullptr || destinationTexture == nullptr ||
+        source.GetDesc().ViewType != TEXTURE_VIEW_SHADER_RESOURCE ||
+        destination.GetDesc().ViewType != TEXTURE_VIEW_RENDER_TARGET ||
+        source.GetDesc().TextureDim != RESOURCE_DIM_TEX_2D ||
+        destination.GetDesc().TextureDim != RESOURCE_DIM_TEX_2D ||
+        originalSourceTexture->GetDesc().SampleCount != 1 ||
+        destinationTexture->GetDesc().SampleCount != 1 ||
+        destination.GetDesc().Format != impl_->targetFormat ||
+        originalSourceTexture == destinationTexture) {
+        throw std::invalid_argument("Diligent color composition requires distinct single-sample "
+                                    "2D source and compatible target views");
+    }
+    if (panini != nullptr &&
+        (!std::isfinite(panini->strength) || panini->strength < 0.0 || panini->strength > 1.0)) {
+        throw std::invalid_argument("Diligent Panini strength must be between 0 and 1");
+    }
+    ITextureView* presentedSource = &source;
+    if (panini != nullptr && panini->strength > 0.0) {
+        const Uint32 mip = std::min(destination.GetDesc().MostDetailedMip, Uint32{31});
+        const Uint32 width = std::max(Uint32{1}, destinationTexture->GetDesc().Width >> mip);
+        const Uint32 height = std::max(Uint32{1}, destinationTexture->GetDesc().Height >> mip);
+        presentedSource = &impl_->warpPanini(context, source, *panini, width, height);
+    }
     std::size_t pipelineIndex;
     switch (filter) {
     case DiligentColorFilter::None:
@@ -247,21 +401,21 @@ void DiligentColorPresent::draw(Diligent::IDeviceContext& context, Diligent::ITe
         if (!impl_->smaa) {
             impl_->smaa = std::make_unique<DiligentSmaa>(*impl_->device, impl_->targetFormat);
         }
-        impl_->smaa->draw(context, source, destination);
+        impl_->smaa->draw(context, *presentedSource, destination);
         return;
     default:
         throw std::invalid_argument("Invalid Diligent color present filter");
     }
-    const auto& sourceView = source.GetDesc();
+    const auto& sourceView = presentedSource->GetDesc();
     const auto& targetView = destination.GetDesc();
-    const auto& sourceTexture = source.GetTexture()->GetDesc();
+    const auto& sourceTexture = presentedSource->GetTexture()->GetDesc();
     const auto& targetTexture = destination.GetTexture()->GetDesc();
     if (sourceView.ViewType != TEXTURE_VIEW_SHADER_RESOURCE ||
         targetView.ViewType != TEXTURE_VIEW_RENDER_TARGET ||
         sourceView.TextureDim != RESOURCE_DIM_TEX_2D ||
         targetView.TextureDim != RESOURCE_DIM_TEX_2D || sourceTexture.SampleCount != 1 ||
         targetTexture.SampleCount != 1 || targetView.Format != impl_->targetFormat ||
-        source.GetTexture() == destination.GetTexture()) {
+        presentedSource->GetTexture() == destination.GetTexture()) {
         throw std::invalid_argument("Diligent color composition requires distinct single-sample "
                                     "2D source and compatible target views");
     }
@@ -271,7 +425,7 @@ void DiligentColorPresent::draw(Diligent::IDeviceContext& context, Diligent::ITe
     auto& pipeline = impl_->pipelines[pipelineIndex];
     auto* texture = pipeline.binding->GetVariableByName(SHADER_TYPE_PIXEL, "SceneColor");
     require(texture != nullptr, "Diligent color present texture binding is missing");
-    texture->Set(&source);
+    texture->Set(presentedSource);
     ITextureView* renderTarget = &destination;
     context.SetRenderTargets(1, &renderTarget, nullptr, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     const Viewport viewport{0.0F, 0.0F, static_cast<float>(width), static_cast<float>(height),

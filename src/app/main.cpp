@@ -1095,8 +1095,7 @@ int main() {
                 auto collisionStreamer = std::make_unique<openbus::map::MapCollisionStreamer>(
                     mapDefinition, omsiRootPath(), *world, renderer.activeMapTileRadius(),
                     renderer.activeMapTileRadius(), std::move(preloadedTerrainTiles));
-                const bool freezeInitialSimulation =
-                    !benchmarkMode && !startupSelection.spawnInBus;
+                const bool freezeInitialSimulation = !benchmarkMode && !startupSelection.spawnInBus;
                 auto simulation =
                     std::make_unique<BusSimulation>(*world, configuration, busPlacement, 60.0, 8);
                 simulation->setFrozen(freezeInitialSimulation);
@@ -2558,10 +2557,9 @@ int main() {
                         }
                         if (playerVehicle != nullptr && simulation != nullptr) {
                             const auto isFinite = [](const auto& values) {
-                                return std::all_of(values.begin(), values.end(),
-                                                   [](double value) {
-                                                       return std::isfinite(value);
-                                                   });
+                                return std::all_of(values.begin(), values.end(), [](double value) {
+                                    return std::isfinite(value);
+                                });
                             };
                             openbus::app::ControlPlayerBusTelemetrySnapshot bus;
                             bus.physicsFrozen = simulation->isFrozen();
@@ -2595,8 +2593,7 @@ int main() {
                                 if (isFinite(wheelPose.rotation)) {
                                     wheel.orientationMatrixRowMajor = wheelPose.rotation;
                                 }
-                                const double steeringAngle =
-                                    simulation->wheelSteeringAngle(index);
+                                const double steeringAngle = simulation->wheelSteeringAngle(index);
                                 if (std::isfinite(steeringAngle)) {
                                     wheel.steeringAngleRadians = steeringAngle;
                                 }
@@ -2738,8 +2735,7 @@ int main() {
                                             } else if constexpr (
                                                 std::is_same_v<
                                                     Request,
-                                                    openbus::app::
-                                                        ControlPlayerTimetableRequest>) {
+                                                    openbus::app::ControlPlayerTimetableRequest>) {
                                                 renderer.selectPlayerTimetableForControl(
                                                     request.line, request.courseIndex,
                                                     request.tripIndex);

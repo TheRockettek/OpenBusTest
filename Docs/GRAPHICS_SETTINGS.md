@@ -48,6 +48,8 @@ mode = off
 
 [rendering]
 scale = 1.0
+panini = false
+panini_strength = 1.0
 
 [streaming]
 map_chunk_radius = 2
@@ -80,7 +82,19 @@ vehicle_frustum_culling = true
 | `lighting.directional_shadows` | `true` enables three cascades for sunlit map geometry and scenery: Low uses 1024x1024 texels per cascade, Medium 2048x2048, and High 4096x4096. The shadowed direct-sun term is complemented by an unshadowed upper-sky diffuse fill that grows with daylight, softening shadow contrast without changing the sun or shadow direction. Approximate moonlight shadows are used when the sun is below -6°, the moon is above 2°, and it is more than 2% illuminated. Lunar position and phase follow the simulation calendar and configured latitude; `Texture\mond.bmp` is used for the sky disk when available. Shadow refreshes start on the selected quality preset's cadence, process at most four map-tile/scenery sources and draw at most eight casters per frame into a staging map set; the complete set is published when all cascades finish, so a large scene can take longer to refresh while the previous complete shadows remain visible. `false` disables directional shadows. | Live after saving |
 | `antialiasing.mode` | `off`, `fxaa`, `msaa` or `smaa` | Live after saving |
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
+| `rendering.panini` | `true` enables Panini projection for the main player view; `false` keeps rectilinear projection | Live after saving |
+| `rendering.panini_strength` | Panini distance strength, `0`–`1`; `0` is rectilinear and `1` is standard Panini. The value is retained while the effect is disabled. | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
+
+Panini affects the main player-controlled view (interior, exterior, and free camera), but not
+mirror/reflection renders. It fills the screen by cropping the perspective source to the
+largest centered rectangle that fits the projection; some original field of view is therefore
+lost. To preserve center detail, Panini increases the world render resolution to compensate for
+the crop, in steps, up to the existing 200% render-scale limit. Very wide FOVs can still lose
+detail at that limit. The higher resolution and extra GPU composition pass increase GPU time and
+memory use; lowering `rendering.scale` can reduce the cost. Temporal debug views stay rectilinear so
+motion vectors, validity, and depth retain their existing interpretation. UI is drawn after the
+warp. Clickable vehicle and scenery picking uses the inverse screen mapping.
 
 Directional shadows are enabled by default, with **Medium** selected. The shadow-quality
 preference is saved independently of the general quality preset:

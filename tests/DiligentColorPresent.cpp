@@ -14,7 +14,9 @@
 #include <Graphics/GraphicsEngine/interface/Texture.h>
 #include <Graphics/GraphicsEngine/interface/TextureView.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -204,8 +206,7 @@ void verifyDiligentColorPresent(Diligent::IRenderDevice& device,
     context.ClearRenderTarget(debugTargets.linearDepthRenderTarget(), linearDepthValue,
                               RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
     presenter.drawDebug(context, debugTargets.motionVectorTexture(),
-                        debugTargets.motionValidityTexture(), *rtv,
-                        DiligentDebugView::LinearDepth,
+                        debugTargets.motionValidityTexture(), *rtv, DiligentDebugView::LinearDepth,
                         debugTargets.linearDepthTexture());
     mapped = readback(target, staging);
     const bool linearDepthVisualization =
@@ -462,6 +463,82 @@ void verifyDiligentColorPresent(Diligent::IRenderDevice& device,
     const bool smaaDisabled = channel(mapped, 3, 3, 0) == 255;
     context.UnmapTextureSubresource(staging, 0, 0);
     require(smaaDisabled, "Color present retained SMAA after switching it off");
+
+    Image gradient{8, 8, {}};
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            gradient.rgba.insert(gradient.rgba.end(), {static_cast<std::uint8_t>(x * 36),
+                                                       static_cast<std::uint8_t>(y * 36), 0, 255});
+        }
+    }
+    DiligentTexture2D gradientSource(device, gradient);
+    const auto panini = makePaniniProjection(8.0, 8.0, 90.0, 1.0);
+    presenter.draw(context, gradientSource.shaderResourceView(), *rtv);
+    mapped = readback(target, staging);
+    const auto rectilinearEdge = channel(mapped, 6, 4, 0);
+    const auto rectilinearCenter = channel(mapped, 4, 4, 0);
+    context.UnmapTextureSubresource(staging, 0, 0);
+    presenter.draw(context, gradientSource.shaderResourceView(), *rtv, DiligentColorFilter::None,
+                   &panini);
+    mapped = readback(target, staging);
+    const auto paniniEdge = channel(mapped, 6, 4, 0);
+    const auto paniniCenter = channel(mapped, 4, 4, 0);
+    const bool warped =
+        paniniEdge + 5 < rectilinearEdge &&
+        std::abs(static_cast<int>(paniniCenter) - static_cast<int>(rectilinearCenter)) <= 5;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    if (!warped) {
+        std::cerr << "Panini gradient samples: edge " << static_cast<int>(rectilinearEdge) << " -> "
+                  << static_cast<int>(paniniEdge) << ", center "
+                  << static_cast<int>(rectilinearCenter) << " -> " << static_cast<int>(paniniCenter)
+                  << '\n';
+    }
+    require(warped, "Panini projection did not warp scene color about the image center");
+    const auto identity = makePaniniProjection(8.0, 8.0, 90.0, 0.0);
+    presenter.draw(context, gradientSource.shaderResourceView(), *rtv, DiligentColorFilter::None,
+                   &identity);
+    mapped = readback(target, staging);
+    bool identityMatches = true;
+    for (Uint32 y = 0; y < 8; ++y) {
+        for (Uint32 x = 0; x < 8; ++x) {
+            identityMatches = identityMatches &&
+                              channel(mapped, x, y, 0) == static_cast<std::uint8_t>(x * 36) &&
+                              channel(mapped, x, y, 1) == static_cast<std::uint8_t>(y * 36);
+        }
+    }
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(identityMatches, "Zero-strength Panini changed rectilinear scene pixels");
+    presenter.draw(context, gradientSource.shaderResourceView(), *rtv, DiligentColorFilter::Fxaa,
+                   &panini);
+    mapped = readback(target, staging);
+    const bool fxaaPanini = channel(mapped, 4, 4, 3) == 255;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(fxaaPanini, "Panini projection failed before FXAA composition");
+    presenter.draw(context, gradientSource.shaderResourceView(), *rtv, DiligentColorFilter::Smaa,
+                   &panini);
+    mapped = readback(target, staging);
+    const bool smaaPanini = channel(mapped, 4, 4, 3) == 255;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(smaaPanini, "Panini projection failed before SMAA composition");
+    const auto narrowPanini = makePaniniProjection(1.0, 1.0, 60.0, 0.5);
+    const auto widePanini = makePaniniProjection(1.0, 1.0, 120.0, 0.5);
+    presenter.draw(context, largeSource.shaderResourceView(), *rtv, DiligentColorFilter::None,
+                   &widePanini);
+    mapped = readback(target, staging);
+    const auto sourcePosition = widePanini.toPerspective((2.5 / 8.0) * 2.0 - 1.0, 0.0);
+    const double sourcePixel = (sourcePosition[0] + 1.0) * 2.0 - 0.5;
+    const double expectedRed = std::clamp(2.0 - sourcePixel, 0.0, 1.0) * 255.0;
+    const bool singleResample =
+        std::abs(static_cast<double>(channel(mapped, 2, 4, 0)) - expectedRed) <= 2.0;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(singleResample, "Panini introduced an extra blur while scaling the source");
+    presenter.draw(context, replacement.shaderResourceView(), *rtv, DiligentColorFilter::None,
+                   &narrowPanini);
+    mapped = readback(target, staging);
+    const bool resizedPanini = channel(mapped, 4, 4, 0) == 17 && channel(mapped, 4, 4, 1) == 47 &&
+                               channel(mapped, 4, 4, 2) == 97 && channel(mapped, 4, 4, 3) == 191;
+    context.UnmapTextureSubresource(staging, 0, 0);
+    require(resizedPanini, "Panini projection did not preserve the replacement source");
 
     bool aliasRejected = false;
     try {

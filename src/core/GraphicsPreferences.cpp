@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 26> keys = {"display.mode",
+constexpr std::array<std::string_view, 28> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -53,7 +53,9 @@ constexpr std::array<std::string_view, 26> keys = {"display.mode",
                                                    "visibility.scenery_complexity_limit",
                                                    "visibility.show_help_arrows",
                                                    "lighting.directional_shadows",
-                                                   "lighting.directional_shadow_quality"};
+                                                   "lighting.directional_shadow_quality",
+                                                   "rendering.panini",
+                                                   "rendering.panini_strength"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -94,12 +96,13 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         return;
     }
     if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23] ||
-        key == keys[24]) {
+        key == keys[24] || key == keys[26]) {
         bool* setting = key == keys[5]    ? &preferences.vsync
                         : key == keys[16] ? &preferences.vehicleFrustumCulling
                         : key == keys[17] ? &preferences.generateTextureMipmaps
                         : key == keys[23] ? &preferences.showHelpArrows
-                                          : &preferences.directionalShadows;
+                        : key == keys[24] ? &preferences.directionalShadows
+                                          : &preferences.paniniProjection;
         if (value == "true" || value == "1") {
             *setting = true;
         } else if (value == "false" || value == "0") {
@@ -188,6 +191,11 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
             throw std::invalid_argument("render scale must be between 0.5 and 2.0");
         }
         preferences.renderScale = number;
+    } else if (key == keys[27]) {
+        if (number < 0.0 || number > 1.0) {
+            throw std::invalid_argument("Panini strength must be between 0 and 1");
+        }
+        preferences.paniniStrength = number;
     } else if (key == keys[15]) {
         if (number < 0.25 || number > 1.0) {
             throw std::invalid_argument("vehicle texture scale must be between 0.25 and 1.0");
@@ -252,6 +260,10 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         stream << preferences.antiAliasingMode;
     if (key == keys[14])
         stream << preferences.renderScale;
+    if (key == keys[26])
+        stream << (preferences.paniniProjection ? "true" : "false");
+    if (key == keys[27])
+        stream << preferences.paniniStrength;
     if (key == keys[15])
         stream << preferences.vehicleTextureScale;
     if (key == keys[16])
@@ -427,6 +439,10 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.antiAliasingMode = edited.antiAliasingMode;
     if (edited.renderScale != baseline.renderScale)
         disk.renderScale = edited.renderScale;
+    if (edited.paniniProjection != baseline.paniniProjection)
+        disk.paniniProjection = edited.paniniProjection;
+    if (edited.paniniStrength != baseline.paniniStrength)
+        disk.paniniStrength = edited.paniniStrength;
     if (edited.vehicleTextureScale != baseline.vehicleTextureScale)
         disk.vehicleTextureScale = edited.vehicleTextureScale;
     if (edited.mapTextureScale != baseline.mapTextureScale)

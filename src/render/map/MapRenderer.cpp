@@ -1480,9 +1480,10 @@ MapRenderer::trafficSignalControllers() const {
     return impl_->trafficSignalControllers;
 }
 
-std::vector<openbus::map::MapTrafficSignalRequest> map_detail::trafficSignalRequestsForPlayer(
-    const std::vector<TrafficPathDebugSegment>& segments,
-    std::optional<std::array<double, 2>> playerBusPosition, double playerSpeedMetersPerSecond) {
+std::vector<openbus::map::MapTrafficSignalRequest>
+map_detail::trafficSignalRequestsForPlayer(const std::vector<TrafficPathDebugSegment>& segments,
+                                           std::optional<std::array<double, 2>> playerBusPosition,
+                                           double playerSpeedMetersPerSecond) {
     if (!std::isfinite(playerSpeedMetersPerSecond)) {
         throw std::invalid_argument("Player traffic-signal request speed must be finite");
     }

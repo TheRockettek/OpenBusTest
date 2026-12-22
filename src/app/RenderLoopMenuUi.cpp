@@ -570,6 +570,22 @@ void RenderLoop::drawPauseMenuUi() {
                 "100%% it is downsampled. Higher values increase GPU and memory use.");
 
             ImGui::Separator();
+            ImGui::TextUnformatted("Main-view projection");
+            ImGui::Checkbox("Panini projection", &preferences.paniniProjection);
+            float paniniStrength = static_cast<float>(preferences.paniniStrength);
+            if (ImGui::SliderFloat("Panini strength", &paniniStrength, 0.0F, 1.0F, "%.2f")) {
+                preferences.paniniStrength = static_cast<double>(paniniStrength);
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            ImGui::TextWrapped(
+                "Applies to the main player view, including exterior and free camera, but not "
+                "mirrors or reflections. Strength 0 is rectilinear; 1 is standard Panini. The "
+                "image fills the screen with some field of view cropped. To reduce center blur, "
+                "Panini can increase world resolution up to 200%%, using more GPU time and memory. "
+                "Temporal debug views remain rectilinear.");
+
+            ImGui::Separator();
             ImGui::TextUnformatted("Reflections");
             overridden = beginOverride("OPENBUS_REFLECTION_SIZE");
             const char* sizeLabel = preferences.reflectionSize == 256   ? "256"
@@ -1229,7 +1245,8 @@ void RenderLoop::drawPauseMenuUi() {
 }
 
 void RenderLoop::drawBusOverridesUi(const BusSimulation& simulation,
-                                    const openbus::rendering::Matrix4& viewProjection) {
+                                    const openbus::rendering::Matrix4& viewProjection,
+                                    const openbus::rendering::PaniniProjection* panini) {
     if (!imguiEnabled_ || !busOverridesEditorOpen_ || renderingReflection_ || captureMode_) {
         return;
     }
@@ -1778,7 +1795,7 @@ void RenderLoop::drawBusOverridesUi(const BusSimulation& simulation,
             return drawBusOverrideWorldGizmo(
                 viewProjection, selectedItem->id, busOverridesWorldGizmoPosition_,
                 busOverridesWorldGizmoAxes_, busOverridesWorldGizmoMode_, rotationAxes,
-                selectedScopeCanEditWorld);
+                selectedScopeCanEditWorld, panini);
         };
         if (selectedItem->id.rfind("camera:", 0) == 0) {
             const std::string cameraId = selectedItem->id.substr(7);

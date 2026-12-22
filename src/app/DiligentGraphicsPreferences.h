@@ -5,6 +5,7 @@
 #include "render/diligent/DiligentMultisampling.h"
 
 #include <cstdint>
+#include <cmath>
 #include <stdexcept>
 #include <string_view>
 
@@ -55,11 +56,17 @@ struct DiligentGraphicsOptions {
     Diligent::Uint32 directionalShadowPcfTaps = 4;
     double mapTextureScale = 1.0;
     double renderScale = 1.0;
+    bool paniniProjection = false;
+    double paniniStrength = 1.0;
     bool verticalSync = true;
 };
 
 [[nodiscard]] inline DiligentGraphicsOptions
 makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preferences) {
+    if (!std::isfinite(preferences.paniniStrength) || preferences.paniniStrength < 0.0 ||
+        preferences.paniniStrength > 1.0) {
+        throw std::invalid_argument("Panini strength must be between 0 and 1");
+    }
     DiligentGraphicsOptions options;
     options.generateTextureMipmaps = preferences.generateTextureMipmaps;
     options.directionalShadows = preferences.directionalShadows;
@@ -85,6 +92,8 @@ makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preference
     }
     options.mapTextureScale = preferences.mapTextureScale;
     options.renderScale = preferences.renderScale;
+    options.paniniProjection = preferences.paniniProjection;
+    options.paniniStrength = preferences.paniniStrength;
     options.verticalSync = preferences.vsync;
 
     if (preferences.antiAliasingMode == "off") {

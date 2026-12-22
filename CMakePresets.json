@@ -26,7 +26,6 @@
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build-ninja",
       "cacheVariables": {
-        "CMAKE_MAKE_PROGRAM": "$env{OPENBUS_NINJA}",
         "OPENBUS_ENABLE_PERF_TRACE": "OFF"
       }
     },

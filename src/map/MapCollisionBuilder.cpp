@@ -1407,8 +1407,8 @@ static MapRoadCollisionResult buildMapRoadCollisionImpl(const MapDefinition& map
                 }
                 auto surfacePath = surfaceMapPaths.find(surfaceRequestKey);
                 if (surfacePath == surfaceMapPaths.end()) {
-                    std::filesystem::path resolved =
-                        resolveRoadSurfaceHeightMap(map.rootPath, omsiRoot, profilePath, texturePath);
+                    std::filesystem::path resolved = resolveRoadSurfaceHeightMap(
+                        map.rootPath, omsiRoot, profilePath, texturePath);
                     surfacePath =
                         surfaceMapPaths
                             .emplace(surfaceRequestKey, resolved.empty()

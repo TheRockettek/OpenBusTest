@@ -59,9 +59,10 @@ inline constexpr int MAX_MAP_ACTIVE_TILE_RADIUS = 5;
 inline constexpr double MAP_VISIBILITY_RADIUS_SQUARED =
     MAP_VISIBILITY_RADIUS_METERS * MAP_VISIBILITY_RADIUS_METERS;
 
-std::vector<openbus::map::MapTrafficSignalRequest> trafficSignalRequestsForPlayer(
-    const std::vector<TrafficPathDebugSegment>& segments,
-    std::optional<std::array<double, 2>> playerBusPosition, double playerSpeedMetersPerSecond);
+std::vector<openbus::map::MapTrafficSignalRequest>
+trafficSignalRequestsForPlayer(const std::vector<TrafficPathDebugSegment>& segments,
+                               std::optional<std::array<double, 2>> playerBusPosition,
+                               double playerSpeedMetersPerSecond);
 
 double squaredDistanceToBounds(double x, double y, double minX, double minY, double maxX,
                                double maxY);

@@ -245,6 +245,7 @@ struct DiligentFrameRenderer::Impl {
     Diligent::Uint32 displayWidth = 0;
     Diligent::Uint32 displayHeight = 0;
     double renderScale = 1.0;
+    bool sceneUsesPaniniScale = false;
     double mapTextureScale = 1.0;
     bool includeLinearDepth = true;
     bool mapTileQualityRefreshPending = false;
@@ -2333,6 +2334,7 @@ void DiligentFrameRenderer::setRenderingScale(double scale) {
         impl_->scene.resize(impl_->frame.immediateContext(), width, height);
     }
     impl_->renderScale = scale;
+    impl_->sceneUsesPaniniScale = false;
     impl_->scene.invalidateHistory();
     impl_->humanPoseHistory.invalidate();
     impl_->invalidateMotionHistoryOnNextFrame = true;
@@ -2432,7 +2434,8 @@ void DiligentFrameRenderer::resize(Diligent::Uint32 width, Diligent::Uint32 heig
     impl_->displayWidth = width;
     impl_->displayHeight = height;
     bool renderDimensionsChanged = false;
-    if (width > 0 && height > 0) {
+    if (width > 0 && height > 0 &&
+        (displayDimensionsChanged || wasSuspended || !impl_->sceneUsesPaniniScale)) {
         const Diligent::Uint32 renderWidth = scaledRenderDimension(width, impl_->renderScale);
         const Diligent::Uint32 renderHeight = scaledRenderDimension(height, impl_->renderScale);
         renderDimensionsChanged = renderWidth != impl_->scene.targets().width() ||
@@ -2440,6 +2443,7 @@ void DiligentFrameRenderer::resize(Diligent::Uint32 width, Diligent::Uint32 heig
         if (renderDimensionsChanged) {
             impl_->scene.resize(impl_->frame.immediateContext(), renderWidth, renderHeight);
         }
+        impl_->sceneUsesPaniniScale = false;
     }
     if (displayDimensionsChanged || renderDimensionsChanged || wasSuspended || width == 0 ||
         height == 0) {
@@ -2513,22 +2517,27 @@ bool DiligentFrameRenderer::beginFrame(const MotionDataFrame& frame,
     return true;
 }
 
-void DiligentFrameRenderer::resizeSceneTargetsForDisplay(int width, int height) {
+void DiligentFrameRenderer::resizeSceneTargetsForDisplay(int width, int height,
+                                                        const PaniniProjection* panini) {
     if (width <= 0 || height <= 0) {
         throw std::invalid_argument("Diligent display dimensions must be positive");
     }
     if (impl_->frame.isSuspended()) {
         return;
     }
+    const double scale = panini != nullptr ? paniniRenderScale(impl_->renderScale, *panini)
+                                           : impl_->renderScale;
     const Diligent::Uint32 renderWidth =
-        scaledRenderDimension(static_cast<Diligent::Uint32>(width), impl_->renderScale);
+        scaledRenderDimension(static_cast<Diligent::Uint32>(width), scale);
     const Diligent::Uint32 renderHeight =
-        scaledRenderDimension(static_cast<Diligent::Uint32>(height), impl_->renderScale);
+        scaledRenderDimension(static_cast<Diligent::Uint32>(height), scale);
     if (renderWidth == impl_->scene.targets().width() &&
         renderHeight == impl_->scene.targets().height()) {
+        impl_->sceneUsesPaniniScale = scale != impl_->renderScale;
         return;
     }
     impl_->scene.resize(impl_->frame.immediateContext(), renderWidth, renderHeight);
+    impl_->sceneUsesPaniniScale = scale != impl_->renderScale;
     impl_->invalidateMotionHistoryOnNextFrame = true;
 }
 
@@ -2553,13 +2562,14 @@ bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t fra
                                        double timestampSeconds,
                                        const openbus::app::DiligentCameraView& camera,
                                        int displayWidth, int displayHeight,
-                                       const DiligentSceneEnvironment& environment) {
+                                       const DiligentSceneEnvironment& environment,
+                                       const PaniniProjection* panini) {
     if (impl_->frame.isSuspended()) {
         return beginFrame(history, frameId, timestampSeconds, camera.viewportWidth,
                           camera.viewportHeight, camera.view, camera.projection, displayWidth,
                           displayHeight, environment);
     }
-    resizeSceneTargetsForDisplay(camera.viewportWidth, camera.viewportHeight);
+    resizeSceneTargetsForDisplay(camera.viewportWidth, camera.viewportHeight, panini);
     return beginFrame(history, frameId, timestampSeconds,
                       static_cast<int>(impl_->scene.targets().width()),
                       static_cast<int>(impl_->scene.targets().height()), camera.view,
@@ -2720,14 +2730,16 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter) {
     endFrame(filter, DiligentDebugView::None);
 }
 
-void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugView debugView) {
+void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugView debugView,
+                                     std::optional<openbus::rendering::PaniniProjection> panini) {
     openbus::rendering::TraceScope frameTrace("render", "DiligentFrameRenderer::endFrame");
     impl_->requireActiveScene("Frame completion");
     try {
         Diligent::IDeviceContext& context = impl_->frame.immediateContext();
         openbus::rendering::TraceScope composeTrace("render",
                                                     "DiligentFrameRenderer::endFrame.composeScene");
-        impl_->scene.finishScene(context, impl_->frame.backBufferRenderTarget(), filter, debugView);
+        impl_->scene.finishScene(context, impl_->frame.backBufferRenderTarget(), filter, debugView,
+                                 panini.has_value() ? &*panini : nullptr);
         composeTrace.finish();
         if (impl_->uiActive) {
             openbus::rendering::TraceScope uiTrace("render",

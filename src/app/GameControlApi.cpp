@@ -146,8 +146,7 @@ std::size_t indexField(const Json& body, const char* field) {
         return static_cast<std::size_t>(value);
     }
     const auto value = it->get<std::int64_t>();
-    if (value < 0 || static_cast<std::uint64_t>(value) >
-                         std::numeric_limits<std::size_t>::max()) {
+    if (value < 0 || static_cast<std::uint64_t>(value) > std::numeric_limits<std::size_t>::max()) {
         throw std::invalid_argument(std::string(field) + " is outside the supported range");
     }
     return static_cast<std::size_t>(value);
@@ -204,9 +203,9 @@ void optionalNumber(const Json& body, const char* field, std::optional<double>& 
 
 template <std::size_t Size>
 Json optionalArrayJson(const std::optional<std::array<double, Size>>& value) {
-    if (!value.has_value() ||
-        std::any_of(value->begin(), value->end(),
-                    [](double component) { return !std::isfinite(component); })) {
+    if (!value.has_value() || std::any_of(value->begin(), value->end(), [](double component) {
+            return !std::isfinite(component);
+        })) {
         return nullptr;
     }
     return *value;
@@ -235,17 +234,17 @@ Json toJson(const ControlStateSnapshot& state) {
                  {"suspension_slider_travel_meters",
                   optionalNumberJson(wheel.suspensionSliderTravelMeters)}});
         }
-        playerBus = {{"position_meters", optionalArrayJson(state.playerBus->positionMeters)},
-                     {"orientation_matrix_row_major",
-                      optionalArrayJson(state.playerBus->orientationMatrixRowMajor)},
-                     {"speed_meters_per_second",
-                      optionalNumberJson(state.playerBus->speedMetersPerSecond)},
-                     {"velocity_meters_per_second",
-                      optionalArrayJson(state.playerBus->velocityMetersPerSecond)},
-                     {"steering_target_angle_radians",
-                      optionalNumberJson(state.playerBus->steeringTargetAngleRadians)},
-                     {"physics_frozen", state.playerBus->physicsFrozen},
-                     {"wheels", std::move(wheels)}};
+        playerBus = {
+            {"position_meters", optionalArrayJson(state.playerBus->positionMeters)},
+            {"orientation_matrix_row_major",
+             optionalArrayJson(state.playerBus->orientationMatrixRowMajor)},
+            {"speed_meters_per_second", optionalNumberJson(state.playerBus->speedMetersPerSecond)},
+            {"velocity_meters_per_second",
+             optionalArrayJson(state.playerBus->velocityMetersPerSecond)},
+            {"steering_target_angle_radians",
+             optionalNumberJson(state.playerBus->steeringTargetAngleRadians)},
+            {"physics_frozen", state.playerBus->physicsFrozen},
+            {"wheels", std::move(wheels)}};
     }
     return Json{
         {"ready", state.ready},
@@ -540,7 +539,7 @@ void GameControlApi::start(std::uint16_t requestedPort) {
         }
     });
     impl_->server.Post("/api/v1/commands", [this, rejectHost, setJson, enqueue](const auto& request,
-                                                                               auto& response) {
+                                                                                auto& response) {
         if (rejectHost(request, response)) {
             return;
         }

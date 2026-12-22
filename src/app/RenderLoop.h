@@ -12,6 +12,7 @@
 #include "app/traffic/TrafficFleet.h"
 #include "app/TrafficDebugDirection.h"
 #include "render/CameraMath.h"
+#include "render/PaniniProjection.h"
 #include "render/MotionData.h"
 #include "render/SpotlightShadowCamera.h"
 #include "render/DirectionalShadowCamera.h"
@@ -406,12 +407,14 @@ class RenderLoop {
     void drawDebugMenuUi();
     void drawMirrorDebugUi();
     void drawBusOverridesUi(const BusSimulation& simulation,
-                            const openbus::rendering::Matrix4& viewProjection);
+                            const openbus::rendering::Matrix4& viewProjection,
+                            const openbus::rendering::PaniniProjection* panini = nullptr);
     BusOverrideWorldGizmoDelta
     drawBusOverrideWorldGizmo(const openbus::rendering::Matrix4& viewProjection,
                               const std::string& itemId, const std::array<double, 3>& anchor,
                               const std::array<std::array<double, 3>, 3>& axes, int mode,
-                              std::array<bool, 3> rotationAxes, bool editable);
+                              std::array<bool, 3> rotationAxes, bool editable,
+                              const openbus::rendering::PaniniProjection* panini = nullptr);
     void openBusOverridesEditor();
     void closeBusOverridesEditor(bool resumeGame);
     openbus::app::BusOverrideIdentity busOverrideIdentity(const Vehicle& vehicle) const;
@@ -426,7 +429,8 @@ class RenderLoop {
                                    const openbus::rendering::Matrix4& viewProjection,
                                    const std::vector<LightDebugSource>& lightSources,
                                    const std::array<double, 3>& sunDirection,
-                                   double ambientIntensity, double diffuseIntensity);
+                                   double ambientIntensity, double diffuseIntensity,
+                                   const openbus::rendering::PaniniProjection* panini);
 #endif
     void shutdownRendererBackend();
     void prepareDiligentSceneAssets(const BusSimulation& simulation);
@@ -710,6 +714,8 @@ class RenderLoop {
     double clickableHoverCacheCameraPitch_ = 0.0;
     double clickableHoverCacheLookYaw_ = 0.0;
     double clickableHoverCacheLookPitch_ = 0.0;
+    bool clickableHoverCachePaniniEnabled_ = false;
+    double clickableHoverCachePaniniStrength_ = 0.0;
     std::uint64_t clickableHoverCacheRevision_ = 0;
     std::uint64_t clickableHoverCacheSceneryRevision_ = 0;
     double clickableHoverCacheTimestamp_ = 0.0;

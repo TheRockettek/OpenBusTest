@@ -1,5 +1,6 @@
 #include "app/RenderLoopInternal.h"
 
+#include "app/DebugOverlayProjection.h"
 #include "app/DiligentFrameRenderer.h"
 #include "app/TrafficDebugDirection.h"
 #include "map/MapTrafficRuntime.h"
@@ -118,12 +119,44 @@ std::optional<ImVec2> projectDebugOverlayPoint(const openbus::rendering::Matrix4
     return projectDebugOverlayClipPoint(clip, displaySize);
 }
 
+std::optional<ImVec2>
+projectPaniniOverlayPoint(const openbus::rendering::Matrix4& viewProjection,
+                          const std::array<double, 3>& point, const ImVec2& displaySize,
+                          const openbus::rendering::PaniniProjection* panini) {
+    const auto projected = projectDebugOverlayPoint(viewProjection, point, displaySize);
+    if (!projected || panini == nullptr || displaySize.x <= 0.0F || displaySize.y <= 0.0F) {
+        return projected;
+    }
+    const auto warped = openbus::app::mapDebugOverlayPoint(
+        *panini, {projected->x, projected->y}, displaySize.x, displaySize.y);
+    return ImVec2(static_cast<float>(warped[0]), static_cast<float>(warped[1]));
+}
+
+void drawProjectedDebugOverlayLine(ImDrawList& drawList, const ImVec2& displaySize,
+                                   const ImVec2& start, const ImVec2& end, ImU32 color,
+                                   float thickness,
+                                   const openbus::rendering::PaniniProjection* panini) {
+    if (panini == nullptr || displaySize.x <= 0.0F || displaySize.y <= 0.0F) {
+        drawList.AddLine(start, end, color, thickness);
+        return;
+    }
+    openbus::app::forEachPaniniDebugOverlaySegment(
+        *panini, {start.x, start.y}, {end.x, end.y}, displaySize.x, displaySize.y,
+        [&](const auto& a, const auto& b) {
+            drawList.AddLine(ImVec2(static_cast<float>(a[0]), static_cast<float>(a[1])),
+                             ImVec2(static_cast<float>(b[0]), static_cast<float>(b[1])), color,
+                             thickness);
+        });
+}
+
 void drawDebugOverlayLine(ImDrawList& drawList, const openbus::rendering::Matrix4& viewProjection,
                           const ImVec2& displaySize, const std::array<double, 3>& start,
-                          const std::array<double, 3>& end, ImU32 color, float thickness = 1.5F) {
+                          const std::array<double, 3>& end, ImU32 color, float thickness,
+                          const openbus::rendering::PaniniProjection* panini) {
     const auto projected = clipDebugOverlaySegment(viewProjection, start, end, displaySize);
     if (projected) {
-        drawList.AddLine(projected->first, projected->second, color, thickness);
+        drawProjectedDebugOverlayLine(drawList, displaySize, projected->first, projected->second,
+                                      color, thickness, panini);
     }
 }
 
@@ -149,11 +182,22 @@ void appendDebugOverlayLine(std::vector<openbus::rendering::PrimitiveVertex>& ve
 void drawDebugOverlayArrow(ImDrawList& drawList, const ImVec2& start, const ImVec2& end,
                            ImU32 color);
 
+ImVec2 mapProjectedDebugOverlayPoint(const ImVec2& point, const ImVec2& displaySize,
+                                     const openbus::rendering::PaniniProjection* panini) {
+    if (panini == nullptr || displaySize.x <= 0.0F || displaySize.y <= 0.0F) {
+        return point;
+    }
+    const auto mapped = openbus::app::mapDebugOverlayPoint(*panini, {point.x, point.y},
+                                                           displaySize.x, displaySize.y);
+    return ImVec2(static_cast<float>(mapped[0]), static_cast<float>(mapped[1]));
+}
+
 void drawDebugOverlayVertices(ImDrawList& drawList,
                               const openbus::rendering::Matrix4& viewProjection,
                               const ImVec2& displaySize,
                               const std::vector<openbus::rendering::PrimitiveVertex>& vertices,
-                              bool drawDirectionArrows = false) {
+                              bool drawDirectionArrows,
+                              const openbus::rendering::PaniniProjection* panini) {
     for (std::size_t index = 0; index + 1 < vertices.size(); index += 2) {
         const auto& start = vertices[index];
         const auto& end = vertices[index + 1];
@@ -168,9 +212,12 @@ void drawDebugOverlayVertices(ImDrawList& drawList,
             IM_COL32(static_cast<int>(std::clamp(start.r, 0.0F, 1.0F) * 255.0F),
                      static_cast<int>(std::clamp(start.g, 0.0F, 1.0F) * 255.0F),
                      static_cast<int>(std::clamp(start.b, 0.0F, 1.0F) * 255.0F), 235);
-        drawList.AddLine(projected->first, projected->second, color, 1.5F);
+        drawProjectedDebugOverlayLine(drawList, displaySize, projected->first, projected->second,
+                                      color, 1.5F, panini);
         if (drawDirectionArrows && (index / 2) % 8 == 0) {
-            drawDebugOverlayArrow(drawList, projected->first, projected->second, color);
+            drawDebugOverlayArrow(
+                drawList, mapProjectedDebugOverlayPoint(projected->first, displaySize, panini),
+                mapProjectedDebugOverlayPoint(projected->second, displaySize, panini), color);
         }
     }
 }
@@ -178,7 +225,7 @@ void drawDebugOverlayVertices(ImDrawList& drawList,
 void drawTrafficSplineDebugVertices(
     ImDrawList& drawList, const openbus::rendering::Matrix4& viewProjection,
     const ImVec2& displaySize, const std::vector<openbus::app::TrafficSplineDebugVertex>& vertices,
-    bool drawDirectionArrows = false) {
+    bool drawDirectionArrows, const openbus::rendering::PaniniProjection* panini) {
     for (std::size_t index = 0; index + 1 < vertices.size(); index += 2) {
         const auto& start = vertices[index];
         const auto& end = vertices[index + 1];
@@ -191,9 +238,12 @@ void drawTrafficSplineDebugVertices(
             IM_COL32(static_cast<int>(std::clamp(start.color[0], 0.0F, 1.0F) * 255.0F),
                      static_cast<int>(std::clamp(start.color[1], 0.0F, 1.0F) * 255.0F),
                      static_cast<int>(std::clamp(start.color[2], 0.0F, 1.0F) * 255.0F), 235);
-        drawList.AddLine(projected->first, projected->second, color, 1.5F);
+        drawProjectedDebugOverlayLine(drawList, displaySize, projected->first, projected->second,
+                                      color, 1.5F, panini);
         if (drawDirectionArrows && (index / 2) % 8 == 0) {
-            drawDebugOverlayArrow(drawList, projected->first, projected->second, color);
+            drawDebugOverlayArrow(
+                drawList, mapProjectedDebugOverlayPoint(projected->first, displaySize, panini),
+                mapProjectedDebugOverlayPoint(projected->second, displaySize, panini), color);
         }
     }
 }
@@ -309,7 +359,8 @@ ImU32 trafficSignalPhaseColor(std::optional<int> phase) {
 RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
     const openbus::rendering::Matrix4& viewProjection, const std::string& itemId,
     const std::array<double, 3>& anchor, const std::array<std::array<double, 3>, 3>& axes, int mode,
-    std::array<bool, 3> rotationAxes, bool editable) {
+    std::array<bool, 3> rotationAxes, bool editable,
+    const openbus::rendering::PaniniProjection* panini) {
     BusOverrideWorldGizmoDelta result;
     if (!imguiEnabled_ || !busOverridesEditorOpen_ || itemId.empty()) {
         return result;
@@ -324,7 +375,7 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
 
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 displaySize = io.DisplaySize;
-    const auto center = projectDebugOverlayPoint(viewProjection, anchor, displaySize);
+    const auto center = projectPaniniOverlayPoint(viewProjection, anchor, displaySize, panini);
     const auto clipCenter =
         openbus::rendering::transformPoint(viewProjection, {anchor[0], anchor[1], anchor[2], 1.0});
     if (!center || !std::isfinite(clipCenter[3]) || clipCenter[3] <= 1.0e-6) {
@@ -367,7 +418,7 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
                                                     anchor[1] + axes[axis][1] * worldLength,
                                                     anchor[2] + axes[axis][2] * worldLength};
             const auto projectedEndpoint =
-                projectDebugOverlayPoint(viewProjection, endpoint, displaySize);
+                projectPaniniOverlayPoint(viewProjection, endpoint, displaySize, panini);
             if (!projectedEndpoint) {
                 continue;
             }
@@ -412,7 +463,8 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
                                               axes[secondBasis][1] * std::sin(angle)),
                     anchor[2] + ringRadius * (axes[firstBasis][2] * std::cos(angle) +
                                               axes[secondBasis][2] * std::sin(angle))};
-                const auto projected = projectDebugOverlayPoint(viewProjection, point, displaySize);
+                const auto projected =
+                    projectPaniniOverlayPoint(viewProjection, point, displaySize, panini);
                 if (previous && projected) {
                     drawList->AddLine(*previous, *projected,
                                       editable ? axisColors[axis] : mutedAxisColors[axis], 2.0F);
@@ -460,17 +512,17 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
                 const std::size_t secondBasis = ringAxes[axis][1];
                 const double ringRadius = worldLength * 0.75;
                 const auto firstPoint =
-                    projectDebugOverlayPoint(viewProjection,
-                                             {anchor[0] + axes[firstBasis][0] * ringRadius,
-                                              anchor[1] + axes[firstBasis][1] * ringRadius,
-                                              anchor[2] + axes[firstBasis][2] * ringRadius},
-                                             displaySize);
+                    projectPaniniOverlayPoint(viewProjection,
+                                              {anchor[0] + axes[firstBasis][0] * ringRadius,
+                                               anchor[1] + axes[firstBasis][1] * ringRadius,
+                                               anchor[2] + axes[firstBasis][2] * ringRadius},
+                                              displaySize, panini);
                 const auto secondPoint =
-                    projectDebugOverlayPoint(viewProjection,
-                                             {anchor[0] + axes[secondBasis][0] * ringRadius,
-                                              anchor[1] + axes[secondBasis][1] * ringRadius,
-                                              anchor[2] + axes[secondBasis][2] * ringRadius},
-                                             displaySize);
+                    projectPaniniOverlayPoint(viewProjection,
+                                              {anchor[0] + axes[secondBasis][0] * ringRadius,
+                                               anchor[1] + axes[secondBasis][1] * ringRadius,
+                                               anchor[2] + axes[secondBasis][2] * ringRadius},
+                                              displaySize, panini);
                 if (firstPoint && secondPoint) {
                     const double determinant =
                         (firstPoint->x - center->x) * (secondPoint->y - center->y) -
@@ -545,7 +597,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                            const openbus::rendering::Matrix4& viewProjection,
                                            const std::vector<LightDebugSource>& lightSources,
                                            const std::array<double, 3>& sunDirection,
-                                           double ambientIntensity, double diffuseIntensity) {
+                                           double ambientIntensity, double diffuseIntensity,
+                                           const openbus::rendering::PaniniProjection* panini) {
     if (imguiEnabled_) {
         const auto* diligentRenderer =
             dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
@@ -636,7 +689,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
     }
     const auto drawCachedLines = [&](const std::vector<openbus::rendering::PrimitiveVertex>& lines,
                                      bool drawDirectionArrows = false) {
-        drawDebugOverlayVertices(drawList, viewProjection, displaySize, lines, drawDirectionArrows);
+        drawDebugOverlayVertices(drawList, viewProjection, displaySize, lines, drawDirectionArrows,
+                                 panini);
     };
 
     if (clickableDebugOverlay_) {
@@ -681,7 +735,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                             drawDebugOverlayLine(drawList, viewProjection, displaySize,
                                                  transformLocalPoint(corners[corner]),
                                                  transformLocalPoint(corners[corner | edgeBit]),
-                                                 boundsColor);
+                                                 boundsColor, 1.5F, panini);
                         }
                     }
                 }
@@ -700,11 +754,11 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                         const auto second = point(index + 1);
                         const auto third = point(index + 2);
                         drawDebugOverlayLine(drawList, viewProjection, displaySize, first, second,
-                                             triangleColor);
+                                             triangleColor, 1.5F, panini);
                         drawDebugOverlayLine(drawList, viewProjection, displaySize, second, third,
-                                             triangleColor);
+                                             triangleColor, 1.5F, panini);
                         drawDebugOverlayLine(drawList, viewProjection, displaySize, third, first,
-                                             triangleColor);
+                                             triangleColor, 1.5F, panini);
                         ++triangleCount;
                     }
                     if (triangleLimitReached) {
@@ -778,7 +832,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                 : pole.touchingBus ? IM_COL32(255, 70, 60, 240)
                                                    : collisionLabelColor;
             drawDebugOverlayLine(drawList, viewProjection, displaySize, pole.basePosition,
-                                 pole.topPosition, color, 2.0F);
+                                 pole.topPosition, color, 2.0F, panini);
             if (!std::isfinite(pole.radiusMeters) || pole.radiusMeters <= 0.0) {
                 continue;
             }
@@ -795,7 +849,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     const std::array<double, 3> end = {
                         center[0] + std::cos(angle1) * pole.radiusMeters,
                         center[1] + std::sin(angle1) * pole.radiusMeters, center[2]};
-                    drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color);
+                    drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color,
+                                         1.5F, panini);
                 }
             }
         }
@@ -949,7 +1004,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             ++trafficSplineDebugRevision_;
         }
         drawTrafficSplineDebugVertices(drawList, viewProjection, displaySize,
-                                       trafficSplineDebugVertices_, true);
+                                       trafficSplineDebugVertices_, true, panini);
 
         const double signalClockSeconds = openbus::app::mapTrafficSignalClockSeconds(
             mapTrafficElapsedSeconds(simulation.simulationTime()),
@@ -959,7 +1014,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                         const std::string& label, ImU32 textColor,
                                         ImU32 backgroundColor) {
             const auto screenPosition =
-                projectDebugOverlayPoint(viewProjection, worldPosition, displaySize);
+                projectPaniniOverlayPoint(viewProjection, worldPosition, displaySize, panini);
             if (!screenPosition) {
                 return;
             }
@@ -1025,7 +1080,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             lineEnd[0] += lateralX * segment->widthMeters * 0.5;
             lineEnd[1] += lateralY * segment->widthMeters * 0.5;
             drawDebugOverlayLine(drawList, viewProjection, displaySize, lineStart, lineEnd,
-                                 stopColor, 2.5F);
+                                 stopColor, 2.5F, panini);
             auto labelPosition = segment->points[segment->points.size() / 2];
             labelPosition[2] += 2.2;
             const std::string signalLabel = "J" + std::to_string(segment->mapObjectId.value_or(0)) +
@@ -1307,7 +1362,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             for (std::size_t corner = 0; corner < footprint.size(); ++corner) {
                 drawDebugOverlayLine(drawList, viewProjection, displaySize, footprint[corner],
                                      footprint[(corner + 1) % footprint.size()], vehicleColor,
-                                     1.7F);
+                                     1.7F, panini);
             }
 
             const double routeStart = state.actor.distanceMeters;
@@ -1323,7 +1378,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 if (previousRoutePose && routePose) {
                     drawDebugOverlayLine(drawList, viewProjection, displaySize,
                                          previousRoutePose->position, routePose->position,
-                                         IM_COL32(20, 220, 255, 220), 2.0F);
+                                         IM_COL32(20, 220, 255, 220), 2.0F, panini);
                 }
                 previousRoutePose = routePose;
             }
@@ -1339,7 +1394,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     if (previousClaimPose && claimPose) {
                         drawDebugOverlayLine(drawList, viewProjection, displaySize,
                                              previousClaimPose->position, claimPose->position,
-                                             IM_COL32(20, 220, 190, 225), 2.0F);
+                                             IM_COL32(20, 220, 190, 225), 2.0F, panini);
                     }
                     previousClaimPose = claimPose;
                 }
@@ -1364,7 +1419,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 drawDebugOverlayLine(drawList, viewProjection, displaySize, stopStart, stopEnd,
                                      nextSignalStop->blocked ? IM_COL32(255, 31, 20, 255)
                                                              : IM_COL32(26, 255, 51, 255),
-                                     2.5F);
+                                     2.5F, panini);
             }
             auto labelPosition = pose->position;
             labelPosition[2] += std::max(state.vehicle->trafficHeightMeters, 2.0) + 0.5;
@@ -1374,9 +1429,11 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 openbus::app::trafficDirectionArrow(pose->position, pose->headingRadians, 3.0);
             if (direction) {
                 const auto first =
-                    projectDebugOverlayPoint(viewProjection, (*direction)[0], displaySize);
+                    projectPaniniOverlayPoint(viewProjection, (*direction)[0], displaySize,
+                                              panini);
                 const auto second =
-                    projectDebugOverlayPoint(viewProjection, (*direction)[1], displaySize);
+                    projectPaniniOverlayPoint(viewProjection, (*direction)[1], displaySize,
+                                              panini);
                 if (first && second) {
                     drawDebugOverlayArrow(drawList, *first, *second, IM_COL32(255, 255, 255, 235));
                 }
@@ -1393,7 +1450,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     if (blockerPose) {
                         drawDebugOverlayLine(drawList, viewProjection, displaySize, pose->position,
                                              blockerPose->position, IM_COL32(40, 220, 235, 220),
-                                             1.5F);
+                                             1.5F, panini);
                     }
                 }
             }
@@ -1559,10 +1616,12 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         };
         const auto drawArrow = [&](const std::array<double, 3>& start,
                                    const std::array<double, 3>& end, ImU32 color) {
-            drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color);
+            drawDebugOverlayLine(drawList, viewProjection, displaySize, start, end, color, 1.5F,
+                                 panini);
             const auto projectedStart =
-                projectDebugOverlayPoint(viewProjection, start, displaySize);
-            const auto projectedEnd = projectDebugOverlayPoint(viewProjection, end, displaySize);
+                projectPaniniOverlayPoint(viewProjection, start, displaySize, panini);
+            const auto projectedEnd =
+                projectPaniniOverlayPoint(viewProjection, end, displaySize, panini);
             if (projectedStart && projectedEnd) {
                 drawDebugOverlayArrow(drawList, *projectedStart, *projectedEnd, color);
             }
@@ -1579,7 +1638,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             ++visibleCounts[index];
             const ImU32 color = colorFor(source.kind);
             const auto projected =
-                projectDebugOverlayPoint(viewProjection, source.position, displaySize);
+                projectPaniniOverlayPoint(viewProjection, source.position, displaySize, panini);
             if (projected) {
                 drawList.AddCircleFilled(*projected, 4.0F, color);
                 if (!source.label.empty() && source.kind != LightDebugSource::Kind::Scenery) {
@@ -1623,9 +1682,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                         (*right)[2] * std::cos(phase) + (*up)[2] * std::sin(phase)};
                     ring[segment] = addScaled(end, radial, radius);
                     drawDebugOverlayLine(drawList, viewProjection, displaySize, source.position,
-                                         ring[segment], color, 1.0F);
+                                         ring[segment], color, 1.0F, panini);
                     drawDebugOverlayLine(drawList, viewProjection, displaySize, ring[segment],
-                                         ring[(segment + 1) % coneSegments], color, 1.0F);
+                                         ring[(segment + 1) % coneSegments], color, 1.0F, panini);
                 }
             } else if (source.hasDirection) {
                 const auto direction = normalize(source.direction);
@@ -1648,7 +1707,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                          source.position[1] + std::sin(firstAngle) * radius, source.position[2]},
                         {source.position[0] + std::cos(secondAngle) * radius,
                          source.position[1] + std::sin(secondAngle) * radius, source.position[2]},
-                        color, 1.0F);
+                        color, 1.0F, panini);
                 }
             }
         }

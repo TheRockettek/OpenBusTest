@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Graphics/GraphicsEngine/interface/GraphicsTypes.h>
+#include "render/PaniniProjection.h"
 
 #include <memory>
 
@@ -40,7 +41,8 @@ class DiligentColorPresent final {
     // to the same texture. This binds the target, viewport, pipeline and shader resources.
     void draw(Diligent::IDeviceContext& context, Diligent::ITextureView& source,
               Diligent::ITextureView& destination,
-              DiligentColorFilter filter = DiligentColorFilter::None);
+              DiligentColorFilter filter = DiligentColorFilter::None,
+              const PaniniProjection* panini = nullptr);
     // MotionVectors encodes signed previous-minus-current pixel displacement in R/G, centered at
     // 0.5 with a +/-32-pixel range; B shows magnitude. MotionMagnitude uses a 0-32 pixel grayscale
     // range, and MotionValidity displays valid pixels white and invalid pixels black. LinearDepth

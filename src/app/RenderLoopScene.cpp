@@ -238,6 +238,17 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     const auto projection = openbus::rendering::makePerspectiveMatrix(
         static_cast<double>(framebufferWidth_), static_cast<double>(framebufferHeight_),
         currentFieldOfView(), cameraNearPlane);
+    const bool paniniEnabled = graphicsOptions.paniniProjection && !renderingReflection_ &&
+                               diligentDebugView_ == openbus::rendering::DiligentDebugView::None &&
+                               graphicsOptions.paniniStrength > 0.0;
+    const std::optional<openbus::rendering::PaniniProjection> paniniProjection =
+        paniniEnabled
+            ? std::optional<openbus::rendering::PaniniProjection>(
+                  openbus::rendering::makePaniniProjection(static_cast<double>(framebufferWidth_),
+                                                           static_cast<double>(framebufferHeight_),
+                                                           currentFieldOfView(),
+                                                           graphicsOptions.paniniStrength))
+            : std::nullopt;
     trafficCameraViewProjection_ = openbus::rendering::multiplyMatrix4(projection, view);
     const auto mainCameraPose = openbus::rendering::cameraPoseFromViewMatrix(view);
     const std::array<double, 3> cameraPosition = mainCameraPose.position;
@@ -518,6 +529,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             windowHeight > 0 ? static_cast<double>(framebufferHeight_) / windowHeight : 0.0;
         const double framebufferCursorX = cursorX * scaleX;
         const double framebufferCursorY = cursorY * scaleY;
+        const auto pickingCursor =
+            paniniProjection ? openbus::rendering::paniniScreenToPerspectivePixels(
+                                   *paniniProjection, framebufferCursorX, framebufferCursorY,
+                                   static_cast<double>(framebufferWidth_),
+                                   static_cast<double>(framebufferHeight_))
+                             : std::array<double, 2>{framebufferCursorX, framebufferCursorY};
         const int context = static_cast<int>(playerContext);
         const std::uint64_t sceneryRevision =
             sceneryUpdate.hasPlacementSnapshotRevision
@@ -535,6 +552,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             std::abs(cameraPitch_ - clickableHoverCacheCameraPitch_) <= 1.0e-8 &&
             std::abs(viewLookYaw_ - clickableHoverCacheLookYaw_) <= 1.0e-8 &&
             std::abs(viewLookPitch_ - clickableHoverCacheLookPitch_) <= 1.0e-8 &&
+            paniniEnabled == clickableHoverCachePaniniEnabled_ &&
+            (!paniniEnabled || std::abs(graphicsOptions.paniniStrength -
+                                        clickableHoverCachePaniniStrength_) <= 1.0e-8) &&
             std::abs(framebufferCursorX - clickableHoverCacheX_) < 1.0 &&
             std::abs(framebufferCursorY - clickableHoverCacheY_) < 1.0 &&
             now - clickableHoverCacheTimestamp_ < clickableHoverRefreshInterval_;
@@ -552,17 +572,16 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         openbus::rendering::multiplyMatrix4(view, playerRootTransform);
                     vehicleHit =
                         !playerVehicle_
-                             ->mouseEventAt(framebufferCursorX, framebufferCursorY,
-                                            framebufferWidth_, framebufferHeight_, playerContext,
-                                            playerModelView, projection, &vehicleDepth)
+                             ->mouseEventAt(pickingCursor[0], pickingCursor[1], framebufferWidth_,
+                                            framebufferHeight_, playerContext, playerModelView,
+                                            projection, &vehicleDepth)
                              .empty();
                 }
                 const auto sceneryPick =
                     mapRenderer_ != nullptr
                         ? openbus::app::pickDiligentMapSceneryMouseEvent(
-                              sceneryUpdate, framebufferCursorX, framebufferCursorY,
-                              framebufferWidth_, framebufferHeight_, view, projection,
-                              cameraPosition)
+                              sceneryUpdate, pickingCursor[0], pickingCursor[1], framebufferWidth_,
+                              framebufferHeight_, view, projection, cameraPosition)
                         : std::nullopt;
                 clickableHoverCacheHit_ = vehicleHit || (sceneryPick.has_value() &&
                                                          sceneryPick->viewDepth < vehicleDepth);
@@ -578,6 +597,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             clickableHoverCacheCameraPitch_ = cameraPitch_;
             clickableHoverCacheLookYaw_ = viewLookYaw_;
             clickableHoverCacheLookPitch_ = viewLookPitch_;
+            clickableHoverCachePaniniEnabled_ = paniniEnabled;
+            clickableHoverCachePaniniStrength_ = graphicsOptions.paniniStrength;
             clickableHoverCacheRevision_ = playerVehicle_->diligentAssetGeneration;
             clickableHoverCacheSceneryRevision_ = sceneryRevision;
             clickableHoverCacheTimestamp_ = now;
@@ -629,6 +650,14 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             const double scaleX = static_cast<double>(framebufferWidth_) / windowWidth;
             const double scaleY = static_cast<double>(framebufferHeight_) / windowHeight;
             if (pendingMouseClick_) {
+                const double clickFramebufferX = pendingMouseClickX_ * scaleX;
+                const double clickFramebufferY = pendingMouseClickY_ * scaleY;
+                const auto pickingCursor =
+                    paniniProjection ? openbus::rendering::paniniScreenToPerspectivePixels(
+                                           *paniniProjection, clickFramebufferX, clickFramebufferY,
+                                           static_cast<double>(framebufferWidth_),
+                                           static_cast<double>(framebufferHeight_))
+                                     : std::array<double, 2>{clickFramebufferX, clickFramebufferY};
                 std::string vehicleEvent;
                 double vehicleDepth = std::numeric_limits<double>::max();
                 if (playerVehicle_->scripts) {
@@ -639,16 +668,14 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                     const Matrix4 playerModelView =
                         openbus::rendering::multiplyMatrix4(view, playerRootTransform);
                     vehicleEvent = playerVehicle_->mouseEventAt(
-                        pendingMouseClickX_ * scaleX, pendingMouseClickY_ * scaleY,
-                        framebufferWidth_, framebufferHeight_, playerContext, playerModelView,
-                        projection, &vehicleDepth);
+                        pickingCursor[0], pickingCursor[1], framebufferWidth_, framebufferHeight_,
+                        playerContext, playerModelView, projection, &vehicleDepth);
                 }
                 const auto sceneryPick =
                     mapRenderer_ != nullptr
                         ? openbus::app::pickDiligentMapSceneryMouseEvent(
-                              sceneryUpdate, pendingMouseClickX_ * scaleX,
-                              pendingMouseClickY_ * scaleY, framebufferWidth_, framebufferHeight_,
-                              view, projection, cameraPosition)
+                              sceneryUpdate, pickingCursor[0], pickingCursor[1], framebufferWidth_,
+                              framebufferHeight_, view, projection, cameraPosition)
                         : std::nullopt;
                 const bool selectScenery =
                     sceneryPick.has_value() && sceneryPick->viewDepth < vehicleDepth;
@@ -2439,20 +2466,24 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             drawDiligentDebugOverlays(
                 simulation, world, view, openbus::rendering::multiplyMatrix4(projection, view),
                 lightDebugSources, sunDirection, environment.lighting.ambientIntensity,
-                environment.lighting.diffuseIntensity);
+                environment.lighting.diffuseIntensity,
+                paniniProjection ? &*paniniProjection : nullptr);
             if (imguiEnabled_) {
                 drawOnFootUi();
                 drawPlayerTimetableUi();
                 drawPauseMenuUi();
                 drawBusOverridesUi(simulation,
-                                   openbus::rendering::multiplyMatrix4(projection, view));
+                                   openbus::rendering::multiplyMatrix4(projection, view),
+                                   paniniProjection ? &*paniniProjection : nullptr);
                 drawDebugMenuUi();
                 drawMirrorDebugUi();
             }
             overlayTrace.finish();
             compositionTrace.finish();
         },
-        diligentRenderer->defaultColorFilter(), diligentDebugView_);
+        diligentRenderer->defaultColorFilter(), diligentDebugView_,
+        diligentDebugView_ == openbus::rendering::DiligentDebugView::None ? paniniProjection
+                                                                          : std::nullopt);
     renderFrameCallerTrace.finish();
     if (rendered && mapRenderer_ != nullptr) {
         passengerRenderedQueuePositions_.clear();

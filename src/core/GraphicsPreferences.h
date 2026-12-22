@@ -29,6 +29,8 @@ struct GraphicsPreferences {
     bool vehicleFrustumCulling = true;
     std::string antiAliasingMode = "off";
     double renderScale = 1.0;
+    bool paniniProjection = false;
+    double paniniStrength = 1.0;
     bool vsync = true;
     double fpsCap = 0.0;
     int reflectionSize = 1024;
