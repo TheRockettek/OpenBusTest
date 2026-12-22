@@ -903,8 +903,7 @@ static bool isSafeCompressedDdsHeader(std::span<const char> bytes, std::size_t f
     const std::uint32_t pixelFlags = readHeaderU32(80);
     const std::uint32_t caps2 = readHeaderU32(112);
     if (width == 0 || height == 0 || (pixelFlags & 0x4U) == 0 ||
-        ((pixelFlags & (0x1U | 0x2U | 0x40U | 0x200U | 0x20000U)) != 0 &&
-         readHeaderU32(88) != 0) ||
+        ((pixelFlags & (0x1U | 0x2U | 0x40U | 0x200U | 0x20000U)) != 0 && readHeaderU32(88) != 0) ||
         (caps2 & (0x200U | 0x200000U)) != 0 || (readHeaderU32(8) & 0x800000U) != 0) {
         return false;
     }
@@ -918,11 +917,22 @@ static bool isSafeCompressedDdsHeader(std::span<const char> bytes, std::size_t f
             return false;
         }
         switch (readHeaderU32(128)) {
-        case 71: case 72: case 80: case 81:
+        case 71:
+        case 72:
+        case 80:
+        case 81:
             blockSize = 8;
             break;
-        case 74: case 75: case 77: case 78: case 83: case 84:
-        case 95: case 96: case 98: case 99:
+        case 74:
+        case 75:
+        case 77:
+        case 78:
+        case 83:
+        case 84:
+        case 95:
+        case 96:
+        case 98:
+        case 99:
             blockSize = 16;
             break;
         default:
@@ -959,8 +969,7 @@ static bool isSafeCompressedDdsHeader(std::span<const char> bytes, std::size_t f
         const std::size_t blocksY = (static_cast<std::size_t>(levelHeight) + 3) / 4;
         if (blocksX > std::numeric_limits<std::size_t>::max() / blocksY ||
             blocksX * blocksY > std::numeric_limits<std::size_t>::max() / blockSize ||
-            layerSize >
-                std::numeric_limits<std::size_t>::max() - blocksX * blocksY * blockSize) {
+            layerSize > std::numeric_limits<std::size_t>::max() - blocksX * blocksY * blockSize) {
             return false;
         }
         layerSize += blocksX * blocksY * blockSize;

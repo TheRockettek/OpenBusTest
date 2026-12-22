@@ -102,8 +102,8 @@ inline std::filesystem::path resolveCaseInsensitivePath(const std::filesystem::p
                 for (; !error && entry != end; entry.increment(error)) {
                     const std::string candidateName = openbus::pathToUtf8(entry->path().filename());
                     const std::string lowercaseName = lowercase(candidateName);
-                    auto [candidate, inserted] =
-                        newIndex->pathsByLowercaseName.emplace(lowercaseName, entry->path().filename());
+                    auto [candidate, inserted] = newIndex->pathsByLowercaseName.emplace(
+                        lowercaseName, entry->path().filename());
                     if (!inserted &&
                         candidateName < openbus::pathToUtf8(candidate->second.filename())) {
                         candidate->second = entry->path().filename();

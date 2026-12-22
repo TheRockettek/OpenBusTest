@@ -719,8 +719,7 @@ void GameControlApi::start(std::uint16_t requestedPort) {
         }
         impl_->listenerExited.store(true, std::memory_order_release);
     });
-    while (!impl_->server.is_running() &&
-           !impl_->listenerExited.load(std::memory_order_acquire)) {
+    while (!impl_->server.is_running() && !impl_->listenerExited.load(std::memory_order_acquire)) {
         std::this_thread::yield();
     }
     if (impl_->listenerExited.load(std::memory_order_acquire)) {

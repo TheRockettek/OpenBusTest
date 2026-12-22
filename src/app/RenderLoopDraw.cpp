@@ -120,8 +120,8 @@ projectPaniniOverlayPoint(const openbus::rendering::Matrix4& viewProjection,
     if (!projected || panini == nullptr || displaySize.x <= 0.0F || displaySize.y <= 0.0F) {
         return projected;
     }
-    const auto warped = openbus::app::mapDebugOverlayPoint(
-        *panini, {projected->x, projected->y}, displaySize.x, displaySize.y);
+    const auto warped = openbus::app::mapDebugOverlayPoint(*panini, {projected->x, projected->y},
+                                                           displaySize.x, displaySize.y);
     return ImVec2(static_cast<float>(warped[0]), static_cast<float>(warped[1]));
 }
 
@@ -1354,8 +1354,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             }
             for (std::size_t corner = 0; corner < footprint.size(); ++corner) {
                 drawDebugOverlayLine(drawList, viewProjection, displaySize, footprint[corner],
-                                     footprint[(corner + 1) % footprint.size()], vehicleColor,
-                                     1.7F, panini);
+                                     footprint[(corner + 1) % footprint.size()], vehicleColor, 1.7F,
+                                     panini);
             }
 
             const double routeStart = state.actor.distanceMeters;
@@ -1422,11 +1422,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 openbus::app::trafficDirectionArrow(pose->position, pose->headingRadians, 3.0);
             if (direction) {
                 const auto first =
-                    projectPaniniOverlayPoint(viewProjection, (*direction)[0], displaySize,
-                                              panini);
+                    projectPaniniOverlayPoint(viewProjection, (*direction)[0], displaySize, panini);
                 const auto second =
-                    projectPaniniOverlayPoint(viewProjection, (*direction)[1], displaySize,
-                                              panini);
+                    projectPaniniOverlayPoint(viewProjection, (*direction)[1], displaySize, panini);
                 if (first && second) {
                     drawDebugOverlayArrow(drawList, *first, *second, IM_COL32(255, 255, 255, 235));
                 }

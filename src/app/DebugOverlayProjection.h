@@ -18,11 +18,10 @@ debugOverlayClipPointToNdc(const std::array<double, 4>& clip) {
         clip[3] <= 1.0e-6) {
         return std::nullopt;
     }
-    const double tolerance = 16.0 * std::numeric_limits<double>::epsilon() *
-                             std::max(1.0, std::abs(clip[3]));
+    const double tolerance =
+        16.0 * std::numeric_limits<double>::epsilon() * std::max(1.0, std::abs(clip[3]));
     for (std::size_t component = 0; component < 3; ++component) {
-        if (clip[component] < -clip[3] - tolerance ||
-            clip[component] > clip[3] + tolerance) {
+        if (clip[component] < -clip[3] - tolerance || clip[component] > clip[3] + tolerance) {
             return std::nullopt;
         }
     }

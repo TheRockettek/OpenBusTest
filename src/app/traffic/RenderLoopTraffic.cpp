@@ -201,10 +201,10 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                             "tt_busstop_name_" + std::to_string(stopIndex),
                             state.bus->passengerStops[stopIndex].name);
                     }
-                    publishTrafficTimetableData(
-                        *state.pendingCoupledInitializationVehicle, state,
-                        state.bus->scheduledTripActive ? state.bus->activeTimetableDepartureIndex
-                                                        : state.bus->nextScheduledDepartureIndex);
+                    publishTrafficTimetableData(*state.pendingCoupledInitializationVehicle, state,
+                                                state.bus->scheduledTripActive
+                                                    ? state.bus->activeTimetableDepartureIndex
+                                                    : state.bus->nextScheduledDepartureIndex);
                 }
             }
             applyGraphicsPreferences(*state.pendingCoupledInitializationVehicle);
@@ -214,10 +214,10 @@ void RenderLoop::finishPendingTrafficVehicleLoads() {
                 state.pendingCoupledInitializationVehicle->finishDeferredTrafficInitialization();
             if (step == DeferredStep::Complete) {
                 if (state.bus) {
-                    publishTrafficTimetableData(
-                        *state.pendingCoupledInitializationVehicle, state,
-                        state.bus->scheduledTripActive ? state.bus->activeTimetableDepartureIndex
-                                                       : state.bus->nextScheduledDepartureIndex);
+                    publishTrafficTimetableData(*state.pendingCoupledInitializationVehicle, state,
+                                                state.bus->scheduledTripActive
+                                                    ? state.bus->activeTimetableDepartureIndex
+                                                    : state.bus->nextScheduledDepartureIndex);
                 }
                 state.pendingCoupledInitializationVehicle->followsMapTrafficRoute = true;
                 state.pendingCoupledInitializationVehicle->mapTrafficRouteFinished = true;

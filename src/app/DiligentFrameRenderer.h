@@ -447,8 +447,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
         openbus::rendering::TraceScope beginTrace("render",
                                                   "DiligentFrameRenderer::renderFrame.begin");
         if (!beginFrame(history, frameId, timestampSeconds, camera, displayWidth, displayHeight,
-                        environment, debugView == DiligentDebugView::None && panini ? &*panini
-                                                                                  : nullptr)) {
+                        environment,
+                        debugView == DiligentDebugView::None && panini ? &*panini : nullptr)) {
             return false;
         }
         beginTrace.finish();

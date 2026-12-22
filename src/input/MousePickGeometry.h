@@ -25,7 +25,6 @@ screenSpaceTriangleHitDepth(double cursorX, double cursorY,
 // Clips against the projection's OpenGL-style near plane before hit testing.
 [[nodiscard]] std::optional<double>
 clippedTriangleHitDepth(double cursorX, double cursorY,
-                        const std::array<ClipSpacePickVertex, 3>& triangle,
-                        bool cullBackFaces);
+                        const std::array<ClipSpacePickVertex, 3>& triangle, bool cullBackFaces);
 
 } // namespace openbus::input

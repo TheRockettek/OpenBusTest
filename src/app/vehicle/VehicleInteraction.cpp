@@ -122,10 +122,9 @@ Vehicle::pickClickable(double cursorX, double cursorY, int viewportWidth, int vi
         const auto dot = [&](const std::array<double, 4>& row) {
             return row[0] * x + row[1] * y + row[2] * z + row[3];
         };
-        return openbus::input::ClipSpacePickVertex{
-            {dot(transform.clipX), dot(transform.clipY), dot(transform.clipZ),
-             dot(transform.clipW)},
-            -dot(transform.viewZ)};
+        return openbus::input::ClipSpacePickVertex{{dot(transform.clipX), dot(transform.clipY),
+                                                    dot(transform.clipZ), dot(transform.clipW)},
+                                                   -dot(transform.viewZ)};
     };
     constexpr double triangleTolerance = 1.0e-7;
     // Same slack as the per-triangle bounds test below: a triangle's projection lies

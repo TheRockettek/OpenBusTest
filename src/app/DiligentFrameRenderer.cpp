@@ -2518,15 +2518,15 @@ bool DiligentFrameRenderer::beginFrame(const MotionDataFrame& frame,
 }
 
 void DiligentFrameRenderer::resizeSceneTargetsForDisplay(int width, int height,
-                                                        const PaniniProjection* panini) {
+                                                         const PaniniProjection* panini) {
     if (width <= 0 || height <= 0) {
         throw std::invalid_argument("Diligent display dimensions must be positive");
     }
     if (impl_->frame.isSuspended()) {
         return;
     }
-    const double scale = panini != nullptr ? paniniRenderScale(impl_->renderScale, *panini)
-                                           : impl_->renderScale;
+    const double scale =
+        panini != nullptr ? paniniRenderScale(impl_->renderScale, *panini) : impl_->renderScale;
     const Diligent::Uint32 renderWidth =
         scaledRenderDimension(static_cast<Diligent::Uint32>(width), scale);
     const Diligent::Uint32 renderHeight =
