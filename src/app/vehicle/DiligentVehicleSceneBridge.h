@@ -40,6 +40,12 @@ struct DiligentVehicleShadowPassResult {
     std::vector<std::uint64_t> submissionOrder;
 };
 
+// Plans borrow the states' transforms and overrides; neither the states nor their assets may
+// change until the last pass using the plans has finished.
+[[nodiscard]] std::vector<openbus::rendering::DiligentVehicleDrawPlan>
+prepareDiligentVehicleScenePasses(std::span<const DiligentVehicleSceneDrawState> drawStates,
+                                  openbus::rendering::DiligentFrameRenderer& frameRenderer);
+
 // Call once per vehicle per rendered frame during an active scene, even while its asset is pending.
 // This updates animation and material state and records motion transforms once; reuse the returned
 // state across scene passes.
@@ -51,13 +57,30 @@ struct DiligentVehicleShadowPassResult {
     bool geometryHistoryValid = true,
     const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
 
+// Prepare once per auxiliary view after animation evaluation. The returned state does not
+// write main-view motion history and must not outlive the active scene or its vehicle asset.
+[[nodiscard]] DiligentVehicleSceneDrawPreparation prepareDiligentVehicleViewDraw(
+    Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    const openbus::rendering::Matrix4& modelView, const openbus::rendering::Matrix4& projection,
+    openbus::rendering::ViewpointContext context,
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    const openbus::rendering::Matrix4* groundShadowTransform = nullptr);
+
 // Draw a scene-wide vehicle pass. Transparent vehicles are submitted back-to-front by view-space
 // origin; each asset further orders its own blended material batches.
-[[nodiscard]] DiligentVehicleScenePassResult
-drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> drawStates,
-                             openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                             Diligent::ITextureView& fallbackTexture,
-                             openbus::rendering::DiligentVehicleRenderPass pass);
+[[nodiscard]] DiligentVehicleScenePassResult drawDiligentVehicleScenePass(
+    std::span<const DiligentVehicleSceneDrawState> drawStates,
+    openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    Diligent::ITextureView& fallbackTexture, openbus::rendering::DiligentVehicleRenderPass pass,
+    std::span<const openbus::rendering::DiligentVehicleDrawPlan> plans = {});
+
+// Reuses auxiliary-view states across passes with the same ordering as the main scene.
+[[nodiscard]] DiligentVehicleScenePassResult drawDiligentVehicleScenePassInView(
+    std::span<const DiligentVehicleSceneDrawState> drawStates,
+    openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    openbus::rendering::DiligentTexturedMeshRenderer& meshRenderer,
+    Diligent::ITextureView& fallbackTexture, openbus::rendering::DiligentVehicleRenderPass pass,
+    std::span<const openbus::rendering::DiligentVehicleDrawPlan> plans = {});
 
 // Gather all vehicle casters before submitting the layer so the shared shadow depth slice is
 // cleared once per light, not once per vehicle.

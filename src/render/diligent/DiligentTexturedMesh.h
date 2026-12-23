@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <memory>
 #include <span>
+#include <vector>
 
 namespace Diligent {
 struct IDeviceContext;
@@ -45,6 +46,10 @@ class DiligentTexturedMesh {
     DiligentTexturedMesh(Diligent::IRenderDevice& device, std::span<const ModelVertex> vertices,
                          std::span<const std::uint32_t> indices,
                          std::span<const HumanVertexWeights> weights);
+    // Returned meshes retain individual draw ranges while sharing immutable vertex buffers.
+    [[nodiscard]] static std::vector<std::unique_ptr<DiligentTexturedMesh>>
+    createSharedVertexMeshes(Diligent::IRenderDevice& device,
+                             std::span<const std::span<const ModelVertex>> vertexLists);
     ~DiligentTexturedMesh();
     DiligentTexturedMesh(const DiligentTexturedMesh&) = delete;
     DiligentTexturedMesh& operator=(const DiligentTexturedMesh&) = delete;
@@ -58,6 +63,8 @@ class DiligentTexturedMesh {
                        std::span<const std::uint32_t> indices) const;
 
   private:
+    DiligentTexturedMesh(const DiligentTexturedMesh& shared, Diligent::Uint32 firstVertex,
+                         std::span<const ModelVertex> vertices);
     struct Impl;
     std::unique_ptr<Impl> impl_;
     friend class DiligentTexturedMeshRenderer;

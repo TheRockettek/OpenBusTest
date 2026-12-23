@@ -1689,6 +1689,131 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     require(preparedVertices != preparedMesh->second.verticesByMaterial.end() &&
                 preparedVertices->second.size() == 3,
             "CPU scenery preparation did not retain its material geometry");
+    {
+        using namespace openbus::app;
+        auto runtimePrepared = preparedScenery;
+        auto& runtimeBatch = runtimePrepared.batches.front().batch;
+        runtimeBatch.freeTextureVariable = "dynamic";
+        runtimeBatch.texcoordTransXVariable = "scroll";
+        DiligentSceneryAsset runtimeAsset(device, runtimePrepared);
+        auto noZPrepared = runtimePrepared;
+        noZPrepared.batches.front().batch.alphaMode = 0;
+        noZPrepared.batches.front().batch.noZcheck = true;
+        DiligentSceneryAsset noZAsset(device, noZPrepared);
+        auto noZwritePrepared = runtimePrepared;
+        noZwritePrepared.batches.front().batch.noZwrite = true;
+        DiligentSceneryAsset noZwriteAsset(device, noZwritePrepared);
+
+        std::vector<DiligentMapSceneryPlacement> placements(7);
+        DiligentMapSceneryPreparedView view;
+        view.placements = placements;
+        view.viewFrustum = buildReversedZViewFrustum(identity);
+        view.preparedPlacements.resize(placements.size());
+        openbus::scripting::SceneryObject firstVariables;
+        openbus::scripting::SceneryObject secondVariables;
+        firstVariables.set("scroll", 0.0F);
+        secondVariables.set("scroll", 0.0F);
+        for (std::size_t index = 0; index < placements.size(); ++index) {
+            placements[index].motionObjectId = index + 1;
+            placements[index].variables = index % 2 == 0 ? &firstVariables : &secondVariables;
+            auto& prepared = view.preparedPlacements[index];
+            prepared.asset = index == 2 ? &noZAsset : &runtimeAsset;
+            prepared.status = DiligentMapSceneryPlacementDrawResult::Status::Submitted;
+            prepared.modelView = identity;
+            prepared.modelViewProjection = identity;
+            prepared.modelViewProjection[12] = index == 1 ? 0.1 : 0.0;
+            DiligentSceneryOpaqueDraw draw;
+            draw.dynamicTexture = cyanView;
+            draw.seasonalTexture = magentaView;
+            draw.reverseWinding = true;
+            draw.viewBoundsTested = true;
+            draw.viewBoundsVisible = index != 6;
+            draw.scheduleVariationSeed = index + 1;
+            prepared.drawStates.batches.push_back(draw);
+            view.eligiblePlacementIndices[0].push_back(index);
+        }
+        view.preparedPlacements[2].drawStates.batches[0].seasonalTexture = cyanView;
+        view.preparedPlacements[5].drawStates.batches[0].dynamicTexture = magentaView;
+        DiligentLightingParameters reflectionLighting;
+        reflectionLighting.directionalEnabled = true;
+        reflectionLighting.ambientIntensity = 0.3F;
+        reflectionLighting.diffuseIntensity = 0.7F;
+        reflectionLighting.objectToView[12] = 0.25;
+        reflectionLighting.normalTransform[0] = 0.5;
+        const auto renderView = [&](bool instancing, DiligentSceneryPass pass,
+                                    std::size_t& instancedDraws) {
+            context.SetRenderTargets(1, &targetView, depthView,
+                                     RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            const auto results = drawDiligentMapSceneryPreparedPlacementsInView(
+                view, pass, renderer, context, *magentaView, reflectionLighting, instancing,
+                &instancedDraws);
+            std::vector<std::uint8_t> pixels(size * size * 4);
+            const auto image = readback();
+            for (std::size_t row = 0; row < size; ++row) {
+                std::memcpy(pixels.data() + row * size * 4,
+                            static_cast<const std::uint8_t*>(image.pData) + row * image.Stride,
+                            size * 4);
+            }
+            context.UnmapTextureSubresource(staging, 0, 0);
+            return std::pair{results, pixels};
+        };
+        std::size_t scalarDraws = 0;
+        std::size_t instancedDraws = 0;
+        const auto scalar = renderView(false, DiligentSceneryPass::Opaque, scalarDraws);
+        const auto instanced = renderView(true, DiligentSceneryPass::Opaque, instancedDraws);
+        require(instancedDraws == 2 && scalarDraws == 0 && scalar.second == instanced.second &&
+                    scalar.first.size() == placements.size() &&
+                    instanced.first.size() == placements.size(),
+                "Secondary-view opaque instances changed rendering or crossed an ordering barrier");
+        for (std::size_t index = 0; index < placements.size(); ++index) {
+            require(scalar.first[index].motionObjectId == instanced.first[index].motionObjectId &&
+                        scalar.first[index].drawResult->batchesDrawn ==
+                            instanced.first[index].drawResult->batchesDrawn,
+                    "Secondary-view instancing changed placement results or culling");
+        }
+        bool sceneryRendered = false;
+        for (std::size_t pixel = 0; pixel < instanced.second.size(); pixel += 4) {
+            sceneryRendered = sceneryRendered || instanced.second[pixel] != 0 ||
+                              instanced.second[pixel + 1] != 0 || instanced.second[pixel + 2] != 0;
+        }
+        require(sceneryRendered,
+                "Secondary-view instancing fixture rendered no lit scenery");
+        secondVariables.set("scroll", 0.25F);
+        std::size_t splitDraws = 0;
+        const auto split = renderView(true, DiligentSceneryPass::Opaque, splitDraws);
+        std::size_t splitScalarDraws = 0;
+        const auto splitScalar = renderView(false, DiligentSceneryPass::Opaque, splitScalarDraws);
+        require(splitDraws == 0 && split.second == splitScalar.second,
+                "Secondary-view instances merged different runtime material states");
+        secondVariables.set("scroll", 0.0F);
+        view.preparedPlacements[0].drawStates.batches[0].viewBoundsTested = false;
+        view.preparedPlacements[3].drawStates.batches[0].sceneryLodIndex = 99;
+        view.preparedPlacements[4].asset = &noZwriteAsset;
+        std::size_t fallbackDraws = 0;
+        const auto fallback = renderView(true, DiligentSceneryPass::Opaque, fallbackDraws);
+        std::size_t fallbackScalarDraws = 0;
+        const auto fallbackScalar =
+            renderView(false, DiligentSceneryPass::Opaque, fallbackScalarDraws);
+        require(fallbackDraws == 0 && fallback.second == fallbackScalar.second &&
+                    fallback.first[3].drawResult->batchesDrawn == 0 &&
+                    fallback.first[4].drawResult->batchesDrawn == 0 &&
+                    fallback.first[6].drawResult->batchesDrawn == 0,
+                "Secondary-view instances ignored untested bounds, LOD, no-Z-write or culling");
+        view.eligiblePlacementIndices[1] = view.eligiblePlacementIndices[0];
+        for (auto& prepared : view.preparedPlacements) {
+            prepared.drawStates.batches[0].visibilityFade = 0.5F;
+        }
+        std::size_t transparentDraws = 0;
+        const auto transparent = renderView(true, DiligentSceneryPass::Transparent, transparentDraws);
+        std::size_t transparentScalarDraws = 0;
+        const auto transparentScalar =
+            renderView(false, DiligentSceneryPass::Transparent, transparentScalarDraws);
+        require(transparentDraws == 0 && transparent.second == transparentScalar.second,
+                "Secondary-view instancing changed transparent submission ordering");
+    }
     for (auto& vertex : preparedVertices->second) {
         vertex.r = 0.0F;
         vertex.g = 1.0F;

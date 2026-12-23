@@ -67,6 +67,7 @@ endif()
 add_test(NAME OpenBusLoggerProbe.invalid-path COMMAND OpenBusLoggerProbe invalid-path)
 add_test(NAME OpenBusLoggerProbe.write-failure COMMAND OpenBusLoggerProbe write-failure)
 add_test(NAME OpenBusLoggerProbe.trace COMMAND OpenBusLoggerProbe trace)
+add_test(NAME OpenBusLoggerProbe.markers COMMAND OpenBusLoggerProbe markers)
 set_tests_properties(OpenBusLoggerProbe.write-failure PROPERTIES SKIP_RETURN_CODE 77)
 openbus_add_probe(OpenBusVariablesProbe VariablesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusGameControlApiProbe GameControlApiProbe.cpp
@@ -399,6 +400,10 @@ openbus_add_probe(OpenBusReflectionSettingsProbe ReflectionSettingsProbe.cpp
 foreach(mode IN ITEMS default enabled disabled)
     add_test(NAME OpenBusReflectionSettingsProbe.${mode}
         COMMAND OpenBusReflectionSettingsProbe ${mode})
+endforeach()
+foreach(mode IN ITEMS valid invalid unset)
+    add_test(NAME OpenBusReflectionSettingsProbe.overrides-${mode}
+        COMMAND OpenBusReflectionSettingsProbe overrides ${mode})
 endforeach()
 add_test(NAME OpenBusReflectionSettingsProbe.ambient-default
     COMMAND OpenBusReflectionSettingsProbe ambient unset 0.25)

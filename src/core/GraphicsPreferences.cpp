@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 28> keys = {"display.mode",
+constexpr std::array<std::string_view, 29> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -55,7 +55,8 @@ constexpr std::array<std::string_view, 28> keys = {"display.mode",
                                                    "lighting.directional_shadows",
                                                    "lighting.directional_shadow_quality",
                                                    "rendering.panini",
-                                                   "rendering.panini_strength"};
+                                                   "rendering.panini_strength",
+                                                   "reflections.adaptive_quality"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -96,13 +97,14 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         return;
     }
     if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23] ||
-        key == keys[24] || key == keys[26]) {
+        key == keys[24] || key == keys[26] || key == keys[28]) {
         bool* setting = key == keys[5]    ? &preferences.vsync
                         : key == keys[16] ? &preferences.vehicleFrustumCulling
                         : key == keys[17] ? &preferences.generateTextureMipmaps
                         : key == keys[23] ? &preferences.showHelpArrows
                         : key == keys[24] ? &preferences.directionalShadows
-                                          : &preferences.paniniProjection;
+                        : key == keys[26] ? &preferences.paniniProjection
+                                          : &preferences.adaptiveReflectionQuality;
         if (value == "true" || value == "1") {
             *setting = true;
         } else if (value == "false" || value == "0") {
@@ -250,6 +252,8 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         stream << preferences.reflectionInterval;
     if (key == keys[9])
         stream << preferences.reflectionMaxFps;
+    if (key == keys[28])
+        stream << (preferences.adaptiveReflectionQuality ? "true" : "false");
     if (key == keys[10])
         stream << preferences.minimumObjectSizeMainPercent;
     if (key == keys[11])
@@ -461,6 +465,8 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.reflectionInterval = edited.reflectionInterval;
     if (edited.reflectionMaxFps != baseline.reflectionMaxFps)
         disk.reflectionMaxFps = edited.reflectionMaxFps;
+    if (edited.adaptiveReflectionQuality != baseline.adaptiveReflectionQuality)
+        disk.adaptiveReflectionQuality = edited.adaptiveReflectionQuality;
     if (edited.minimumObjectSizeMainPercent != baseline.minimumObjectSizeMainPercent)
         disk.minimumObjectSizeMainPercent = edited.minimumObjectSizeMainPercent;
     if (edited.minimumObjectSizeMirrorsPercent != baseline.minimumObjectSizeMirrorsPercent)

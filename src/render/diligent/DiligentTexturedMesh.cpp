@@ -1321,11 +1321,13 @@ struct DiligentTexturedMesh::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> skinWeights;
     Diligent::Uint32 count = 0;
     Diligent::Uint32 sourceVertexCount = 0;
+    Diligent::Uint32 firstVertex = 0;
     float maximumArrayLayer = 0.0F;
     bool hasValidArrayLayers = true;
     bool skinned = false;
     bool dynamicIndexBuffer = false;
     bool dynamicIndicesInitialized = false;
+    bool sharedVertexRange = false;
     std::vector<std::uint32_t> initialDynamicIndices;
 
     Impl(Diligent::IRenderDevice& renderDevice, std::span<const ModelVertex> source,
@@ -1420,6 +1422,23 @@ struct DiligentTexturedMesh::Impl {
         }
         sourceVertexCount = static_cast<Uint32>(source.size());
         count = static_cast<Uint32>(indexed ? sourceIndices.size() : source.size());
+    }
+
+    Impl(const Impl& shared, Diligent::Uint32 first, std::span<const ModelVertex> source)
+        : device(shared.device), vertices(shared.vertices),
+          count(static_cast<Diligent::Uint32>(source.size())),
+          sourceVertexCount(static_cast<Diligent::Uint32>(source.size())), firstVertex(first),
+          sharedVertexRange(true) {
+        if (shared.indices || shared.skinned || source.empty() || source.size() % 3 != 0 ||
+            first > shared.sourceVertexCount || source.size() > shared.sourceVertexCount - first) {
+            throw std::invalid_argument("Invalid shared Diligent mesh vertex range");
+        }
+        for (const ModelVertex& vertex : source) {
+            if (vertex.layer < 0.0F || std::floor(vertex.layer) != vertex.layer) {
+                hasValidArrayLayers = false;
+            }
+            maximumArrayLayer = std::max(maximumArrayLayer, vertex.layer);
+        }
     }
 };
 
@@ -2042,6 +2061,57 @@ DiligentTexturedMesh::DiligentTexturedMesh(Diligent::IRenderDevice& device,
                                            std::span<const std::uint32_t> indices,
                                            std::span<const HumanVertexWeights> weights)
     : impl_(std::make_unique<Impl>(device, vertices, indices, true, weights, true)) {}
+DiligentTexturedMesh::DiligentTexturedMesh(const DiligentTexturedMesh& shared,
+                                           Diligent::Uint32 firstVertex,
+                                           std::span<const ModelVertex> vertices)
+    : impl_(std::make_unique<Impl>(*shared.impl_, firstVertex, vertices)) {}
+
+std::vector<std::unique_ptr<DiligentTexturedMesh>> DiligentTexturedMesh::createSharedVertexMeshes(
+    Diligent::IRenderDevice& device, std::span<const std::span<const ModelVertex>> vertexLists) {
+    constexpr std::size_t maximumSharedVertices = (64U * 1024U * 1024U) / sizeof(ModelVertex);
+    std::vector<std::unique_ptr<DiligentTexturedMesh>> meshes;
+    meshes.reserve(vertexLists.size());
+    std::size_t begin = 0;
+    while (begin < vertexLists.size()) {
+        std::size_t end = begin;
+        std::size_t count = 0;
+        while (end < vertexLists.size()) {
+            const auto vertices = vertexLists[end];
+            if (vertices.empty() || vertices.size() % 3 != 0) {
+                throw std::invalid_argument("Diligent mesh requires a nonempty triangle list");
+            }
+            if (vertices.size() > maximumSharedVertices - count) {
+                break;
+            }
+            count += vertices.size();
+            ++end;
+        }
+        if (end == begin) {
+            meshes.push_back(std::make_unique<DiligentTexturedMesh>(device, vertexLists[begin]));
+            ++begin;
+            continue;
+        }
+        if (end == begin + 1) {
+            meshes.push_back(std::make_unique<DiligentTexturedMesh>(device, vertexLists[begin]));
+            begin = end;
+            continue;
+        }
+        std::vector<ModelVertex> combined;
+        combined.reserve(count);
+        for (std::size_t index = begin; index < end; ++index) {
+            combined.insert(combined.end(), vertexLists[index].begin(), vertexLists[index].end());
+        }
+        DiligentTexturedMesh shared(device, combined);
+        Diligent::Uint32 first = 0;
+        for (std::size_t index = begin; index < end; ++index) {
+            meshes.push_back(std::unique_ptr<DiligentTexturedMesh>(
+                new DiligentTexturedMesh(shared, first, vertexLists[index])));
+            first += static_cast<Diligent::Uint32>(vertexLists[index].size());
+        }
+        begin = end;
+    }
+    return meshes;
+}
 DiligentTexturedMesh::~DiligentTexturedMesh() = default;
 
 bool DiligentTexturedMesh::isIndexed() const noexcept {
@@ -2432,6 +2502,7 @@ std::size_t DiligentTexturedMeshRenderer::drawOpaqueShadowLayer(
         } else {
             Diligent::DrawAttribs attributes;
             attributes.NumVertices = caster.mesh->impl_->count;
+            attributes.StartVertexLocation = caster.mesh->impl_->firstVertex;
             context.Draw(attributes);
         }
     }
@@ -2507,6 +2578,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
     using namespace Diligent;
     if (mesh.impl_->device.RawPtr() != impl_->device.RawPtr()) {
         throw std::invalid_argument("Diligent mesh belongs to a different device");
+    }
+    if (indirectArgs != nullptr && mesh.impl_->sharedVertexRange) {
+        throw std::invalid_argument("Diligent indirect draws do not support shared vertex ranges");
     }
     if (skin != nullptr && !mesh.impl_->skinWeights) {
         throw std::invalid_argument("Diligent skinned draw requires mesh skin weights");
@@ -3006,6 +3080,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         }
         DrawAttribs attributes;
         attributes.NumVertices = mesh.impl_->count;
+        attributes.StartVertexLocation = mesh.impl_->firstVertex;
         if (!instances.empty()) {
             attributes.NumInstances = static_cast<Uint32>(instances.size());
         }

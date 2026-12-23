@@ -1270,6 +1270,32 @@ struct DiligentOpaqueSceneryBatchGroupKeyHash {
     }
 };
 
+inline DiligentOpaqueSceneryBatchGroupKey makeDiligentOpaqueSceneryBatchGroupKey(
+    const openbus::rendering::DiligentSceneryAsset& asset, std::size_t batchIndex,
+    const openbus::rendering::DiligentSceneryBatch& batch,
+    const openbus::rendering::DiligentSceneryOpaqueDraw& draw, const ::Variables* variables) {
+    const auto runtime =
+        batch.resolveRuntime(variables, draw.weatherBrightness, draw.scheduleVariationSeed,
+                             draw.dayOfWeek, draw.schoolHoliday);
+    DiligentOpaqueSceneryBatchGroupKey key;
+    key.asset = &asset;
+    key.batchIndex = batchIndex;
+    key.seasonalTexture = draw.seasonalTexture;
+    key.dynamicTexture = draw.dynamicTexture;
+    key.textTexture = draw.textTexture;
+    key.weatherBrightness = draw.weatherBrightness;
+    key.visibilityFade = draw.visibilityFade;
+    key.sceneryLodIndex = draw.sceneryLodIndex;
+    key.reverseWinding = draw.reverseWinding;
+    key.selectedItem = runtime.selectedItem;
+    key.lightmapStrength = runtime.lightmapStrength;
+    key.nightmapStrength = runtime.nightmapStrength;
+    key.texcoordOffsetX = runtime.texcoordOffsetX;
+    key.texcoordOffsetY = runtime.texcoordOffsetY;
+    key.alphaScale = runtime.alphaScale;
+    return key;
+}
+
 inline std::uint8_t
 diligentMapSceneryPassMask(openbus::rendering::DiligentSceneryPass pass) noexcept {
     switch (pass) {
@@ -1670,13 +1696,16 @@ inline DiligentMapSceneryPreparedView prepareDiligentMapSceneryPlacements(
     return preparedView;
 }
 
+// Only adjacent, fully visible single-batch opaque placements are instanced. All other
+// submissions retain their original order; the optional counter accumulates issued batches.
 inline std::vector<DiligentMapSceneryPlacementDrawResult>
 drawDiligentMapSceneryPreparedPlacementsInView(
     const DiligentMapSceneryPreparedView& preparedView,
     openbus::rendering::DiligentSceneryPass pass,
     openbus::rendering::DiligentTexturedMeshRenderer& meshes, Diligent::IDeviceContext& context,
     Diligent::ITextureView& fallbackTexture,
-    const openbus::rendering::DiligentLightingParameters& lighting = {}) {
+    const openbus::rendering::DiligentLightingParameters& lighting = {},
+    bool enableOpaqueInstancing = false, std::size_t* instancedDrawCount = nullptr) {
     if (preparedView.preparedPlacements.size() != preparedView.placements.size()) {
         throw std::invalid_argument(
             "Diligent secondary-view prepared states do not match the placement count");
@@ -1689,12 +1718,11 @@ drawDiligentMapSceneryPreparedPlacementsInView(
 
     const auto& placementIndices = preparedView.eligiblePlacementIndices[passIndex];
     results.reserve(placementIndices.size());
-    for (const std::size_t placementIndex : placementIndices) {
+    const auto validatePlacement = [&](std::size_t placementIndex) {
         if (placementIndex >= preparedView.placements.size()) {
             throw std::out_of_range(
                 "Diligent secondary-view prepared placement index is out of range");
         }
-        const DiligentMapSceneryPlacement& placement = preparedView.placements[placementIndex];
         const DiligentMapSceneryPreparedPlacement& prepared =
             preparedView.preparedPlacements[placementIndex];
         if (prepared.status != DiligentMapSceneryPlacementDrawResult::Status::Submitted ||
@@ -1702,12 +1730,101 @@ drawDiligentMapSceneryPreparedPlacementsInView(
             throw std::logic_error(
                 "Diligent secondary-view eligible placement is not ready to draw");
         }
+    };
+    struct InstanceCandidate {
+        DiligentOpaqueSceneryBatchGroupKey key;
+        openbus::rendering::DiligentSceneryOpaqueDraw draw;
+    };
+    const auto instanceDraw = [&](std::size_t placementIndex) -> std::optional<InstanceCandidate> {
+        const auto& placement = preparedView.placements[placementIndex];
+        const auto& prepared = preparedView.preparedPlacements[placementIndex];
+        const auto batches = prepared.asset->batches();
+        if (batches.size() != 1 || !prepared.asset->trees().empty() ||
+            prepared.drawStates.batches.size() != 1 || !prepared.drawStates.trees.empty()) {
+            return std::nullopt;
+        }
+        auto draw = prepared.drawStates.batches.front();
+        const auto& batch = batches.front();
+        const auto& source = batch.source.batch;
+        draw.variables = placement.variables != nullptr ? placement.variables : draw.variables;
+        if (batch.mesh == nullptr || source.noZcheck || source.noZwrite ||
+            (source.alphaMode != 0 && source.alphaMode != 1) || source.textTextureIndex >= 0 ||
+            draw.visibilityFade != 1.0F || !draw.viewBoundsTested || !draw.viewBoundsVisible ||
+            draw.indirectArgsBuffer != nullptr ||
+            (draw.sceneryLodIndex && source.sceneryLodIndex != *draw.sceneryLodIndex) ||
+            (!source.visibilityVariable.empty() &&
+             (draw.variables != nullptr ? draw.variables->get(source.visibilityVariable) : 0.0F) !=
+                 static_cast<float>(source.visibilityValue))) {
+            return std::nullopt;
+        }
+        return InstanceCandidate{
+            makeDiligentOpaqueSceneryBatchGroupKey(*prepared.asset, 0, batch, draw, draw.variables),
+            draw};
+    };
+    for (std::size_t position = 0; position < placementIndices.size();) {
+        const std::size_t placementIndex = placementIndices[position];
+        validatePlacement(placementIndex);
+        const DiligentMapSceneryPlacement& placement = preparedView.placements[placementIndex];
+        const DiligentMapSceneryPreparedPlacement& prepared =
+            preparedView.preparedPlacements[placementIndex];
+        const auto firstDraw =
+            enableOpaqueInstancing && pass == openbus::rendering::DiligentSceneryPass::Opaque
+                ? instanceDraw(placementIndex)
+                : std::nullopt;
+        std::size_t end = position + 1;
+        if (firstDraw) {
+            while (end < placementIndices.size()) {
+                const std::size_t nextIndex = placementIndices[end];
+                validatePlacement(nextIndex);
+                if (preparedView.preparedPlacements[nextIndex].asset != prepared.asset) {
+                    break;
+                }
+                const auto nextDraw = instanceDraw(nextIndex);
+                if (!nextDraw || nextDraw->key != firstDraw->key) {
+                    break;
+                }
+                ++end;
+            }
+        }
+        if (end - position >= 2) {
+            const auto sceneryLighting = openbus::rendering::diligentSceneryLighting(
+                lighting, prepared.asset->noMapLighting());
+            std::vector<openbus::rendering::DiligentMeshInstanceTransform> transforms;
+            transforms.reserve(end - position);
+            for (std::size_t i = position; i < end; ++i) {
+                const auto& instance = preparedView.preparedPlacements[placementIndices[i]];
+                openbus::rendering::DiligentMeshInstanceTransform transform;
+                transform.modelViewProjection = instance.modelViewProjection;
+                transform.previousModelViewProjection = instance.modelViewProjection;
+                // Match the secondary-view scalar path's supplied lighting matrices exactly.
+                transform.objectToView = sceneryLighting.objectToView;
+                transform.normalTransform = sceneryLighting.normalTransform;
+                transforms.push_back(transform);
+            }
+            if (prepared.asset->batches().front().drawOpaqueInstanced(
+                    meshes, context, fallbackTexture, transforms, firstDraw->draw,
+                    sceneryLighting)) {
+                if (instancedDrawCount != nullptr) {
+                    ++*instancedDrawCount;
+                }
+                for (std::size_t i = position; i < end; ++i) {
+                    openbus::rendering::DiligentSceneryDrawResult drawResult;
+                    drawResult.batchesDrawn = 1;
+                    results.push_back({preparedView.placements[placementIndices[i]].motionObjectId,
+                                       DiligentMapSceneryPlacementDrawResult::Status::Submitted,
+                                       drawResult});
+                }
+                position = end;
+                continue;
+            }
+        }
         const auto drawResult = drawDiligentMapSceneryInView(
             *prepared.asset, pass, meshes, context, fallbackTexture, prepared.modelViewProjection,
             prepared.modelView, preparedView.viewFrustum, prepared.drawStates.batches,
             prepared.drawStates.trees, lighting, placement.variables);
         results.push_back({placement.motionObjectId,
                            DiligentMapSceneryPlacementDrawResult::Status::Submitted, drawResult});
+        ++position;
     }
     return results;
 }
@@ -1793,25 +1910,8 @@ inline std::vector<DiligentMapSceneryPlacementDrawResult> drawDiligentMapScenery
                 if (source.noZcheck) {
                     continue;
                 }
-                const auto runtime = batch.resolveRuntime(selectedVariables, draw.weatherBrightness,
-                                                          draw.scheduleVariationSeed,
-                                                          draw.dayOfWeek, draw.schoolHoliday);
-                DiligentOpaqueSceneryBatchGroupKey key;
-                key.asset = prepared.asset;
-                key.batchIndex = batchIndex;
-                key.seasonalTexture = draw.seasonalTexture;
-                key.dynamicTexture = draw.dynamicTexture;
-                key.textTexture = draw.textTexture;
-                key.weatherBrightness = draw.weatherBrightness;
-                key.visibilityFade = draw.visibilityFade;
-                key.sceneryLodIndex = draw.sceneryLodIndex;
-                key.reverseWinding = draw.reverseWinding;
-                key.selectedItem = runtime.selectedItem;
-                key.lightmapStrength = runtime.lightmapStrength;
-                key.nightmapStrength = runtime.nightmapStrength;
-                key.texcoordOffsetX = runtime.texcoordOffsetX;
-                key.texcoordOffsetY = runtime.texcoordOffsetY;
-                key.alphaScale = runtime.alphaScale;
+                const auto key = makeDiligentOpaqueSceneryBatchGroupKey(
+                    *prepared.asset, batchIndex, batch, draw, selectedVariables);
                 const auto [entry, inserted] =
                     opaqueBatchGroupLookup.emplace(key, opaqueBatchGroups.size());
                 if (inserted) {

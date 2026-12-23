@@ -145,19 +145,6 @@ prepareDiligentVehicleAssets(std::span<Vehicle* const> vehicles,
     std::span<const openbus::rendering::DiligentVehicleMaterialOverride> materialOverrides,
     const openbus::rendering::DiligentLightingParameters& lighting = {});
 
-// Submits a vehicle into an auxiliary view such as a reflection. This uses the supplied
-// view/projection for animation transforms and culling, and intentionally does not write
-// main-view motion history.
-[[nodiscard]] bool drawDiligentVehicleInView(
-    Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
-    openbus::rendering::DiligentTexturedMeshRenderer& meshRenderer,
-    Diligent::ITextureView& fallbackTexture, const openbus::rendering::Matrix4& modelView,
-    const openbus::rendering::Matrix4& projection, openbus::rendering::ViewpointContext context,
-    const openbus::rendering::DiligentLightingParameters& lighting = {},
-    const openbus::rendering::Matrix4* groundShadowTransform = nullptr,
-    openbus::rendering::DiligentVehicleRenderPass pass =
-        openbus::rendering::DiligentVehicleRenderPass::All);
-
 [[nodiscard]] std::size_t drawDiligentVehicleShadowLayer(
     openbus::rendering::DiligentFrameRenderer& frameRenderer,
     const openbus::rendering::DiligentVehicleAsset& asset, Diligent::Uint32 lightIndex,

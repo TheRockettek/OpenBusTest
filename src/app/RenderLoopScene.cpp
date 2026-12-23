@@ -33,9 +33,46 @@
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <iostream>
 #include <numbers>
 #include <utility>
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+namespace {
+
+std::optional<double> reflectionDisplayRefreshRate(GLFWwindow* window) {
+    GLFWmonitor* monitor = glfwGetWindowMonitor(window);
+    if (monitor == nullptr) {
+        int x = 0;
+        int y = 0;
+        int width = 0;
+        int height = 0;
+        glfwGetWindowPos(window, &x, &y);
+        glfwGetWindowSize(window, &width, &height);
+        const int centerX = x + width / 2;
+        const int centerY = y + height / 2;
+        int monitorCount = 0;
+        GLFWmonitor** monitors = glfwGetMonitors(&monitorCount);
+        for (int index = 0; index < monitorCount; ++index) {
+            const GLFWvidmode* mode = glfwGetVideoMode(monitors[index]);
+            int monitorX = 0;
+            int monitorY = 0;
+            glfwGetMonitorPos(monitors[index], &monitorX, &monitorY);
+            if (mode != nullptr && centerX >= monitorX && centerX < monitorX + mode->width &&
+                centerY >= monitorY && centerY < monitorY + mode->height) {
+                monitor = monitors[index];
+                break;
+            }
+        }
+    }
+    const GLFWvidmode* mode = monitor != nullptr ? glfwGetVideoMode(monitor) : nullptr;
+    if (mode == nullptr || mode->refreshRate <= 0) {
+        return std::nullopt;
+    }
+    return static_cast<double>(mode->refreshRate);
+}
+
+} // namespace
+
 struct RenderLoop::DiligentDirectionalShadowRefresh {
     struct ScenerySource {
         openbus::app::DiligentMapSceneryPlacement placement;
@@ -206,6 +243,10 @@ void RenderLoop::prepareDiligentSceneAssets(const BusSimulation& simulation) {
 
 void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World& world) {
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    static const bool mirrorSceneryInstancing = openbus::rendering::parseEnabledFlag(
+        openbus::getEnvironment("OPENBUS_MIRROR_SCENERY_INSTANCING"));
+    static const bool mirrorSceneryInstancingDiagnostics = openbus::rendering::parseEnabledFlag(
+        openbus::getEnvironment("OPENBUS_MIRROR_SCENERY_INSTANCING_DIAGNOSTICS"));
     openbus::rendering::TraceScope sceneTrace("render", "RenderLoop::drawDiligentScene.total");
     auto* diligentRenderer =
         dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
@@ -355,8 +396,50 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
     reflectionTargetSizes.reserve(vehicleCameras_.size());
     std::vector<bool> reflectionTargetNeeded;
     reflectionTargetNeeded.reserve(vehicleCameras_.size());
-    const auto reflectionTargetSize =
-        static_cast<Diligent::Uint32>(graphicsPreferences_.values.reflectionSize);
+    const int maximumReflectionSize =
+        openbus::rendering::configuredReflectionSize(graphicsPreferences_.values.reflectionSize);
+    const auto userReflectionInterval =
+        static_cast<std::uint64_t>(openbus::rendering::configuredReflectionInterval(
+            graphicsPreferences_.values.reflectionInterval));
+    const double userReflectionMaxFps = openbus::rendering::configuredReflectionMaxFps(
+        graphicsPreferences_.values.reflectionMaxFps);
+    const bool adaptiveRequested = openbus::rendering::configuredAdaptiveReflectionQuality(
+        graphicsPreferences_.values.adaptiveReflectionQuality);
+    const auto displayRefreshRate = reflectionDisplayRefreshRate(window_);
+    static bool warnedMissingRefreshRate = false;
+    if (adaptiveRequested && !displayRefreshRate && !warnedMissingRefreshRate) {
+        gameLog.Warning("Adaptive reflections disabled: display refresh rate is unavailable");
+        warnedMissingRefreshRate = true;
+    }
+    double targetFps = displayRefreshRate.value_or(0.0);
+    if (frameTiming_.frameRateCap() > 0.0 && targetFps > 0.0) {
+        targetFps = std::min(targetFps, frameTiming_.frameRateCap());
+    }
+    const auto reflectionDecision = adaptiveReflectionQuality_.update(
+        glfwGetTime(), frameTiming_.averageRenderFps(), targetFps,
+        adaptiveRequested && displayRefreshRate.has_value(), maximumReflectionSize,
+        userReflectionInterval, userReflectionMaxFps);
+    if (!reflectionQualityDecision_ || *reflectionQualityDecision_ != reflectionDecision) {
+        const std::string inputs = "size=" + std::to_string(maximumReflectionSize) +
+                                   " interval=" + std::to_string(userReflectionInterval) +
+                                   " max_fps=" + std::to_string(userReflectionMaxFps) +
+                                   " adaptive=" + (adaptiveRequested ? "true" : "false") +
+                                   " adaptive_available=" + (displayRefreshRate ? "true" : "false");
+        const std::string quality =
+            "frame=" + std::to_string(diligentFrameId_ + 1) +
+            " size=" + std::to_string(reflectionDecision.size) +
+            " interval=" + std::to_string(reflectionDecision.interval) +
+            " staggered=" + (reflectionDecision.stagger ? "true" : "false") +
+            " reduced=" + (reflectionDecision.reduced ? "true" : "false");
+        gameLog.Log("Reflection scheduling inputs: " + inputs);
+        gameLog.Log("Effective reflection quality: " + quality);
+        if (openbus::rendering::parseEnabledFlag(openbus::getEnvironment("OPENBUS_BENCHMARK"))) {
+            Logger::Marker("BENCHMARK_REFLECTION_INPUTS " + inputs);
+            Logger::Marker("BENCHMARK_REFLECTION_QUALITY " + quality);
+        }
+        reflectionQualityDecision_ = reflectionDecision;
+    }
+    const auto reflectionTargetSize = static_cast<Diligent::Uint32>(reflectionDecision.size);
     std::size_t reflectionIndex = 0;
     for (const VehicleCamera& cameraDefinition : vehicleCameras_) {
         if (cameraDefinition.kind != VehicleCameraKind::Reflexion &&
@@ -380,13 +463,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         reflectionTargetNeeded.push_back(needed);
         ++reflectionIndex;
     }
+    reflectionPreviouslyNeeded_.resize(reflectionTargetNeeded.size(), false);
     reflectionRequirementsTrace.finish();
     openbus::rendering::TraceScope reflectionTargetConfigurationTrace(
         "render", "RenderLoop::drawDiligentScene.configureReflections.configureTargets");
-    diligentRenderer->configureReflectionTargets(
-        reflectionTargetSizes,
-        static_cast<std::uint64_t>(graphicsPreferences_.values.reflectionInterval),
-        graphicsPreferences_.values.reflectionMaxFps);
+    diligentRenderer->configureReflectionTargets(reflectionTargetSizes, reflectionDecision.interval,
+                                                 userReflectionMaxFps, reflectionDecision.stagger);
     reflectionTargetConfigurationTrace.finish();
     reflectionSetupTrace.finish();
 
@@ -2040,6 +2122,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 }
 
                 const bool needed = reflectionTargetNeeded.at(reflectionIndex);
+                const bool becameNeeded = needed && !reflectionPreviouslyNeeded_[reflectionIndex];
+                reflectionPreviouslyNeeded_[reflectionIndex] = needed;
                 if (needed || mirrorDebugView_) {
                     const int reflectionWidth =
                         static_cast<int>(reflectionTargetSizes.at(reflectionIndex));
@@ -2048,6 +2132,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         reflectionIndex, frameId, true,
                         [&](openbus::rendering::DiligentReflectionTarget&,
                             openbus::rendering::DiligentTexturedMeshRenderer& reflectionMeshes) {
+                            openbus::rendering::TraceScope reflectionTargetTrace(
+                                "render", "RenderLoop::drawDiligentScene.reflections.target");
                             const int previousCameraView = cameraView_;
                             const int previousFramebufferWidth = framebufferWidth_;
                             const int previousFramebufferHeight = framebufferHeight_;
@@ -2160,14 +2246,28 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::Terrain);
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::OpaqueRoads);
                                 drawMapTilePass(openbus::app::DiligentMapTileViewPass::CutoutRoads);
+                                std::size_t instancedSceneryDraws = 0;
                                 static_cast<void>(
                                     openbus::app::drawDiligentMapSceneryPreparedPlacementsInView(
                                         preparedReflectionMapScenery,
                                         openbus::rendering::DiligentSceneryPass::Opaque,
                                         reflectionMeshes, reflectionContext, fallbackTexture,
-                                        reflectionEnvironment.lighting));
-                                std::vector<Vehicle*> reflectionVehicles;
-                                reflectionVehicles.reserve(vehicles_.size());
+                                        reflectionEnvironment.lighting, mirrorSceneryInstancing,
+                                        mirrorSceneryInstancingDiagnostics ? &instancedSceneryDraws
+                                                                           : nullptr));
+                                if (mirrorSceneryInstancingDiagnostics) {
+                                    Logger::Marker(
+                                        "MIRROR_SCENERY_INSTANCING frame=" +
+                                        std::to_string(frameId) +
+                                        " enabled=" + (mirrorSceneryInstancing ? "true" : "false") +
+                                        " draws=" + std::to_string(instancedSceneryDraws));
+                                }
+                                openbus::rendering::TraceScope reflectionVehiclePreparationTrace(
+                                    "render",
+                                    "RenderLoop::drawDiligentScene.reflections.prepareVehicles");
+                                std::vector<openbus::app::vehicle::DiligentVehicleSceneDrawState>
+                                    reflectionVehicleDrawStates;
+                                reflectionVehicleDrawStates.reserve(vehicles_.size());
                                 for (const std::unique_ptr<Vehicle>& vehicle : vehicles_) {
                                     if (vehicle->mapTrafficRouteFinished ||
                                         (vehicle->followsMapTrafficRoute &&
@@ -2178,52 +2278,52 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                             vehicle->diligentAssetGeneration)) {
                                         continue;
                                     }
-                                    reflectionVehicles.push_back(vehicle.get());
+                                    const auto viewpoint =
+                                        vehicle.get() == playerVehicle_
+                                            ? openbus::rendering::ViewpointContext::PlayerReflection
+                                            : openbus::rendering::ViewpointContext::NonPlayer;
+                                    const Matrix4 worldTransform = vehicleWorldTransform(*vehicle);
+                                    const auto groundShadowState = std::find_if(
+                                        vehicleDrawStates.begin(), vehicleDrawStates.end(),
+                                        [&vehicle](const auto& state) {
+                                            return state.vehicleObjectId == vehicle->motionObjectId;
+                                        });
+                                    const Matrix4 groundShadowTransform =
+                                        groundShadowState != vehicleDrawStates.end()
+                                            ? groundShadowState->groundShadowTransform
+                                            : vehicleGroundShadowTransform(*vehicle,
+                                                                           worldTransform);
+                                    auto preparation =
+                                        openbus::app::vehicle::prepareDiligentVehicleViewDraw(
+                                            *vehicle, renderer,
+                                            openbus::rendering::multiplyMatrix4(reflectionView,
+                                                                                worldTransform),
+                                            reflectionProjection, viewpoint,
+                                            reflectionEnvironment.lighting, &groundShadowTransform);
+                                    if (preparation.drawState.has_value()) {
+                                        reflectionVehicleDrawStates.push_back(
+                                            std::move(*preparation.drawState));
+                                    }
                                 }
+                                const auto reflectionVehiclePlans =
+                                    openbus::app::vehicle::prepareDiligentVehicleScenePasses(
+                                        reflectionVehicleDrawStates, renderer);
+                                reflectionVehiclePreparationTrace.finish();
                                 const auto drawReflectionVehiclePass = [&](auto pass) {
-                                    std::vector<Vehicle*> order = reflectionVehicles;
-                                    if (pass == openbus::rendering::DiligentVehicleRenderPass::
-                                                    Transparent) {
-                                        std::stable_sort(
-                                            order.begin(), order.end(),
-                                            [&reflectionView, &vehicleWorldTransform](
-                                                const Vehicle* first, const Vehicle* second) {
-                                                return openbus::rendering::multiplyMatrix4(
-                                                           reflectionView,
-                                                           vehicleWorldTransform(*first))[14] <
-                                                       openbus::rendering::multiplyMatrix4(
-                                                           reflectionView,
-                                                           vehicleWorldTransform(*second))[14];
-                                            });
-                                    }
-                                    for (Vehicle* vehicle : order) {
-                                        const auto viewpoint =
-                                            vehicle == playerVehicle_
-                                                ? openbus::rendering::ViewpointContext::
-                                                      PlayerReflection
-                                                : openbus::rendering::ViewpointContext::NonPlayer;
-                                        const auto groundShadowState = std::find_if(
-                                            vehicleDrawStates.begin(), vehicleDrawStates.end(),
-                                            [vehicle](const auto& state) {
-                                                return state.vehicleObjectId ==
-                                                       vehicle->motionObjectId;
-                                            });
-                                        const Matrix4 groundShadowTransform =
-                                            groundShadowState != vehicleDrawStates.end()
-                                                ? groundShadowState->groundShadowTransform
-                                                : vehicleGroundShadowTransform(
-                                                      *vehicle, vehicleWorldTransform(*vehicle));
-                                        static_cast<void>(
-                                            openbus::app::vehicle::drawDiligentVehicleInView(
-                                                *vehicle, renderer, reflectionMeshes,
-                                                fallbackTexture,
-                                                openbus::rendering::multiplyMatrix4(
-                                                    reflectionView,
-                                                    vehicleWorldTransform(*vehicle)),
-                                                reflectionProjection, viewpoint,
-                                                reflectionEnvironment.lighting,
-                                                &groundShadowTransform, pass));
-                                    }
+                                    using Pass = openbus::rendering::DiligentVehicleRenderPass;
+                                    const char* traceName =
+                                        pass == Pass::Opaque ? "RenderLoop::drawDiligentScene."
+                                                               "reflections.vehiclesOpaque"
+                                        : pass == Pass::NearOpaqueDepth
+                                            ? "RenderLoop::drawDiligentScene.reflections."
+                                              "vehiclesNearOpaqueDepth"
+                                            : "RenderLoop::drawDiligentScene.reflections."
+                                              "vehiclesTransparent";
+                                    openbus::rendering::TraceScope trace("render", traceName);
+                                    static_cast<void>(
+                                        openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                                            reflectionVehicleDrawStates, renderer, reflectionMeshes,
+                                            fallbackTexture, pass, reflectionVehiclePlans));
                                 };
                                 drawReflectionVehiclePass(
                                     openbus::rendering::DiligentVehicleRenderPass::Opaque);
@@ -2295,7 +2395,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                             }
                             restoreCameraState();
                         },
-                        environment.clearColor, mirrorDebugView_));
+                        environment.clearColor, mirrorDebugView_, becameNeeded));
                 }
                 ++reflectionIndex;
             }
@@ -2341,6 +2441,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 renderer, sceneryUpdate.placements, mainMapSceneryPasses, view, {},
                 weatherBrightness, mainViewMinimumObjectViewportFraction_,
                 sceneryUpdate.resolvedAssets, nullptr, dayOfWeek, false);
+            const auto mainVehiclePlans = openbus::app::vehicle::prepareDiligentVehicleScenePasses(
+                vehicleDrawStates, renderer);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(
@@ -2359,7 +2461,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 "render", "RenderLoop::drawDiligentScene.opaque.vehicles");
             static_cast<void>(openbus::app::vehicle::drawDiligentVehicleScenePass(
                 vehicleDrawStates, renderer, fallbackTexture,
-                openbus::rendering::DiligentVehicleRenderPass::Opaque));
+                openbus::rendering::DiligentVehicleRenderPass::Opaque, mainVehiclePlans));
             opaqueVehiclesTrace.finish();
             openbus::rendering::TraceScope opaqueHumansTrace(
                 "render", "RenderLoop::drawDiligentScene.opaque.humans");
@@ -2371,7 +2473,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 "render", "RenderLoop::drawDiligentScene.opaque.vehicleNearOpaqueDepth");
             static_cast<void>(openbus::app::vehicle::drawDiligentVehicleScenePass(
                 vehicleDrawStates, renderer, fallbackTexture,
-                openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth));
+                openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth, mainVehiclePlans));
             vehicleNearOpaqueDepthTrace.finish();
             openbus::app::prepareDiligentMapSceneryIndirectArguments(renderer,
                                                                      preparedMainMapScenery);
@@ -2402,7 +2504,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 "render", "RenderLoop::drawDiligentScene.transparent.vehicles");
             static_cast<void>(openbus::app::vehicle::drawDiligentVehicleScenePass(
                 vehicleDrawStates, renderer, fallbackTexture,
-                openbus::rendering::DiligentVehicleRenderPass::Transparent));
+                openbus::rendering::DiligentVehicleRenderPass::Transparent, mainVehiclePlans));
             transparentVehiclesTrace.finish();
             openbus::rendering::TraceScope transparentHumansTrace(
                 "render", "RenderLoop::drawDiligentScene.transparent.humans");

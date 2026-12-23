@@ -1,6 +1,7 @@
 #pragma once
 
 #include "core/BusTypes.h"
+#include "app/AdaptiveReflectionQuality.h"
 #include "app/FrameTiming.h"
 #include "app/ScriptTickScheduler.h"
 #include "app/MetarStationUi.h"
@@ -181,6 +182,9 @@ class RenderLoop {
     RenderBenchmarkInput setBenchmarkFrame(RenderBenchmarkPhase phase, int frameInPhase,
                                            int phaseFrameCount);
     [[nodiscard]] bool benchmarkGpuTimingSupported() const noexcept;
+    [[nodiscard]] std::uint64_t benchmarkLastFrameId() const noexcept {
+        return diligentFrameId_;
+    }
     // Bracket scene drawing inside beginFrame/endFrame; consuming a sample waits for the GPU.
     void beginBenchmarkGpuFrameTiming();
     void endBenchmarkGpuFrameTiming();
@@ -592,6 +596,9 @@ class RenderLoop {
     double viewLookPitch_ = 0.0;
     double lastStatsTitleTime_ = 0.0;
     openbus::app::FrameTiming frameTiming_;
+    openbus::app::AdaptiveReflectionQuality adaptiveReflectionQuality_;
+    std::optional<openbus::app::AdaptiveReflectionDecision> reflectionQualityDecision_;
+    std::vector<bool> reflectionPreviouslyNeeded_;
     openbus::rendering::MotionHistory diligentMotionHistory_;
     std::uint64_t diligentFrameId_ = 0;
     double cameraDistance_ = 24.0;

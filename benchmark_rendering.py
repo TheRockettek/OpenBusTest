@@ -31,6 +31,7 @@ FRAME_SCOPES = (
     "RenderLoop::drawDiligentScene",
     "RenderLoop::drawDiligentScene.total",
     "RenderLoop::drawDiligentScene.reflections",
+    "RenderLoop::drawDiligentScene.reflections.target",
     "RenderLoop::drawDiligentScene.mainComposition",
     "RenderLoop::drawDiligentScene.opaquePasses",
     "RenderLoop::drawDiligentScene.transparentPasses",
@@ -42,6 +43,7 @@ FRAME_SCOPES = (
     "RenderLoop::updateScripts",
     "DiligentFrameRenderer::renderFrame",
     "DiligentFrameRenderer::renderFrame.sceneCallback",
+    "DiligentFrameRenderer::endFrame.present",
     "Vehicle::pickClickable",
 )
 @dataclass
@@ -62,6 +64,8 @@ class TraceSummary:
     rows: list[dict[str, Any]]
     frame_rows: list[dict[str, Any]]
     frame_times_ms: list[float]
+    reflection_frame_times_ms: list[float]
+    reflection_update_count: int
     measurement_ms: float
     frame_count: int
     phase_repeat_count: int
@@ -178,6 +182,8 @@ def summarize_trace(
     summary_rows: list[dict[str, Any]] = []
     frame_rows: list[dict[str, Any]] = []
     frame_times_ms: list[float] = []
+    reflection_frame_times_ms: list[float] = []
+    reflection_update_count = 0
     framebuffer_width, framebuffer_height = parse_resolution(framebuffer_resolution)
     framebuffer_matches_requested = (framebuffer_width, framebuffer_height) == parse_resolution(
         requested_resolution
@@ -292,8 +298,13 @@ def summarize_trace(
             frame_event_starts = thread_event_starts.get(frame.thread, [])
             first_event = bisect_left(frame_event_starts, frame.start_us)
             after_last_event = bisect_left(frame_event_starts, frame.end_us)
+            reflection_us = 0.0
             for event in frame_thread_events[first_event:after_last_event]:
                 if event.name in FRAME_SCOPES and event.end_us <= frame.end_us:
+                    if event.name == "RenderLoop::drawDiligentScene.reflections":
+                        reflection_us += event.duration_us
+                    elif event.name == "RenderLoop::drawDiligentScene.reflections.target":
+                        reflection_update_count += 1
                     frame_rows.append(
                         {
                             **frame_metadata,
@@ -303,6 +314,7 @@ def summarize_trace(
                             "SelfMs": round(event.self_us / 1000.0, 4),
                         }
                     )
+            reflection_frame_times_ms.append(reflection_us / 1000.0)
 
     frame_count = sum(
         event.category == "frame" and event.name == "main" for event in measured_events
@@ -314,6 +326,8 @@ def summarize_trace(
         rows=summary_rows,
         frame_rows=frame_rows,
         frame_times_ms=frame_times_ms,
+        reflection_frame_times_ms=reflection_frame_times_ms,
+        reflection_update_count=reflection_update_count,
         measurement_ms=round(measurement.duration_us / 1000.0, 3),
         frame_count=frame_count,
         phase_repeat_count=next(iter(repeat_counts)),
@@ -325,6 +339,60 @@ def summarize_trace(
 def parse_log_value(pattern: str, log_text: str, default: str = "") -> str:
     match = re.search(pattern, log_text)
     return match.group(1) if match else default
+
+
+def verify_reflection_settings(
+    log_text: str, size: int, interval: int, max_fps: float, adaptive: bool
+) -> str:
+    match = re.search(
+        r"BENCHMARK_REFLECTION_INPUTS size=(\d+) interval=(\d+) "
+        r"max_fps=([0-9.]+) adaptive=(true|false) adaptive_available=(true|false)",
+        log_text,
+    )
+    if match is None:
+        raise RuntimeError("Renderer did not report effective reflection inputs; rebuild OpenBus.")
+    actual_size, actual_interval, actual_fps, actual_adaptive, available = match.groups()
+    if (
+        int(actual_size) != size
+        or int(actual_interval) != interval
+        or not math.isclose(float(actual_fps), max_fps, rel_tol=1e-6, abs_tol=1e-6)
+        or (actual_adaptive == "true") != adaptive
+        or (adaptive and available != "true")
+    ):
+        raise RuntimeError("Renderer reflection settings do not match the benchmark request.")
+    transitions = re.findall(
+        r"BENCHMARK_REFLECTION_QUALITY (frame=\d+ size=\d+ interval=\d+ "
+        r"staggered=(?:true|false) reduced=(?:true|false))",
+        log_text,
+    )
+    if not transitions:
+        raise RuntimeError("Renderer did not report effective reflection quality.")
+    return "; ".join(transitions)
+
+
+def measurement_frame_range(log_text: str, expected_frames: int) -> str:
+    match = re.search(r"BENCHMARK_MEASUREMENT_FRAMES first=(\d+) last=(\d+)", log_text)
+    if match is None:
+        raise RuntimeError("Renderer did not report measurement frame boundaries.")
+    first, last = map(int, match.groups())
+    if first < 1 or last - first + 1 != expected_frames:
+        raise RuntimeError("Renderer measurement frame boundaries are not contiguous.")
+    return f"{first}-{last}"
+
+
+def reflection_target_publications(log_text: str) -> str:
+    publications = re.findall(
+        r"BENCHMARK_REFLECTION_PUBLISHED (frame=\d+ index=\d+ size=\d+)", log_text
+    )
+    return "; ".join(publications)
+
+
+def verify_vehicle_buffer_settings(log_text: str, shared: bool) -> None:
+    settings = re.findall(r"BENCHMARK_VEHICLE_BUFFERS shared=(true|false) batches=(\d+)", log_text)
+    if not settings or any((enabled == "true") != shared for enabled, _ in settings):
+        raise RuntimeError("Renderer vehicle buffer settings do not match the benchmark request.")
+    if shared and not any(int(count) > 1 for _, count in settings):
+        raise RuntimeError("Benchmark did not load a multi-batch vehicle for shared buffers.")
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]], fieldnames: list[str]) -> None:
@@ -355,6 +423,7 @@ def summarize_frame_times(values: list[float]) -> dict[str, float]:
         raise ValueError("cannot summarize an empty frame-timing set")
     return {
         "AverageFrameTimeMs": round(sum(values) / len(values), 4),
+        "P50FrameTimeMs": round(percentile(values, 0.50), 4),
         "P90FrameTimeMs": round(percentile(values, 0.90), 4),
         "P95FrameTimeMs": round(percentile(values, 0.95), 4),
     }
@@ -422,6 +491,17 @@ def build_parser() -> argparse.ArgumentParser:
         help="render reflections once every N frames",
     )
     parser.add_argument(
+        "--reflection-max-fps",
+        type=float,
+        default=0.0,
+        help="reflection update cap (0 disables it; otherwise 1-1000)",
+    )
+    parser.add_argument(
+        "--adaptive-reflections",
+        action="store_true",
+        help="enable adaptive reflection quality (fixed quality is the benchmark default)",
+    )
+    parser.add_argument(
         "--texture-scale",
         type=float,
         default=1.0,
@@ -433,6 +513,11 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_false",
         default=True,
         help="disable experimental vehicle material batching",
+    )
+    parser.add_argument(
+        "--shared-vehicle-buffers",
+        action="store_true",
+        help="enable experimental shared vertex buffers for vehicle batches",
     )
     parser.add_argument(
         "--force-vehicle-spotlights",
@@ -464,8 +549,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
         raise ValueError("--phase-repeats must be between 1 and 100")
     if not 1 <= args.ready_timeout_seconds <= 3600:
         raise ValueError("--ready-timeout-seconds must be between 1 and 3600")
-    if args.reflection_interval < 1:
-        raise ValueError("--reflection-interval must be at least 1")
+    if not 1 <= args.reflection_interval <= 10_000:
+        raise ValueError("--reflection-interval must be between 1 and 10000")
+    if not math.isfinite(args.reflection_max_fps) or not (
+        args.reflection_max_fps == 0.0 or 1.0 <= args.reflection_max_fps <= 1000.0
+    ):
+        raise ValueError("--reflection-max-fps must be 0 or between 1 and 1000")
     if not math.isfinite(args.texture_scale) or not 0.25 <= args.texture_scale <= 1.0:
         raise ValueError("--texture-scale must be between 0.25 and 1.0")
     if bool(args.ai_bus_config) != bool(args.ai_model_config):
@@ -478,6 +567,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
         args.ai_count if args.ai_count is not None else (1 if args.ai_bus_config else 0)
     )
     benchmark_settings = {
+        "ReflectionMaxFps": args.reflection_max_fps,
+        "AdaptiveReflections": args.adaptive_reflections,
+        "SharedVehicleBuffers": args.shared_vehicle_buffers,
+        "ReflectionEffectiveQualities": "",
+        "ReflectionMeasurementFrames": "",
+        "ReflectionTargetPublications": "",
         "ForceVehicleSpotlights": args.force_vehicle_spotlights,
         "TraceMinDurationUs": args.trace_min_duration_us,
         "ConfiguredAiVehicleCount": configured_ai_count,
@@ -533,6 +628,9 @@ def run_benchmark(args: argparse.Namespace) -> int:
     warmup_max = warmup_min + int(warmup_remainder > 0)
 
     for run_order, (resolution, width, height, run_number) in enumerate(run_cases, start=1):
+        benchmark_settings["ReflectionEffectiveQualities"] = ""
+        benchmark_settings["ReflectionMeasurementFrames"] = ""
+        benchmark_settings["ReflectionTargetPublications"] = ""
         case_name = f"{resolution}_run{run_number:02d}"
         trace_path = output_path / f"trace_{case_name}.json"
         log_path = output_path / f"log_{case_name}.txt"
@@ -569,12 +667,14 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 "OPENBUS_REFLECTION_TRANSPARENT": "0",
                 "OPENBUS_REFLECTION_INTERVAL": str(args.reflection_interval),
                 "OPENBUS_REFLECTION_SIZE": str(args.reflection_size),
+                "OPENBUS_REFLECTION_MAX_FPS": str(args.reflection_max_fps),
+                "OPENBUS_REFLECTION_ADAPTIVE": "1" if args.adaptive_reflections else "0",
                 "OPENBUS_TEXTURE_SCALE": str(args.texture_scale),
                 "OPENBUS_MATERIAL_BATCHING": "1" if args.material_batching else "0",
+                "OPENBUS_SHARED_VEHICLE_BUFFERS": "1" if args.shared_vehicle_buffers else "0",
             }
         )
         environment.pop("OPENBUS_CAPTURE_VIEWS", None)
-        environment.pop("OPENBUS_REFLECTION_MAX_FPS", None)
         environment.pop("OPENBUS_AI_BUS_CONFIG", None)
         environment.pop("OPENBUS_AI_MODEL_CONFIG", None)
         environment.pop("OPENBUS_AI_COUNT", None)
@@ -670,8 +770,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     "PhaseRepeats": args.phase_repeats,
                     "MeasuredFrameCount": "",
                     "AverageFrameTimeMs": "",
+                    "P50FrameTimeMs": "",
                     "P90FrameTimeMs": "",
                     "P95FrameTimeMs": "",
+                    "AverageReflectionCpuMs": "",
+                    "P50ReflectionCpuMs": "",
+                    "ReflectionUpdateCount": "",
                     "MeasurementMs": "",
                     "MeasuredTraceEventCount": "",
                     "TraceEventCount": "",
@@ -699,8 +803,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     "SkipReason": skip_note,
                     "FrameCount": 0,
                     "AverageFrameTimeMs": "",
+                    "P50FrameTimeMs": "",
                     "P90FrameTimeMs": "",
                     "P95FrameTimeMs": "",
+                    "AverageReflectionCpuMs": "",
+                    "P50ReflectionCpuMs": "",
+                    "ReflectionUpdateCount": "",
                     "TraceFile": str(trace_path),
                 }
             )
@@ -708,6 +816,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
         if skipped_reason:
             raise RuntimeError(f"OpenBus skipped an exact-resolution run: {log_path}")
 
+        benchmark_settings["ReflectionEffectiveQualities"] = verify_reflection_settings(
+            log_text, args.reflection_size, args.reflection_interval,
+            args.reflection_max_fps, args.adaptive_reflections,
+        )
+        benchmark_settings["ReflectionTargetPublications"] = reflection_target_publications(log_text)
+        verify_vehicle_buffer_settings(log_text, args.shared_vehicle_buffers)
         click_target = "found" if "BENCHMARK_CLICK_TARGET=found" in log_text else "none"
         if click_target == "none":
             warnings.warn(
@@ -738,12 +852,23 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 f"Trace contains {trace_summary.frame_count} measured frames, expected "
                 f"{expected_frame_count}: {trace_path}"
             )
+        benchmark_settings["ReflectionMeasurementFrames"] = measurement_frame_range(
+            log_text, expected_frame_count
+        )
         frame_statistics = summarize_frame_times(trace_summary.frame_times_ms)
         if len(trace_summary.frame_times_ms) != trace_summary.frame_count:
             raise RuntimeError(
                 f"Trace contains {len(trace_summary.frame_times_ms)} main frame timings but "
                 f"reports {trace_summary.frame_count} measured frames: {trace_path}"
             )
+        reflection_times = trace_summary.reflection_frame_times_ms
+        if len(reflection_times) != trace_summary.frame_count:
+            raise RuntimeError(f"Trace contains incomplete reflection frame timings: {trace_path}")
+        frame_statistics.update({
+            "AverageReflectionCpuMs": round(sum(reflection_times) / len(reflection_times), 4),
+            "P50ReflectionCpuMs": round(percentile(reflection_times, 0.5), 4),
+            "ReflectionUpdateCount": trace_summary.reflection_update_count,
+        })
         if trace_summary.total_event_count >= TRACE_MAX_EVENTS:
             warnings.warn(
                 f"Trace reached the {TRACE_MAX_EVENTS:,}-event cap: {trace_path}",
@@ -820,9 +945,15 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "FramebufferMatchesRequested",
         "ReflectionSize",
         "ReflectionInterval",
+        "ReflectionMaxFps",
+        "AdaptiveReflections",
+        "ReflectionEffectiveQualities",
+        "ReflectionMeasurementFrames",
+        "ReflectionTargetPublications",
         "FinishBeforeSwap",
         "TextureScale",
         "MaterialBatching",
+        "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
         "ConfiguredAiVehicleCount",
@@ -855,9 +986,15 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "FramebufferMatchesRequested",
         "ReflectionSize",
         "ReflectionInterval",
+        "ReflectionMaxFps",
+        "AdaptiveReflections",
+        "ReflectionEffectiveQualities",
+        "ReflectionMeasurementFrames",
+        "ReflectionTargetPublications",
         "FinishBeforeSwap",
         "TextureScale",
         "MaterialBatching",
+        "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
         "ConfiguredAiVehicleCount",
@@ -882,8 +1019,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "PhaseRepeats",
         "MeasuredFrameCount",
         "AverageFrameTimeMs",
+        "P50FrameTimeMs",
         "P90FrameTimeMs",
         "P95FrameTimeMs",
+        "AverageReflectionCpuMs",
+        "P50ReflectionCpuMs",
+        "ReflectionUpdateCount",
         "MeasurementMs",
         "MeasuredTraceEventCount",
         "TraceEventCount",
@@ -900,9 +1041,15 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "FramebufferMatchesRequested",
         "ReflectionSize",
         "ReflectionInterval",
+        "ReflectionMaxFps",
+        "AdaptiveReflections",
+        "ReflectionEffectiveQualities",
+        "ReflectionMeasurementFrames",
+        "ReflectionTargetPublications",
         "FinishBeforeSwap",
         "TextureScale",
         "MaterialBatching",
+        "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
         "ConfiguredAiVehicleCount",
@@ -934,9 +1081,15 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "FramebufferMatchesRequested",
         "ReflectionSize",
         "ReflectionInterval",
+        "ReflectionMaxFps",
+        "AdaptiveReflections",
+        "ReflectionEffectiveQualities",
+        "ReflectionMeasurementFrames",
+        "ReflectionTargetPublications",
         "FinishBeforeSwap",
         "TextureScale",
         "MaterialBatching",
+        "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
         "ConfiguredAiVehicleCount",
@@ -955,8 +1108,12 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "SkipReason",
         "FrameCount",
         "AverageFrameTimeMs",
+        "P50FrameTimeMs",
         "P90FrameTimeMs",
         "P95FrameTimeMs",
+        "AverageReflectionCpuMs",
+        "P50ReflectionCpuMs",
+        "ReflectionUpdateCount",
         "TraceFile",
     ]
     summary_rows.sort(
@@ -1004,7 +1161,8 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 if row["Status"] == "Skipped"
                 else
                 f"{row['MeasuredFrameCount']:>4} frames, "
-                f"avg/p90/p95 {row['AverageFrameTimeMs']:>7.3f}/"
+                f"avg/p50/p90/p95 {row['AverageFrameTimeMs']:>7.3f}/"
+                f"{row['P50FrameTimeMs']:>7.3f}/"
                 f"{row['P90FrameTimeMs']:>7.3f}/"
                 f"{row['P95FrameTimeMs']:>7.3f} ms, "
                 f"click target {row['ClickTarget']}"

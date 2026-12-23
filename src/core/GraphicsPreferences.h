@@ -36,6 +36,7 @@ struct GraphicsPreferences {
     int reflectionSize = 1024;
     int reflectionInterval = 1;
     double reflectionMaxFps = 0.0;
+    bool adaptiveReflectionQuality = true;
     bool directionalShadows = true;
     DirectionalShadowQuality directionalShadowQuality = DirectionalShadowQuality::Medium;
     double minimumObjectSizeMainPercent = 2.0;

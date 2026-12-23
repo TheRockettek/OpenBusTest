@@ -6,6 +6,9 @@
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/MatrixMath.h"
 #include "config/ModelConfigTypes.h"
+#include "core/Environment.h"
+#include "core/Logger.h"
+#include "core/PerfTrace.h"
 
 #include <Graphics/GraphicsEngine/interface/TextureView.h>
 
@@ -13,6 +16,7 @@
 #include <cmath>
 #include <functional>
 #include <stdexcept>
+#include <string>
 #include <unordered_map>
 #include <type_traits>
 #include <utility>
@@ -265,6 +269,24 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         }
     }
 
+    const bool sharedBuffers =
+        parseEnabledFlag(openbus::getEnvironment("OPENBUS_SHARED_VEHICLE_BUFFERS"));
+    if (parseEnabledFlag(openbus::getEnvironment("OPENBUS_BENCHMARK"))) {
+        Logger::Marker(std::string("BENCHMARK_VEHICLE_BUFFERS shared=") +
+                       (sharedBuffers ? "true" : "false") +
+                       " batches=" + std::to_string(batches.size()));
+    }
+    std::vector<std::unique_ptr<DiligentTexturedMesh>> sharedMeshes;
+    if (sharedBuffers && batches.size() > 1) {
+        TraceScope packingTrace("render", "DiligentVehicleAsset.packVertexBuffers");
+        std::vector<std::span<const ModelVertex>> vertices;
+        vertices.reserve(batches.size());
+        for (const auto& batch : batches) {
+            vertices.push_back(batch.vertices);
+        }
+        sharedMeshes = DiligentTexturedMesh::createSharedVertexMeshes(device, vertices);
+    }
+
     std::unordered_map<const Image*, std::shared_ptr<DiligentTexture2D>> uploadedTextures;
     std::unordered_map<const gli::texture*, std::shared_ptr<DiligentTexture2D>>
         uploadedCompressedTextures;
@@ -312,6 +334,7 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         return std::shared_ptr<DiligentTexture2D>{};
     };
     submeshes_.reserve(batches.size());
+    std::size_t batchIndex = 0;
     for (const auto& batch : batches) {
         const bool hasBaseTexture = hasTextureSource(batch.texture);
         const bool hasDecodedTextureArray = !batch.textureArrayLayers.empty();
@@ -342,7 +365,10 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
             coordinate *= inverseVertexCount;
         }
         submesh.localCenter = center;
-        submesh.mesh = std::make_unique<DiligentTexturedMesh>(device, batch.vertices);
+        submesh.mesh = sharedMeshes.empty()
+                           ? std::make_unique<DiligentTexturedMesh>(device, batch.vertices)
+                           : std::move(sharedMeshes[batchIndex]);
+        ++batchIndex;
         submesh.material = batch.material;
         submesh.texture = uploadTexture(batch.texture);
         submesh.auxiliaryTextures.lightMap = uploadTexture(batch.auxiliaryTextures.lightMap);
@@ -639,18 +665,52 @@ std::size_t DiligentVehicleAsset::drawPass(
         pass != DiligentVehicleRenderPass::Transparent) {
         throw std::invalid_argument("Diligent vehicle draw pass is invalid");
     }
-    std::vector<std::size_t> opaqueOrder;
-    std::vector<std::size_t> nearOpaqueDepthOrder;
-    std::vector<std::size_t> transparentOrder;
-    std::vector<const DiligentVehicleMaterialOverride*> selectedOverrides(submeshes_.size(),
-                                                                          nullptr);
-    std::vector<const DiligentVehicleGroupTransform*> selectedTransforms(submeshes_.size(),
-                                                                         nullptr);
+    const auto plan = prepareDrawPlan(modelView, materialOverrides, groupTransforms,
+                                      pass != DiligentVehicleRenderPass::NearOpaqueDepth);
+    return drawPreparedPass(renderer, context, fallbackTexture, modelViewProjection, modelView,
+                            pass, plan, lighting, motion, normalMap);
+}
+
+DiligentVehicleDrawPlan DiligentVehicleAsset::prepareDrawPlan(
+    const Matrix4& modelView, std::span<const DiligentVehicleMaterialOverride> materialOverrides,
+    std::span<const DiligentVehicleGroupTransform> groupTransforms) const {
+    return prepareDrawPlan(modelView, materialOverrides, groupTransforms, true);
+}
+
+DiligentVehicleDrawPlan DiligentVehicleAsset::prepareDrawPlan(
+    const Matrix4& modelView, std::span<const DiligentVehicleMaterialOverride> materialOverrides,
+    std::span<const DiligentVehicleGroupTransform> groupTransforms,
+    bool includeTransparentOrder) const {
+    DiligentVehicleDrawPlan plan;
+    plan.asset_ = this;
+    auto& opaqueOrder = plan.opaqueOrder_;
+    auto& nearOpaqueDepthOrder = plan.nearOpaqueDepthOrder_;
+    auto& transparentOrder = plan.transparentOrder_;
+    auto& selectedOverrides = plan.selectedOverrides_;
+    auto& selectedTransforms = plan.selectedTransforms_;
+    selectedOverrides.resize(submeshes_.size(), nullptr);
+    selectedTransforms.resize(submeshes_.size(), nullptr);
     std::unordered_map<std::size_t, const DiligentVehicleGroupTransform*> transformsByGroup;
     for (const DiligentVehicleMaterialOverride& override : materialOverrides) {
         if (override.animationGroupIndex.has_value() != override.sourceBatchIndex.has_value()) {
             throw std::invalid_argument(
                 "Diligent vehicle batch override must specify both source indices");
+        }
+    }
+    bool alignedBatchOverrides = materialOverrides.size() == submeshes_.size();
+    for (std::size_t index = 0; alignedBatchOverrides && index < submeshes_.size(); ++index) {
+        const DiligentVehicleMaterialOverride& override = materialOverrides[index];
+        const DiligentVehicleSubmesh& submesh = submeshes_[index];
+        if (!override.animationGroupIndex.has_value() ||
+            *override.animationGroupIndex != submesh.animationGroupIndex ||
+            *override.sourceBatchIndex != submesh.sourceBatchIndex) {
+            alignedBatchOverrides = false;
+        } else if (index != 0) {
+            const auto previous = std::pair{*materialOverrides[index - 1].animationGroupIndex,
+                                            *materialOverrides[index - 1].sourceBatchIndex};
+            const auto current =
+                std::pair{*override.animationGroupIndex, *override.sourceBatchIndex};
+            alignedBatchOverrides = previous < current;
         }
     }
     transformsByGroup.reserve(groupTransforms.size());
@@ -675,24 +735,28 @@ std::size_t DiligentVehicleAsset::drawPass(
                 continue;
             }
         }
-        const auto batchOverride =
-            std::find_if(materialOverrides.begin(), materialOverrides.end(),
-                         [&](const DiligentVehicleMaterialOverride& candidate) {
-                             return candidate.animationGroupIndex.has_value() &&
-                                    *candidate.animationGroupIndex == submesh.animationGroupIndex &&
-                                    *candidate.sourceBatchIndex == submesh.sourceBatchIndex;
-                         });
-        if (batchOverride != materialOverrides.end()) {
-            selectedOverrides[index] = &*batchOverride;
+        if (alignedBatchOverrides) {
+            selectedOverrides[index] = &materialOverrides[index];
         } else {
-            const auto materialOverride =
-                std::find_if(materialOverrides.begin(), materialOverrides.end(),
-                             [&](const DiligentVehicleMaterialOverride& candidate) {
-                                 return !candidate.animationGroupIndex.has_value() &&
-                                        candidate.materialIndex == submesh.materialIndex;
-                             });
-            if (materialOverride != materialOverrides.end()) {
-                selectedOverrides[index] = &*materialOverride;
+            const auto batchOverride = std::find_if(
+                materialOverrides.begin(), materialOverrides.end(),
+                [&](const DiligentVehicleMaterialOverride& candidate) {
+                    return candidate.animationGroupIndex.has_value() &&
+                           *candidate.animationGroupIndex == submesh.animationGroupIndex &&
+                           *candidate.sourceBatchIndex == submesh.sourceBatchIndex;
+                });
+            if (batchOverride != materialOverrides.end()) {
+                selectedOverrides[index] = &*batchOverride;
+            } else {
+                const auto materialOverride =
+                    std::find_if(materialOverrides.begin(), materialOverrides.end(),
+                                 [&](const DiligentVehicleMaterialOverride& candidate) {
+                                     return !candidate.animationGroupIndex.has_value() &&
+                                            candidate.materialIndex == submesh.materialIndex;
+                                 });
+                if (materialOverride != materialOverrides.end()) {
+                    selectedOverrides[index] = &*materialOverride;
+                }
             }
         }
         const DiligentVehicleMaterialOverride* selectedOverride = selectedOverrides[index];
@@ -700,14 +764,14 @@ std::size_t DiligentVehicleAsset::drawPass(
             selectedOverride != nullptr && selectedOverride->material != nullptr
                 ? *selectedOverride->material
                 : submesh.material;
-        if (pass == DiligentVehicleRenderPass::NearOpaqueDepth) {
-            const DiligentVehicleGroupTransform* transform = selectedTransforms[index];
-            if (selectedMaterial.alphaMode == DiligentAlphaMode::Blend &&
-                !selectedMaterial.blendEnabled && selectedMaterial.visibilityFade >= 1.0F &&
-                selectedMaterial.depthMode != DiligentDepthMode::Disabled &&
-                !(transform != nullptr && transform->isGroundShadow)) {
-                nearOpaqueDepthOrder.push_back(index);
-            }
+        const DiligentVehicleGroupTransform* transform = selectedTransforms[index];
+        if (selectedMaterial.alphaMode == DiligentAlphaMode::Blend &&
+            !selectedMaterial.blendEnabled && selectedMaterial.visibilityFade >= 1.0F &&
+            selectedMaterial.depthMode != DiligentDepthMode::Disabled &&
+            !(transform != nullptr && transform->isGroundShadow)) {
+            nearOpaqueDepthOrder.push_back(index);
+        }
+        if (!includeTransparentOrder) {
             continue;
         }
         if (diligentMaterialBlends(selectedMaterial)) {
@@ -734,6 +798,28 @@ std::size_t DiligentVehicleAsset::drawPass(
         transparentOrder.begin(), transparentOrder.end(),
         [&](std::size_t left, std::size_t right) { return viewDepths[left] < viewDepths[right]; });
 
+    return plan;
+}
+
+std::size_t DiligentVehicleAsset::drawPreparedPass(
+    DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
+    Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
+    const Matrix4& modelView, DiligentVehicleRenderPass pass, const DiligentVehicleDrawPlan& plan,
+    const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion,
+    Diligent::ITextureView* normalMap) const {
+    if (pass != DiligentVehicleRenderPass::All && pass != DiligentVehicleRenderPass::Opaque &&
+        pass != DiligentVehicleRenderPass::NearOpaqueDepth &&
+        pass != DiligentVehicleRenderPass::Transparent) {
+        throw std::invalid_argument("Diligent vehicle draw pass is invalid");
+    }
+    if (plan.asset_ != this) {
+        throw std::invalid_argument("Diligent vehicle draw plan belongs to a different asset");
+    }
+    const auto& opaqueOrder = plan.opaqueOrder_;
+    const auto& nearOpaqueDepthOrder = plan.nearOpaqueDepthOrder_;
+    const auto& transparentOrder = plan.transparentOrder_;
+    const auto& selectedOverrides = plan.selectedOverrides_;
+    const auto& selectedTransforms = plan.selectedTransforms_;
     const auto drawSubmesh = [&](std::size_t index, bool nearOpaqueDepthPass) {
         const DiligentVehicleSubmesh& submesh = submeshes_[index];
         const DiligentVehicleMaterialOverride* override = selectedOverrides[index];

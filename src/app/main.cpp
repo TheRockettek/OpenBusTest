@@ -2389,21 +2389,22 @@ int main() {
 
                     const auto windowDimensions = renderer.windowSize();
                     const auto framebufferDimensions = renderer.framebufferSize();
-                    std::cout << "BENCHMARK_REQUESTED=" << windowWidth << 'x' << windowHeight
-                              << '\n';
-                    std::cout << "BENCHMARK_WINDOW=" << windowDimensions[0] << 'x'
-                              << windowDimensions[1] << '\n';
-                    std::cout << "BENCHMARK_FRAMEBUFFER=" << framebufferDimensions[0] << 'x'
-                              << framebufferDimensions[1] << '\n';
-                    std::cout << "BENCHMARK_PHASE_REPEATS=" << phaseRepeats << '\n';
-                    std::cout << "BENCHMARK_READINESS_FRAMES=" << readinessFrames << '\n';
+                    Logger::Marker("BENCHMARK_REQUESTED=" + std::to_string(windowWidth) + "x" +
+                                   std::to_string(windowHeight));
+                    Logger::Marker("BENCHMARK_WINDOW=" + std::to_string(windowDimensions[0]) + "x" +
+                                   std::to_string(windowDimensions[1]));
+                    Logger::Marker(
+                        "BENCHMARK_FRAMEBUFFER=" + std::to_string(framebufferDimensions[0]) + "x" +
+                        std::to_string(framebufferDimensions[1]));
+                    Logger::Marker("BENCHMARK_PHASE_REPEATS=" + std::to_string(phaseRepeats));
+                    Logger::Marker("BENCHMARK_READINESS_FRAMES=" + std::to_string(readinessFrames));
 
                     const bool requireExactResolution = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_BENCHMARK_REQUIRE_EXACT_RESOLUTION"));
                     if (requireExactResolution && (framebufferDimensions[0] != windowWidth ||
                                                    framebufferDimensions[1] != windowHeight)) {
-                        std::cout << "BENCHMARK_SKIPPED=resolution_mismatch\n";
-                        std::cout << "BENCHMARK_COMPLETE=1\n";
+                        Logger::Marker("BENCHMARK_SKIPPED=resolution_mismatch");
+                        Logger::Marker("BENCHMARK_COMPLETE=1");
                         applicationLog.Warning(
                             "Benchmark skipped because the requested framebuffer size "
                             "is unavailable");
@@ -2430,6 +2431,7 @@ int main() {
                                               openbus::pathFromUtf8(benchmarkCaptureDirectory));
                     }
 
+                    const std::uint64_t benchmarkFirstFrame = renderer.benchmarkLastFrameId() + 1;
                     {
                         openbus::rendering::TraceScope measurement("benchmark",
                                                                    "Benchmark.measure");
@@ -2457,28 +2459,34 @@ int main() {
                         }
                         for (std::size_t phaseIndex = 0; phaseIndex < phases.size(); ++phaseIndex) {
                             const auto frameSummary = phaseFrameStats[phaseIndex].summary();
-                            std::cout << "BENCHMARK_FRAME_STATS phase="
-                                      << benchmarkPhaseName(phases[phaseIndex])
-                                      << " frames=" << frameSummary.frameCount
-                                      << " p50_ms=" << frameSummary.p50Milliseconds
-                                      << " p95_ms=" << frameSummary.p95Milliseconds
-                                      << " p99_ms=" << frameSummary.p99Milliseconds << '\n';
+                            std::ostringstream marker;
+                            marker << "BENCHMARK_FRAME_STATS phase="
+                                   << benchmarkPhaseName(phases[phaseIndex])
+                                   << " frames=" << frameSummary.frameCount
+                                   << " p50_ms=" << frameSummary.p50Milliseconds
+                                   << " p95_ms=" << frameSummary.p95Milliseconds
+                                   << " p99_ms=" << frameSummary.p99Milliseconds;
+                            Logger::Marker(marker.str());
                         }
                     }
+                    Logger::Marker("BENCHMARK_MEASUREMENT_FRAMES first=" +
+                                   std::to_string(benchmarkFirstFrame) +
+                                   " last=" + std::to_string(renderer.benchmarkLastFrameId()));
                     const bool gpuTimingRequested = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_BENCHMARK_GPU_TIMING"));
                     if (!gpuTimingRequested) {
-                        std::cout << "BENCHMARK_GPU_TIMING=disabled\n";
+                        Logger::Marker("BENCHMARK_GPU_TIMING=disabled");
                     } else if (!renderer.benchmarkGpuTimingSupported()) {
-                        std::cout << "BENCHMARK_GPU_TIMING=unsupported\n";
+                        Logger::Marker("BENCHMARK_GPU_TIMING=unsupported");
                         applicationLog.Warning(
                             "GPU benchmark timing was requested, but duration queries are "
                             "unavailable on this device");
                     } else {
                         const int gpuSamples =
                             positiveEnvironmentInt("OPENBUS_BENCHMARK_GPU_SAMPLES", 30, 1000);
-                        std::cout << "BENCHMARK_GPU_TIMING=duration_query\n";
-                        std::cout << "BENCHMARK_GPU_SAMPLES_PER_PHASE=" << gpuSamples << '\n';
+                        Logger::Marker("BENCHMARK_GPU_TIMING=duration_query");
+                        Logger::Marker("BENCHMARK_GPU_SAMPLES_PER_PHASE=" +
+                                       std::to_string(gpuSamples));
                         for (const RenderBenchmarkPhase phase : phases) {
                             openbus::app::RenderBenchmarkStats gpuFrameStats;
                             gpuFrameStats.reserve(static_cast<std::size_t>(gpuSamples));
@@ -2490,17 +2498,19 @@ int main() {
                                     renderer.consumeBenchmarkGpuFrameTimeMilliseconds());
                             }
                             const auto gpuSummary = gpuFrameStats.summary();
-                            std::cout
+                            std::ostringstream marker;
+                            marker
                                 << "BENCHMARK_GPU_FRAME_STATS phase=" << benchmarkPhaseName(phase)
                                 << " samples=" << gpuSummary.frameCount
                                 << " p50_ms=" << gpuSummary.p50Milliseconds
                                 << " p95_ms=" << gpuSummary.p95Milliseconds
-                                << " p99_ms=" << gpuSummary.p99Milliseconds << '\n';
+                                << " p99_ms=" << gpuSummary.p99Milliseconds;
+                            Logger::Marker(marker.str());
                         }
                     }
-                    std::cout << "BENCHMARK_CLICK_TARGET="
-                              << (renderer.benchmarkClickTargetFound() ? "found" : "none") << '\n';
-                    std::cout << "BENCHMARK_COMPLETE=1\n";
+                    Logger::Marker(std::string("BENCHMARK_CLICK_TARGET=") +
+                                   (renderer.benchmarkClickTargetFound() ? "found" : "none"));
+                    Logger::Marker("BENCHMARK_COMPLETE=1");
                 } else {
                     bool captureOnStartup = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_CAPTURE_VIEWS"));

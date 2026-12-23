@@ -14,6 +14,8 @@ class Logger {
     void Info(const std::string& message);
     void Warning(const std::string& message);
     void Error(const std::string& message);
+    // Enqueue an unfiltered machine-readable line on the same output stream as log entries.
+    static void Marker(const std::string& message);
     static void Flush();
 
   private:

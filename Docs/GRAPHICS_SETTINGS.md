@@ -27,6 +27,7 @@ fps_cap = 0
 size = 1024
 interval = 1
 max_fps = 0
+adaptive_quality = true
 
 [visibility]
 main_minimum_object_percent = 0
@@ -70,6 +71,7 @@ vehicle_frustum_culling = true
 | `reflections.size` | Maximum mirror target size: `256`, `512`, or `1024` | Live after saving |
 | `reflections.interval` | Render reflections every N frames, from `1` to `10000` | Live after saving |
 | `reflections.max_fps` | Reflection update rate; `0` disables the cap, otherwise `1`–`1000` | Live after saving |
+| `reflections.adaptive_quality` | Adapt reflection resolution and, when uncapped, stagger mirror updates under sustained load | Live after saving |
 | `visibility.main_minimum_object_percent` | Minimum projected object size in the main view, `0`–`100` percent | Live |
 | `visibility.mirrors_minimum_object_percent` | Minimum projected object size in mirror views, `0`–`100` percent | Live |
 | `visibility.scenery_complexity_limit` | `all` shows every object; an integer `0`–`100` hides objects with a higher SCO `[complexity]` value | Restart OpenBus |
@@ -421,7 +423,42 @@ Owned auxiliary maps are bound when the batch or runtime material does not suppl
 Per-material runtime material/texture overrides are supported. The asset preserves opaque source
 order and sorts blended batches back-to-front using their transformed batch centers. It does not own
 vehicle animation or frame history; the production Diligent scene path supplies its live transforms
-and temporal history.
+and temporal history. For each rendered mirror view, vehicle visibility, animation transforms,
+and material overrides are prepared once and reused across the opaque, near-opaque depth, and
+transparent passes. Mirror preparation does not record main-view motion history. Ordered,
+one-per-batch material overrides use direct lookup; other inputs retain first-match selection.
+The main view and each mirror also prepare vehicle pass membership and transparent batch order once
+per view and reuse them across those passes. Plans are rebuilt after view or material changes.
+`OPENBUS_SHARED_VEHICLE_BUFFERS=1` enables experimental shared vertex buffers for vehicle batches.
+Each batch keeps its own draw, material, transform, and ordering; this reduces buffer allocations,
+not draw calls. The default is off.
+`OPENBUS_MIRROR_SCENERY_INSTANCING=1` enables experimental instancing of compatible adjacent
+opaque scenery in mirror views; incompatible and transparent placements use the normal path.
+It is off by default. `OPENBUS_MIRROR_SCENERY_INSTANCING_DIAGNOSTICS=1` logs the number of
+instanced draws per mirror update and adds logging overhead; use it for diagnostics, not timing.
+The benchmark currently sets `OPENBUS_REFLECTION_TRANSPARENT=0`, but the production reflection
+passes do not consult that setting; benchmark mirrors still include transparent content.
+`OPENBUS_REFLECTION_SIZE`, `OPENBUS_REFLECTION_INTERVAL`, and `OPENBUS_REFLECTION_MAX_FPS`
+override their graphics preferences for the process. Invalid values are logged and ignored.
+`OPENBUS_REFLECTION_ADAPTIVE=0` disables adaptive quality for fixed-quality comparisons.
+The benchmark defaults to fixed-quality mirrors without a reflection FPS cap; use
+`--adaptive-reflections` and `--reflection-max-fps` to measure other configurations, and
+`--shared-vehicle-buffers` to compare the experimental vehicle buffer layout.
+Its reflection CPU summaries include every measured frame, treating scopes below the trace
+threshold as zero; the update count includes only recorded mirror-target scopes. The CSV records
+quality decisions and per-target image publications by renderer frame ID, plus the measured
+frame-ID range, including when capture views or GPU diagnostic frames are enabled.
+Adaptive quality targets the display refresh rate or explicit frame cap, whichever is lower.
+After sustained pressure it may reduce 1024-pixel targets to 512 and, when there is no explicit
+mirror FPS cap or frame interval, stagger updates at sufficiently high frame rates. A selected
+256-pixel target remains 256; configured intervals and caps take precedence. Updates aim for at
+least 30 Hz when the frame rate permits, but cannot guarantee it during stalls or under stricter
+user limits. Quality recovers after sustained headroom. Adaptive quality does not cull road users
+or transparent content. Changing target resolution recreates mirror resources and can briefly
+stall the GPU during replacement and subsequent retirement. A resized mirror retains its previous
+image until its next permitted update, so
+the reported resolution decision can precede the displayed image's resolution. Resolution
+decisions and scheduling are shown in settings and logged.
 `DiligentRuntimeTexture2D` provides revision-aware updateable RGBA storage for script/text texture
 snapshots; a vehicle material override can bind it directly and derives nearest/linear sampling from
 the snapshot's filtered flag. `DiligentScriptTexture` connects a fixed script or text slot to that

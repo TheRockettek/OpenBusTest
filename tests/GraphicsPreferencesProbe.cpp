@@ -52,6 +52,8 @@ int main() {
                 "scenery lights must remain unlimited by default");
         require(empty.values.directionalShadows,
                 "directional sun shadows must be enabled by default");
+        require(empty.values.adaptiveReflectionQuality,
+                "adaptive reflection quality must be enabled by default");
         require(empty.values.directionalShadowQuality == DirectionalShadowQuality::Medium,
                 "directional shadows must default to medium quality");
         require(empty.values.mapChunkRadius == 2,
@@ -104,6 +106,7 @@ int main() {
         file.values.reflectionSize = 512;
         file.values.reflectionInterval = 2;
         file.values.reflectionMaxFps = 30.0;
+        file.values.adaptiveReflectionQuality = false;
         file.values.minimumObjectSizeMainPercent = 0.25;
         file.values.minimumObjectSizeMirrorsPercent = 0.5;
         saveGraphicsPreferences(path, file);
@@ -227,6 +230,7 @@ int main() {
                                           "[rendering]\npanini_strength = 1.01\n",
                                           "[display]\nvsync = true\nvsync = false\n",
                                           "[reflections]\nsize = 400\n",
+                                          "[reflections]\nadaptive_quality = maybe\n",
                                           "[debug]\ntemporal_view = unknown\n",
                                           "[streaming]\nmap_chunk_radius = -1\n",
                                           "[streaming]\nmap_chunk_radius = 2.5\n",

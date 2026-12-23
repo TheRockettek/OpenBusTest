@@ -332,11 +332,11 @@ void RenderLoop::drawPauseMenuUi() {
             if (ImGui::BeginCombo("Quality preset", presetLabel)) {
                 for (const auto& preset : qualityPresets) {
                     if (ImGui::Selectable(preset.name, matchedPreset == &preset)) {
-                        if (openbus::getEnvironment("OPENBUS_REFLECTION_SIZE") == nullptr)
+                        if (!openbus::rendering::reflectionSizeOverride())
                             preferences.reflectionSize = preset.reflectionSize;
-                        if (openbus::getEnvironment("OPENBUS_REFLECTION_INTERVAL") == nullptr)
+                        if (!openbus::rendering::reflectionIntervalOverride())
                             preferences.reflectionInterval = preset.reflectionInterval;
-                        if (openbus::getEnvironment("OPENBUS_REFLECTION_MAX_FPS") == nullptr)
+                        if (!openbus::rendering::reflectionMaxFpsOverride())
                             preferences.reflectionMaxFps = preset.reflectionMaxFps;
                         if (openbus::getEnvironment("OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT") ==
                             nullptr)
@@ -362,6 +362,10 @@ void RenderLoop::drawPauseMenuUi() {
                                "values for a custom configuration.");
             const auto beginOverride = [](const char* name) {
                 const bool overridden = openbus::getEnvironment(name) != nullptr;
+                ImGui::BeginDisabled(overridden);
+                return overridden;
+            };
+            const auto beginValidatedOverride = [](bool overridden) {
                 ImGui::BeginDisabled(overridden);
                 return overridden;
             };
@@ -587,7 +591,20 @@ void RenderLoop::drawPauseMenuUi() {
 
             ImGui::Separator();
             ImGui::TextUnformatted("Reflections");
-            overridden = beginOverride("OPENBUS_REFLECTION_SIZE");
+            overridden = beginValidatedOverride(
+                openbus::rendering::adaptiveReflectionQualityOverride().has_value());
+            ImGui::Checkbox("Adaptive reflection quality", &preferences.adaptiveReflectionQuality);
+            endOverride(overridden, "OPENBUS_REFLECTION_ADAPTIVE");
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            if (reflectionQualityDecision_) {
+                ImGui::Text("Effective: %d pixels, every %llu frame(s)%s",
+                            reflectionQualityDecision_->size,
+                            static_cast<unsigned long long>(reflectionQualityDecision_->interval),
+                            reflectionQualityDecision_->stagger ? ", staggered" : "");
+            }
+            overridden =
+                beginValidatedOverride(openbus::rendering::reflectionSizeOverride().has_value());
             const char* sizeLabel = preferences.reflectionSize == 256   ? "256"
                                     : preferences.reflectionSize == 512 ? "512"
                                                                         : "1024";
@@ -603,12 +620,14 @@ void RenderLoop::drawPauseMenuUi() {
             endOverride(overridden, "OPENBUS_REFLECTION_SIZE");
             ImGui::SameLine();
             ImGui::TextDisabled("Live on save");
-            overridden = beginOverride("OPENBUS_REFLECTION_INTERVAL");
+            overridden = beginValidatedOverride(
+                openbus::rendering::reflectionIntervalOverride().has_value());
             ImGui::InputInt("Reflection update interval", &preferences.reflectionInterval);
             endOverride(overridden, "OPENBUS_REFLECTION_INTERVAL");
             ImGui::SameLine();
             ImGui::TextDisabled("Live on save");
-            overridden = beginOverride("OPENBUS_REFLECTION_MAX_FPS");
+            overridden =
+                beginValidatedOverride(openbus::rendering::reflectionMaxFpsOverride().has_value());
             ImGui::InputDouble("Reflection FPS cap (0 = unlimited)", &preferences.reflectionMaxFps,
                                1.0, 10.0, "%.2f");
             endOverride(overridden, "OPENBUS_REFLECTION_MAX_FPS");
@@ -801,12 +820,15 @@ void RenderLoop::drawPauseMenuUi() {
                         edited.vsync = graphicsPreferencesBaseline_.vsync;
                     if (openbus::getEnvironment("OPENBUS_FPS_CAP") != nullptr)
                         edited.fpsCap = graphicsPreferencesBaseline_.fpsCap;
-                    if (openbus::getEnvironment("OPENBUS_REFLECTION_SIZE") != nullptr)
+                    if (openbus::rendering::reflectionSizeOverride())
                         edited.reflectionSize = graphicsPreferencesBaseline_.reflectionSize;
-                    if (openbus::getEnvironment("OPENBUS_REFLECTION_INTERVAL") != nullptr)
+                    if (openbus::rendering::reflectionIntervalOverride())
                         edited.reflectionInterval = graphicsPreferencesBaseline_.reflectionInterval;
-                    if (openbus::getEnvironment("OPENBUS_REFLECTION_MAX_FPS") != nullptr)
+                    if (openbus::rendering::reflectionMaxFpsOverride())
                         edited.reflectionMaxFps = graphicsPreferencesBaseline_.reflectionMaxFps;
+                    if (openbus::rendering::adaptiveReflectionQualityOverride())
+                        edited.adaptiveReflectionQuality =
+                            graphicsPreferencesBaseline_.adaptiveReflectionQuality;
                     if (openbus::getEnvironment("OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT") !=
                         nullptr)
                         edited.minimumObjectSizeMainPercent =

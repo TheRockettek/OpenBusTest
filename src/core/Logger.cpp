@@ -108,7 +108,7 @@ class LoggerState {
                 LogEntry entry = std::move(entries.front());
                 entries.pop_front();
                 lock.unlock();
-                std::cout << entry.message << '\n';
+                std::cout << (entry.message + '\n');
                 if (logFile.is_open()) {
                     logFile << entry.message << '\n';
                     logFile.flush();
@@ -166,6 +166,10 @@ Logger::Logger(const std::string& moduleName) : moduleName_(moduleName) {}
 
 void Logger::Flush() {
     loggerState().flush();
+}
+
+void Logger::Marker(const std::string& message) {
+    loggerState().enqueue(message);
 }
 
 void Logger::Log(const std::string& message) {

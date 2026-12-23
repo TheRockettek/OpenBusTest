@@ -121,18 +121,21 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     [[nodiscard]] DiligentShadowMapArray* directionalShadowMaps() noexcept;
     [[nodiscard]] const DiligentShadowMapArray* directionalShadowMaps() const noexcept;
     // Configure reflection targets outside scene submission. Replacing the set waits for
-    // immediate-context work; an unchanged size list preserves existing target contents.
+    // immediate-context work; the previous image and scheduling limits are preserved until a
+    // resized target can be rendered.
     void configureReflectionTargets(std::span<const Diligent::Uint32> sizes,
-                                    std::uint64_t frameInterval = 1, double maximumFrameRate = 0.0);
+                                    std::uint64_t frameInterval = 1, double maximumFrameRate = 0.0,
+                                    bool stagger = false);
     [[nodiscard]] const DiligentReflectionTarget& reflectionTarget(std::size_t index) const;
     [[nodiscard]] std::size_t reflectionTargetCount() const noexcept;
     [[nodiscard]] ImTextureID reflectionDebugTextureId(std::size_t index);
     // Returns false when not needed or throttled. Successful draws restore the active scene
     // attachments and viewport. The callback supplies the reflection camera and scene geometry.
+    // Prioritizing a newly visible target bypasses staggering, but not interval or FPS limits.
     bool renderReflectionTarget(std::size_t index, std::uint64_t frameId, bool needed,
                                 const ReflectionDrawCallback& draw,
                                 const std::array<float, 4>& clearColor = {0, 0, 0, 1},
-                                bool forceRefresh = false);
+                                bool forceRefresh = false, bool prioritizeRefresh = false);
     [[nodiscard]] DiligentTexturedMeshRenderer& meshes();
     void drawPrimitives(std::span<const PrimitiveVertex> vertices,
                         const Matrix4& modelViewProjection, const Matrix4& modelView);

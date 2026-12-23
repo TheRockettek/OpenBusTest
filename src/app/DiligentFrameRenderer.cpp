@@ -8,6 +8,7 @@
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 #include "assets/ScreenshotWriter.h"
 #include "core/AssetPath.h"
+#include "core/Environment.h"
 #include "core/PerfTrace.h"
 #include "core/Logger.h"
 #include "config/OmsiSkyConfigurationLoader.h"
@@ -134,11 +135,13 @@ struct DiligentFrameRenderer::Impl {
 
     struct ReflectionPassResources {
         std::unique_ptr<DiligentReflectionTarget> target;
+        std::unique_ptr<DiligentReflectionTarget> previousTarget;
         std::unique_ptr<DiligentTexturedMeshRenderer> meshes;
         std::optional<ImTextureID> debugTextureId;
         std::uint64_t lastRenderedFrame = 0;
         std::chrono::steady_clock::time_point lastRenderedTime = {};
         bool hasRendered = false;
+        bool targetHasRendered = false;
     };
 
     struct MapSceneryRuntimeTextureRecord {
@@ -219,6 +222,7 @@ struct DiligentFrameRenderer::Impl {
     std::vector<ReflectionPassResources> reflectionPasses;
     std::uint64_t reflectionFrameInterval = 1;
     double reflectionMaximumFrameRate = 0.0;
+    bool staggerReflectionUpdates = false;
     std::unordered_map<std::uint64_t, VehicleAssetRecord> vehicleAssets;
     std::unordered_map<std::uint64_t, MapSceneryRuntimeTextureRecord> mapSceneryRuntimeTextures;
     std::unordered_map<FreeTexturePathKey, std::filesystem::path, FreeTexturePathKeyHash>
@@ -698,16 +702,17 @@ const DiligentShadowMapArray* DiligentFrameRenderer::directionalShadowMaps() con
 
 void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent::Uint32> sizes,
                                                        std::uint64_t frameInterval,
-                                                       double maximumFrameRate) {
+                                                       double maximumFrameRate, bool stagger) {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot configure Diligent reflection targets during scene drawing");
     }
-    if (frameInterval == 0 || !std::isfinite(maximumFrameRate) || maximumFrameRate < 0.0 ||
-        maximumFrameRate > 1000.0) {
+    if (frameInterval == 0 || (stagger && frameInterval != 2) || !std::isfinite(maximumFrameRate) ||
+        maximumFrameRate < 0.0 || maximumFrameRate > 1000.0) {
         throw std::invalid_argument("Diligent reflection scheduling options are invalid");
     }
     impl_->reflectionFrameInterval = frameInterval;
     impl_->reflectionMaximumFrameRate = maximumFrameRate;
+    impl_->staggerReflectionUpdates = stagger;
     openbus::rendering::TraceScope comparisonTrace(
         "render", "DiligentFrameRenderer.configureReflectionTargets.compareSizes");
     const bool sizesUnchanged =
@@ -717,7 +722,21 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
                        return size == resources.target->size();
                    });
     comparisonTrace.finish();
+    const bool hasRetiredTargets =
+        std::any_of(impl_->reflectionPasses.begin(), impl_->reflectionPasses.end(),
+                    [](const Impl::ReflectionPassResources& resources) {
+                        return resources.targetHasRendered && resources.previousTarget != nullptr;
+                    });
+    if (sizesUnchanged && !hasRetiredTargets) {
+        return;
+    }
     if (sizesUnchanged) {
+        impl_->frame.immediateContext().WaitForIdle();
+        for (auto& resources : impl_->reflectionPasses) {
+            if (resources.targetHasRendered) {
+                resources.previousTarget.reset();
+            }
+        }
         return;
     }
 
@@ -756,7 +775,7 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
             break;
         }
     }
-    if (releasesExistingResources) {
+    if (releasesExistingResources || hasRetiredTargets) {
         openbus::rendering::TraceScope waitTrace(
             "render", "DiligentFrameRenderer.configureReflectionTargets.waitForIdle");
         impl_->frame.immediateContext().WaitForIdle();
@@ -771,8 +790,20 @@ void DiligentFrameRenderer::configureReflectionTargets(std::span<const Diligent:
         }
     }
     for (std::size_t index = 0; index < unchanged.size(); ++index) {
+        if (index < impl_->reflectionPasses.size() &&
+            impl_->reflectionPasses[index].targetHasRendered) {
+            impl_->reflectionPasses[index].previousTarget.reset();
+        }
         if (unchanged[index]) {
             replacement[index] = std::move(impl_->reflectionPasses[index]);
+        } else if (index < impl_->reflectionPasses.size()) {
+            auto& previous = impl_->reflectionPasses[index];
+            auto& next = replacement[index];
+            next.lastRenderedFrame = previous.lastRenderedFrame;
+            next.lastRenderedTime = previous.lastRenderedTime;
+            next.hasRendered = previous.hasRendered;
+            next.previousTarget = previous.targetHasRendered ? std::move(previous.target)
+                                                             : std::move(previous.previousTarget);
         }
     }
     impl_->reflectionPasses = std::move(replacement);
@@ -782,7 +813,9 @@ const DiligentReflectionTarget& DiligentFrameRenderer::reflectionTarget(std::siz
     if (index >= impl_->reflectionPasses.size()) {
         throw std::out_of_range("Diligent reflection target index is not configured");
     }
-    return *impl_->reflectionPasses[index].target;
+    const auto& resources = impl_->reflectionPasses[index];
+    return !resources.targetHasRendered && resources.previousTarget ? *resources.previousTarget
+                                                                    : *resources.target;
 }
 
 std::size_t DiligentFrameRenderer::reflectionTargetCount() const noexcept {
@@ -795,7 +828,8 @@ ImTextureID DiligentFrameRenderer::reflectionDebugTextureId(std::size_t index) {
     }
     Impl::ReflectionPassResources& resources = impl_->reflectionPasses[index];
     if (!resources.debugTextureId.has_value()) {
-        resources.debugTextureId = impl_->gui.registerTexture(resources.target->colorTexture());
+        resources.debugTextureId =
+            impl_->gui.registerTexture(reflectionTarget(index).colorTexture());
     }
     return *resources.debugTextureId;
 }
@@ -803,7 +837,7 @@ ImTextureID DiligentFrameRenderer::reflectionDebugTextureId(std::size_t index) {
 bool DiligentFrameRenderer::renderReflectionTarget(std::size_t index, std::uint64_t frameId,
                                                    bool needed, const ReflectionDrawCallback& draw,
                                                    const std::array<float, 4>& clearColor,
-                                                   bool forceRefresh) {
+                                                   bool forceRefresh, bool prioritizeRefresh) {
     impl_->requireActiveScene("Reflection pass");
     if (impl_->reflectionPassActive) {
         throw std::logic_error("Diligent reflection passes cannot be nested");
@@ -829,6 +863,9 @@ bool DiligentFrameRenderer::renderReflectionTarget(std::size_t index, std::uint6
     }
     const auto renderStart = std::chrono::steady_clock::now();
     if (resources.hasRendered && !forceRefresh) {
+        if (impl_->staggerReflectionUpdates && !prioritizeRefresh && frameId % 2 != index % 2) {
+            return false;
+        }
         if (frameId - resources.lastRenderedFrame < impl_->reflectionFrameInterval) {
             return false;
         }
@@ -872,9 +909,23 @@ bool DiligentFrameRenderer::renderReflectionTarget(std::size_t index, std::uint6
         std::rethrow_exception(drawError);
     }
     restoreSceneTarget();
+    if (!resources.targetHasRendered) {
+        if (resources.debugTextureId.has_value()) {
+            impl_->gui.unregisterTexture(*resources.debugTextureId);
+            resources.debugTextureId.reset();
+        }
+        static const bool benchmark =
+            parseEnabledFlag(openbus::getEnvironment("OPENBUS_BENCHMARK"));
+        if (benchmark) {
+            Logger::Marker("BENCHMARK_REFLECTION_PUBLISHED frame=" + std::to_string(frameId) +
+                           " index=" + std::to_string(index) +
+                           " size=" + std::to_string(resources.target->size()));
+        }
+    }
     resources.lastRenderedFrame = frameId;
     resources.lastRenderedTime = renderStart;
     resources.hasRendered = true;
+    resources.targetHasRendered = true;
     return true;
 }
 

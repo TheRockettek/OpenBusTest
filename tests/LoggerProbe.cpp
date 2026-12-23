@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     const bool invalidPath = argc > 1 && std::string(argv[1]) == "invalid-path";
     const bool writeFailure = argc > 1 && std::string(argv[1]) == "write-failure";
     const bool traceMode = argc > 1 && std::string(argv[1]) == "trace";
+    const bool markerMode = argc > 1 && std::string(argv[1]) == "markers";
     if (writeFailure && !std::filesystem::exists("/dev/full")) {
         return 77;
     }
@@ -37,9 +38,11 @@ int main(int argc, char** argv) {
         return 1;
     }
 #ifdef _WIN32
-    const int levelResult = _putenv_s("OPENBUS_LOG_LEVEL", traceMode ? "TRACE" : "DEBUG");
+    const int levelResult = _putenv_s(
+        "OPENBUS_LOG_LEVEL", traceMode ? "TRACE" : markerMode ? "WARNING" : "DEBUG");
 #else
-    const int levelResult = setenv("OPENBUS_LOG_LEVEL", traceMode ? "TRACE" : "DEBUG", 1);
+    const int levelResult = setenv(
+        "OPENBUS_LOG_LEVEL", traceMode ? "TRACE" : markerMode ? "WARNING" : "DEBUG", 1);
 #endif
     if (levelResult != 0) {
         std::cerr << "Could not configure log level\n";
@@ -65,6 +68,48 @@ int main(int argc, char** argv) {
         openbus::probe::removeProbeDirectory(directory);
         if (!passed) {
             std::cerr << "Log file failure was not reported\n";
+            return 1;
+        }
+        return 0;
+    }
+    if (markerMode) {
+        std::vector<std::thread> writers;
+        for (int writer = 0; writer < 4; ++writer) {
+            writers.emplace_back([&logger, writer] {
+                for (int entry = 0; entry < 20; ++entry) {
+                    logger.Warning("worker " + std::to_string(writer));
+                    Logger::Marker("BENCHMARK_MARKER " + std::to_string(writer) + ":" +
+                                   std::to_string(entry));
+                }
+            });
+        }
+        logger.Info("filtered");
+        for (auto& writer : writers) {
+            writer.join();
+        }
+        Logger::Flush();
+        std::cout.rdbuf(previous);
+        std::cerr.rdbuf(previousErrors);
+        std::ifstream file(path);
+        const std::string contents{std::istreambuf_iterator<char>(file),
+                                   std::istreambuf_iterator<char>()};
+        bool passed = file.is_open() && errors.str().empty() && contents == console.str() &&
+                      contents.find("filtered") == std::string::npos;
+        const std::regex marker(R"(^BENCHMARK_MARKER [0-3]:[0-9]+$)");
+        const std::regex warning(R"(^\[[0-9]+\] \[WARNING\] Probe worker [0-3]$)");
+        std::istringstream lines(contents);
+        std::string line;
+        int markers = 0;
+        int warnings = 0;
+        while (std::getline(lines, line)) {
+            markers += std::regex_match(line, marker) ? 1 : 0;
+            warnings += std::regex_match(line, warning) ? 1 : 0;
+        }
+        passed = passed && markers == 80 && warnings == 80;
+        file.close();
+        openbus::probe::removeProbeDirectory(directory);
+        if (!passed) {
+            std::cerr << "Concurrent unfiltered marker output validation failed\n";
             return 1;
         }
         return 0;

@@ -136,6 +136,19 @@ enum class DiligentVehicleRenderPass : std::uint8_t {
     Transparent,
 };
 
+class DiligentVehicleAsset;
+
+// Valid only while its asset, transforms and material overrides remain unchanged.
+class DiligentVehicleDrawPlan final {
+    friend class DiligentVehicleAsset;
+    const DiligentVehicleAsset* asset_ = nullptr;
+    std::vector<std::size_t> opaqueOrder_;
+    std::vector<std::size_t> nearOpaqueDepthOrder_;
+    std::vector<std::size_t> transparentOrder_;
+    std::vector<const DiligentVehicleMaterialOverride*> selectedOverrides_;
+    std::vector<const DiligentVehicleGroupTransform*> selectedTransforms_;
+};
+
 struct DiligentVehicleAnimationGroupInput {
     std::size_t animationGroupIndex = 0;
     std::optional<std::size_t> parentAnimationGroupIndex;
@@ -192,7 +205,28 @@ class DiligentVehicleAsset final {
              Diligent::ITextureView* normalMap = nullptr,
              std::span<const DiligentVehicleGroupTransform> groupTransforms = {}) const;
 
+    // Prepare once after all view-specific transforms and overrides are finalized, then reuse
+    // for the view's passes. Referenced inputs must not be modified or destroyed until the last
+    // prepared pass completes.
+    [[nodiscard]] DiligentVehicleDrawPlan
+    prepareDrawPlan(const Matrix4& modelView,
+                    std::span<const DiligentVehicleMaterialOverride> materialOverrides = {},
+                    std::span<const DiligentVehicleGroupTransform> groupTransforms = {}) const;
+    [[nodiscard]] std::size_t
+    drawPreparedPass(DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
+                     Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
+                     const Matrix4& modelView, DiligentVehicleRenderPass pass,
+                     const DiligentVehicleDrawPlan& plan,
+                     const DiligentLightingParameters& lighting = {},
+                     const DiligentMotionParameters* motion = nullptr,
+                     Diligent::ITextureView* normalMap = nullptr) const;
+
   private:
+    [[nodiscard]] DiligentVehicleDrawPlan
+    prepareDrawPlan(const Matrix4& modelView,
+                    std::span<const DiligentVehicleMaterialOverride> materialOverrides,
+                    std::span<const DiligentVehicleGroupTransform> groupTransforms,
+                    bool includeTransparentOrder) const;
     std::vector<DiligentVehicleSubmesh> submeshes_;
 };
 

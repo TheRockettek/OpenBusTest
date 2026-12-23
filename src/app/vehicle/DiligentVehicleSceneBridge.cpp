@@ -13,18 +13,21 @@ bool matrixIsFinite(const openbus::rendering::Matrix4& matrix) {
                        [](double value) { return std::isfinite(value); });
 }
 
-} // namespace
-
 DiligentVehicleScenePassResult
-drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> drawStates,
-                             openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                             Diligent::ITextureView& fallbackTexture,
-                             openbus::rendering::DiligentVehicleRenderPass pass) {
+drawScenePass(std::span<const DiligentVehicleSceneDrawState> drawStates,
+              openbus::rendering::DiligentFrameRenderer& frameRenderer,
+              Diligent::ITextureView& fallbackTexture,
+              openbus::rendering::DiligentVehicleRenderPass pass,
+              openbus::rendering::DiligentTexturedMeshRenderer* viewMeshes,
+              std::span<const openbus::rendering::DiligentVehicleDrawPlan> plans) {
     if (pass != openbus::rendering::DiligentVehicleRenderPass::All &&
         pass != openbus::rendering::DiligentVehicleRenderPass::Opaque &&
         pass != openbus::rendering::DiligentVehicleRenderPass::NearOpaqueDepth &&
         pass != openbus::rendering::DiligentVehicleRenderPass::Transparent) {
         throw std::invalid_argument("Diligent vehicle scene pass is invalid");
+    }
+    if (!plans.empty() && plans.size() != drawStates.size()) {
+        throw std::invalid_argument("Diligent vehicle scene draw plan count does not match states");
     }
 
     DiligentVehicleScenePassResult result;
@@ -61,10 +64,21 @@ drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> draw
         if (asset == nullptr) {
             throw std::logic_error("Diligent vehicle asset disappeared during scene submission");
         }
-        const std::size_t batches = frameRenderer.drawVehiclePass(
-            *asset, fallbackTexture, state.modelViewProjection, state.modelView, pass,
-            state.lighting, nullptr, state.materialOverrides.overrides, nullptr,
-            state.groupTransforms);
+        const std::size_t batches =
+            !plans.empty()
+                ? asset->drawPreparedPass(
+                      viewMeshes != nullptr ? *viewMeshes : frameRenderer.meshes(),
+                      frameRenderer.immediateContext(), fallbackTexture, state.modelViewProjection,
+                      state.modelView, pass, plans[index], state.lighting)
+            : viewMeshes != nullptr
+                ? asset->drawPass(*viewMeshes, frameRenderer.immediateContext(), fallbackTexture,
+                                  state.modelViewProjection, state.modelView, pass, state.lighting,
+                                  nullptr, state.materialOverrides.overrides, nullptr,
+                                  state.groupTransforms)
+                : frameRenderer.drawVehiclePass(*asset, fallbackTexture, state.modelViewProjection,
+                                                state.modelView, pass, state.lighting, nullptr,
+                                                state.materialOverrides.overrides, nullptr,
+                                                state.groupTransforms);
         result.submissionOrder.push_back(state.vehicleObjectId);
         result.batchesDrawn += batches;
         if (batches != 0) {
@@ -72,6 +86,46 @@ drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> draw
         }
     }
     return result;
+}
+
+} // namespace
+
+std::vector<openbus::rendering::DiligentVehicleDrawPlan>
+prepareDiligentVehicleScenePasses(std::span<const DiligentVehicleSceneDrawState> drawStates,
+                                  openbus::rendering::DiligentFrameRenderer& frameRenderer) {
+    std::vector<openbus::rendering::DiligentVehicleDrawPlan> plans;
+    plans.reserve(drawStates.size());
+    for (const DiligentVehicleSceneDrawState& state : drawStates) {
+        if (!frameRenderer.vehicleAssetCurrent(state.vehicleObjectId, state.assetGeneration)) {
+            throw std::logic_error(
+                "Diligent vehicle scene plan references a stale or unpublished asset");
+        }
+        const auto* asset = frameRenderer.vehicleAsset(state.vehicleObjectId);
+        if (asset == nullptr) {
+            throw std::logic_error("Diligent vehicle asset disappeared during scene preparation");
+        }
+        plans.push_back(asset->prepareDrawPlan(state.modelView, state.materialOverrides.overrides,
+                                               state.groupTransforms));
+    }
+    return plans;
+}
+
+DiligentVehicleScenePassResult
+drawDiligentVehicleScenePass(std::span<const DiligentVehicleSceneDrawState> drawStates,
+                             openbus::rendering::DiligentFrameRenderer& frameRenderer,
+                             Diligent::ITextureView& fallbackTexture,
+                             openbus::rendering::DiligentVehicleRenderPass pass,
+                             std::span<const openbus::rendering::DiligentVehicleDrawPlan> plans) {
+    return drawScenePass(drawStates, frameRenderer, fallbackTexture, pass, nullptr, plans);
+}
+
+DiligentVehicleScenePassResult drawDiligentVehicleScenePassInView(
+    std::span<const DiligentVehicleSceneDrawState> drawStates,
+    openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    openbus::rendering::DiligentTexturedMeshRenderer& meshRenderer,
+    Diligent::ITextureView& fallbackTexture, openbus::rendering::DiligentVehicleRenderPass pass,
+    std::span<const openbus::rendering::DiligentVehicleDrawPlan> plans) {
+    return drawScenePass(drawStates, frameRenderer, fallbackTexture, pass, &meshRenderer, plans);
 }
 
 DiligentVehicleShadowPassResult

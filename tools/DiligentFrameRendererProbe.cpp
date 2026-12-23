@@ -142,31 +142,43 @@ void verifyAlphaOnlyVehicleSampling(Diligent::IRenderDevice& device,
     material.baseColor = {0.0F, 1.0F, 1.0F, 1.0F};
     material.textureAlphaOnly = true;
 
-    context.SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    const float clear[] = {0.0F, 0.0F, 0.0F, 1.0F};
-    context.ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    context.ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0F, 0,
-                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-    const Viewport viewport{0.0F, 0.0F, static_cast<float>(size), static_cast<float>(size)};
-    context.SetViewports(1, &viewport, 0, 0);
-    meshRenderer.draw(context, mesh, texture.shaderResourceView(), identityMatrix(), material);
-    context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+    auto decoy = vertices;
+    for (auto& vertex : decoy) {
+        vertex.x += 4.0F;
+    }
+    const std::array<std::span<const ModelVertex>, 2> vertexLists = {decoy, vertices};
+    auto shared = DiligentTexturedMesh::createSharedVertexMeshes(device, vertexLists);
+    require(shared.size() == 2 && shared[1]->vertexCount() == vertices.size(),
+            "Shared vehicle vertex ranges did not retain their independent counts");
+    for (const DiligentTexturedMesh* selected : {&mesh, shared[1].get()}) {
+        context.SetRenderTargets(1, &rtv, dsv, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const float clear[] = {0.0F, 0.0F, 0.0F, 1.0F};
+        context.ClearRenderTarget(rtv, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        context.ClearDepthStencil(dsv, CLEAR_DEPTH_FLAG, 0.0F, 0,
+                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+        const Viewport viewport{0.0F, 0.0F, static_cast<float>(size), static_cast<float>(size)};
+        context.SetViewports(1, &viewport, 0, 0);
+        meshRenderer.draw(context, *selected, texture.shaderResourceView(), identityMatrix(),
+                          material);
+        context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
 
-    CopyTextureAttribs copy;
-    copy.pSrcTexture = colorTarget;
-    copy.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    copy.pDstTexture = staging;
-    copy.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
-    context.CopyTexture(copy);
-    context.WaitForIdle();
-    MappedTextureSubresource mapped;
-    context.MapTextureSubresource(staging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr, mapped);
-    require(mapped.pData != nullptr, "Failed to read alpha-only probe pixels");
-    const auto* pixel =
-        static_cast<const std::uint8_t*>(mapped.pData) + 8 * mapped.Stride + 8 * 4;
-    const bool colorPreserved = pixel[0] < 35 && pixel[1] > 220 && pixel[2] > 220;
-    context.UnmapTextureSubresource(staging, 0, 0);
-    require(colorPreserved, "Diligent alpha-only vehicle texture did not preserve base RGB");
+        CopyTextureAttribs copy;
+        copy.pSrcTexture = colorTarget;
+        copy.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+        copy.pDstTexture = staging;
+        copy.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+        context.CopyTexture(copy);
+        context.WaitForIdle();
+        MappedTextureSubresource mapped;
+        context.MapTextureSubresource(staging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr,
+                                      mapped);
+        require(mapped.pData != nullptr, "Failed to read alpha-only probe pixels");
+        const auto* pixel =
+            static_cast<const std::uint8_t*>(mapped.pData) + 8 * mapped.Stride + 8 * 4;
+        const bool colorPreserved = pixel[0] < 35 && pixel[1] > 220 && pixel[2] > 220;
+        context.UnmapTextureSubresource(staging, 0, 0);
+        require(colorPreserved, "Diligent vehicle vertex range or alpha-only texture is incorrect");
+    }
 }
 
 void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
@@ -820,7 +832,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 scaledTextureArrayDesc.ArraySize == 2 && scaledTextureArrayDesc.MipLevels == 2,
             "Diligent decoded texture-array upload did not apply scale and mipmap settings");
     const std::array<Uint32, 2> reflectionSizes = {64, 96};
-    renderer.configureReflectionTargets(reflectionSizes, 2);
+    renderer.configureReflectionTargets(reflectionSizes, 2, 0.0, true);
     require(renderer.reflectionTarget(0).size() == 64 &&
                 renderer.reflectionTarget(1).size() == 96,
             "Diligent frame host did not configure indexed reflection targets");
@@ -916,6 +928,11 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const std::array<DiligentVehicleBatchSource, 2> mixedVehicleBatches = {
         vehicleBatch, transparentVehicleBatch};
     DiligentVehicleAsset passVehicleAsset(renderer.device(), mixedVehicleBatches);
+    DiligentVehicleBatchSource duplicateKeyVehicleBatch = transparentVehicleBatch;
+    duplicateKeyVehicleBatch.sourceBatchIndex = 0;
+    const std::array<DiligentVehicleBatchSource, 2> duplicateKeyVehicleBatches = {
+        vehicleBatch, duplicateKeyVehicleBatch};
+    DiligentVehicleAsset duplicateKeyVehicleAsset(renderer.device(), duplicateKeyVehicleBatches);
     constexpr std::uint64_t vehicleObjectId = 7001;
     renderer.prepareVehicleAsset(vehicleObjectId, 1, 1, 1, vehicleBatches);
     constexpr std::uint64_t farSceneVehicleId = 7002;
@@ -1666,10 +1683,12 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     farSceneVehicle.modelView[14] = -3.0;
     const std::array<openbus::app::vehicle::DiligentVehicleSceneDrawState, 2>
         vehicleSceneDraws = {std::move(nearSceneVehicle), std::move(farSceneVehicle)};
+    const auto vehicleScenePlans =
+        openbus::app::vehicle::prepareDiligentVehicleScenePasses(vehicleSceneDraws, renderer);
     const auto transparentVehicleScenePass =
         openbus::app::vehicle::drawDiligentVehicleScenePass(
             vehicleSceneDraws, renderer, vehicleFallback.shaderResourceView(),
-            DiligentVehicleRenderPass::Transparent);
+            DiligentVehicleRenderPass::Transparent, vehicleScenePlans);
     require(transparentVehicleScenePass.vehiclesDrawn == 2 &&
                 transparentVehicleScenePass.batchesDrawn == 2 &&
                 transparentVehicleScenePass.submissionOrder ==
@@ -1678,12 +1697,18 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     const auto opaqueVehicleScenePass =
         openbus::app::vehicle::drawDiligentVehicleScenePass(
             vehicleSceneDraws, renderer, vehicleFallback.shaderResourceView(),
-            DiligentVehicleRenderPass::Opaque);
+            DiligentVehicleRenderPass::Opaque, vehicleScenePlans);
     require(opaqueVehicleScenePass.vehiclesDrawn == 2 &&
                 opaqueVehicleScenePass.batchesDrawn == 2 &&
                 opaqueVehicleScenePass.submissionOrder ==
                     std::vector<std::uint64_t>{nearSceneVehicleId, farSceneVehicleId},
             "Diligent vehicle scene pass changed caller ordering for opaque vehicles");
+    const auto depthVehicleScenePass =
+        openbus::app::vehicle::drawDiligentVehicleScenePass(
+            vehicleSceneDraws, renderer, vehicleFallback.shaderResourceView(),
+            DiligentVehicleRenderPass::NearOpaqueDepth, vehicleScenePlans);
+    require(depthVehicleScenePass.batchesDrawn == 2,
+            "Diligent prepared vehicle pass lost near-opaque depth batches");
     const auto vehicleShadowScenePass =
         openbus::app::vehicle::drawDiligentVehicleShadowSceneLayer(
             vehicleSceneDraws, renderer, 0, identity);
@@ -1719,6 +1744,141 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
             require(groupTransforms.size() == 1 && groupTransforms[0].visible &&
                         !groupTransforms[0].motion.has_value(),
                     "Diligent reflection view did not produce visible, history-free vehicle state");
+            const auto opaqueReflectionVehicles =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    vehicleSceneDraws, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Opaque,
+                    vehicleScenePlans);
+            const auto transparentReflectionVehicles =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    vehicleSceneDraws, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Transparent,
+                    vehicleScenePlans);
+            require(opaqueReflectionVehicles.batchesDrawn == 2 &&
+                        opaqueReflectionVehicles.submissionOrder ==
+                            std::vector<std::uint64_t>{nearSceneVehicleId, farSceneVehicleId} &&
+                        transparentReflectionVehicles.batchesDrawn == 2 &&
+                        transparentReflectionVehicles.submissionOrder ==
+                            std::vector<std::uint64_t>{farSceneVehicleId, nearSceneVehicleId},
+                    "Diligent reflection vehicle passes lost opaque or transparent ordering");
+            openbus::app::vehicle::DiligentVehicleSceneDrawState hiddenReflectionVehicle;
+            hiddenReflectionVehicle.vehicleObjectId = nearSceneVehicleId;
+            hiddenReflectionVehicle.assetGeneration = 1;
+            hiddenReflectionVehicle.modelView = identity;
+            hiddenReflectionVehicle.modelViewProjection = identity;
+            hiddenReflectionVehicle.groupTransforms = groupTransforms;
+            hiddenReflectionVehicle.groupTransforms[0].visible = false;
+            const auto hiddenReflectionPass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    std::span<const openbus::app::vehicle::DiligentVehicleSceneDrawState>(
+                        &hiddenReflectionVehicle, 1),
+                    renderer, reflectionMeshes, vehicleFallback.shaderResourceView(),
+                    DiligentVehicleRenderPass::Transparent);
+            require(hiddenReflectionPass.batchesDrawn == 0,
+                    "Diligent reflection vehicle pass drew an invisible animation group");
+            const auto hiddenPlans = openbus::app::vehicle::prepareDiligentVehicleScenePasses(
+                std::span<const openbus::app::vehicle::DiligentVehicleSceneDrawState>(
+                    &hiddenReflectionVehicle, 1),
+                renderer);
+            const auto hiddenPreparedPass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    std::span<const openbus::app::vehicle::DiligentVehicleSceneDrawState>(
+                        &hiddenReflectionVehicle, 1),
+                    renderer, reflectionMeshes, vehicleFallback.shaderResourceView(),
+                    DiligentVehicleRenderPass::Opaque, hiddenPlans);
+            require(hiddenPreparedPass.batchesDrawn == 0,
+                    "Diligent prepared reflection pass drew an invisible animation group");
+            openbus::app::vehicle::DiligentVehicleSceneDrawState overriddenReflectionVehicle;
+            overriddenReflectionVehicle.vehicleObjectId = nearSceneVehicleId;
+            overriddenReflectionVehicle.assetGeneration = 1;
+            overriddenReflectionVehicle.modelView = identity;
+            overriddenReflectionVehicle.modelViewProjection = identity;
+            overriddenReflectionVehicle.groupTransforms = groupTransforms;
+            overriddenReflectionVehicle.materialOverrides.materials.emplace_back();
+            overriddenReflectionVehicle.materialOverrides.materials[0].alphaMode =
+                DiligentAlphaMode::Blend;
+            DiligentVehicleMaterialOverride reflectionOverride;
+            reflectionOverride.animationGroupIndex = 0;
+            reflectionOverride.sourceBatchIndex = 0;
+            reflectionOverride.material =
+                &overriddenReflectionVehicle.materialOverrides.materials[0];
+            overriddenReflectionVehicle.materialOverrides.overrides.push_back(reflectionOverride);
+            const std::span<const openbus::app::vehicle::DiligentVehicleSceneDrawState>
+                overriddenReflectionStates(&overriddenReflectionVehicle, 1);
+            const auto overriddenReflectionPlans =
+                openbus::app::vehicle::prepareDiligentVehicleScenePasses(overriddenReflectionStates,
+                                                                         renderer);
+            const auto overriddenOpaqueReflectionPass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Opaque,
+                    overriddenReflectionPlans);
+            const auto overriddenTransparentReflectionPass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Transparent,
+                    overriddenReflectionPlans);
+            require(overriddenOpaqueReflectionPass.batchesDrawn == 0 &&
+                        overriddenTransparentReflectionPass.batchesDrawn == 2,
+                    "Diligent reflection passes did not reuse the selected material override");
+            DiligentVehicleMaterialOverride secondReflectionOverride = reflectionOverride;
+            secondReflectionOverride.sourceBatchIndex = 1;
+            overriddenReflectionVehicle.materialOverrides.overrides.push_back(
+                secondReflectionOverride);
+            const auto alignedOverridePlans =
+                openbus::app::vehicle::prepareDiligentVehicleScenePasses(overriddenReflectionStates,
+                                                                         renderer);
+            const auto alignedOverridePass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Transparent,
+                    alignedOverridePlans);
+            require(alignedOverridePass.batchesDrawn == 2,
+                    "Diligent reflection pass lost aligned batch overrides");
+            DiligentMaterialState opaqueReflectionMaterial;
+            overriddenReflectionVehicle.materialOverrides.overrides[0].material =
+                &opaqueReflectionMaterial;
+            const auto updatedOverridePlans =
+                openbus::app::vehicle::prepareDiligentVehicleScenePasses(overriddenReflectionStates,
+                                                                         renderer);
+            const auto updatedOpaquePass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Opaque,
+                    updatedOverridePlans);
+            const auto updatedTransparentPass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Transparent,
+                    updatedOverridePlans);
+            require(updatedOpaquePass.batchesDrawn == 1 &&
+                        updatedTransparentPass.batchesDrawn == 1,
+                    "Diligent rebuilt vehicle plan did not reflect material changes");
+            overriddenReflectionVehicle.materialOverrides.overrides[0].material =
+                reflectionOverride.material;
+            overriddenReflectionVehicle.materialOverrides.overrides[1].sourceBatchIndex = 0;
+            overriddenReflectionVehicle.materialOverrides.overrides[1].material =
+                &opaqueReflectionMaterial;
+            const auto duplicateOverridePlans =
+                openbus::app::vehicle::prepareDiligentVehicleScenePasses(overriddenReflectionStates,
+                                                                         renderer);
+            const auto duplicateOverridePass =
+                openbus::app::vehicle::drawDiligentVehicleScenePassInView(
+                    overriddenReflectionStates, renderer, reflectionMeshes,
+                    vehicleFallback.shaderResourceView(), DiligentVehicleRenderPass::Transparent,
+                    duplicateOverridePlans);
+            require(duplicateOverridePass.batchesDrawn == 2,
+                    "Diligent reflection pass did not preserve first-match override precedence");
+            const auto duplicateKeyTransparentCount = duplicateKeyVehicleAsset.drawPass(
+                reflectionMeshes, renderer.immediateContext(), vehicleFallback.shaderResourceView(),
+                identity, identity, DiligentVehicleRenderPass::Transparent, {}, nullptr,
+                overriddenReflectionVehicle.materialOverrides.overrides, nullptr, groupTransforms);
+            const auto duplicateKeyOpaqueCount = duplicateKeyVehicleAsset.drawPass(
+                reflectionMeshes, renderer.immediateContext(), vehicleFallback.shaderResourceView(),
+                identity, identity, DiligentVehicleRenderPass::Opaque, {}, nullptr,
+                overriddenReflectionVehicle.materialOverrides.overrides, nullptr, groupTransforms);
+            require(duplicateKeyTransparentCount == 2 && duplicateKeyOpaqueCount == 0,
+                    "Diligent vehicle batches with duplicate identities did not use the first override");
             const std::array<MapPointLight, 1> reflectionMapLights = {
                 MapPointLight{{1.0, 2.0, 3.0}, {0.4, 0.5, 0.6}, 20.0}};
             const TestMapSource reflectionLightSource{
@@ -1883,6 +2043,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     require(reflectionDrawFailurePropagated && renderer.targets().width() == 320 &&
                 renderer.targets().height() == 240,
             "Diligent reflection failure was hidden or did not restore the scene attachments");
+    require(renderer.renderReflectionTarget(
+                1, 2, true,
+                [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}),
+            "Diligent staggering delayed an uninitialized reflection target");
     std::cerr << "Diligent frame probe: reflection failure recovery checked\n";
     (void)renderer.meshes();
 
@@ -2650,11 +2814,38 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 0, 4, true,
                 [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}),
             "Diligent reflection target did not refresh after its configured frame interval");
+    require(!renderer.renderReflectionTarget(
+                1, 4, true,
+                [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}),
+            "Diligent reflection targets were not staggered by index");
+    require(renderer.renderReflectionTarget(
+                1, 4, true,
+                [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}, {0, 0, 0, 1},
+                false, true),
+            "A newly visible mirror was delayed by adaptive staggering");
+    require(!renderer.renderReflectionTarget(
+                1, 4, true,
+                [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}, {0, 0, 0, 1},
+                false, true),
+            "A newly visible mirror bypassed the configured interval");
+    require(renderer.renderReflectionTarget(
+                1, 4, true,
+                [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}, {0, 0, 0, 1},
+                true),
+            "A forced reflection refresh did not bypass staggering");
     const auto restoredHumanPose =
         renderer.humanPoseHistory().recordRenderedPose({77, 0}, secondHumanPose);
     require(!restoredHumanPose.historyValid && restoredHumanPose.previousPose == nullptr,
             "Diligent frame host retained human-pose history across suspension");
     renderer.endFrame();
+    const std::array<Uint32, 2> resizedReflectionSizes = {128, 128};
+    renderer.configureReflectionTargets(resizedReflectionSizes, 1, 0.001);
+    require(renderer.reflectionTarget(1).size() == 96,
+            "A throttled reflection resize discarded the previously rendered image");
+    const std::array<Uint32, 2> resizedAgainReflectionSizes = {128, 256};
+    renderer.configureReflectionTargets(resizedAgainReflectionSizes, 1, 0.001);
+    require(renderer.reflectionTarget(1).size() == 96,
+            "Repeated throttled reflection resizes discarded the previously rendered image");
     const auto outOfWindowRoadBridgeUpdate =
         openbus::app::updateDiligentMapTiles(renderer, roadBridgeSource, 1000.0, 0.0, 0);
     require(outOfWindowRoadBridgeUpdate.roadIndexReady &&
@@ -2728,6 +2919,20 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         renderer.invalidateHistory();
         require(beginHistoryFrame(5, 0.0, 320, 240),
                 "Diligent frame host rejected a frame after simulation clock reset");
+        require(!renderer.renderReflectionTarget(
+                    1, 5, true,
+                    [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}, {0, 0, 0, 1},
+                    false, true),
+                "A resized, newly visible mirror bypassed the configured FPS cap");
+        require(renderer.reflectionTarget(1).size() == 96,
+                "A throttled reflection resize exposed an unrendered image");
+        require(renderer.renderReflectionTarget(
+                    1, 5, true,
+                    [](DiligentReflectionTarget&, DiligentTexturedMeshRenderer&) {}, {0, 0, 0, 1},
+                    true),
+                "A forced resized reflection refresh failed");
+        require(renderer.reflectionTarget(1).size() == 256,
+                "A rendered reflection resize did not publish its new image");
         require(!history.frame().historyValid && !renderer.frameData().historyValid,
                 "Diligent frame host did not apply explicit history invalidation");
         const auto noGlMapTiles = renderer.mapTiles().activeTiles();
@@ -2748,6 +2953,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 "tiles");
         renderer.endFrame();
     }
+    renderer.configureReflectionTargets(reflectionSizes, 2, 0.0, true);
     std::cerr << "Diligent frame probe: streamed map checks passed\n";
 
     std::error_code roadFixtureCleanupError;

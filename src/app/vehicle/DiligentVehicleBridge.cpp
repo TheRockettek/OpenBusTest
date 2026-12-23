@@ -2,6 +2,7 @@
 
 #include "app/DiligentFrameRenderer.h"
 #include "app/vehicle/Vehicle.h"
+#include "app/vehicle/DiligentVehicleSceneBridge.h"
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 #include "render/MatrixMath.h"
 
@@ -143,21 +144,17 @@ bool drawDiligentVehicle(Vehicle& vehicle, openbus::rendering::DiligentFrameRend
     return true;
 }
 
-bool drawDiligentVehicleInView(Vehicle& vehicle,
-                               openbus::rendering::DiligentFrameRenderer& frameRenderer,
-                               openbus::rendering::DiligentTexturedMeshRenderer& meshRenderer,
-                               Diligent::ITextureView& fallbackTexture,
-                               const openbus::rendering::Matrix4& modelView,
-                               const openbus::rendering::Matrix4& projection,
-                               openbus::rendering::ViewpointContext context,
-                               const openbus::rendering::DiligentLightingParameters& lighting,
-                               const openbus::rendering::Matrix4* groundShadowTransform,
-                               openbus::rendering::DiligentVehicleRenderPass pass) {
+DiligentVehicleSceneDrawPreparation prepareDiligentVehicleViewDraw(
+    Vehicle& vehicle, openbus::rendering::DiligentFrameRenderer& frameRenderer,
+    const openbus::rendering::Matrix4& modelView, const openbus::rendering::Matrix4& projection,
+    openbus::rendering::ViewpointContext context,
+    const openbus::rendering::DiligentLightingParameters& lighting,
+    const openbus::rendering::Matrix4* groundShadowTransform) {
     using namespace openbus::rendering;
     const DiligentVehicleAsset* asset = frameRenderer.vehicleAsset(vehicle.motionObjectId);
     if (asset == nullptr || !frameRenderer.vehicleAssetCurrent(vehicle.motionObjectId,
                                                                vehicle.diligentAssetGeneration)) {
-        throw std::logic_error("Diligent auxiliary vehicle draw requires a prepared current asset");
+        return {DiligentVehicleSceneDrawPreparation::Status::AssetPending, std::nullopt};
     }
 
     const auto matrixIsFinite = [](const Matrix4& matrix) {
@@ -167,7 +164,12 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
     if (!matrixIsFinite(modelView) || !matrixIsFinite(projection)) {
         throw std::invalid_argument("Diligent auxiliary vehicle view matrices must be finite");
     }
-    const Matrix4 viewProjection = multiplyMatrix4(projection, modelView);
+    DiligentVehicleSceneDrawState state;
+    state.vehicleObjectId = vehicle.motionObjectId;
+    state.assetGeneration = vehicle.diligentAssetGeneration;
+    state.modelViewProjection = multiplyMatrix4(projection, modelView);
+    state.modelView = modelView;
+    state.lighting = lighting;
     std::vector<DiligentVehicleViewGroupInput> viewGroups;
     viewGroups.reserve(vehicle.displayLists.size());
     for (std::size_t groupIndex = 0; groupIndex < vehicle.displayLists.size(); ++groupIndex) {
@@ -185,17 +187,12 @@ bool drawDiligentVehicleInView(Vehicle& vehicle,
              part.isShadow});
     }
 
-    std::vector<DiligentVehicleGroupTransform> groupTransforms =
-        buildDiligentVehicleViewGroupTransforms(viewGroups, modelView, projection, context,
-                                                vehicle.activeLod);
-    DiligentVehicleMaterialOverrideSet materialOverrides;
-    if (!frameRenderer.buildVehicleMaterialOverrides(vehicle, modelView, materialOverrides)) {
-        return false;
+    state.groupTransforms = buildDiligentVehicleViewGroupTransforms(
+        viewGroups, modelView, projection, context, vehicle.activeLod);
+    if (!frameRenderer.buildVehicleMaterialOverrides(vehicle, modelView, state.materialOverrides)) {
+        return {DiligentVehicleSceneDrawPreparation::Status::MaterialPending, std::nullopt};
     }
-    asset->draw(meshRenderer, frameRenderer.immediateContext(), fallbackTexture, viewProjection,
-                modelView, lighting, nullptr, materialOverrides.overrides, nullptr, groupTransforms,
-                pass);
-    return true;
+    return {DiligentVehicleSceneDrawPreparation::Status::Ready, std::move(state)};
 }
 
 std::size_t drawDiligentVehicleShadowLayer(
