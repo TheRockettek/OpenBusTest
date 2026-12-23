@@ -9,15 +9,59 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <new>
 #include <stdexcept>
 #include <string>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
+namespace {
+std::atomic<bool> watchingRoadAllocations{false};
+std::atomic<bool> oversizedRoadAllocationAttempted{false};
+
+struct WatchRoadAllocations {
+    WatchRoadAllocations() {
+        oversizedRoadAllocationAttempted.store(false, std::memory_order_relaxed);
+        watchingRoadAllocations.store(true, std::memory_order_relaxed);
+    }
+    ~WatchRoadAllocations() {
+        watchingRoadAllocations.store(false, std::memory_order_relaxed);
+    }
+};
+}
+
+void* operator new(std::size_t size) {
+    if (watchingRoadAllocations.load(std::memory_order_relaxed) && size >= 16 * 1024 * 1024) {
+        oversizedRoadAllocationAttempted.store(true, std::memory_order_relaxed);
+        throw std::bad_alloc();
+    }
+    if (void* memory = std::malloc(size == 0 ? 1 : size)) {
+        return memory;
+    }
+    throw std::bad_alloc();
+}
+
+void operator delete(void* memory) noexcept {
+    std::free(memory);
+}
+
+void operator delete(void* memory, std::size_t) noexcept {
+    std::free(memory);
+}
 
 namespace {
 
@@ -337,6 +381,35 @@ void runNoCollisionProbe() {
     openbus::probe::removeProbeDirectory(root);
 }
 
+void runRoadGenerationBudgetProbe() {
+    using namespace openbus::map;
+    const auto root = openbus::probe::makeProbeDirectory("OpenBusRoadGenerationBudgetProbe");
+    const auto omsiRoot = root / "omsi";
+    writeText(omsiRoot / "Splines" / "Test.sli",
+              "[texture]\nroad.bmp\n[profile]\n0\n"
+              "[profilepnt]\n-2\n0\n0\n0\n[profilepnt]\n2\n0\n1\n0\n"
+              "[profile]\n0\n[profilepnt]\n-2\n0\n0\n0\n"
+              "[profilepnt]\n2\n0\n1\n0\n");
+    MapDefinition map;
+    map.rootPath = root / "map";
+    MapTileReference tile;
+    tile.textPath = map.rootPath / "tile_0_0.map";
+    writeText(tile.textPath, splineMapText());
+    map.tiles.push_back(tile);
+    const auto exact = buildMapSplineCollisionTile(map, omsiRoot, 0, 0, nullptr, 24);
+    require(exact.splineSectionsAdded == 2 && exact.meshes.size() == 1 &&
+                exact.meshes.front().vertices.size() / 3 == 24,
+            "road generation accepts the exact aggregate vertex limit");
+    bool rejected = false;
+    try {
+        (void)buildMapSplineCollisionTile(map, omsiRoot, 0, 0, nullptr, 23);
+    } catch (const std::length_error& error) {
+        rejected = std::string(error.what()).find("tile_0_0.map") != std::string::npos;
+    }
+    require(rejected, "road generation reports the source when its aggregate limit is exceeded");
+    openbus::probe::removeProbeDirectory(root);
+}
+
 void runSurfaceHeightMapProbe() {
     using namespace openbus::map;
     const auto root = openbus::probe::makeProbeDirectory("OpenBusMapSurfaceHeightMapProbe");
@@ -366,9 +439,23 @@ void runSurfaceHeightMapProbe() {
     map.tiles.push_back(tile);
 
     const MapRoadCollisionResult result = buildMapSplineCollisionTile(map, omsiRoot, 0, 0);
-    require(result.splineSectionsAdded == 1 && result.meshes.size() == 1,
+    require(result.splineSectionsAdded == 1 && result.meshes.size() == 1 &&
+                result.failedSurfaceHeightMaps == 0,
             "surface height map retains road marking collision");
     const StaticCollisionMesh& mesh = result.meshes.front();
+    const std::size_t generatedVertices = 12 + mesh.vertices.size() / 3;
+    const auto exactBudget =
+        buildMapSplineCollisionTile(map, omsiRoot, 0, 0, nullptr, generatedVertices);
+    require(exactBudget.meshes.front().vertices == mesh.vertices,
+            "surface generation accepts the exact aggregate vertex limit");
+    bool rejectedSurfaceBudget = false;
+    try {
+        (void)buildMapSplineCollisionTile(map, omsiRoot, 0, 0, nullptr, generatedVertices - 1);
+    } catch (const std::length_error&) {
+        rejectedSurfaceBudget = true;
+    }
+    require(rejectedSurfaceBudget,
+            "surface subdivisions count toward the aggregate road vertex limit");
     require(mesh.triangleSurfaces.size() == mesh.indices.size() / 3 &&
                 std::all_of(mesh.triangleSurfaces.begin(), mesh.triangleSurfaces.end(),
                             [](const auto& surface) {
@@ -484,6 +571,12 @@ void runSurfaceHeightMapProbe() {
                             }) &&
                 nestedResult.meshes.front().vertices.size() > constantMesh.vertices.size(),
             "nested local road texture supplies surface metadata and height map before global");
+    writeText(nestedTexture.string() + ".surf", "not a valid height map");
+    const auto invalidSurface = buildMapSplineCollisionTile(map, omsiRoot, 0, 0);
+    require(invalidSurface.meshes.size() == 1 &&
+                invalidSurface.meshes.front().surfaceHeightMapIndices.empty() &&
+                invalidSurface.failedSurfaceHeightMaps == 1,
+            "an unreadable road height map is diagnosed while retaining the fallback mesh");
     openbus::probe::removeProbeDirectory(root);
 }
 
@@ -525,6 +618,41 @@ void runDenseTileCapacityProbe() {
                 result.splineSectionsAdded == 7 && result.skippedSplines == 0 &&
                 triangles == 7 * 2048 * 4 * 16 * 2,
             "dense tile retains every road section when exceeding one mesh's vertex limit");
+    profile = "[texture]\nroad.bmp\n[profile]\n0\n";
+    for (int point = 0; point < 8; ++point) {
+        profile += "[profilepnt]\n" + std::to_string(point) + "\n0\n" +
+                   std::to_string(point % 2) + "\n5\n";
+    }
+    writeText(profilePath, profile);
+    const auto oversizedSurface = buildMapSplineCollisionTile(map, omsiRoot, 0, 0);
+    require(oversizedSurface.splineSectionsAdded == 1 &&
+                oversizedSurface.failedSurfaceHeightMaps == 1 &&
+                oversizedSurface.meshes.size() == 1 &&
+                !oversizedSurface.meshes.front().indices.empty() &&
+                oversizedSurface.meshes.front().surfaceHeightMapIndices.empty(),
+            "oversized surface subdivision is diagnosed and retains unsubdivided road collision");
+    profile = "[texture]\nroad.bmp\n[profile]\n0\n";
+    for (int point = 0; point < 245; ++point) {
+        profile += "[profilepnt]\n" + std::to_string(point) + "\n0\n0\n0\n";
+    }
+    writeText(profilePath, profile);
+    std::string longSpline = spline;
+    const auto lengthOffset = longSpline.find("\n4096\n");
+    require(lengthOffset != std::string::npos, "dense spline fixture has an authored length");
+    longSpline.replace(lengthOffset, 6, "\n8192\n");
+    writeText(tile.textPath, "[version]\n12\n[terrain]\n" + longSpline);
+    bool rejectedOversizedSection = false;
+    {
+        WatchRoadAllocations watch;
+        try {
+            (void)buildMapSplineCollisionTile(map, omsiRoot, 0, 0);
+        } catch (const std::length_error&) {
+            rejectedOversizedSection = true;
+        }
+    }
+    require(rejectedOversizedSection &&
+                !oversizedRoadAllocationAttempted.load(std::memory_order_relaxed),
+            "oversized road sections are rejected before geometry allocation");
     openbus::probe::removeProbeDirectory(root);
 }
 
@@ -606,8 +734,9 @@ void runProbe() {
     require(result.meshes.size() == 3, "collision meshes cover every fixture tile");
         require(result.sceneryCollisionObjectsAdded == 3,
             "authored SCO collision meshes include rotated objects and respect [nocollision]");
-    require(result.skippedProfiles == 0 && result.skippedSplines == 0,
-            "valid fixture roads are not skipped");
+    require(result.skippedProfiles == 0 && result.skippedSplines == 0 &&
+                result.failedSurfaceHeightMaps == 0,
+            "valid fixture roads without optional height maps are not marked incomplete");
     require(result.meshes.front().vertices.size() >= 6,
             "selected tile road mesh contains world-space vertices");
     require(std::abs(result.meshes.front().vertices[0] - (-292.0)) < 1.0e-8,
@@ -984,6 +1113,8 @@ void runSceneryPlacementCollisionParityProbe() {
     const auto index = buildMapSceneryCollisionIndex(map, omsiRoot);
     require(index->objects.size() == 7,
             "collision indexing includes local, cross-tile, and repeated spline scenery");
+    require(index->terrainPositionUncertainPlacements == 0,
+            "available terrain resolves the height and normal of indexed placements");
     const auto parent = std::find_if(index->objects.begin(), index->objects.end(),
                                      [](const auto& object) { return object.mapObjectId == 100; });
     const auto child = std::find_if(index->objects.begin(), index->objects.end(),
@@ -1052,17 +1183,516 @@ void runSceneryPlacementCollisionParityProbe() {
     openbus::probe::removeProbeDirectory(root);
 }
 
+void runSceneryCollisionDiagnosticsProbe() {
+    using namespace openbus::map;
+    const auto root = openbus::probe::makeProbeDirectory("OpenBusSceneryCollisionDiagnosticsProbe");
+    const auto mapRoot = root / "map";
+    const auto omsiRoot = root / "omsi";
+    const auto sceneryRoot = omsiRoot / "Sceneryobjects" / "Test";
+    writeJunctionO3D(sceneryRoot / "model" / "model.o3d");
+    writeText(sceneryRoot / "Partial.sco",
+              "[collision_mesh]\nmissing.o3d\n[mesh]\nmodel.o3d\n");
+    writeText(sceneryRoot / "PartialModel.sco",
+              "[mesh]\nmodel.o3d\n[mesh]\nmissing-model.o3d\n");
+    writeText(sceneryRoot / "Excluded.sco", "[mesh]\nmodel.o3d\n[nocollision]\n");
+    writeText(sceneryRoot / "ExcludedLod.sco",
+              "[lod]\n0.1\n[mesh]\nmodel.o3d\n[nocollision]\n"
+              "[lod]\n0.01\n[mesh]\nmissing-model.o3d\n");
+    writeText(sceneryRoot / "ExcludedZeroBox.sco",
+              "[boundingbox]\n0\n0\n1.5\n0.05\n0.05\n3\n"
+              "[mesh]\nmodel.o3d\n[nocollision]\n");
+    writeText(sceneryRoot / "BoxWithMissingModel.sco",
+              "[boundingbox]\n2\n4\n6\n0\n0\n0\n[mesh]\nmissing-model.o3d\n");
+    writeText(sceneryRoot / "BoxWithMalformedModel.sco",
+              "[boundingbox]\n2\n4\n6\n0\n0\n0\n[mesh]\n");
+    writeText(sceneryRoot / "HighLodMalformed.sco",
+              "[lod]\n0.1\n[mesh]\nmodel.o3d\n[lod]\n0.01\n[mesh]\n");
+    writeText(sceneryRoot / "LowLodMalformed.sco", "[mesh]\nmodel.o3d\n[mesh]\n");
+    writeText(sceneryRoot / "CollisionWithMalformedBox.sco",
+              "[collision_mesh]\nmodel.o3d\n[boundingbox]\n");
+    writeText(sceneryRoot / "FallbackWithMalformedBox.sco",
+              "[mesh]\nmodel.o3d\n[boundingbox]\n");
+    writeText(sceneryRoot / "BoxOverridesBadModel.sco",
+              "[boundingbox]\n2\n4\n6\n0\n0\n0\n[model]\nbad-box.cfg\n");
+    writeText(sceneryRoot / "bad-box.cfg", "[boundingbox]\n");
+    writeText(sceneryRoot / "InvalidInlineBox.sco",
+              "[mesh]\nmodel.o3d\n[boundingbox]\n-2\n4\n6\n0\n0\n0\n");
+    writeText(sceneryRoot / "InvalidExternalBox.sco",
+              "[boundingbox]\n-2\n4\n6\n0\n0\n0\n[model]\nvalid-mesh.cfg\n");
+    writeText(sceneryRoot / "valid-mesh.cfg", "[mesh]\nmodel\\model.o3d\n");
+    writeText(sceneryRoot / "model" / "triangle.X",
+              "xof 0303txt 0032\n"
+              "Frame Root { FrameTransformMatrix {"
+              "1,0,0,0, 0,1,0,0, 0,0,1,0, 2,3,4,1;; }"
+              "Mesh { 3; 0;0;0;, 1;0;0;, 0;0;1;; 1; 3;0,2,1;; } }\n");
+    writeText(sceneryRoot / "model" / "triangle.obj", "not a collision mesh");
+    writeText(sceneryRoot / "model" / "triangle.o3d", "not a collision mesh");
+    writeText(sceneryRoot / "XFallback.sco", "[mesh]\ntriangle.X\n");
+    writeText(sceneryRoot / "XCollision.sco", "[collision_mesh]\ntriangle.X\n");
+    writeText(sceneryRoot / "XCollisionPrefixed.sco",
+              "[collision_mesh]\nmodel\\triangle.X\n");
+    writeText(sceneryRoot / "XCollisionAmbiguous.sco",
+              "[collision_mesh]\nother\\triangle.X\n");
+    writeText(sceneryRoot / "other" / "triangle.X",
+              "xof 0303txt 0032\n"
+              "Mesh { 3; 7;0;0;, 8;0;0;, 7;0;1;; 1; 3;0,2,1;; }\n");
+    writeText(sceneryRoot / "BrokenX.sco", "[mesh]\nbroken.x\n");
+    writeText(sceneryRoot / "model" / "broken.x", "not a valid X file");
+    writeText(sceneryRoot / "MissingModelWithX.sco",
+              "[model]\nmissing.cfg\n[mesh]\ntriangle.X\n");
+    writeText(sceneryRoot / "DegenerateX.sco",
+              "[collision_mesh]\ndegenerate.x\n[boundingbox]\n2\n4\n6\n0\n0\n0\n");
+    writeText(sceneryRoot / "model" / "degenerate.x",
+              "xof 0303txt 0032\n"
+              "Mesh { 3; 0;0;0;, 1;0;0;, 0;0;1;; 1; 3;0,0,0;; }\n");
+    writeText(sceneryRoot / "MixedX.sco", "[mesh]\nmixed.x\n");
+    writeText(sceneryRoot / "model" / "mixed.x",
+              "xof 0303txt 0032\n"
+              "Mesh { 3; 0;0;0;, 1;0;0;, 0;0;1;; 2; 3;0,2,1;, 3;0,0,0;; }\n");
+    writeText(sceneryRoot / "HugeX.sco", "[mesh]\nhuge.x\n");
+    writeText(sceneryRoot / "model" / "huge.x",
+              "xof 0303txt 0032\n"
+              "Mesh { 4; 0;0;0;, 1e20;0;0;, 0;0;1;, 1e30;0;1e30;; "
+              "1; 3;0,1,2;; }\n");
+    writeText(sceneryRoot / "Malformed.sco", "[mesh]\nmodel.o3d\n[collision_mesh]\n");
+    writeText(sceneryRoot / "NoCollision.sco", "[nocollision]\n");
+    writeText(sceneryRoot / "Editor.sco", "[onlyeditor]\n");
+    writeText(sceneryRoot / "Colliding.sco", "[mesh]\nmodel.o3d\n");
+    writeText(sceneryRoot / "Absolute.sco", "[mesh]\nmodel.o3d\n[absheight]\n");
+    writeText(sceneryRoot / "Scripted.sco",
+              "[mesh]\nmodel.o3d\n[script]\n1\nscript.osc\n");
+    writeText(sceneryRoot / "script.osc", "{init}\n{end}\n");
+
+    MapDefinition map;
+    map.rootPath = mapRoot;
+    MapTileReference tile;
+    tile.textPath = mapRoot / "tile_0_0.map";
+    map.tiles.push_back(tile);
+    const auto buildIndex = [&](const std::string& records) {
+        writeText(tile.textPath, "[version]\n14\n[terrain]\n" + records);
+        return buildMapSceneryCollisionIndex(map, omsiRoot);
+    };
+
+    for (const char* asset : {"XFallback.sco", "XCollision.sco", "XCollisionPrefixed.sco"}) {
+        const auto xIndex = buildIndex(
+            std::string("[object]\n0\nSceneryobjects\\Test\\") + asset +
+            "\n23\n50\n50\n4\n0\n0\n0\n0\n0\n");
+        require(xIndex->objects.size() == 1 && xIndex->unresolvedCollisionPlacements == 0,
+                "native X geometry provides scenery collision");
+        const auto& mesh = *xIndex->objects.front().meshes.front();
+        require(mesh.positions.size() == 3 && mesh.triangles.size() == 1 &&
+                    std::abs(mesh.positions[0].x - 2.0) < 1e-8 &&
+                    std::abs(mesh.positions[0].y - 4.0) < 1e-8 &&
+                    std::abs(mesh.positions[0].z - 3.0) < 1e-8,
+                "X frame transforms and coordinate conversion reach collision geometry");
+        const auto collision =
+            buildMapRoadCollisionTile(map, omsiRoot, 0, 0, nullptr, xIndex.get());
+        require(!collision.meshes.empty() && collision.meshes.front().indices.size() == 3,
+                "native X scenery is published as collision triangles");
+        World world(0.0, {}, collision.meshes, false);
+        const auto hit = world.raycastStatic({52.25, 54.25, 10.0}, {0.0, 0.0, -1.0}, 10.0);
+        require(hit && std::abs(*hit - 3.0) < 1e-8,
+                "native X scenery collision is queryable at the transformed height");
+    }
+    const auto brokenX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BrokenX.sco\n"
+        "24\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(brokenX->objects.empty() && brokenX->unresolvedCollisionPlacements == 1,
+            "malformed X collision geometry remains unresolved");
+    const auto ambiguousX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\XCollisionAmbiguous.sco\n"
+        "29\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(ambiguousX->objects.size() == 1 &&
+                ambiguousX->objects.front().meshes.size() == 1 &&
+                std::abs(ambiguousX->objects.front().meshes.front()->positions.front().x - 7.0) <
+                    1e-8,
+            "an inline X collision declaration resolves to one authored collider");
+    const auto missingModelWithX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\MissingModelWithX.sco\n"
+        "25\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(missingModelWithX->objects.size() == 1 &&
+                missingModelWithX->unresolvedCollisionPlacements == 1,
+            "inline X geometry is retained when an external model is missing and diagnosed");
+    const auto degenerateX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\DegenerateX.sco\n"
+        "26\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(degenerateX->objects.size() == 1 &&
+                degenerateX->objects.front().meshes.front()->triangles.size() == 12 &&
+                degenerateX->unresolvedCollisionPlacements == 1,
+            "degenerate X collision falls back to the bounding box and is diagnosed");
+    const auto mixedX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\MixedX.sco\n"
+        "28\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    const auto mixedCollision =
+        buildMapRoadCollisionTile(map, omsiRoot, 0, 0, nullptr, mixedX.get());
+    require(mixedX->objects.size() == 1 && mixedX->unresolvedCollisionPlacements == 0 &&
+                mixedCollision.meshes.size() == 1 &&
+                mixedCollision.meshes.front().indices.size() == 3,
+            "zero-area faces are skipped without invalidating otherwise usable X collision");
+    MapTileReference remote;
+    remote.x = 1000000;
+    remote.textPath = mapRoot / "tile_1000000_0.map";
+    writeText(remote.textPath, "[version]\n14\n[terrain]\n");
+    map.tiles.push_back(remote);
+    const auto hugeX = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\HugeX.sco\n"
+        "27\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(hugeX->objects.size() == 1 && hugeX->unresolvedCollisionPlacements == 0 &&
+                hugeX->objects.front().localBounds[3] < 1e25 &&
+                hugeX->objectsByTile.size() == 2,
+            "huge sparse X geometry uses referenced bounds and indexes existing tiles only");
+    map.tiles.pop_back();
+    buildIndex({});
+    MapSceneryCollisionIndex oversizedIndex;
+    auto sparseMesh = std::make_shared<openbus::rendering::ParsedObj>();
+    sparseMesh->positions.assign(1'000'001, {0.0, 0.0, 0.0});
+    sparseMesh->positions[1] = {1.0, 0.0, 0.0};
+    sparseMesh->positions[2] = {0.0, 1.0, 0.0};
+    openbus::rendering::ObjTriangle triangle;
+    triangle.indices[0].position = 1;
+    triangle.indices[1].position = 2;
+    triangle.indices[2].position = 3;
+    sparseMesh->triangles.push_back(triangle);
+    MapSceneryCollisionObject sparseObject;
+    sparseObject.pose.x = 50.0;
+    sparseObject.pose.y = 50.0;
+    sparseObject.worldZ = 4.0;
+    sparseObject.meshes.push_back(std::move(sparseMesh));
+    oversizedIndex.objects.push_back(std::move(sparseObject));
+    oversizedIndex.objectsByTile[0].push_back(0);
+    const auto sparseCollision =
+        buildMapRoadCollisionTile(map, omsiRoot, 0, 0, nullptr, &oversizedIndex);
+    require(sparseCollision.sceneryCollisionMeshesMissing == 0 &&
+                sparseCollision.meshes.size() == 1 &&
+                sparseCollision.meshes.front().indices.size() == 3,
+            "unreferenced oversized vertex arrays do not suppress a valid collision triangle");
+    MapTileReference secondTile;
+    secondTile.x = 1;
+    secondTile.textPath = mapRoot / "tile_1_0.map";
+    writeText(secondTile.textPath,
+              "[version]\n14\n[terrain]\n"
+              "[object]\n0\nSceneryobjects\\Test\\BrokenX.sco\n"
+              "32\n50\n50\n4\n0\n0\n0\n0\n0\n"
+              "[object]\n0\nSceneryobjects\\Test\\NoCollision.sco\n"
+              "33\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    map.tiles.push_back(secondTile);
+    const auto sourceIssues = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BrokenX.sco\n"
+        "30\n50\n50\n4\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\PartialModel.sco\n"
+        "31\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(sourceIssues->unresolvedCollisionPlacements == 3 &&
+                sourceIssues->unresolvedBySourceTile.size() == 2 &&
+                sourceIssues->firstOtherUnresolvedCollisionPlacement.has_value() &&
+                sourceIssues->unresolvedBySourceTile.at({0, 0}).count == 2 &&
+                sourceIssues->unresolvedBySourceTile.at({1, 0}).count == 1 &&
+                sourceIssues->unresolvedBySourceTile.at({1, 0}).first.mapObjectId == 32,
+            "collision issues retain per-source counts without counting non-colliding objects");
+    const auto duplicateIssues = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BrokenX.sco\n"
+        "32\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(duplicateIssues->unresolvedCollisionPlacements == 2 &&
+                duplicateIssues->unresolvedAmbiguousPlacements == 2 &&
+                !duplicateIssues->firstOtherUnresolvedCollisionPlacement &&
+                duplicateIssues->unresolvedBySourceTile.at({0, 0}).first.detail ==
+                    "scenery object ID is ambiguous",
+            "duplicate collision object IDs are distinguished from other unresolved placements");
+    map.tiles.pop_back();
+    const auto invalidPosition = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "34\n1e100\n50\n4\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "35\n50\n-1e100\n4\n0\n0\n0\n0\n0\n");
+    require(invalidPosition->unresolvedCollisionPlacements == 2 &&
+                invalidPosition->objects.empty(),
+            "out-of-range placement coordinates are diagnosed before terrain tile conversion");
+    const auto uncertainTerrain = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "40\n50\n50\n4\n0\n0\n0\n0\n0\n"
+        "[attachObj]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "41\n40\n0\n0\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\Absolute.sco\n"
+        "42\n55\n50\n4\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\Absolute.sco\n"
+        "43\n60\n50\n4\n0\n0\n0\n0\n0\n[spline_terrain_align]\n"
+        "[object]\n0\nSceneryobjects\\Test\\NoCollision.sco\n"
+        "44\n65\n50\n4\n0\n0\n0\n0\n0\n");
+    require(uncertainTerrain->objects.size() == 4 &&
+                uncertainTerrain->terrainPositionUncertainPlacements == 3 &&
+                uncertainTerrain->firstTerrainPositionUncertainty &&
+                uncertainTerrain->firstTerrainPositionUncertainty->mapObjectId == 40 &&
+                std::abs(uncertainTerrain->objects.front().worldZ - 4.0) < 1e-8,
+            "missing terrain diagnoses relative and aligned poses, including attachments, "
+            "without dropping fallback collision or flagging absolute/no-collision objects");
+
+    const auto partial = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Partial.sco\n"
+        "1\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(partial->objects.size() == 1 && partial->unresolvedCollisionPlacements == 1 &&
+                partial->firstUnresolvedCollisionPlacement &&
+                partial->firstUnresolvedCollisionPlacement->detail.find("missing.o3d") !=
+                    std::string::npos,
+            "missing authored collision mesh is diagnosed even with usable fallback geometry");
+    const auto partialModel = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\PartialModel.sco\n"
+        "8\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(partialModel->objects.size() == 1 &&
+                partialModel->unresolvedCollisionPlacements == 1 &&
+                partialModel->firstUnresolvedCollisionPlacement &&
+                partialModel->firstUnresolvedCollisionPlacement->detail.find("missing-model.o3d") !=
+                    std::string::npos,
+            "a missing model part is diagnosed when another model part supplies fallback geometry");
+    const auto scripted = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Scripted.sco\n"
+        "20\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    const bool generatedScript =
+        std::any_of(std::filesystem::directory_iterator(sceneryRoot),
+                    std::filesystem::directory_iterator(), [](const auto& entry) {
+                        return entry.path().extension() == ".lua";
+                    });
+    require(scripted->objects.size() == 1 && !generatedScript,
+            "collision indexing must not generate script files beside scenery assets");
+
+    const auto excluded = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Excluded.sco\n"
+        "2\n50\n50\n4\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\ExcludedLod.sco\n"
+        "9\n60\n50\n4\n0\n0\n0\n0\n0\n"
+        "[object]\n0\nSceneryobjects\\Test\\ExcludedZeroBox.sco\n"
+        "13\n70\n50\n4\n0\n0\n0\n0\n0\n"
+        "[attachObj]\n0\nSceneryobjects\\Test\\NoCollision.sco\n"
+        "3\n999\n0\n0\n0\n0\n0\n0\n0\n"
+        "[attachObj]\n0\nSceneryobjects\\Test\\Editor.sco\n"
+        "4\n999\n0\n0\n0\n0\n0\n0\n0\n");
+    require(excluded->objects.empty() && excluded->unresolvedCollisionPlacements == 0,
+            "model-part exclusions and unplaceable explicitly non-colliding assets are ignored");
+
+    const auto box = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BoxWithMissingModel.sco\n"
+        "10\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(box->objects.size() == 1 && box->unresolvedCollisionPlacements == 0,
+            "unused missing model geometry does not invalidate an authored collision box");
+    const auto boxWithMalformedModel = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BoxWithMalformedModel.sco\n"
+        "14\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(boxWithMalformedModel->objects.size() == 1 &&
+                boxWithMalformedModel->unresolvedCollisionPlacements == 0,
+            "unused malformed model geometry does not invalidate an authored collision box");
+    const auto highLodMalformed = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\HighLodMalformed.sco\n"
+        "16\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(highLodMalformed->objects.size() == 1 &&
+                highLodMalformed->unresolvedCollisionPlacements == 0,
+            "malformed higher-LOD meshes do not invalidate first-LOD collision geometry");
+    const auto lowLodMalformed = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\LowLodMalformed.sco\n"
+        "17\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(lowLodMalformed->objects.size() == 1 &&
+                lowLodMalformed->unresolvedCollisionPlacements == 1,
+            "malformed first-LOD meshes remain visible when fallback geometry is incomplete");
+    const auto collisionWithMalformedBox = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\CollisionWithMalformedBox.sco\n"
+        "18\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(collisionWithMalformedBox->objects.size() == 1 &&
+                collisionWithMalformedBox->unresolvedCollisionPlacements == 0,
+            "an unused malformed bounding box does not invalidate an authored collision mesh");
+    const auto fallbackWithMalformedBox = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\FallbackWithMalformedBox.sco\n"
+        "19\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(fallbackWithMalformedBox->objects.size() == 1 &&
+                fallbackWithMalformedBox->unresolvedCollisionPlacements == 1,
+            "a malformed bounding box is reported when collision falls back to model geometry");
+    const auto boxOverridesBadModel = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\BoxOverridesBadModel.sco\n"
+        "21\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(boxOverridesBadModel->objects.size() == 1 &&
+                boxOverridesBadModel->unresolvedCollisionPlacements == 0,
+            "an SCO collision box overrides an unused malformed model box");
+    for (const char* asset : {"InvalidInlineBox.sco", "InvalidExternalBox.sco"}) {
+        const auto invalidBox = buildIndex(
+            std::string("[object]\n0\nSceneryobjects\\Test\\") + asset +
+            "\n22\n50\n50\n4\n0\n0\n0\n0\n0\n");
+        require(invalidBox->objects.size() == 1 &&
+                    invalidBox->unresolvedCollisionPlacements == 1,
+                "a negative SCO collision box is reported when model geometry is used");
+    }
+    const auto malformed = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Malformed.sco\n"
+        "11\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(malformed->objects.size() == 1 && malformed->unresolvedCollisionPlacements == 1 &&
+                malformed->firstUnresolvedCollisionPlacement &&
+                malformed->firstUnresolvedCollisionPlacement->detail.find("collision_mesh") !=
+                    std::string::npos,
+            "malformed collision records are diagnosed even with usable fallback geometry");
+
+#ifdef _WIN32
+    writeText(sceneryRoot / "Locked.sco",
+              "[collision_mesh]\nmodel.o3d\n[model]\nlocked.cfg\n");
+    writeText(sceneryRoot / "locked.cfg", "[mesh]\nmodel.o3d\n");
+    struct LockedFile {
+        HANDLE handle = INVALID_HANDLE_VALUE;
+        ~LockedFile() {
+            if (handle != INVALID_HANDLE_VALUE) {
+                CloseHandle(handle);
+            }
+        }
+    } lockedFile;
+    lockedFile.handle = CreateFileW((sceneryRoot / "locked.cfg").c_str(), GENERIC_READ, 0, nullptr,
+                                    OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    require(lockedFile.handle != INVALID_HANDLE_VALUE, "model fixture must be locked for reading");
+    const auto locked = buildIndex(
+        "[object]\n0\nSceneryobjects\\Test\\Locked.sco\n"
+        "15\n50\n50\n4\n0\n0\n0\n0\n0\n");
+    require(locked->objects.size() == 1 && locked->unresolvedCollisionPlacements == 1 &&
+                locked->firstUnresolvedCollisionPlacement &&
+                locked->firstUnresolvedCollisionPlacement->detail.find("unable to open") !=
+                    std::string::npos,
+            "an unreadable model configuration is diagnosed despite valid SCO collision");
+    CloseHandle(lockedFile.handle);
+    lockedFile.handle = INVALID_HANDLE_VALUE;
+#endif
+
+    const auto invalidSpline = buildIndex(
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "5\n9\n0\n0\n0\n0\n0\n0\n10\n20\n0\n0\n"
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\NoCollision.sco\n"
+        "6\n9\n0\n0\n0\n0\n0\n0\n10\n20\n0\n0\n");
+    require(invalidSpline->unresolvedCollisionPlacements == 1 &&
+                invalidSpline->firstUnresolvedCollisionPlacement &&
+                invalidSpline->firstUnresolvedCollisionPlacement->mapObjectId == 5,
+            "invalid spline references are diagnosed only for collision-relevant objects");
+
+    const auto brokenChain = buildIndex(
+        "[spline]\n0\nSplines\\Test.sli\n10\n0\n11\n"
+        "0\n0\n0\n0\n10\n0\n0\n0\n0\n0\n0\n0\n0\n"
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "12\n0\n0\n0\n5\n0\n0\n0\n10\n20\n0\n0\n");
+    require(brokenChain->objects.size() == 1 &&
+                brokenChain->unresolvedCollisionPlacements == 1 &&
+                brokenChain->firstUnresolvedCollisionPlacement &&
+                brokenChain->firstUnresolvedCollisionPlacement->detail.find("chain") !=
+                    std::string::npos,
+            "a broken spline link is retained as a diagnostic even when a partial row is built");
+
+    const std::string badOffsetSpline =
+        "[spline]\n0\nSplines\\Test.sli\n10\n0\n0\n"
+        "0\n0\n0\n0\n10\n0\n0\n0\n0\n0\n0\n0\ninvalid\n";
+    const auto badOffsetAttachment = buildIndex(
+        badOffsetSpline +
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "12\n0\n0\n0\n5\n0\n0\n0\n0\n0\n0\n0\n");
+    require(badOffsetAttachment->objects.size() == 1 &&
+                badOffsetAttachment->unresolvedCollisionPlacements == 1 &&
+                badOffsetAttachment->firstUnresolvedCollisionPlacement &&
+                badOffsetAttachment->firstUnresolvedCollisionPlacement->detail.find("offset") !=
+                    std::string::npos,
+            "malformed spline offsets diagnose fallback-positioned collision");
+    const auto badOffsetChild = buildIndex(
+        badOffsetSpline +
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\NoCollision.sco\n"
+        "12\n0\n0\n0\n5\n0\n0\n0\n0\n0\n0\n0\n"
+        "[attachObj]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "13\n12\n0\n0\n0\n0\n0\n0\n0\n");
+    require(badOffsetChild->objects.size() == 1 &&
+                badOffsetChild->unresolvedCollisionPlacements == 1 &&
+                badOffsetChild->firstUnresolvedCollisionPlacement &&
+                badOffsetChild->firstUnresolvedCollisionPlacement->mapObjectId == 13,
+            "offset uncertainty reaches colliding children of non-colliding attachments");
+    const auto badOffsetEmptyRow = buildIndex(
+        badOffsetSpline +
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "12\n0\n0\n0\n15\n0\n0\n0\n0\n0\n0\n0\n");
+    require(badOffsetEmptyRow->unresolvedCollisionPlacements == 1 &&
+                badOffsetEmptyRow->firstUnresolvedCollisionPlacement &&
+                badOffsetEmptyRow->firstUnresolvedCollisionPlacement->detail.find("offset") !=
+                    std::string::npos &&
+                badOffsetEmptyRow->firstUnresolvedCollisionPlacement->detail.find(
+                    "no placements") != std::string::npos,
+            "multiple placement issues are reported once with both reasons");
+
+    const auto emptyRow = buildIndex(
+        "[spline]\n0\nSplines\\Test.sli\n10\n0\n0\n"
+        "0\n0\n0\n0\n10\n0\n0\n0\n0\n0\n0\n0\n0\n"
+        "[splineAttachement]\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "12\n0\n0\n0\n15\n0\n0\n0\n0\n0\n0\n0\n");
+    require(emptyRow->objects.empty() && emptyRow->unresolvedCollisionPlacements == 1 &&
+                emptyRow->firstUnresolvedCollisionPlacement &&
+                emptyRow->firstUnresolvedCollisionPlacement->detail ==
+                    "spline attachment produced no placements",
+            "a collision-relevant regular spline row with no placements is diagnosed");
+
+    const auto emptyRepeater = buildIndex(
+        "[spline]\n0\nSplines\\Test.sli\n10\n0\n0\n"
+        "0\n0\n0\n0\n100\n0\n0\n0\n0\n0\n0\n0\n0\n"
+        "[splineAttachement_repeater]\n0\n0\n4\nSceneryobjects\\Test\\Colliding.sco\n"
+        "7\n0\n0\n0\n0\n0\n0\n0\n10\n20\n0\n0\n");
+    require(emptyRepeater->objects.empty() && emptyRepeater->unresolvedCollisionPlacements == 0,
+            "a valid repeater with no remaining rows is not reported as unresolved");
+    const auto unplacedRepeater = buildIndex(
+        "[spline]\n0\nSplines\\Test.sli\n10\n0\n0\n"
+        "0\n0\n0\n0\n10\n0\n0\n0\n0\n0\n0\n0\n0\n"
+        "[splineAttachement_repeater]\n0\n0\n0\nSceneryobjects\\Test\\Colliding.sco\n"
+        "7\n0\n0\n0\n15\n0\n0\n0\n0\n0\n0\n0\n");
+    require(unplacedRepeater->objects.empty() &&
+                unplacedRepeater->unresolvedCollisionPlacements == 1,
+            "a repeater with requested rows but no placement remains unresolved");
+    openbus::probe::removeProbeDirectory(root);
+}
+
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 3 || (argc == 4 && std::string(argv[3]) == "--issues-by-source")) {
+            const auto map = openbus::map::loadMapDefinition(argv[1]);
+            const auto index = openbus::map::buildMapSceneryCollisionIndex(map, argv[2]);
+            std::cout << "objects=" << index->objects.size()
+                      << " tileLoadFailures=" << index->tileLoadFailures.size()
+                      << " unresolvedPlacements=" << index->unresolvedCollisionPlacements
+                      << " ambiguousPlacements=" << index->unresolvedAmbiguousPlacements
+                      << " terrainUncertain=" << index->terrainPositionUncertainPlacements << '\n';
+            if (index->firstUnresolvedCollisionPlacement) {
+                const auto& issue = *index->firstUnresolvedCollisionPlacement;
+                std::cout << "firstUnresolved=" << issue.sourceTileX << ',' << issue.sourceTileY
+                          << " object=" << issue.mapObjectId << " asset=" << issue.assetPath
+                          << " detail=" << issue.detail << '\n';
+            }
+            if (index->firstOtherUnresolvedCollisionPlacement) {
+                const auto& issue = *index->firstOtherUnresolvedCollisionPlacement;
+                std::cout << "firstOther=" << issue.sourceTileX << ',' << issue.sourceTileY
+                          << " object=" << issue.mapObjectId << " asset=" << issue.assetPath
+                          << " detail=" << issue.detail << '\n';
+            }
+            if (index->firstTerrainPositionUncertainty) {
+                const auto& issue = *index->firstTerrainPositionUncertainty;
+                std::cout << "firstTerrainUncertain=" << issue.sourceTileX << ','
+                          << issue.sourceTileY << " object=" << issue.mapObjectId
+                          << " asset=" << issue.assetPath << " detail=" << issue.detail << '\n';
+            }
+            if (argc == 4) {
+                for (const auto& [tile, issues] : index->unresolvedBySourceTile) {
+                    std::cout << "source=" << tile.first << ',' << tile.second
+                              << " count=" << issues.count << " firstObject="
+                              << issues.first.mapObjectId << " asset=" << issues.first.assetPath
+                              << " detail=" << issues.first.detail << '\n';
+                }
+            }
+            return 0;
+        }
+        if (argc != 1) {
+            std::cerr << "usage: OpenBusMapCollisionBuilderProbe "
+                         "[map-directory omsi-root [--issues-by-source]]\n";
+            return 2;
+        }
         runProbe();
         runLinkedProbe();
         runNoCollisionProbe();
+        runRoadGenerationBudgetProbe();
         runSurfaceHeightMapProbe();
         runDenseTileCapacityProbe();
         runSceneryGeometryFallbackProbe();
         runSceneryPlacementCollisionParityProbe();
+        runSceneryCollisionDiagnosticsProbe();
     } catch (const std::exception& error) {
         std::cerr << "map collision builder probe failed: " << error.what() << '\n';
         return 1;

@@ -507,6 +507,8 @@ struct MapSplinePlacement {
     bool mirrored = false;
     bool geometryValid = false;
     bool chainOffsetValid = false;
+    // Distinguishes an invalid authored value from older records without this field.
+    bool chainOffsetMalformed = false;
 };
 
 struct MapSplineAttachment {

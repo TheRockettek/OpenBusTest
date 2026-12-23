@@ -166,6 +166,8 @@ std::vector<DiligentVehicleGroupTransform> buildDiligentVehicleGroupTransforms(
 
 // Uploads vehicle geometry and sorts blended triangles per view at draw time.
 // The caller retains animation state and supplies transforms/history per animation group.
+// OPENBUS_VEHICLE_TRANSFORM_PALETTE=1 opts new assets into a bounded Vulkan
+// two-part prototype; unsupported state and auxiliary views use individual draws.
 class DiligentVehicleAsset final {
   public:
     DiligentVehicleAsset(Diligent::IRenderDevice& device,
@@ -195,6 +197,7 @@ class DiligentVehicleAsset final {
               Diligent::ITextureView* normalMap = nullptr,
               std::span<const DiligentVehicleGroupTransform> groupTransforms = {},
               DiligentVehicleRenderPass pass = DiligentVehicleRenderPass::All) const;
+    // Returns actual draw submissions, which can be fewer than source batches.
     [[nodiscard]] std::size_t
     drawPass(DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
              Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
@@ -203,7 +206,8 @@ class DiligentVehicleAsset final {
              const DiligentMotionParameters* motion = nullptr,
              std::span<const DiligentVehicleMaterialOverride> materialOverrides = {},
              Diligent::ITextureView* normalMap = nullptr,
-             std::span<const DiligentVehicleGroupTransform> groupTransforms = {}) const;
+             std::span<const DiligentVehicleGroupTransform> groupTransforms = {},
+             bool allowVehiclePalette = true) const;
 
     // Prepare once after all view-specific transforms and overrides are finalized, then reuse
     // for the view's passes. Referenced inputs must not be modified or destroyed until the last
@@ -212,14 +216,13 @@ class DiligentVehicleAsset final {
     prepareDrawPlan(const Matrix4& modelView,
                     std::span<const DiligentVehicleMaterialOverride> materialOverrides = {},
                     std::span<const DiligentVehicleGroupTransform> groupTransforms = {}) const;
-    [[nodiscard]] std::size_t
-    drawPreparedPass(DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
-                     Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
-                     const Matrix4& modelView, DiligentVehicleRenderPass pass,
-                     const DiligentVehicleDrawPlan& plan,
-                     const DiligentLightingParameters& lighting = {},
-                     const DiligentMotionParameters* motion = nullptr,
-                     Diligent::ITextureView* normalMap = nullptr) const;
+    [[nodiscard]] std::size_t drawPreparedPass(
+        DiligentTexturedMeshRenderer& renderer, Diligent::IDeviceContext& context,
+        Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
+        const Matrix4& modelView, DiligentVehicleRenderPass pass,
+        const DiligentVehicleDrawPlan& plan, const DiligentLightingParameters& lighting = {},
+        const DiligentMotionParameters* motion = nullptr,
+        Diligent::ITextureView* normalMap = nullptr, bool allowVehiclePalette = true) const;
 
   private:
     [[nodiscard]] DiligentVehicleDrawPlan
@@ -228,6 +231,9 @@ class DiligentVehicleAsset final {
                     std::span<const DiligentVehicleGroupTransform> groupTransforms,
                     bool includeTransparentOrder) const;
     std::vector<DiligentVehicleSubmesh> submeshes_;
+    // Non-overlapping adjacent source pairs; absent entries always use individual draws.
+    std::vector<std::unique_ptr<DiligentTexturedMesh>> palettePairs_;
+    mutable bool paletteDrawDisabled_ = false;
 };
 
 } // namespace openbus::rendering

@@ -20,6 +20,7 @@
 #include <system_error>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 #ifdef _WIN32
 #ifndef NOMINMAX
@@ -199,21 +200,34 @@ static MapTileData loadMapTileInternal(const MapTileReference& tile,
             MapSplinePlacement spline;
             spline.elevated = elevated;
             std::size_t rawFieldCount = 0;
-            const auto readSplineField = [&]() -> const std::string& {
+            const auto readSplineField = [&](bool allowBracketedText =
+                                                 false) -> const std::string& {
                 if (field >= lines.size()) {
                     throw std::runtime_error("Truncated " + section + " record in " +
                                              pathToUtf8(tile.textPath));
                 }
+                std::string trimmed = trim(lines[field]);
+                if (knownTileSections.contains(trimmed) ||
+                    (!allowBracketedText && trimmed.size() > 2 && trimmed.front() == '[' &&
+                     trimmed.back() == ']')) {
+                    throw std::runtime_error("Truncated " + section + " record in " +
+                                             pathToUtf8(tile.textPath));
+                }
+                if (allowBracketedText && trimmed.size() > 2 && trimmed.front() == '[' &&
+                    trimmed.back() == ']') {
+                    data.diagnostics.warning(field + 1, "spline",
+                                             "bracketed text field may be a section header");
+                }
                 const std::string& value = lines[field++];
                 if (rawFieldCount < spline.rawFields.size()) {
-                    spline.rawFields[rawFieldCount++] = trim(value);
+                    spline.rawFields[rawFieldCount++] = std::move(trimmed);
                 }
                 return value;
             };
             if (hasField(9)) {
-                readSplineField(); // detail level
+                readSplineField(true); // detail level
             }
-            spline.assetPath = trim(readSplineField());
+            spline.assetPath = trim(readSplineField(true));
             if (hasField(6)) {
                 if (!parseInteger(trim(readSplineField()), spline.splineId)) {
                     throw std::runtime_error("Invalid spline ID in " + pathToUtf8(tile.textPath));
@@ -267,8 +281,13 @@ static MapTileData loadMapTileInternal(const MapTileReference& tile,
             }
             if (hasField(11)) {
                 spline.chainOffsetValid = parseReal(trim(readSplineField()), spline.chainOffset);
+                spline.chainOffsetMalformed = !spline.chainOffsetValid;
             }
             spline.geometryValid = numericFieldsValid;
+            if (!numericFieldsValid) {
+                data.diagnostics.warning(cursor + 1, elevated ? "spline_h" : "spline",
+                                         "spline geometry contains invalid numeric fields");
+            }
             // [mirror] is a bare marker after the numeric record, not a fixed-width field.
             if (hasField(7) && field < lines.size() && trim(lines[field]) == "mirror") {
                 spline.mirrored = true;
@@ -609,6 +628,9 @@ static MapTileData loadMapTileInternal(const MapTileReference& tile,
     if (chronoData == nullptr && !data.hasTerrainMarker) {
         throw std::runtime_error("No [terrain] section found in " + pathToUtf8(tile.textPath));
     }
+    for (auto& diagnostic : data.diagnostics.entries) {
+        diagnostic.sourcePath = pathToUtf8(tile.textPath);
+    }
     if (chronoData != nullptr) {
         chronoData->diagnostics = data.diagnostics;
     }
@@ -691,7 +713,11 @@ MapTileData loadMapTile(const MapTileReference& tile) {
             }
         }
         for (const MapChronoSelector& selector : chronoData.selectors) {
+            const std::size_t firstDiagnostic = baseData.diagnostics.entries.size();
             applyMapChronoSelector(baseData, selector, overlayPath);
+            for (std::size_t i = firstDiagnostic; i < baseData.diagnostics.entries.size(); ++i) {
+                baseData.diagnostics.entries[i].sourcePath = pathToUtf8(overlayPath);
+            }
         }
 
         baseData.unsupportedSections.insert(baseData.unsupportedSections.end(),

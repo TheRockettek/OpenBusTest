@@ -1,6 +1,8 @@
 #include "render/diligent/DiligentMapTileSet.h"
 
+#include "assets/TextureAssetLoader.h"
 #include "core/AssetPath.h"
+#include "core/Environment.h"
 #include "core/Logger.h"
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
@@ -10,6 +12,7 @@
 #include "render/MatrixMath.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentTexture2D.h"
+#include "render/map/SharedMapTextureImages.h"
 
 #include <algorithm>
 #include <array>
@@ -18,6 +21,7 @@
 #include <exception>
 #include <limits>
 #include <map>
+#include <mutex>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -29,6 +33,87 @@ namespace openbus::rendering {
 namespace {
 
 constexpr std::size_t distantTerrainMaximumIntervals = 16;
+constexpr std::size_t preparedTileTextureBudgetBytes = std::size_t{64} << 20;
+std::mutex tileTextureDecodeMutex;
+
+std::size_t textureAssetBytes(const TextureAsset& asset) {
+    std::size_t bytes = asset.image.rgba.size();
+    if (asset.compressedDds) {
+        for (const auto& level : asset.compressedDds->levels) {
+            bytes += level.size();
+        }
+    }
+    if (asset.compressedTexture) {
+        bytes += asset.compressedTexture->size();
+    }
+    return bytes;
+}
+
+DiligentMapPreparedTextures
+prepareTileTexturesImpl(std::span<const DiligentMapTerrainLayerSource> layers,
+                        const DiligentMapWaterSource& water,
+                        std::span<const openbus::map::RoadMeshGeometry> roads) {
+    TraceScope trace("filesystem", "DiligentMapTileSet.prepareTextures");
+    DiligentMapPreparedTextures result;
+    std::unordered_set<std::filesystem::path> attempted;
+    std::size_t retainedBytes = 0;
+    bool budgetExceeded = false;
+    const auto prepare = [&](const std::filesystem::path& path) {
+        if (path.empty()) {
+            return;
+        }
+        const auto normalized = path.lexically_normal();
+        if (!attempted.insert(normalized).second) {
+            return;
+        }
+        if (retainedBytes == preparedTileTextureBudgetBytes) {
+            budgetExceeded = true;
+            return;
+        }
+        std::lock_guard lock(tileTextureDecodeMutex);
+        auto asset = std::make_shared<TextureAsset>();
+        if (!loadTextureAsset(normalized, *asset)) {
+            throw std::runtime_error("Failed to load Diligent texture asset: " +
+                                     openbus::pathToUtf8(normalized));
+        }
+        const std::size_t bytes = textureAssetBytes(*asset);
+        if (bytes > preparedTileTextureBudgetBytes - retainedBytes) {
+            budgetExceeded = true;
+            return;
+        }
+        retainedBytes += bytes;
+        result.textures.emplace(normalized, std::move(asset));
+    };
+    for (const auto& layer : layers) {
+        prepare(layer.texturePath);
+        prepare(layer.transMapPath);
+        prepare(layer.detailMapPath);
+        prepare(layer.nightMapPath);
+    }
+    prepare(water.texturePath);
+    prepare(water.normalMapPath);
+    prepare(water.environmentMapPath);
+    SharedMapTextureImages seasonalPathCache;
+    for (const auto& road : roads) {
+        if (road.texturePath.empty()) {
+            continue;
+        }
+        const auto path = road.texturePath.lexically_normal();
+        prepare(path);
+        const auto seasonalPaths = seasonalPathCache.seasonalPaths(path);
+        if (seasonalPaths) {
+            result.seasonalPaths.emplace(path, *seasonalPaths);
+            for (const auto& seasonalPath : *seasonalPaths) {
+                prepare(seasonalPath);
+            }
+        }
+    }
+    if (budgetExceeded) {
+        textureLog.Warning("Diligent map tile texture preparation exceeded its 64 MiB limit; "
+                           "remaining textures will be loaded on the render thread");
+    }
+    return result;
+}
 
 std::filesystem::path resolveMapTexturePath(const std::filesystem::path& mapRoot,
                                             const std::filesystem::path& omsiRoot,
@@ -181,6 +266,13 @@ void validateMotionHistoryPair(const MotionDataFrame* frame, const MotionHistory
 
 } // namespace
 
+DiligentMapPreparedTextures
+prepareDiligentMapTileTextures(std::span<const DiligentMapTerrainLayerSource> layers,
+                               const DiligentMapWaterSource& water,
+                               std::span<const openbus::map::RoadMeshGeometry> roads) {
+    return prepareTileTexturesImpl(layers, water, roads);
+}
+
 DiligentMapTileSet::DiligentMapTileSet(Diligent::IRenderDevice& device, double tileSize,
                                        bool generateMipmaps, double textureScale)
     : DiligentMapTileSet(device, openbus::map::MapCoordinates{tileSize, false}, generateMipmaps,
@@ -190,7 +282,8 @@ DiligentMapTileSet::DiligentMapTileSet(Diligent::IRenderDevice& device,
                                        openbus::map::MapCoordinates coordinates,
                                        bool generateMipmaps, double textureScale)
     : device_(device), coordinates_(coordinates), generateMipmaps_(generateMipmaps),
-      textureScale_(textureScale) {
+      textureScale_(textureScale),
+      prepareTextures_(parseEnabledFlag(openbus::getEnvironment("OPENBUS_ASYNC_TILE_TEXTURES"))) {
     if (!std::isfinite(coordinates_.tileSize) || coordinates_.tileSize <= 0.0) {
         throw std::invalid_argument("Map tile set size must be finite and positive");
     }
@@ -239,7 +332,7 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
     const openbus::map::MapTileReference& tile, const std::filesystem::path& omsiRoot,
     std::span<const openbus::map::GroundTextureDefinition> groundTextures,
     std::size_t baseGroundTextureIndex, const openbus::map::MapRoadConnectionIndex* roadConnections,
-    bool distant) {
+    bool distant, bool prepareTextures) {
     TraceScope trace("filesystem", "DiligentMapTileSet.prepareTerrainTile");
     if (!tile.hasTerrainFile || tile.terrainPath.empty()) {
         throw std::invalid_argument("Diligent map terrain tile has no terrain file");
@@ -384,10 +477,15 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
             prepared.roadGeometry.push_back(std::move(road));
         }
     }
+    if (prepareTextures) {
+        prepared.textures = prepareDiligentMapTileTextures(
+            prepared.terrainLayers, prepared.waterSource, prepared.roadGeometry);
+    }
     return prepared;
 }
 
 void DiligentMapTileSet::addPreparedTerrainTile(PreparedTerrainTile&& prepared) {
+    TraceScope trace("render", "DiligentMapTileSet.publishPreparedTile");
     const openbus::map::MapTileCoordinate coordinate{prepared.tileX, prepared.tileY};
     std::vector<DiligentMapRoadSource> roadSources;
     roadSources.reserve(prepared.roadGeometry.size());
@@ -400,7 +498,7 @@ void DiligentMapTileSet::addPreparedTerrainTile(PreparedTerrainTile&& prepared) 
     auto asset = std::make_unique<DiligentMapTileAsset>(
         device_, prepared.tileX, prepared.tileY, &prepared.geometry, prepared.terrainLayers,
         prepared.water ? &*prepared.water : nullptr, std::move(prepared.waterSource), roadSources,
-        generateMipmaps_);
+        generateMipmaps_, textureScale_, prepared.textures ? &*prepared.textures : nullptr);
     const auto existing = tiles_.find(coordinate);
     if (existing == tiles_.end()) {
         tiles_.emplace(coordinate, std::move(asset));
@@ -426,7 +524,7 @@ void DiligentMapTileSet::addTerrainTileFromFiles(
     }
     PreparedTerrainTile prepared =
         prepareTerrainTile(map.coordinates, map.rootPath, tile, omsiRoot, map.groundTextures,
-                           baseGroundTextureIndex, roadConnections.get());
+                           baseGroundTextureIndex, roadConnections.get(), false, prepareTextures_);
     addPreparedTerrainTile(std::move(prepared));
 }
 
@@ -585,9 +683,10 @@ std::size_t DiligentMapTileSet::requestTerrainWindow(
                 std::make_shared<const std::vector<openbus::map::GroundTextureDefinition>>(
                     map.groundTextures);
         }
-        queuedTerrainTiles_.push_back(
-            {coordinate, std::move(sourceSignature), map.coordinates, map.rootPath, tile, omsiRoot,
-             groundTextures, std::move(tileRoadConnections), baseGroundTextureIndex, distant});
+        queuedTerrainTiles_.push_back({coordinate, std::move(sourceSignature), map.coordinates,
+                                       map.rootPath, tile, omsiRoot, groundTextures,
+                                       std::move(tileRoadConnections), baseGroundTextureIndex,
+                                       distant, prepareTextures_});
     };
     for (const openbus::map::MapTileCoordinate& coordinate : rings.nearTiles) {
         requestTile(coordinate, false);
@@ -658,10 +757,10 @@ std::size_t DiligentMapTileSet::schedulePendingTerrainTiles() {
         }
         std::future<PreparedTerrainTile> preparation =
             std::async(std::launch::async, [request = std::move(request)]() mutable {
-                return prepareTerrainTile(request.coordinates, request.mapRoot, request.tile,
-                                          request.omsiRoot, *request.groundTextures,
-                                          request.baseGroundTextureIndex,
-                                          request.roadConnections.get(), request.distant);
+                return prepareTerrainTile(
+                    request.coordinates, request.mapRoot, request.tile, request.omsiRoot,
+                    *request.groundTextures, request.baseGroundTextureIndex,
+                    request.roadConnections.get(), request.distant, request.prepareTextures);
             });
         const auto coordinate = queuedTerrainTiles_.front().coordinate;
         std::string sourceSignature = queuedTerrainTiles_.front().sourceSignature;
@@ -738,7 +837,12 @@ std::size_t DiligentMapTileSet::publishReadyTerrainTiles(std::size_t maxPublicat
         PreparedTerrainTile prepared;
         try {
             prepared = preparation.get();
-        } catch (...) {
+        } catch (const std::exception& error) {
+            if (!shouldPublish) {
+                textureLog.Warning("Discarding obsolete Diligent map tile preparation failure: " +
+                                   std::string(error.what()));
+                continue;
+            }
             TerrainPreparationFailure& failure = terrainPreparationFailures_[coordinate];
             if (failure.sourceSignature != sourceSignature) {
                 failure = TerrainPreparationFailure{sourceSignature};
@@ -775,6 +879,11 @@ bool DiligentMapTileSet::terrainWindowReady() const {
         }
     }
     return true;
+}
+
+std::size_t DiligentMapTileSet::pendingTerrainPreparations() const {
+    requireOwnerThread();
+    return pendingTerrainTiles_.size() + queuedTerrainTiles_.size();
 }
 
 void DiligentMapTileSet::removeTile(int tileX, int tileY) {

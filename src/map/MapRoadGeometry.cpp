@@ -7,6 +7,7 @@
 #include <numeric>
 #include <optional>
 #include <stdexcept>
+#include <utility>
 
 namespace openbus::map {
 namespace {
@@ -73,6 +74,7 @@ void MapRoadConnectionIndex::addSpline(const MapSplinePlacement& spline, int til
                                        std::optional<double> cantHalfWidth) {
     // Validate before changing the index so a rejected width cannot invalidate existing joins.
     static_cast<void>(mapSplineCantHeightOffset(0.0, 0.0, cantHalfWidth));
+    finalized_ = false;
     const auto appendSignature = [this](std::uint64_t value) {
         for (std::size_t byte = 0; byte < sizeof(value); ++byte) {
             sourceSignature_ ^= (value >> (byte * 8U)) & 0xFFU;
@@ -117,7 +119,13 @@ void MapRoadConnectionIndex::addSpline(const MapSplinePlacement& spline, int til
         appendDouble(*cantHalfWidth);
     }
     joins_.clear();
-    if (spline.splineId == 0 || ambiguousIds_.contains(spline.splineId)) {
+    if (spline.splineId == 0) {
+        if (spline.previousSplineId != 0 || spline.nextSplineId != 0) {
+            ++unindexedLinkedSplines_;
+        }
+        return;
+    }
+    if (ambiguousIds_.contains(spline.splineId)) {
         return;
     }
     if (!placements_.emplace(spline.splineId, Placement{spline, tileX, tileY, cantHalfWidth})
@@ -127,7 +135,15 @@ void MapRoadConnectionIndex::addSpline(const MapSplinePlacement& spline, int til
     }
 }
 
+void MapRoadConnectionIndex::recordInputIssue(std::string detail) {
+    ++inputIssueCount_;
+    if (firstInputIssue_.empty()) {
+        firstInputIssue_ = std::move(detail);
+    }
+}
+
 void MapRoadConnectionIndex::finalize() {
+    finalized_ = false;
     joins_.clear();
     const auto sampleEndpoint = [this](const Placement& placement, bool end) {
         const auto& spline = placement.spline;
@@ -284,6 +300,18 @@ void MapRoadConnectionIndex::finalize() {
             (*neighborEnd ? joins_[otherId].end : joins_[otherId].start) = seam;
         }
     }
+    unresolvedConnectionCount_ = ambiguousIds_.size() + unindexedLinkedSplines_;
+    for (const auto& [id, placement] : placements_) {
+        const auto join = joins_.find(id);
+        if (placement.spline.previousSplineId != 0 &&
+            (join == joins_.end() || !join->second.start)) {
+            ++unresolvedConnectionCount_;
+        }
+        if (placement.spline.nextSplineId != 0 && (join == joins_.end() || !join->second.end)) {
+            ++unresolvedConnectionCount_;
+        }
+    }
+    finalized_ = true;
 }
 
 MapRoadSplineJoins MapRoadConnectionIndex::joinsFor(const MapSplinePlacement& spline, int tileX,

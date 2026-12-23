@@ -6,6 +6,7 @@
 #include "app/DiligentMapBridge.h"
 #include "app/DiligentScriptTexture.h"
 #include "core/Variables.h"
+#include "core/Environment.h"
 #include "map/MapConfigLoader.h"
 #include "map/MapRoadGeometry.h"
 #include "map/MapRoadRenderGeometry.h"
@@ -26,6 +27,7 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentVehicleAsset.h"
+#include "render/diligent/DiligentVehiclePaletteFallback.h"
 #include "render/MatrixMath.h"
 #include "render/ReflectionSettings.h"
 #include "render/map/PreparedMapScenery.h"
@@ -45,16 +47,20 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #ifdef near
@@ -64,12 +70,126 @@
 #undef far
 #endif
 
+namespace openbus::rendering {
+
+struct DiligentSceneryAssetCacheProbe {
+    static void stage(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
+                      const std::filesystem::path& root, PreparedSceneryAsset prepared) {
+        cache.beginStagedUpload(cache.makeKey(path, root), std::move(prepared));
+    }
+
+    static void queue(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
+                      const std::filesystem::path& root, PreparedSceneryAsset prepared) {
+        const auto key = cache.makeKey(path, root);
+        std::promise<PreparedSceneryAsset> ready;
+        auto future = ready.get_future();
+        ready.set_value(std::move(prepared));
+        cache.pending_.emplace(
+            key, DiligentSceneryAssetCache::PendingAssetPreparation{path, std::move(future)});
+        cache.pendingOrder_.push_back(key);
+    }
+
+    static void queueTexture(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
+                             std::shared_ptr<Image> image) {
+        const auto key = cache.makeTextureKey(path);
+        std::promise<std::shared_ptr<Image>> ready;
+        auto future = ready.get_future();
+        ready.set_value(std::move(image));
+        cache.pendingSeasonalTextures_.emplace(
+            key, DiligentSceneryAssetCache::PendingSeasonalTexture{path, std::move(future)});
+        cache.pendingSeasonalTextureOrder_.push_back(key);
+    }
+
+    static std::size_t meshCount(const DiligentSceneryAssetCache& cache) {
+        return cache.stagedAsset_ ? cache.stagedAsset_->meshes.size() : 0;
+    }
+
+    static std::weak_ptr<DiligentTexturedMesh>
+    firstMesh(const DiligentSceneryAssetCache& cache) {
+        return cache.stagedAsset_->meshes.begin()->second;
+    }
+
+    static void setBudget(DiligentSceneryAssetCache& cache, std::size_t bytes) {
+        cache.textureBudgetBytes_ = bytes;
+    }
+
+    static std::shared_ptr<DiligentTexture2D>
+    texture(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
+            const Image& image) {
+        return cache.getOrCreateTexture(path, image);
+    }
+
+    static bool discardsCancelledMatchingJob(DiligentSceneryAssetCache& cache) {
+        auto image = std::make_shared<Image>();
+        DiligentSceneryAssetCache::StagedAssetUpload staged;
+        staged.key = "asset";
+        staged.texturePaths.emplace_back("texture.tga");
+        staged.prepared.decodedTextures.emplace("texture.tga", image);
+        cache.stagedAsset_.emplace(std::move(staged));
+
+        auto state = std::make_shared<DiligentSceneryAssetCache::MipPreparationState>();
+        state->cancelled = true;
+        std::promise<void> completion;
+        auto future = completion.get_future();
+        cache.pendingMipPreparation_.emplace(DiligentSceneryAssetCache::PendingMipPreparation{
+            "asset", "texture.tga", cache.textureQualityRevision_, image, state, std::move(future)});
+        completion.set_value();
+        cache.discardStaleMipPreparation();
+        const bool discarded = !cache.pendingMipPreparation_;
+        cache.pendingMipPreparation_.reset();
+        cache.stagedAsset_.reset();
+        return discarded;
+    }
+};
+
+} // namespace openbus::rendering
+
 namespace {
 
 void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
+}
+
+openbus::rendering::Image referenceMip(const openbus::rendering::Image& source) {
+    openbus::rendering::Image mip;
+    mip.width = std::max(1, source.width / 2);
+    mip.height = std::max(1, source.height / 2);
+    mip.rgba.resize(static_cast<std::size_t>(mip.width) * mip.height * 4);
+    const std::uint64_t totalWeight =
+        static_cast<std::uint64_t>(source.width) * source.height;
+    for (int y = 0; y < mip.height; ++y) {
+        const int firstSourceY = y * source.height / mip.height;
+        const int endSourceY = ((y + 1) * source.height + mip.height - 1) / mip.height;
+        for (int x = 0; x < mip.width; ++x) {
+            std::array<std::uint64_t, 4> sums{};
+            const int firstSourceX = x * source.width / mip.width;
+            const int endSourceX = ((x + 1) * source.width + mip.width - 1) / mip.width;
+            for (int sy = firstSourceY; sy < endSourceY; ++sy) {
+                const int overlapY = std::max(
+                    0, std::min((y + 1) * source.height, (sy + 1) * mip.height) -
+                           std::max(y * source.height, sy * mip.height));
+                for (int sx = firstSourceX; sx < endSourceX; ++sx) {
+                    const int overlapX = std::max(
+                        0, std::min((x + 1) * source.width, (sx + 1) * mip.width) -
+                               std::max(x * source.width, sx * mip.width));
+                    const auto weight = static_cast<std::uint64_t>(overlapX) * overlapY;
+                    const std::size_t offset =
+                        (static_cast<std::size_t>(sy) * source.width + sx) * 4;
+                    for (std::size_t channel = 0; channel < sums.size(); ++channel) {
+                        sums[channel] += source.rgba[offset + channel] * weight;
+                    }
+                }
+            }
+            const std::size_t offset = (static_cast<std::size_t>(y) * mip.width + x) * 4;
+            for (std::size_t channel = 0; channel < sums.size(); ++channel) {
+                mip.rgba[offset + channel] =
+                    static_cast<std::uint8_t>((sums[channel] + totalWeight / 2) / totalWeight);
+            }
+        }
+    }
+    return mip;
 }
 
 template <typename Function> std::string captureOffThreadLogicError(Function&& function) {
@@ -94,6 +214,32 @@ template <typename Function> std::string captureOffThreadLogicError(Function&& f
     }
     return {};
 }
+
+class ScopedEnvironmentSetting {
+  public:
+    explicit ScopedEnvironmentSetting(const char* name) : name_(name) {
+        const char* value = openbus::getEnvironment(name_);
+        if (value != nullptr) {
+            previous_ = value;
+            hadValue_ = true;
+        }
+    }
+    ~ScopedEnvironmentSetting() {
+        set(hadValue_ ? previous_.c_str() : nullptr);
+    }
+    bool set(const char* value) const {
+#ifdef _WIN32
+        return _putenv_s(name_, value != nullptr ? value : "") == 0;
+#else
+        return value != nullptr ? setenv(name_, value, 1) == 0 : unsetenv(name_) == 0;
+#endif
+    }
+
+  private:
+    const char* name_;
+    std::string previous_;
+    bool hadValue_ = false;
+};
 
 } // namespace
 
@@ -264,6 +410,47 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             std::copy(color.begin(), color.end(), mipSource.rgba.begin() + offset);
         }
     }
+    const Image roundingMipSource{2, 2, {0, 10, 255, 1, 0, 11, 254, 1,
+                                         1, 11, 253, 2, 1, 10, 252, 2}};
+    const Image roundingMip =
+        openbus::rendering::diligent_detail::downsampleTextureMip(roundingMipSource);
+    require(roundingMip.width == 1 && roundingMip.height == 1 &&
+                roundingMip.rgba == std::vector<std::uint8_t>({1, 11, 254, 2}),
+            "Even-sized mip generation changed per-channel rounding");
+    Image rectangularMipSource;
+    rectangularMipSource.width = 6;
+    rectangularMipSource.height = 4;
+    rectangularMipSource.rgba.resize(6 * 4 * 4);
+    for (std::size_t index = 0; index < rectangularMipSource.rgba.size(); ++index) {
+        rectangularMipSource.rgba[index] = static_cast<std::uint8_t>(index * 37 + 13);
+    }
+    const Image rectangularMip =
+        openbus::rendering::diligent_detail::downsampleTextureMip(rectangularMipSource);
+    require(rectangularMip.width == 3 && rectangularMip.height == 2 &&
+                rectangularMip.rgba ==
+                    std::vector<std::uint8_t>({83, 120, 157, 130, 123, 160, 133, 106,
+                                               163, 136, 109, 146, 131, 104, 141, 114,
+                                               107, 144, 117, 90, 147, 120, 93, 130}),
+            "Even rectangular mip generation changed area averages");
+    std::uint32_t mipSeed = 42;
+    for (int height = 1; height <= 13; ++height) {
+        for (int width = 1; width <= 13; ++width) {
+            Image image{width, height,
+                       std::vector<std::uint8_t>(static_cast<std::size_t>(width) * height * 4)};
+            for (auto& value : image.rgba) {
+                mipSeed = mipSeed * 1664525U + 1013904223U;
+                value = static_cast<std::uint8_t>(mipSeed >> 24);
+            }
+            do {
+                const Image expected = referenceMip(image);
+                Image actual = openbus::rendering::diligent_detail::downsampleTextureMip(image);
+                require(actual.width == expected.width && actual.height == expected.height &&
+                           actual.rgba == expected.rgba,
+                       "Generated mip differs from weighted area average");
+                image = std::move(actual);
+            } while (image.width > 1 || image.height > 1);
+        }
+    }
     DiligentTexture2D generatedMipTexture(device, mipSource, true);
     const auto& generatedMipDesc = generatedMipTexture.shaderResourceView().GetTexture()->GetDesc();
     require(generatedMipDesc.Width == 4 && generatedMipDesc.Height == 4 &&
@@ -336,6 +523,77 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     context.UnmapTextureSubresource(oddMipStaging, 0, 0);
     require(oddMipAverageCorrect,
             "Diligent odd-sized mip generation did not area-weight source texels correctly");
+    const auto preparedMips =
+        diligent_detail::prepareRgbaMipChain(std::make_shared<const Image>(oddMipSource));
+    DiligentTexture2D preparedMipTexture(device, preparedMips);
+    oddMipCopy.pSrcTexture = preparedMipTexture.shaderResourceView().GetTexture();
+    context.CopyTexture(oddMipCopy);
+    context.WaitForIdle();
+    context.MapTextureSubresource(oddMipStaging, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr,
+                                  oddMipMapped);
+    require(oddMipMapped.pData != nullptr, "Failed to map prepared-mip readback");
+    const auto* preparedPixels = static_cast<const std::uint8_t*>(oddMipMapped.pData);
+    const bool preparedAverageCorrect = preparedPixels[0] == 51 && preparedPixels[4] == 255;
+    context.UnmapTextureSubresource(oddMipStaging, 0, 0);
+    require(preparedAverageCorrect, "Prepared mip upload changed the weighted average");
+    Image mixedMipSource{7, 5, std::vector<std::uint8_t>(7 * 5 * 4)};
+    for (std::size_t i = 0; i < mixedMipSource.rgba.size(); ++i) {
+        mixedMipSource.rgba[i] = static_cast<std::uint8_t>((i * 73 + 19) % 256);
+    }
+    const auto mixedPreparedMips =
+        diligent_detail::prepareRgbaMipChain(std::make_shared<const Image>(mixedMipSource));
+    DiligentTexture2D mixedPreparedTexture(device, mixedPreparedMips);
+    DiligentTexture2D mixedGeneratedTexture(device, mixedMipSource, true);
+    const auto verifyMipReadback = [&](DiligentTexture2D& texture, const Image& expected,
+                                       Uint32 mipLevel) {
+        TextureDesc stagingDesc = finalMipStagingDesc;
+        stagingDesc.Width = static_cast<Uint32>(expected.width);
+        stagingDesc.Height = static_cast<Uint32>(expected.height);
+        RefCntAutoPtr<ITexture> stagingTexture;
+        device.CreateTexture(stagingDesc, nullptr, &stagingTexture);
+        require(static_cast<bool>(stagingTexture), "Failed to create mixed mip readback texture");
+        CopyTextureAttribs copy;
+        copy.pSrcTexture = texture.shaderResourceView().GetTexture();
+        copy.SrcMipLevel = mipLevel;
+        copy.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+        copy.pDstTexture = stagingTexture;
+        copy.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+        context.CopyTexture(copy);
+        context.WaitForIdle();
+        MappedTextureSubresource mapped;
+        context.MapTextureSubresource(stagingTexture, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT, nullptr,
+                                     mapped);
+        require(mapped.pData != nullptr, "Failed to map mixed mip readback");
+        const auto* data = static_cast<const std::uint8_t*>(mapped.pData);
+        const std::size_t rowBytes = static_cast<std::size_t>(expected.width) * 4;
+        bool matches = true;
+        for (int y = 0; y < expected.height; ++y) {
+            matches = matches &&
+                      std::equal(expected.rgba.begin() + static_cast<std::size_t>(y) * rowBytes,
+                                 expected.rgba.begin() +
+                                     static_cast<std::size_t>(y + 1) * rowBytes,
+                                 data + static_cast<std::size_t>(y) * mapped.Stride);
+        }
+        context.UnmapTextureSubresource(stagingTexture, 0, 0);
+        require(matches, "Uploaded mip differs from reference pixels");
+    };
+    Image expectedMip = mixedMipSource;
+    for (Uint32 level = 0; level < 3; ++level) {
+        verifyMipReadback(mixedPreparedTexture, expectedMip, level);
+        verifyMipReadback(mixedGeneratedTexture, expectedMip, level);
+        if (level < 2) {
+            expectedMip = referenceMip(expectedMip);
+        }
+    }
+    auto incompleteMips = preparedMips;
+    incompleteMips.levels.pop_back();
+    bool incompleteMipsRejected = false;
+    try {
+        DiligentTexture2D invalidPreparedTexture(device, incompleteMips);
+    } catch (const std::invalid_argument&) {
+        incompleteMipsRejected = true;
+    }
+    require(incompleteMipsRejected, "Diligent texture accepted an incomplete prepared mip chain");
     constexpr std::array<std::uint8_t, 16> solidRedBc3Block = {
         255, 255, 0, 0, 0, 0, 0, 0, 0, 248, 0, 248, 0, 0, 0, 0,
     };
@@ -930,6 +1188,447 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         require(transparentVehicleTexelDoesNotOccludeGroundShadow,
                 "Diligent vehicle alpha depth prepass occluded a transparent texel");
 
+        // Compare the experimental path against the same asset's individual draws.
+        {
+            using openbus::rendering::diligent_detail::prepareVehiclePaletteResource;
+            using openbus::rendering::diligent_detail::tryVehiclePaletteResource;
+            using openbus::rendering::diligent_detail::VehiclePaletteResourceError;
+            for (const char* stage : {"geometry", "pipeline",
+                                      "Failed to upload Diligent vehicle palette transforms"}) {
+                std::vector<int> order = {0};
+                std::string diagnostic;
+                const bool batched = tryVehiclePaletteResource(
+                    [&] {
+                        prepareVehiclePaletteResource(true, [&] { throw std::runtime_error(stage); });
+                    },
+                    [&](const char* reason) { diagnostic = reason; });
+                if (!batched) {
+                    order.push_back(1);
+                    order.push_back(2);
+                }
+                order.push_back(3);
+                require(!batched && diagnostic == stage &&
+                            order == std::vector<int>({0, 1, 2, 3}),
+                        "Vehicle palette resource failure did not preserve fallback order");
+            }
+            bool allocationReported = false;
+            require(!tryVehiclePaletteResource(
+                        [&] {
+                            prepareVehiclePaletteResource(true, [] { throw std::bad_alloc(); });
+                        },
+                        [&](const char*) { allocationReported = true; }) &&
+                        allocationReported,
+                    "Vehicle palette allocation failure did not report fallback");
+            bool normalErrorPropagated = false;
+            try {
+                tryVehiclePaletteResource(
+                    [] {
+                        prepareVehiclePaletteResource(
+                            false, [] {
+                                throw std::runtime_error(
+                                    "Failed to upload Diligent opaque scenery instances");
+                            });
+                    },
+                    [](const char*) {});
+            } catch (const VehiclePaletteResourceError&) {
+                throw std::runtime_error("Ordinary renderer failure was marked palette-specific");
+            } catch (const std::runtime_error&) {
+                normalErrorPropagated = true;
+            }
+            require(normalErrorPropagated, "Ordinary renderer failure did not propagate");
+            bool unrelatedErrorPropagated = false;
+            try {
+                tryVehiclePaletteResource([] { throw std::runtime_error("unrelated"); },
+                                          [](const char*) {});
+            } catch (const std::runtime_error&) {
+                unrelatedErrorPropagated = true;
+            }
+            require(unrelatedErrorPropagated,
+                    "Non-palette runtime failure did not propagate through fallback");
+            bool validationErrorPropagated = false;
+            try {
+                tryVehiclePaletteResource(
+                    [] {
+                        prepareVehiclePaletteResource(
+                            true, [] { throw std::invalid_argument("invalid"); });
+                    },
+                    [](const char*) {});
+            } catch (const std::invalid_argument&) {
+                validationErrorPropagated = true;
+            }
+            require(validationErrorPropagated, "Vehicle palette validation failure was swallowed");
+            bool uploadLimitPropagated = false;
+            try {
+                tryVehiclePaletteResource(
+                    [] {
+                        prepareVehiclePaletteResource(
+                            true, [] { throw std::length_error("upload size"); });
+                    },
+                    [](const char*) {});
+            } catch (const std::length_error&) {
+                uploadLimitPropagated = true;
+            }
+            require(uploadLimitPropagated, "Vehicle palette upload limit failure was swallowed");
+
+            ScopedEnvironmentSetting setting("OPENBUS_VEHICLE_TRANSFORM_PALETTE");
+            auto firstVertices = nearVertices;
+            auto secondVertices = nearVertices;
+            for (auto& vertex : firstVertices) {
+                vertex.b = 0.0F;
+            }
+            for (auto& vertex : secondVertices) {
+                vertex.r = 0.0F;
+            }
+            std::array<DiligentVehicleBatchSource, 2> pair = {};
+            pair[0].vertices = firstVertices;
+            pair[1].vertices = secondVertices;
+            pair[1].animationGroupIndex = 1;
+            require(setting.set(nullptr), "Could not disable vehicle palette");
+            DiligentVehicleAsset unbatched(device, pair);
+            require(setting.set("1"), "Could not enable vehicle palette");
+            DiligentVehicleAsset batched(device, pair);
+            const bool supported = diligentVehiclePaletteDeviceSupported(device);
+            const auto expectedPairDraws = supported ? 1U : 2U;
+
+            std::array<DiligentVehicleGroupTransform, 2> groups = {};
+            groups[0].animationGroupIndex = 0;
+            groups[1].animationGroupIndex = 1;
+            for (auto& group : groups) {
+                group.modelView = identity;
+                group.modelViewProjection = identity;
+            }
+            groups[0].modelViewProjection[12] = -0.4;
+            groups[1].modelViewProjection[12] = 0.4;
+            // Exercise a different inverse-transpose normal transform for the second part.
+            groups[1].modelView[5] = 0.5;
+            groups[1].modelView[6] = 0.866025403784;
+            groups[1].modelView[9] = -0.866025403784;
+            groups[1].modelView[10] = 0.5;
+            DiligentLightingParameters pairLighting;
+            pairLighting.directionalEnabled = true;
+            pairLighting.lightDirectionView = {0.0F, 0.0F, 1.0F};
+            const auto sameColor = [](const auto& a, const auto& b) {
+                if (a.size() != b.size()) {
+                    return false;
+                }
+                for (std::size_t i = 0; i < a.size(); ++i) {
+                    if (std::abs(static_cast<int>(a[i]) - static_cast<int>(b[i])) > 1) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+
+            const auto capturePair =
+                [&](const DiligentVehicleAsset& asset,
+                    std::span<const DiligentVehicleGroupTransform> selectedGroups,
+                    std::span<const DiligentVehicleMaterialOverride> overrides,
+                    bool allowPalette) {
+                    context.SetRenderTargets(1, &targetView, depthView,
+                                             RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context.ClearRenderTarget(targetView, clear,
+                                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                    const std::size_t draws = asset.drawPass(
+                        renderer, context, *magentaView, identity, identity,
+                        DiligentVehicleRenderPass::Opaque, pairLighting, nullptr, overrides,
+                        nullptr, selectedGroups, allowPalette);
+                    auto pixels = readback();
+                    std::vector<std::uint8_t> image(size * size * 4);
+                    for (Uint32 y = 0; y < size; ++y) {
+                        std::memcpy(image.data() + y * size * 4,
+                                    static_cast<const std::uint8_t*>(pixels.pData) +
+                                        y * pixels.Stride,
+                                    size * 4);
+                    }
+                    context.UnmapTextureSubresource(staging, 0, 0);
+                    return std::pair{draws, image};
+                };
+            const auto normal = capturePair(unbatched, groups, {}, true);
+            const auto palette = capturePair(batched, groups, {}, true);
+            require(normal.first == 2 && palette.first == expectedPairDraws &&
+                        sameColor(normal.second, palette.second),
+                    "Vehicle palette changed animated color/normal output or draw count");
+            require(normal.second[(32 * size + 19) * 4] > 100 &&
+                        normal.second[(32 * size + 45) * 4 + 2] > 35,
+                    "Vehicle palette animation comparison did not cover both visible parts");
+            auto movedGroups = groups;
+            movedGroups[1].modelViewProjection[12] = 0.1;
+            const auto movedReference = capturePair(unbatched, movedGroups, {}, true);
+            const auto movedPalette = capturePair(batched, movedGroups, {}, true);
+            require(movedPalette.first == expectedPairDraws &&
+                        sameColor(movedReference.second, movedPalette.second) &&
+                        !sameColor(palette.second, movedPalette.second),
+                    "Vehicle palette did not update an independently animated part");
+            // Overlapping equal-depth parts check that the first source triangle still wins.
+            auto overlap = groups;
+            overlap[1].modelViewProjection = overlap[0].modelViewProjection;
+            require(sameColor(capturePair(unbatched, overlap, {}, true).second,
+                              capturePair(batched, overlap, {}, true).second),
+                    "Vehicle palette changed opaque source order");
+            auto hidden = groups;
+            hidden[0].visible = false;
+            const auto hiddenReference = capturePair(unbatched, hidden, {}, true);
+            const auto hiddenPalette = capturePair(batched, hidden, {}, true);
+            require(hiddenPalette.first == 1 &&
+                        sameColor(hiddenReference.second, hiddenPalette.second),
+                    "Vehicle palette did not respect per-view visibility/LOD");
+            const auto specialView = capturePair(batched, groups, {}, false);
+            require(specialView.first == 2 && sameColor(normal.second, specialView.second),
+                    "Vehicle palette special-view fallback changed rendered output");
+            const auto captureTwoVehicles = [&](const DiligentVehicleAsset& asset) {
+                auto upper = groups;
+                auto lower = groups;
+                for (std::size_t i = 0; i < groups.size(); ++i) {
+                    upper[i].modelViewProjection[13] = 0.4;
+                    lower[i].modelViewProjection[13] = -0.4;
+                }
+                context.SetRenderTargets(1, &targetView, depthView,
+                                         RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                context.ClearRenderTarget(targetView, clear,
+                                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                          RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+                const auto first = asset.drawPass(
+                    renderer, context, *magentaView, identity, identity,
+                    DiligentVehicleRenderPass::Opaque, pairLighting, nullptr, {}, nullptr, upper);
+                const auto second = asset.drawPass(
+                    renderer, context, *magentaView, identity, identity,
+                    DiligentVehicleRenderPass::Opaque, pairLighting, nullptr, {}, nullptr, lower);
+                auto pixels = readback();
+                std::vector<std::uint8_t> image(size * size * 4);
+                for (Uint32 y = 0; y < size; ++y) {
+                    std::memcpy(image.data() + y * size * 4,
+                                static_cast<const std::uint8_t*>(pixels.pData) + y * pixels.Stride,
+                                size * 4);
+                }
+                context.UnmapTextureSubresource(staging, 0, 0);
+                return std::pair{first + second, image};
+            };
+            const auto fleetReference = captureTwoVehicles(unbatched);
+            const auto fleetPalette = captureTwoVehicles(batched);
+            require(fleetPalette.first == 2 * expectedPairDraws &&
+                        sameColor(fleetReference.second, fleetPalette.second),
+                    "Vehicle palette mixed transforms between vehicles");
+
+            DiligentMaterialState equalMaterial;
+            std::array<DiligentVehicleMaterialOverride, 2> overrides = {};
+            overrides[0].animationGroupIndex = 0;
+            overrides[0].sourceBatchIndex = 0;
+            overrides[0].material = &equalMaterial;
+            overrides[1].animationGroupIndex = 1;
+            overrides[1].sourceBatchIndex = 0;
+            overrides[1].material = &equalMaterial;
+            require(capturePair(batched, groups, overrides, true).first == expectedPairDraws,
+                    "Equivalent runtime materials prevented vehicle palette batching");
+            equalMaterial.alphaMode = DiligentAlphaMode::Cutout;
+            overrides[0].baseTexture = transparentView;
+            overrides[1].baseTexture = transparentView;
+            const auto cutoutReference = capturePair(unbatched, groups, overrides, true);
+            const auto cutoutPalette = capturePair(batched, groups, overrides, true);
+            require(cutoutPalette.first == expectedPairDraws &&
+                        sameColor(cutoutReference.second, cutoutPalette.second) &&
+                        cutoutPalette.second[(32 * size + 19) * 4] == 0,
+                    "Vehicle palette changed cutout alpha behavior");
+            equalMaterial.alphaMode = DiligentAlphaMode::Opaque;
+            overrides[0].baseTexture = nullptr;
+            overrides[1].baseTexture = nullptr;
+            DiligentMaterialState changedMaterial = equalMaterial;
+            changedMaterial.baseColor[0] = 0.5F;
+            overrides[1].material = &changedMaterial;
+            const auto changedReference = capturePair(unbatched, groups, overrides, true);
+            const auto changedPalette = capturePair(batched, groups, overrides, true);
+            require(changedPalette.first == 2 &&
+                        sameColor(changedReference.second, changedPalette.second),
+                    "Vehicle palette ignored a runtime material override");
+            overrides[1].material = &equalMaterial;
+            overrides[1].baseTexture = cyanView;
+            require(capturePair(batched, groups, overrides, true).first == 2,
+                    "Vehicle palette ignored a runtime texture override");
+            overrides[1].baseTexture = nullptr;
+            DiligentRuntimeTexture2D scriptedTexture(device);
+            scriptedTexture.synchronize(context, 1, 1, cyan, false, 1);
+            overrides[1].runtimeTexture = &scriptedTexture;
+            const auto scriptedReference = capturePair(unbatched, groups, overrides, true);
+            const auto scriptedPalette = capturePair(batched, groups, overrides, true);
+            require(scriptedPalette.first == 2 &&
+                        sameColor(scriptedReference.second, scriptedPalette.second),
+                    "Vehicle palette ignored a script texture");
+            const std::array<std::uint8_t, 4> updatedDisplay = {0, 255, 0, 255};
+            scriptedTexture.synchronize(context, 1, 1, updatedDisplay, false, 2);
+            const auto updatedDisplayReference = capturePair(unbatched, groups, overrides, true);
+            const auto updatedDisplayPalette = capturePair(batched, groups, overrides, true);
+            require(updatedDisplayPalette.first == 2 &&
+                        sameColor(updatedDisplayReference.second, updatedDisplayPalette.second) &&
+                        !sameColor(scriptedPalette.second, updatedDisplayPalette.second),
+                    "Vehicle palette did not preserve an updated script texture");
+            overrides[1].runtimeTexture = nullptr;
+            auto shadowGroups = groups;
+            shadowGroups[1].isGroundShadow = true;
+            const auto shadowReference = capturePair(unbatched, shadowGroups, overrides, true);
+            const auto shadowFallback = capturePair(batched, shadowGroups, overrides, true);
+            require(shadowFallback.first == 2 &&
+                        sameColor(shadowReference.second, shadowFallback.second),
+                    "Vehicle palette ground-shadow fallback changed rendered output");
+            auto litGroups = groups;
+            litGroups[1].lighting = pairLighting;
+            const auto litReference = capturePair(unbatched, litGroups, overrides, true);
+            const auto litFallback = capturePair(batched, litGroups, overrides, true);
+            require(litFallback.first == 2 && sameColor(litReference.second, litFallback.second),
+                    "Vehicle palette per-group-lighting fallback changed rendered output");
+
+            std::array<DiligentVehicleBatchSource, 3> barrier = {pair[0], pair[1], pair[0]};
+            barrier[1].material.alphaMode = DiligentAlphaMode::Blend;
+            barrier[2].animationGroupIndex = 2;
+            DiligentVehicleAsset barrierAsset(device, barrier);
+            std::array<DiligentVehicleGroupTransform, 3> barrierGroups = {
+                groups[0], groups[1], groups[0]};
+            barrierGroups[2].animationGroupIndex = 2;
+            context.SetRenderTargets(1, &targetView, depthView,
+                                     RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            require(barrierAsset.drawPass(renderer, context, *magentaView, identity, identity,
+                                          DiligentVehicleRenderPass::Opaque, pairLighting, nullptr,
+                                          {}, nullptr, barrierGroups) == 2,
+                    "Vehicle palette crossed a transparent source-order barrier");
+            require(barrierAsset.drawPass(renderer, context, *magentaView, identity, identity,
+                                          DiligentVehicleRenderPass::NearOpaqueDepth, pairLighting,
+                                          nullptr, {}, nullptr, barrierGroups) == 1,
+                    "Vehicle palette changed the near-opaque depth prepass");
+            require(barrierAsset.drawPass(renderer, context, *magentaView, identity, identity,
+                                          DiligentVehicleRenderPass::Transparent, pairLighting,
+                                          nullptr, {}, nullptr, barrierGroups) == 1,
+                    "Vehicle palette changed transparent submission");
+
+            // Compare per-part rendered-frame motion and validity, including invalid history.
+            DiligentMotionRenderTargets paletteTargets(device, size, size, false);
+            DiligentTexturedMeshRenderer paletteMotionRenderer(
+                device, paletteTargets.colorTexture().GetTexture()->GetDesc().Format,
+                TEX_FORMAT_D32_FLOAT, TEX_FORMAT_RG32_FLOAT, TEX_FORMAT_R8_UNORM);
+            auto movingGroups = groups;
+            for (std::size_t i = 0; i < movingGroups.size(); ++i) {
+                DiligentMotionParameters history;
+                history.previousModelViewProjection = movingGroups[i].modelViewProjection;
+                history.previousModelViewProjection[12] -= 0.2;
+                history.viewportWidth = size;
+                history.viewportHeight = size;
+                history.historyValid = i == 0;
+                movingGroups[i].motion = history;
+            }
+            const auto readAttachment = [&](ITexture* source, std::size_t bytesPerPixel) {
+                TextureDesc desc = source->GetDesc();
+                desc.Usage = USAGE_STAGING;
+                desc.BindFlags = BIND_NONE;
+                desc.CPUAccessFlags = CPU_ACCESS_READ;
+                RefCntAutoPtr<ITexture> stagingTexture;
+                device.CreateTexture(desc, nullptr, &stagingTexture);
+                require(static_cast<bool>(stagingTexture),
+                        "Could not create vehicle palette attachment readback");
+                CopyTextureAttribs copyAttachment;
+                copyAttachment.pSrcTexture = source;
+                copyAttachment.SrcTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+                copyAttachment.pDstTexture = stagingTexture;
+                copyAttachment.DstTextureTransitionMode = RESOURCE_STATE_TRANSITION_MODE_TRANSITION;
+                context.CopyTexture(copyAttachment);
+                context.WaitForIdle();
+                MappedTextureSubresource mappedAttachment;
+                context.MapTextureSubresource(stagingTexture, 0, 0, MAP_READ, MAP_FLAG_DO_NOT_WAIT,
+                                              nullptr, mappedAttachment);
+                require(mappedAttachment.pData != nullptr,
+                        "Could not map vehicle palette attachment readback");
+                std::vector<std::uint8_t> result(size * size * bytesPerPixel);
+                for (Uint32 y = 0; y < size; ++y) {
+                    std::memcpy(result.data() + y * size * bytesPerPixel,
+                                static_cast<const std::uint8_t*>(mappedAttachment.pData) +
+                                    y * mappedAttachment.Stride,
+                                size * bytesPerPixel);
+                }
+                context.UnmapTextureSubresource(stagingTexture, 0, 0);
+                return result;
+            };
+            const auto captureMotion = [&](const DiligentVehicleAsset& asset) {
+                paletteTargets.bind(context);
+                paletteTargets.clear(context);
+                const std::size_t draws = asset.drawPass(
+                    paletteMotionRenderer, context, *magentaView, identity, identity,
+                    DiligentVehicleRenderPass::Opaque, pairLighting, nullptr, {}, nullptr,
+                    movingGroups);
+                context.SetRenderTargets(0, nullptr, nullptr, RESOURCE_STATE_TRANSITION_MODE_NONE);
+                auto color = readAttachment(paletteTargets.colorTexture().GetTexture(), 4);
+                auto velocity = readAttachment(paletteTargets.motionVectorTexture().GetTexture(),
+                                               2 * sizeof(float));
+                auto validity = readAttachment(paletteTargets.motionValidityTexture().GetTexture(),
+                                               1);
+                return std::tuple{draws, color, velocity, validity};
+            };
+            const auto referenceMotion = captureMotion(unbatched);
+            const auto paletteMotion = captureMotion(batched);
+            const auto sameMotion = [](const auto& left, const auto& right) {
+                if (left.size() != right.size() || left.size() % sizeof(float) != 0) {
+                    return false;
+                }
+                for (std::size_t offset = 0; offset < left.size(); offset += sizeof(float)) {
+                    float a = 0.0F;
+                    float b = 0.0F;
+                    std::memcpy(&a, left.data() + offset, sizeof(a));
+                    std::memcpy(&b, right.data() + offset, sizeof(b));
+                    if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a - b) > 0.0001F) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            require(std::get<0>(paletteMotion) == expectedPairDraws &&
+                        sameColor(std::get<1>(referenceMotion), std::get<1>(paletteMotion)) &&
+                        sameMotion(std::get<2>(referenceMotion), std::get<2>(paletteMotion)) &&
+                        std::get<3>(referenceMotion) == std::get<3>(paletteMotion),
+                    "Vehicle palette changed motion, validity, or animated lighting");
+            const auto& validity = std::get<3>(paletteMotion);
+            require(validity[32 * size + 19] == 255 && validity[32 * size + 45] == 0,
+                    "Vehicle palette did not retain independent motion history");
+            float firstMotionX = 0.0F;
+            std::memcpy(&firstMotionX,
+                        std::get<2>(paletteMotion).data() + (32 * size + 19) * 2 * sizeof(float),
+                        sizeof(firstMotionX));
+            require(std::abs(firstMotionX) > 1.0F,
+                    "Vehicle palette lost the previous animation transform");
+            auto mismatchedViewport = movingGroups;
+            mismatchedViewport[1].motion->viewportWidth = size / 2;
+            paletteTargets.clear(context);
+            require(batched.drawPass(paletteMotionRenderer, context, *magentaView, identity,
+                                      identity, DiligentVehicleRenderPass::Opaque, pairLighting,
+                                      nullptr, {}, nullptr, mismatchedViewport) == 2,
+                    "Vehicle palette did not fall back for different motion viewports");
+
+            if (supported) {
+                constexpr std::size_t maxVertices =
+                    DILIGENT_VEHICLE_PALETTE_PAIR_MAX_BYTES /
+                    (sizeof(ModelVertex) + sizeof(std::uint32_t));
+                const std::size_t validCount = (maxVertices / 3) * 3;
+                std::vector<ModelVertex> boundary(validCount + 3, firstVertices[0]);
+                auto limitMesh = DiligentTexturedMesh::createVehiclePalettePair(
+                    device, std::span{boundary}.first(validCount - 3),
+                    std::span{boundary}.subspan(validCount - 3, 3));
+                require(limitMesh->vertexCount() == validCount,
+                        "Vehicle palette rejected a valid geometry limit");
+                bool rejected = false;
+                try {
+                    (void)DiligentTexturedMesh::createVehiclePalettePair(
+                        device, std::span{boundary}.first(validCount),
+                        std::span{boundary}.subspan(validCount, 3));
+                } catch (const std::invalid_argument&) {
+                    rejected = true;
+                }
+                require(rejected, "Vehicle palette accepted geometry beyond its limit");
+                auto oversizedPair = pair;
+                oversizedPair[0].vertices = std::span{boundary}.first(validCount);
+                oversizedPair[1].vertices = std::span{boundary}.subspan(validCount, 3);
+                DiligentVehicleAsset oversizedAsset(device, oversizedPair);
+                require(capturePair(oversizedAsset, groups, {}, true).first == 2,
+                        "Vehicle palette did not fall back at the geometry limit");
+            }
+        }
+
         if (vehicleRenderingOnly) {
             return;
         }
@@ -1282,6 +1981,41 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 std::to_string(sortedVehicleRed) + ", blue=" +
                 std::to_string(sortedVehicleBlue) + ")");
         }
+
+        auto tiedSources = transparentSources;
+        tiedSources[1].vertices = tiedSources[0].vertices;
+        tiedSources[1].animationGroupIndex = 1;
+        DiligentVehicleAsset tiedVehicle(device, tiedSources);
+        std::array<DiligentVehicleGroupTransform, 2> tiedGroups = {};
+        for (std::size_t index = 0; index < tiedGroups.size(); ++index) {
+            tiedGroups[index].animationGroupIndex = index;
+            tiedGroups[index].modelView = identity;
+            tiedGroups[index].modelViewProjection = identity;
+        }
+        const auto tiedPixel = [&](const auto& transforms) {
+            context.SetRenderTargets(1, &targetView, depthView,
+                                     RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            context.ClearDepthStencil(depthView, CLEAR_DEPTH_FLAG, 0, 0,
+                                      RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            require(tiedVehicle.drawPass(renderer, context, *patternView, identity, identity,
+                                         DiligentVehicleRenderPass::Transparent, vehicleLighting,
+                                         nullptr, {}, nullptr, transforms) == 2,
+                    "Diligent vehicle did not submit both transparent parts");
+            auto pixels = readback();
+            const auto* pixel = static_cast<const std::uint8_t*>(pixels.pData) +
+                                32 * pixels.Stride + 32 * 4;
+            const std::array<std::uint8_t, 2> redBlue = {pixel[0], pixel[2]};
+            context.UnmapTextureSubresource(staging, 0, 0);
+            return redBlue;
+        };
+        const auto stableTie = tiedPixel(tiedGroups);
+        require(stableTie[1] > stableTie[0] && stableTie[0] > 30,
+                "Diligent vehicle transparent depth tie did not preserve source order");
+        tiedGroups[0].modelView[14] = 2.0;
+        const auto movedTransparent = tiedPixel(tiedGroups);
+        require(movedTransparent[0] > movedTransparent[1] && movedTransparent[1] > 30,
+                "Diligent vehicle transparent order did not follow animated depth");
 
         const std::array<DiligentVehicleBatchSource, 2> overriddenSources = {{
             {9, transparentFarVertices, nearVehicleTexture, {}},
@@ -1911,6 +2645,245 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 "Diligent scenery cache must be accessed on its owning render thread",
             "Diligent scenery cache allowed GPU publication from a non-owner thread");
     const auto preparedSceneryPath = textureDirectory / "prepared.sco";
+    {
+        ScopedEnvironmentSetting setting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(setting.set("1"), "Could not enable staged scenery uploads");
+        DiligentSceneryAssetCache stagedCache(device);
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        stagedCache.retain(retained, {});
+        require(stagedCache.request(preparedSceneryPath, textureDirectory),
+                "Staged scenery was not queued");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (stagedCache.residentTextureBytes() == 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            stagedCache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(stagedCache.residentTextureBytes() != 0 &&
+                    stagedCache.find(preparedSceneryPath, textureDirectory) == nullptr &&
+                    stagedCache.remainingResourceCount() == 1 &&
+                    !stagedCache.request(preparedSceneryPath, textureDirectory),
+                "Staged scenery was published or requeued before its texture completed");
+
+        stagedCache.setTextureQuality(false, 0.5);
+        require(stagedCache.residentTextureBytes() == 0,
+                "Changing quality retained the old staged texture");
+        stagedCache.publishReady();
+        require(stagedCache.residentTextureBytes() != 0 &&
+                    stagedCache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Staged scenery did not restart with the new texture quality");
+        stagedCache.retain({}, {});
+        require(stagedCache.residentTextureBytes() == 0 &&
+                    stagedCache.remainingResourceCount() == 0,
+                "Cancelling staged scenery retained resources or pending work");
+
+        stagedCache.retain(retained, {});
+        require(stagedCache.request(preparedSceneryPath, textureDirectory),
+                "Cancelled scenery could not be requested again");
+        const auto reloadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (stagedCache.find(preparedSceneryPath, textureDirectory) == nullptr &&
+               std::chrono::steady_clock::now() < reloadDeadline) {
+            stagedCache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto* asset = stagedCache.find(preparedSceneryPath, textureDirectory);
+        require(asset != nullptr && asset->batches().size() == 1 &&
+                    asset->batches()[0].textures.base != nullptr &&
+                    asset->batches()[0].textures.base->shaderResourceView()
+                            .GetTexture()->GetDesc().Width == 1,
+                "Staged scenery did not publish completely at the selected texture quality");
+        stagedCache.setTextureQuality(true, 0.5);
+        require(stagedCache.request(preparedSceneryPath, textureDirectory),
+                "Stale staged scenery could not be requeued");
+        const auto replacementDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (stagedCache.remainingResourceCount() != 0 &&
+               std::chrono::steady_clock::now() < replacementDeadline) {
+            stagedCache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(stagedCache.find(preparedSceneryPath, textureDirectory) != nullptr &&
+                    stagedCache.remainingResourceCount() == 0,
+                "Stale scenery was not replaced after staging");
+        stagedCache.retain({}, {});
+        require(stagedCache.residentTextureBytes() == 0 &&
+                    stagedCache.remainingResourceCount() == 0,
+                "Cancelling stale staged scenery retained resources or pending work");
+    }
+    const auto asyncSceneryPath = textureDirectory / "prepared-async.sco";
+    const auto oddAsyncSceneryPath = textureDirectory / "prepared-async-odd.sco";
+    {
+        for (const auto& [name, size] :
+             std::array<std::pair<std::string, std::size_t>, 2>{
+                 {{"prepared-async", 512}, {"prepared-async-odd", 513}}}) {
+            std::vector<std::uint8_t> largeTga(18 + size * size * 4, 0);
+            largeTga[2] = 2;
+            largeTga[12] = static_cast<std::uint8_t>(size & 0xff);
+            largeTga[13] = static_cast<std::uint8_t>(size >> 8);
+            largeTga[14] = static_cast<std::uint8_t>(size & 0xff);
+            largeTga[15] = static_cast<std::uint8_t>(size >> 8);
+            largeTga[16] = 32;
+            largeTga[17] = 0x20;
+            for (std::size_t pixel = 0; pixel < size * size; ++pixel) {
+                const std::size_t x = pixel % size;
+                const std::size_t y = pixel / size;
+                const std::size_t offset = 18 + pixel * 4;
+                largeTga[offset] = static_cast<std::uint8_t>(x * 3 + y * 5);
+                largeTga[offset + 1] = static_cast<std::uint8_t>(x * 7 + y * 11);
+                largeTga[offset + 2] = static_cast<std::uint8_t>(x * 13 + y * 17);
+                largeTga[offset + 3] = static_cast<std::uint8_t>(x * 19 + y * 23);
+            }
+            std::ofstream texture(textureDirectory / (name + ".tga"), std::ios::binary);
+            texture.write(reinterpret_cast<const char*>(largeTga.data()),
+                          static_cast<std::streamsize>(largeTga.size()));
+            require(static_cast<bool>(texture), "Failed to write asynchronous mip texture fixture");
+            std::ofstream mesh(textureDirectory / "model" / (name + ".x"), std::ios::binary);
+            mesh << "xof 0303txt 0032\n"
+                    "Mesh { 3; -0.8;0.5;-0.8;, 0.8;0.5;-0.8;, 0;0.5;0.8;; "
+                    "1; 3;0,1,2;;\n"
+                    "MeshTextureCoords { 3; 0.25;0.25;, 0.25;0.25;, 0.25;0.25;; }\n"
+                    "MeshMaterialList { 1; 1; 0;; Material { "
+                    "1;1;1;1;; 8; 0;0;0;; 0;0;0;; "
+                    "TextureFilename { \"" << name << ".tga\"; } } } }\n";
+            require(static_cast<bool>(mesh), "Failed to write asynchronous mip mesh fixture");
+            std::ofstream config(textureDirectory / (name + ".sco"), std::ios::binary);
+            config << "[mesh]\n" << name << ".x\n[matl]\n" << name << ".tga\n0\n";
+            require(static_cast<bool>(config), "Failed to write asynchronous mip scenery fixture");
+        }
+    }
+    {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        ScopedEnvironmentSetting asyncSetting("OPENBUS_ASYNC_SCENERY_MIPS");
+        require(stagedSetting.set("1"), "Could not enable staged scenery uploads");
+        for (const auto& sceneryPath : {asyncSceneryPath, oddAsyncSceneryPath}) {
+            auto texturePath = sceneryPath;
+            texturePath.replace_extension(".tga");
+            Image decodedAsyncFixture;
+            require(TextureLoader::readImage(texturePath, decodedAsyncFixture),
+                    "Failed to decode asynchronous mip texture fixture");
+            const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+                {{sceneryPath, textureDirectory}}};
+            for (const char* enabled : {"0", "1"}) {
+                require(asyncSetting.set(enabled), "Could not configure asynchronous scenery mips");
+                DiligentSceneryAssetCache asyncCache(device, true);
+                asyncCache.retain(retained, {});
+                require(asyncCache.request(sceneryPath, textureDirectory),
+                        "Asynchronous mip scenery was not queued");
+                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                while (asyncCache.find(sceneryPath, textureDirectory) == nullptr &&
+                       std::chrono::steady_clock::now() < deadline) {
+                    asyncCache.publishReady();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                }
+                const auto* asset = asyncCache.find(sceneryPath, textureDirectory);
+                require(asset && asset->batches().size() == 1 && asset->batches()[0].textures.base &&
+                            asset->batches()[0].textures.base->shaderResourceView()
+                                    .GetTexture()->GetDesc().MipLevels == 10,
+                        "Scenery mip preparation did not publish the complete texture");
+                Image expected = decodedAsyncFixture;
+                for (Uint32 level = 0; level < 10; ++level) {
+                    verifyMipReadback(*asset->batches()[0].textures.base, expected, level);
+                    if (level < 9) {
+                        expected = referenceMip(expected);
+                    }
+                }
+                asyncCache.retain({}, {});
+                require(asyncCache.remainingResourceCount() == 0 &&
+                            asyncCache.residentTextureBytes() == 0,
+                        "Asynchronous scenery resources were not released after cancellation");
+            }
+        }
+    }
+    {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        ScopedEnvironmentSetting asyncSetting("OPENBUS_ASYNC_SCENERY_MIPS");
+        require(stagedSetting.set("1") && asyncSetting.set("1"),
+                "Could not enable asynchronous scenery mip preparation");
+        DiligentSceneryAssetCache cancellationProbe(device, true);
+        require(DiligentSceneryAssetCacheProbe::discardsCancelledMatchingJob(cancellationProbe),
+                "A cancelled mip job was reused when its asset was requested again");
+        const auto verifyCancelledMips = [&](bool changeQuality) {
+            DiligentSceneryAssetCache asyncCache(device, true);
+            const auto pool = openbus::AssetWorkerPool::acquireShared();
+            const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained =
+                {{{asyncSceneryPath, textureDirectory}}};
+            asyncCache.retain(retained, {});
+            require(asyncCache.request(asyncSceneryPath, textureDirectory),
+                    "Asynchronous mip cancellation fixture was not queued");
+            const auto prepareDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (std::chrono::steady_clock::now() < prepareDeadline) {
+                const auto stats = pool->stats();
+                if (stats.queuedTasks == 0 && stats.activeWorkers == 0) {
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(pool->stats().queuedTasks == 0 && pool->stats().activeWorkers == 0,
+                    "Scenery preparation did not finish before blocking its workers");
+            std::promise<void> release;
+            const std::shared_future<void> gate = release.get_future().share();
+            struct ReleaseWorkers {
+                std::promise<void>* promise;
+                ~ReleaseWorkers() {
+                    if (promise) {
+                        promise->set_value();
+                    }
+                }
+                void release() {
+                    promise->set_value();
+                    promise = nullptr;
+                }
+            } releaseWorkers{&release};
+            std::vector<std::future<void>> blockedWorkers;
+            for (std::size_t i = 0; i < pool->workerCount(); ++i) {
+                blockedWorkers.push_back(pool->submit(
+                    [gate] { gate.wait(); }, openbus::AssetWorkerPool::WorkClass::AssetRequest));
+            }
+            const auto blockedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (pool->stats().activeWorkers < pool->workerCount() &&
+                   std::chrono::steady_clock::now() < blockedDeadline) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(pool->stats().activeWorkers == pool->workerCount(),
+                    "Failed to block scenery workers for cancellation test");
+            asyncCache.publishReady();
+            require(pool->stats().queuedTasks > 0 && asyncCache.residentTextureBytes() == 0 &&
+                        asyncCache.find(asyncSceneryPath, textureDirectory) == nullptr,
+                    "Scenery mip preparation was not deferred to a worker");
+            if (changeQuality) {
+                asyncCache.setTextureQuality(false, 0.5);
+            }
+            asyncCache.retain({}, {});
+            asyncCache.retain(retained, {});
+            require(asyncCache.request(asyncSceneryPath, textureDirectory),
+                    "Cancelled asynchronous mip scenery could not be requested again");
+            releaseWorkers.release();
+            for (auto& worker : blockedWorkers) {
+                worker.get();
+            }
+            const auto reloadDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (asyncCache.find(asyncSceneryPath, textureDirectory) == nullptr &&
+                   std::chrono::steady_clock::now() < reloadDeadline) {
+                asyncCache.publishReady();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            const auto* asset = asyncCache.find(asyncSceneryPath, textureDirectory);
+            require(asset && asset->batches().size() == 1 && asset->batches()[0].textures.base &&
+                        asset->batches()[0]
+                                .textures.base->shaderResourceView()
+                                .GetTexture()
+                                ->GetDesc()
+                                .Width == (changeQuality ? 256U : 512U) &&
+                        asset->batches()[0]
+                                .textures.base->shaderResourceView()
+                                .GetTexture()
+                                ->GetDesc()
+                                .MipLevels == (changeQuality ? 1U : 10U),
+                    "Cancelled asynchronous mips were published after a reload or quality change");
+        };
+        verifyCancelledMips(false);
+        verifyCancelledMips(true);
+    }
     require(sceneryCache.request(preparedSceneryPath, textureDirectory) &&
                 sceneryCache.find(preparedSceneryPath, textureDirectory) == nullptr,
             "Diligent scenery cache did not queue CPU preparation asynchronously");
@@ -2436,6 +3409,427 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     treeDraw.visibilityFade = 0.0F;
     require(!directTrees.trees()[0].draw(noDepth, context, *magentaView, treeTransform, treeDraw),
             "Diligent scenery tree submitted with zero visibility");
+
+    for (const char* staged : {"0", "1"}) {
+        ScopedEnvironmentSetting setting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(setting.set(staged), "Could not select scenery upload mode");
+        const auto extraTexture = textureDirectory / "decoded-pattern-text.tga";
+        auto image = std::make_shared<Image>();
+        image->width = 5;
+        image->height = 1;
+        image->rgba.assign(5 * 4, 255);
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        const std::array<std::filesystem::path, 1> extra = {extraTexture};
+        DiligentSceneryAssetCache cache(device);
+        cache.retain(retained, extra);
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, extraTexture, image);
+        for (int i = 0; i < 30 &&
+                        (!cache.find(preparedSceneryPath, textureDirectory) ||
+                         !cache.seasonalTexture(extraTexture));
+             ++i) {
+            cache.publishReady();
+        }
+        const auto* original = cache.find(preparedSceneryPath, textureDirectory);
+        require(original && cache.seasonalTexture(extraTexture),
+                "Could not prepare scenery replacement budget fixture");
+        const auto occupied = cache.residentTextureBytes();
+        DiligentSceneryAssetCacheProbe::setBudget(cache, occupied);
+        cache.setTextureQuality(true, 1.0);
+        auto invalid = preparedScenery;
+        ++invalid.batches.front().batch.vertexCount;
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              std::move(invalid));
+        bool rejected = false;
+        for (int i = 0; i < 30 && !rejected; ++i) {
+            try {
+                cache.publishReady();
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+        }
+        require(rejected && cache.find(preparedSceneryPath, textureDirectory) == original &&
+                    cache.residentTextureBytes() == occupied,
+                "A failed scenery replacement discarded the existing asset or leaked textures");
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        for (int i = 0; i < 30 && !cache.hasIncompleteResources(); ++i) {
+            cache.publishReady();
+            require(cache.find(preparedSceneryPath, textureDirectory) == original,
+                    "Stale scenery disappeared before its replacement was ready");
+        }
+        require(cache.hasIncompleteResources() && cache.residentTextureBytes() == occupied &&
+                    !cache.request(preparedSceneryPath, textureDirectory),
+                "Budget-blocked scenery replacement did not retain the old asset");
+        DiligentSceneryAssetCacheProbe::setBudget(cache, occupied + 4);
+        cache.setTextureQuality(false, 1.0);
+        cache.setTextureQuality(true, 1.0);
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        for (int i = 0; i < 30 && !cache.hasIncompleteResources(); ++i) {
+            cache.publishReady();
+        }
+        require(cache.find(preparedSceneryPath, textureDirectory) == original &&
+                    cache.hasIncompleteResources() && cache.residentTextureBytes() == occupied,
+                "A temporarily downscaled replacement replaced the original scenery");
+        cache.retain(retained, {});
+        require(cache.hasRetryableResources(),
+                "Scenery replacement did not notice released texture memory");
+        auto shared = DiligentSceneryAssetCacheProbe::texture(
+            cache, imagePath, *preparedScenery.decodedTextures.begin()->second);
+        require(shared && cache.residentTextureBytes() == occupied &&
+                    cache.hasRetryableResources() &&
+                    cache.request(preparedSceneryPath, textureDirectory),
+                "Scenery replacement was not retryable after memory was released");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.find(preparedSceneryPath, textureDirectory) == original &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            require(cache.find(preparedSceneryPath, textureDirectory) != nullptr,
+                    "Scenery disappeared while its replacement was being uploaded");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(cache.find(preparedSceneryPath, textureDirectory) != nullptr &&
+                    cache.find(preparedSceneryPath, textureDirectory) != original &&
+                    !cache.hasIncompleteResources() &&
+                    cache.residentTextureBytes() <= cache.textureBudgetBytes(),
+                "Scenery replacement did not complete within budget after retry");
+    }
+
+    for (const char* staged : {"0", "1"}) {
+        ScopedEnvironmentSetting setting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(setting.set(staged), "Could not select scenery upload mode");
+        const auto image = preparedScenery.decodedTextures.begin()->second;
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        const std::array<std::filesystem::path, 1> seasonal = {imagePath};
+        DiligentSceneryAssetCache cache(device);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 4);
+        cache.retain(retained, seasonal);
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        for (int i = 0; i < 30 &&
+                        (!cache.find(preparedSceneryPath, textureDirectory) ||
+                         !cache.seasonalTexture(imagePath));
+             ++i) {
+            cache.publishReady();
+        }
+        const auto* original = cache.find(preparedSceneryPath, textureDirectory);
+        const auto* reduced = cache.seasonalTexture(imagePath);
+        require(original && reduced && reduced->effectiveTextureScale() < 1.0 &&
+                    cache.residentTextureBytes() == 4,
+                "Could not prepare shared reduced-texture fixture");
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 64);
+        cache.setTextureQuality(false, 0.5);
+        cache.setTextureQuality(false, 1.0);
+        auto invalid = preparedScenery;
+        ++invalid.batches.back().batch.vertexCount;
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              std::move(invalid));
+        bool rejected = false;
+        for (int i = 0; i < 30 && !rejected; ++i) {
+            try {
+                cache.publishReady();
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+        }
+        require(rejected && cache.find(preparedSceneryPath, textureDirectory) == original &&
+                    cache.residentTextureBytes() == 4,
+                "A failed shared-texture upgrade lost the old resource or leaked memory");
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 4);
+        auto restored = DiligentSceneryAssetCacheProbe::texture(cache, imagePath, *image);
+        require(restored.get() == reduced && cache.residentTextureBytes() == 4,
+                "A discarded upgrade made the old shared texture unavailable");
+        restored.reset();
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 64);
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        for (int i = 0; i < 30 && cache.find(preparedSceneryPath, textureDirectory) == original;
+             ++i) {
+            cache.publishReady();
+        }
+        const auto* upgraded = cache.find(preparedSceneryPath, textureDirectory);
+        require(upgraded && upgraded != original &&
+                    upgraded->batches().front().textures.base->effectiveTextureScale() == 1.0 &&
+                    cache.seasonalTexture(imagePath) == reduced &&
+                    cache.residentTextureBytes() == 20,
+                "Shared reduced texture was not upgraded while preserving its prior users");
+        cache.retain(retained, {});
+        require(cache.residentTextureBytes() == 16,
+                "Released reduced texture remained in the resident budget");
+    }
+
+    {
+        ScopedEnvironmentSetting setting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(setting.set("1"), "Could not enable staged scenery uploads");
+        const auto image = preparedScenery.decodedTextures.begin()->second;
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        const std::array<std::filesystem::path, 1> seasonal = {imagePath};
+        DiligentSceneryAssetCache cache(device);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 4);
+        cache.retain(retained, seasonal);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        cache.publishReady();
+        require(cache.seasonalTexture(imagePath) &&
+                    cache.seasonalTexture(imagePath)->effectiveTextureScale() < 1.0,
+                "Could not prepare a reduced texture for staged sharing");
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                              preparedScenery);
+        cache.publishReady();
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 1,
+                "A reduced texture cache hit unnecessarily delayed staged mesh creation");
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 64);
+        auto upgraded = DiligentSceneryAssetCacheProbe::texture(cache, imagePath, *image);
+        require(upgraded && upgraded->effectiveTextureScale() == 1.0,
+                "Could not upgrade the shared texture during staging");
+        for (int i = 0; i < 30 && !cache.find(preparedSceneryPath, textureDirectory); ++i) {
+            cache.publishReady();
+        }
+        const auto* asset = cache.find(preparedSceneryPath, textureDirectory);
+        require(asset && asset->batches().front().textures.base == upgraded &&
+                    cache.residentTextureBytes() == 20,
+                "Staged scenery did not adopt a newer shared texture");
+    }
+
+    {
+        const auto extraTexture = textureDirectory / "decoded-pattern-text.tga";
+        const auto image = preparedScenery.decodedTextures.begin()->second;
+        auto extraImage = std::make_shared<Image>();
+        extraImage->width = 5;
+        extraImage->height = 1;
+        extraImage->rgba.assign(5 * 4, 255);
+        const std::array<std::filesystem::path, 2> both = {imagePath, extraTexture};
+        const std::array<std::filesystem::path, 1> primary = {imagePath};
+        DiligentSceneryAssetCache cache(device);
+        cache.retain({}, both);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, extraTexture, extraImage);
+        for (int i = 0; i < 10 &&
+                        (!cache.seasonalTexture(imagePath) ||
+                         !cache.seasonalTexture(extraTexture));
+             ++i) {
+            cache.publishReady();
+        }
+        const auto* original = cache.seasonalTexture(imagePath);
+        require(original && cache.seasonalTexture(extraTexture),
+                "Could not prepare seasonal replacement budget fixture");
+        const auto occupied = cache.residentTextureBytes();
+        DiligentSceneryAssetCacheProbe::setBudget(cache, occupied);
+        cache.setTextureQuality(true, 1.0);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        require(cache.publishReady() == 0 && cache.seasonalTexture(imagePath) == original &&
+                    cache.hasIncompleteResources() && cache.residentTextureBytes() == occupied &&
+                    !cache.requestSeasonalTexture(imagePath),
+                "Budget-blocked seasonal replacement did not retain the old texture");
+        DiligentSceneryAssetCacheProbe::setBudget(cache, occupied + 4);
+        cache.setTextureQuality(false, 1.0);
+        cache.setTextureQuality(true, 1.0);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        require(cache.publishReady() == 0 && cache.seasonalTexture(imagePath) == original &&
+                    cache.hasIncompleteResources() && cache.residentTextureBytes() == occupied,
+                "A temporarily downscaled replacement replaced the original seasonal texture");
+        cache.retain({}, primary);
+        require(cache.hasRetryableResources(),
+                "Seasonal replacement did not notice released texture memory");
+        auto shared = DiligentSceneryAssetCacheProbe::texture(cache, imagePath, *image);
+        require(shared && cache.residentTextureBytes() == occupied &&
+                    cache.hasRetryableResources() && cache.requestSeasonalTexture(imagePath),
+                "Seasonal replacement was not retryable after memory was released");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.seasonalTexture(imagePath) == original &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            require(cache.seasonalTexture(imagePath) != nullptr,
+                    "Seasonal texture disappeared while its replacement was being uploaded");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(cache.seasonalTexture(imagePath) != nullptr &&
+                    cache.seasonalTexture(imagePath) != original && !cache.hasIncompleteResources() &&
+                    cache.residentTextureBytes() <= cache.textureBudgetBytes(),
+                "Seasonal replacement did not complete within budget after retry");
+    }
+
+    {
+        ScopedEnvironmentSetting setting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(setting.set("1"), "Could not enable staged scenery mesh uploads");
+        auto fixture = preparedScenery;
+        auto& sourceMesh = fixture.meshes.at(fixture.batches.front().meshKey);
+        const int extraMaterial = fixture.batches.front().materialIndex + 100;
+        sourceMesh.verticesByMaterial.emplace(
+            extraMaterial, sourceMesh.verticesByMaterial.at(fixture.batches.front().materialIndex));
+        fixture.batches.push_back(fixture.batches.front());
+        fixture.batches.back().materialIndex = extraMaterial;
+        fixture.treeBatches = preparedTree.treeBatches;
+        fixture.meshes["unreferenced-failure"].preparationError =
+            std::make_exception_ptr(std::runtime_error("diagnostic fixture"));
+        DiligentSceneryAsset directFixture(device, fixture);
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        DiligentSceneryAssetCache cache(device);
+        cache.retain(retained, {});
+        DiligentSceneryAssetCacheProbe::stage(cache, preparedSceneryPath, textureDirectory,
+                                              fixture);
+        cache.publishReady(); // Texture.
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 0 &&
+                    cache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Staged scenery created a mesh with its texture");
+        cache.publishReady(); // First mesh.
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 1 &&
+                    cache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Staged scenery did not create exactly one first mesh");
+        auto firstMesh = DiligentSceneryAssetCacheProbe::firstMesh(cache);
+        cache.setTextureQuality(false, 0.5);
+        require(!firstMesh.expired() && DiligentSceneryAssetCacheProbe::meshCount(cache) == 1 &&
+                    cache.residentTextureBytes() == 0,
+                "Texture quality restart discarded a staged mesh or retained its texture");
+        cache.publishReady(); // Replacement texture.
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 1 &&
+                    cache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Texture quality restart advanced staged meshes");
+        cache.publishReady(); // Skip duplicate, then second material.
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 2 &&
+                    cache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Staged scenery did not reuse the duplicate mesh/material pair");
+        cache.publishReady(); // Tree.
+        require(DiligentSceneryAssetCacheProbe::meshCount(cache) == 3 &&
+                    cache.find(preparedSceneryPath, textureDirectory) == nullptr,
+                "Staged scenery did not stage its tree separately");
+        cache.publishReady(); // Publish complete asset.
+        const auto* asset = cache.find(preparedSceneryPath, textureDirectory);
+        require(asset && cache.remainingResourceCount() == 0 && asset->batches().size() == 3 &&
+                    asset->trees().size() == 2 &&
+                    asset->batches()[0].mesh == asset->batches()[1].mesh &&
+                    asset->batches()[0].mesh == firstMesh.lock() &&
+                    asset->batches()[0].mesh != asset->batches()[2].mesh &&
+                    asset->batches()[0].source.materialIndex == fixture.batches[0].materialIndex &&
+                    asset->batches()[1].source.batch.sceneryLodIndex ==
+                        fixture.batches[1].batch.sceneryLodIndex &&
+                    asset->batches()[2].source.materialIndex == extraMaterial &&
+                    asset->trees()[0].mesh &&
+                    asset->trees()[0].texture == asset->batches()[0].textures.base &&
+                    asset->trees()[0].texture && !asset->trees()[1].mesh &&
+                    std::equal(asset->diagnostics().begin(), asset->diagnostics().end(),
+                               directFixture.diagnostics().begin(),
+                               directFixture.diagnostics().end()) &&
+                    asset->selectLod(30.0) == directFixture.selectLod(30.0),
+                "Staged scenery publication changed reuse, order, trees or diagnostics");
+
+        // Compare actual render output at the same texture quality.
+        DiligentSceneryAsset directScaled(device, fixture, false, 0.5);
+        const auto renderFixture = [&](const DiligentSceneryAsset& scenery, bool tree) {
+            context.SetRenderTargets(1, &targetView, nullptr,
+                                     RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
+            DiligentSceneryOpaqueDraw draw;
+            draw.reverseWinding = tree;
+            const bool submitted =
+                tree ? scenery.trees()[0].draw(noDepth, context, *magentaView, treeTransform, draw)
+                     : scenery.batches()[0].drawOpaque(noDepth, context, *magentaView, identity,
+                                                       draw);
+            require(submitted, "Scenery parity fixture did not submit");
+            const auto pixels = readback();
+            std::vector<std::uint8_t> result;
+            for (Uint32 y = 0; y < size; ++y) {
+                const auto* row =
+                    static_cast<const std::uint8_t*>(pixels.pData) + y * pixels.Stride;
+                result.insert(result.end(), row, row + size * 4);
+            }
+            context.UnmapTextureSubresource(staging, 0, 0);
+            return result;
+        };
+        const auto stagedBatchPixels = renderFixture(*asset, false);
+        const auto stagedTreePixels = renderFixture(*asset, true);
+        const auto hasColor = [](const std::vector<std::uint8_t>& pixels) {
+            for (std::size_t offset = 0; offset < pixels.size(); offset += 4) {
+                if (pixels[offset] || pixels[offset + 1] || pixels[offset + 2]) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        require(hasColor(stagedBatchPixels) && hasColor(stagedTreePixels) &&
+                    stagedBatchPixels == renderFixture(directScaled, false) &&
+                    stagedTreePixels == renderFixture(directScaled, true),
+                "Staged scenery rendered differently from direct scenery");
+
+        cache.retain({}, {});
+        require(firstMesh.expired() && cache.residentTextureBytes() == 0,
+                "Evicting published scenery retained its mesh or texture");
+
+        cache.retain(retained, {});
+        DiligentSceneryAssetCacheProbe::stage(cache, preparedSceneryPath, textureDirectory,
+                                              fixture);
+        cache.publishReady();
+        cache.publishReady();
+        auto cancelledMesh = DiligentSceneryAssetCacheProbe::firstMesh(cache);
+        cache.retain({}, {});
+        require(cancelledMesh.expired() && cache.residentTextureBytes() == 0 &&
+                    cache.remainingResourceCount() == 0 &&
+                    !cache.find(preparedSceneryPath, textureDirectory),
+                "Cancelling staged scenery retained a mesh or published a partial asset");
+
+        const auto checkFailure = [&](PreparedSceneryAsset badFixture) {
+            std::string directError;
+            try {
+                DiligentSceneryAsset invalid(device, badFixture, false, 0.5);
+            } catch (const std::exception& error) {
+                directError = error.what();
+            }
+            require(!directError.empty(), "Direct scenery accepted a failure fixture");
+            cache.retain(retained, {});
+            DiligentSceneryAssetCacheProbe::stage(cache, preparedSceneryPath, textureDirectory,
+                                                  std::move(badFixture));
+            cache.publishReady(); // Texture.
+            cache.publishReady(); // First mesh.
+            auto failedMesh = DiligentSceneryAssetCacheProbe::firstMesh(cache);
+            std::string stagedError;
+            for (int i = 0; i < 4 && stagedError.empty(); ++i) {
+                try {
+                    cache.publishReady();
+                } catch (const std::exception& error) {
+                    stagedError = error.what();
+                }
+            }
+            require(stagedError == directError && failedMesh.expired() &&
+                        cache.residentTextureBytes() == 0 &&
+                        cache.remainingResourceCount() == 1 &&
+                        DiligentSceneryAssetCacheProbe::meshCount(cache) == 0 &&
+                        !cache.find(preparedSceneryPath, textureDirectory),
+                    "Failed staged mesh changed the error or retained partial resources");
+            cache.retain({}, {});
+            require(cache.remainingResourceCount() == 0,
+                    "Releasing failed scenery retained pending work");
+        };
+        auto badGeometry = fixture;
+        auto& badVertices = badGeometry.meshes.at(badGeometry.batches.back().meshKey)
+                                .verticesByMaterial.at(extraMaterial);
+        badVertices.front().x = std::numeric_limits<float>::quiet_NaN();
+        checkFailure(std::move(badGeometry));
+        auto badDuplicate = fixture;
+        ++badDuplicate.batches[1].batch.vertexCount;
+        checkFailure(std::move(badDuplicate));
+        auto badTree = fixture;
+        ++badTree.treeBatches[0].batch.vertexCount;
+        checkFailure(std::move(badTree));
+
+        DiligentSceneryAssetCache budgetCache(device);
+        DiligentSceneryAssetCacheProbe::setBudget(budgetCache, 0);
+        budgetCache.retain(retained, {});
+        DiligentSceneryAssetCacheProbe::stage(budgetCache, preparedSceneryPath, textureDirectory,
+                                              fixture);
+        for (int i = 0; i < 6 && !budgetCache.find(preparedSceneryPath, textureDirectory); ++i) {
+            budgetCache.publishReady();
+        }
+        const auto* incomplete = budgetCache.find(preparedSceneryPath, textureDirectory);
+        require(incomplete && !incomplete->batches()[0].textures.base &&
+                    incomplete->batches()[0].mesh && budgetCache.hasIncompleteResources(),
+                "Staged meshes changed the texture-budget omission behavior");
+    }
     preparedScenery = {};
     preparedTree = {};
     failedMesh = {};
@@ -4781,6 +6175,43 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 fileBackedLayers[1].nightMapTexture != nullptr &&
                 fileBackedLayers[1].material.nightMapScale == expectedNightMapScale,
             "Diligent file-backed terrain did not bind tile lightmaps with full-tile UVs");
+    DiligentMapTileSet scaledFileBackedTileSet(device, fileBackedMap.coordinates.tileSize, false,
+                                              0.5);
+    require(scaledFileBackedTileSet.updateTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
+                                                        textureDirectory, 0) == 1,
+            "Diligent scaled tile set did not load selected terrain");
+    const auto& scaledLayer = scaledFileBackedTileSet.activeTiles()[0]->terrainLayers()[0];
+    require(scaledLayer.texture->shaderResourceView().GetTexture()->GetDesc().Width == 1 &&
+                scaledLayer.detailMapTexture->shaderResourceView().GetTexture()->GetDesc().Width ==
+                    1 &&
+                scaledFileBackedTileSet.activeTiles()[0]
+                        ->water()
+                        ->texture->shaderResourceView()
+                        .GetTexture()
+                        ->GetDesc()
+                        .Width == 1,
+            "Diligent file-backed terrain did not apply the configured texture scale");
+    const auto preparedImagePath = textureDirectory / "prepared-ground.tga";
+    const auto preparedDdsPath = textureDirectory / "prepared-ground.dds";
+    std::filesystem::copy_file(imagePath, preparedImagePath);
+    std::filesystem::copy_file(bc5DdsPath, preparedDdsPath);
+    std::array<DiligentMapTerrainLayerSource, 2> preparedTextureLayers;
+    preparedTextureLayers[0].texturePath = preparedImagePath;
+    preparedTextureLayers[1].texturePath = preparedDdsPath;
+    const auto preparedTextures =
+        prepareDiligentMapTileTextures(preparedTextureLayers, {}, {});
+    std::filesystem::remove(preparedImagePath);
+    std::filesystem::remove(preparedDdsPath);
+    DiligentMapTileAsset preparedTextureTile(device, 7, -2, &terrainGeometry,
+                                            preparedTextureLayers, nullptr, {}, {}, false, 1.0,
+                                            &preparedTextures);
+    const auto preparedLayers = preparedTextureTile.terrainLayers();
+    require(preparedLayers[0].texture->shaderResourceView().GetTexture()->GetDesc().Width == 2 &&
+                preparedLayers[1].texture->shaderResourceView().GetTexture()->GetDesc().Format ==
+                    bc5Desc.Format &&
+                preparedLayers[1].texture->shaderResourceView().GetTexture()->GetDesc().MipLevels ==
+                    bc5Desc.MipLevels,
+            "Prepared map textures required source files or changed compressed DDS data");
     require(fileBackedTileSet.updateTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
                                                   textureDirectory, 0) == 0,
             "Diligent map tile set redundantly reloaded a cached map tile");
@@ -4884,6 +6315,56 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 asyncTileSet.activeTiles().size() == 1 &&
                 asyncTileSet.activeTiles()[0]->water() != nullptr,
             "Diligent map tile set did not publish prepared terrain and water on the caller thread");
+    auto compressedTileMap = fileBackedMap;
+    for (auto& groundTexture : compressedTileMap.groundTextures) {
+        groundTexture.texturePath = "bc5.dds";
+    }
+    DiligentMapTileSet compressedTileSet(device, compressedTileMap.coordinates.tileSize);
+    require(compressedTileSet.requestTerrainWindow(compressedTileMap, 2101.0, -599.0, 0,
+                                                   textureDirectory, 0) == 1,
+            "Diligent map tile set did not schedule compressed terrain");
+    std::size_t compressedPublished = 0;
+    const auto compressedDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (compressedPublished == 0 &&
+           std::chrono::steady_clock::now() < compressedDeadline) {
+        compressedPublished = compressedTileSet.publishReadyTerrainTiles();
+        if (compressedPublished == 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+    require(compressedPublished == 1, "Diligent compressed terrain was not published");
+    const auto& compressedTileTexture =
+        compressedTileSet.activeTiles()[0]->terrainLayers()[0].texture;
+    const auto& compressedTileDesc =
+        compressedTileTexture->shaderResourceView().GetTexture()->GetDesc();
+    require(compressedTileDesc.Format == bc5Desc.Format &&
+                compressedTileDesc.MipLevels == bc5Desc.MipLevels,
+            "Prepared terrain texture did not preserve compressed DDS format and mips");
+    const char* asyncTextures = openbus::getEnvironment("OPENBUS_ASYNC_TILE_TEXTURES");
+    if (asyncTextures != nullptr && std::string_view(asyncTextures) == "1") {
+        auto reversalMap = fileBackedMap;
+        reversalMap.tiles[0].groundTextureSidecars[0].path =
+            textureDirectory / "missing-obsolete-mask.tga";
+        auto replacement = reversalMap.tiles[0];
+        replacement.x = 8;
+        replacement.groundTextureSidecars.clear();
+        reversalMap.tiles.push_back(replacement);
+        DiligentMapTileSet reversalTileSet(device, reversalMap.coordinates.tileSize);
+        require(reversalTileSet.requestTerrainWindow(reversalMap, 2101.0, -599.0, 0,
+                                                     textureDirectory, 0) == 1,
+                "Failed to schedule obsolete tile");
+        reversalTileSet.requestTerrainWindow(reversalMap, 2401.0, -599.0, 0,
+                                             textureDirectory, 0);
+        const auto reversalDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (reversalTileSet.pendingTerrainPreparations() != 0 &&
+               std::chrono::steady_clock::now() < reversalDeadline) {
+            reversalTileSet.publishReadyTerrainTiles();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(reversalTileSet.pendingTerrainPreparations() == 0 &&
+                    reversalTileSet.terrainWindowReady(),
+                "Obsolete texture failure blocked the replacement tile");
+    }
     DiligentMapTileSet asyncRoadTileSet(device, roadFileBackedMap.coordinates.tileSize);
     require(asyncRoadTileSet.requestTerrainWindow(
                 roadFileBackedMap, 2101.0, -599.0, 0, textureDirectory, 0, roadConnectionIndex) ==
@@ -4902,6 +6383,79 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 asyncRoadTileSet.activeTiles()[0]->roads().size() == 1 &&
                 asyncRoadTileSet.activeTiles()[0]->roads()[0].texture != nullptr,
             "Diligent map tile set did not publish asynchronously prepared spline-profile roads");
+    {
+        ScopedEnvironmentSetting asyncTexturesSetting("OPENBUS_ASYNC_TILE_TEXTURES");
+        const auto writeDistinctTexture = [&](const std::filesystem::path& path,
+                                              std::uint8_t change) {
+            auto fixture = tga;
+            for (std::size_t pixel = 0; pixel < 4; ++pixel) {
+                fixture[18 + pixel * 4] ^= change;
+            }
+            {
+                std::ofstream output(path, std::ios::binary);
+                output.write(reinterpret_cast<const char*>(fixture.data()),
+                             static_cast<std::streamsize>(fixture.size()));
+                require(static_cast<bool>(output), "Failed to write map tile texture fixture");
+            }
+            Image image;
+            require(TextureLoader::readImage(path, image),
+                    "Failed to decode map tile texture fixture");
+            return image;
+        };
+        const Image groundImage =
+            writeDistinctTexture(textureDirectory / "readback-ground.tga", 0x21);
+        const Image nightImage =
+            writeDistinctTexture(textureDirectory / "readback-night.tga", 0x42);
+        const Image maskImage =
+            writeDistinctTexture(textureDirectory / "readback-mask.tga", 0x63);
+        const Image detailImage = writeDistinctTexture(detailTexturePath, 0x84);
+        const Image waterImage = writeDistinctTexture(waterTexturePath, 0xA5);
+        const Image roadImage = writeDistinctTexture(splineTexturePath, 0xC6);
+        auto textureMap = roadFileBackedMap;
+        textureMap.groundTextures[0].texturePath = "readback-ground.tga";
+        textureMap.tiles[0].lightmapPath = textureDirectory / "readback-night.tga";
+        textureMap.tiles[0].groundTextureSidecars[0].path = textureDirectory / "readback-mask.tga";
+        for (const char* enabled : {"0", "1"}) {
+            require(asyncTexturesSetting.set(enabled),
+                    "Could not configure asynchronous map tile textures");
+            DiligentMapTileSet textureTileSet(device, textureMap.coordinates.tileSize, true);
+            require(textureTileSet.requestTerrainWindow(
+                        textureMap, 2101.0, -599.0, 0, textureDirectory, 0, roadConnectionIndex) == 1,
+                    "Map tile texture readback fixture was not scheduled");
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!textureTileSet.terrainWindowReady() &&
+                   std::chrono::steady_clock::now() < deadline) {
+                textureTileSet.publishReadyTerrainTiles();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            require(textureTileSet.terrainWindowReady() &&
+                        textureTileSet.activeTiles().size() == 1,
+                    "Map tile texture readback fixture was not published");
+            const auto* tile = textureTileSet.activeTiles()[0];
+            const auto layers = tile->terrainLayers();
+            require(layers.size() == 2 && tile->water() != nullptr && tile->roads().size() == 1,
+                    "Map tile texture readback fixture is incomplete");
+            const std::array<std::pair<std::shared_ptr<DiligentTexture2D>, const Image*>, 6>
+                textures = {{{layers[0].texture, &groundImage},
+                             {layers[0].detailMapTexture, &detailImage},
+                             {layers[0].nightMapTexture, &nightImage},
+                             {layers[1].transMapTexture, &maskImage},
+                             {tile->water()->texture, &waterImage},
+                             {tile->roads()[0].texture, &roadImage}}};
+            for (const auto& [texture, expected] : textures) {
+                require(texture && texture->shaderResourceView().GetTexture()->GetDesc().MipLevels == 2,
+                        "Map tile texture or mip chain is missing");
+                verifyMipReadback(*texture, *expected, 0);
+                verifyMipReadback(*texture, referenceMip(*expected), 1);
+            }
+        }
+        std::filesystem::copy_file(imagePath, detailTexturePath,
+                                   std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::copy_file(imagePath, waterTexturePath,
+                                   std::filesystem::copy_options::overwrite_existing);
+        std::filesystem::copy_file(imagePath, splineTexturePath,
+                                   std::filesystem::copy_options::overwrite_existing);
+    }
     require(asyncTileSet.requestTerrainWindow(fileBackedMap, 2101.0, -599.0, 0,
                                               textureDirectory, 0) == 0,
             "Diligent map tile set rescheduled a cached terrain tile");

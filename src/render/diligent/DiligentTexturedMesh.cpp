@@ -4,6 +4,7 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentShadowMapArray.h"
+#include "render/diligent/DiligentVehiclePaletteFallback.h"
 #include "render/MaterialConstants.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
@@ -135,7 +136,7 @@ VertexOutput main(VertexInput input)
 {
     return transformVertex(input, input.Position, input.Position, input.Normal);
 }
-VertexOutput mainInstanced(VertexInput input, uint instanceIndex : SV_InstanceID)
+VertexOutput transformInstancedVertex(VertexInput input, uint instanceIndex)
 {
     SceneryInstanceTransform instance = SceneryInstances[instanceIndex];
     float4 position = float4(input.Position, 1.0);
@@ -162,6 +163,27 @@ VertexOutput mainInstanced(VertexInput input, uint instanceIndex : SV_InstanceID
                            dot(instance.NormalRows[1], normal),
                            dot(instance.NormalRows[2], normal));
     return output;
+}
+VertexOutput mainInstanced(VertexInput input, uint instanceIndex : SV_InstanceID)
+{
+    return transformInstancedVertex(input, instanceIndex);
+}
+struct VehiclePaletteVertexInput
+{
+    float3 Position : ATTRIB0;
+    float3 TexCoord : ATTRIB1;
+    float4 Color : ATTRIB2;
+    float3 Normal : ATTRIB3;
+    uint TransformIndex : ATTRIB4;
+};
+VertexOutput mainVehiclePalette(VehiclePaletteVertexInput input)
+{
+    VertexInput base;
+    base.Position = input.Position;
+    base.TexCoord = input.TexCoord;
+    base.Color = input.Color;
+    base.Normal = input.Normal;
+    return transformInstancedVertex(base, input.TransformIndex);
 }
 struct SkinVertexInput
 {
@@ -1319,6 +1341,7 @@ struct DiligentTexturedMesh::Impl {
     Diligent::RefCntAutoPtr<Diligent::IBuffer> vertices;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> indices;
     Diligent::RefCntAutoPtr<Diligent::IBuffer> skinWeights;
+    Diligent::RefCntAutoPtr<Diligent::IBuffer> paletteIndices;
     Diligent::Uint32 count = 0;
     Diligent::Uint32 sourceVertexCount = 0;
     Diligent::Uint32 firstVertex = 0;
@@ -1474,8 +1497,11 @@ struct DiligentTexturedMeshRenderer::Impl {
     std::unordered_map<std::size_t, Pipeline> motionPipelines;
     std::unordered_map<std::size_t, Pipeline> instancedPipelines;
     std::unordered_map<std::size_t, Pipeline> instancedMotionPipelines;
+    std::unordered_map<std::size_t, Pipeline> vehiclePalettePipelines;
+    std::unordered_map<std::size_t, Pipeline> vehiclePaletteMotionPipelines;
     Diligent::RefCntAutoPtr<Diligent::IShader> vertexShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> instancedVertexShader;
+    Diligent::RefCntAutoPtr<Diligent::IShader> vehiclePaletteVertexShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> skinnedVertexShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> pixelShader;
     Diligent::RefCntAutoPtr<Diligent::IShader> motionPixelShader;
@@ -1757,7 +1783,7 @@ struct DiligentTexturedMeshRenderer::Impl {
     }
 
     Pipeline& pipelineFor(const DiligentMaterialState& materialState, bool motion, bool skinned,
-                          bool instanced = false) {
+                          bool instanced = false, bool vehiclePalette = false) {
         using namespace Diligent;
         if (instanced && skinned) {
             throw std::invalid_argument("Diligent scenery instancing does not support skinning");
@@ -1791,8 +1817,10 @@ struct DiligentTexturedMeshRenderer::Impl {
             (materialState.nearestTextTexture ? 64U : 0U) |
             (materialState.alphaMode == DiligentAlphaMode::Cutout ? 128U : 0U);
         const std::size_t variant = baseVariant * anisotropyLevels.size() + anisotropyIndex;
-        auto& pipelineCache = instanced ? (motion ? instancedMotionPipelines : instancedPipelines)
-                                        : (motion ? motionPipelines : pipelines);
+        auto& pipelineCache =
+            vehiclePalette ? (motion ? vehiclePaletteMotionPipelines : vehiclePalettePipelines)
+            : instanced    ? (motion ? instancedMotionPipelines : instancedPipelines)
+                           : (motion ? motionPipelines : pipelines);
         Pipeline& cached = pipelineCache[variant];
         if (cached.state) {
             return cached;
@@ -1807,6 +1835,13 @@ struct DiligentTexturedMeshRenderer::Impl {
             {5, 1, 4, VT_FLOAT32, False, 4 * sizeof(float), sizeof(HumanVertexWeights)},
             {6, 1, 4, VT_FLOAT32, False, 8 * sizeof(float), sizeof(HumanVertexWeights)},
             {7, 1, 4, VT_FLOAT32, False, 12 * sizeof(float), sizeof(HumanVertexWeights)},
+        };
+        const LayoutElement paletteElements[] = {
+            {0, 0, 3, VT_FLOAT32, False, offsetof(ModelVertex, x), sizeof(ModelVertex)},
+            {1, 0, 3, VT_FLOAT32, False, offsetof(ModelVertex, u), sizeof(ModelVertex)},
+            {2, 0, 4, VT_FLOAT32, False, offsetof(ModelVertex, r), sizeof(ModelVertex)},
+            {3, 0, 3, VT_FLOAT32, False, offsetof(ModelVertex, nx), sizeof(ModelVertex)},
+            {4, 1, 1, VT_UINT32, False, 0, sizeof(std::uint32_t)},
         };
         ShaderResourceVariableDesc variables[] = {
             {SHADER_TYPE_PIXEL, "BaseTexture", SHADER_RESOURCE_VARIABLE_TYPE_DYNAMIC},
@@ -1931,8 +1966,9 @@ struct DiligentTexturedMeshRenderer::Impl {
         info.GraphicsPipeline.DepthStencilDesc.DepthFunc =
             materialState.depthMode == DiligentDepthMode::LessEqual ? COMPARISON_FUNC_GREATER_EQUAL
                                                                     : COMPARISON_FUNC_GREATER;
-        info.GraphicsPipeline.InputLayout.LayoutElements = elements;
-        info.GraphicsPipeline.InputLayout.NumElements = skinned ? 8 : 4;
+        info.GraphicsPipeline.InputLayout.LayoutElements =
+            vehiclePalette ? paletteElements : elements;
+        info.GraphicsPipeline.InputLayout.NumElements = vehiclePalette ? 5 : (skinned ? 8 : 4);
         if (diligentMaterialBlends(materialState)) {
             auto& blend = info.GraphicsPipeline.BlendDesc.RenderTargets[0];
             blend.BlendEnable = True;
@@ -1943,8 +1979,15 @@ struct DiligentTexturedMeshRenderer::Impl {
             blend.DestBlendAlpha = BLEND_FACTOR_INV_SRC_ALPHA;
             blend.BlendOpAlpha = BLEND_OPERATION_ADD;
         }
-        info.pVS = skinned ? skinnedVertexShader.RawPtr()
-                           : (instanced ? instancedVertexShader.RawPtr() : vertexShader.RawPtr());
+        if (vehiclePalette && !vehiclePaletteVertexShader) {
+            vehiclePaletteVertexShader = diligent_detail::createShader(
+                *device, SHADER_TYPE_VERTEX, "OpenBus vehicle palette VS", vertexSource, true,
+                "mainVehiclePalette");
+        }
+        info.pVS = vehiclePalette ? vehiclePaletteVertexShader.RawPtr()
+                   : skinned      ? skinnedVertexShader.RawPtr()
+                   : instanced    ? instancedVertexShader.RawPtr()
+                                  : vertexShader.RawPtr();
         info.pPS = motion ? motionPixelShader.RawPtr() : pixelShader.RawPtr();
 
         Pipeline created;
@@ -2065,6 +2108,52 @@ DiligentTexturedMesh::DiligentTexturedMesh(const DiligentTexturedMesh& shared,
                                            Diligent::Uint32 firstVertex,
                                            std::span<const ModelVertex> vertices)
     : impl_(std::make_unique<Impl>(*shared.impl_, firstVertex, vertices)) {}
+
+bool diligentVehiclePaletteDeviceSupported(const Diligent::IRenderDevice& device) {
+    // Vulkan 1.0 guarantees vertex-stage storage-buffer reads, R32_UINT vertex
+    // input and limits well above our two-entry palette and 2 MiB geometry cap.
+    // Other backends remain on the existing path.
+    const auto& info = device.GetDeviceInfo();
+    return info.Type == Diligent::RENDER_DEVICE_TYPE_VULKAN && info.APIVersion.Major >= 1;
+}
+
+std::unique_ptr<DiligentTexturedMesh>
+DiligentTexturedMesh::createVehiclePalettePair(Diligent::IRenderDevice& device,
+                                               std::span<const ModelVertex> first,
+                                               std::span<const ModelVertex> second) {
+    using namespace Diligent;
+    if (!diligentVehiclePaletteDeviceSupported(device)) {
+        throw std::invalid_argument("Diligent vehicle palette device is unsupported");
+    }
+    constexpr std::size_t maxVertices =
+        DILIGENT_VEHICLE_PALETTE_PAIR_MAX_BYTES / (sizeof(ModelVertex) + sizeof(std::uint32_t));
+    if (first.empty() || second.empty() || first.size() % 3 != 0 || second.size() % 3 != 0 ||
+        first.size() > maxVertices || second.size() > maxVertices - first.size()) {
+        throw std::invalid_argument("Diligent vehicle palette pair exceeds its geometry limits");
+    }
+    std::vector<ModelVertex> vertices;
+    vertices.reserve(first.size() + second.size());
+    vertices.insert(vertices.end(), first.begin(), first.end());
+    vertices.insert(vertices.end(), second.begin(), second.end());
+    std::vector<std::uint32_t> indices(vertices.size(), 0);
+    std::fill(indices.begin() + first.size(), indices.end(), 1);
+    auto mesh = diligent_detail::prepareVehiclePaletteResource(
+        true, [&] { return std::make_unique<DiligentTexturedMesh>(device, vertices); });
+    BufferDesc desc;
+    desc.Name = "OpenBus vehicle palette vertex indices";
+    desc.Size = indices.size() * sizeof(std::uint32_t);
+    desc.Usage = USAGE_IMMUTABLE;
+    desc.BindFlags = BIND_VERTEX_BUFFER;
+    BufferData data;
+    data.pData = indices.data();
+    data.DataSize = desc.Size;
+    diligent_detail::prepareVehiclePaletteResource(true, [&] {
+        device.CreateBuffer(desc, &data, &mesh->impl_->paletteIndices);
+        require(static_cast<bool>(mesh->impl_->paletteIndices),
+                "Failed to create Diligent vehicle palette index buffer");
+    });
+    return mesh;
+}
 
 std::vector<std::unique_ptr<DiligentTexturedMesh>> DiligentTexturedMesh::createSharedVertexMeshes(
     Diligent::IRenderDevice& device, std::span<const std::span<const ModelVertex>> vertexLists) {
@@ -2574,7 +2663,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
     DiligentMaterialState material, const DiligentLightingParameters& lighting,
     const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
     const DiligentSkinDraw* skin, std::span<const DiligentMeshInstanceTransform> instances,
-    Diligent::IBuffer* indirectArgs, Diligent::Uint64 indirectOffset) {
+    Diligent::IBuffer* indirectArgs, Diligent::Uint64 indirectOffset, bool vehiclePalette) {
     using namespace Diligent;
     if (mesh.impl_->device.RawPtr() != impl_->device.RawPtr()) {
         throw std::invalid_argument("Diligent mesh belongs to a different device");
@@ -2587,6 +2676,14 @@ void DiligentTexturedMeshRenderer::drawImpl(
     }
     if (!instances.empty() && (skin != nullptr || mesh.impl_->skinned)) {
         throw std::invalid_argument("Diligent scenery instancing does not support skinned meshes");
+    }
+    if (vehiclePalette &&
+        (!diligentVehiclePaletteDeviceSupported(*impl_->device) || !mesh.impl_->paletteIndices ||
+         instances.size() != 2 || indirectArgs != nullptr || skin != nullptr)) {
+        throw std::invalid_argument("Diligent vehicle palette draw is invalid or unsupported");
+    }
+    if (!vehiclePalette && mesh.impl_->paletteIndices) {
+        throw std::invalid_argument("Diligent vehicle palette mesh requires a palette draw");
     }
     if (motion != nullptr) {
         if (!impl_->motionEnabled) {
@@ -2689,7 +2786,8 @@ void DiligentTexturedMeshRenderer::drawImpl(
         if (instances.size() > std::numeric_limits<Uint32>::max()) {
             throw std::length_error("Diligent scenery instance count exceeds supported range");
         }
-        gpuInstances.reserve(instances.size());
+        diligent_detail::prepareVehiclePaletteResource(
+            vehiclePalette, [&] { gpuInstances.reserve(instances.size()); });
         for (const DiligentMeshInstanceTransform& instance : instances) {
             DiligentGpuSceneryInstance gpuInstance;
             gpuInstance.currentRows =
@@ -2703,9 +2801,15 @@ void DiligentTexturedMeshRenderer::drawImpl(
             gpuInstance.motion[0] = motion != nullptr && instance.motionHistoryValid ? 1.0F : 0.0F;
             gpuInstances.push_back(gpuInstance);
         }
-        impl_->sceneryInstanceBuffer.ensureCapacity(*impl_->device, gpuInstances.size());
-        impl_->sceneryInstanceBuffer.upload(context, gpuInstances,
-                                            "Failed to upload Diligent opaque scenery instances");
+        diligent_detail::prepareVehiclePaletteResource(vehiclePalette, [&] {
+            impl_->sceneryInstanceBuffer.ensureCapacity(*impl_->device, gpuInstances.size());
+        });
+        diligent_detail::prepareVehiclePaletteResource(vehiclePalette, [&] {
+            impl_->sceneryInstanceBuffer.upload(
+                context, gpuInstances,
+                vehiclePalette ? "Failed to upload Diligent vehicle palette transforms"
+                               : "Failed to upload Diligent opaque scenery instances");
+        });
     }
     const auto isFinite = [](auto value) { return std::isfinite(value); };
     if (!std::all_of(material.baseColor.begin(), material.baseColor.end(), isFinite) ||
@@ -2982,7 +3086,10 @@ void DiligentTexturedMeshRenderer::drawImpl(
     updateDynamicBuffer(context, *impl_->drawParameters, &drawParameters, sizeof(drawParameters),
                         "Failed to map Diligent model draw parameters");
     auto& pipeline =
-        impl_->pipelineFor(material, motion != nullptr, skin != nullptr, !instances.empty());
+        diligent_detail::prepareVehiclePaletteResource(vehiclePalette, [&]() -> Impl::Pipeline& {
+            return impl_->pipelineFor(material, motion != nullptr, skin != nullptr,
+                                      !instances.empty(), vehiclePalette);
+        });
     auto& binding = pipeline.binding;
     auto* textureVariable = pipeline.baseTextureVariable;
     auto* arrayVariable = pipeline.baseTextureArrayVariable;
@@ -3036,8 +3143,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
     if (!instances.empty()) {
         pipeline.sceneryInstancesVariable->Set(impl_->sceneryInstanceBuffer.view());
     }
-    IBuffer* buffers[] = {mesh.impl_->vertices, mesh.impl_->skinWeights};
-    context.SetVertexBuffers(0, skin != nullptr ? 2 : 1, buffers, nullptr,
+    IBuffer* buffers[] = {mesh.impl_->vertices, vehiclePalette ? mesh.impl_->paletteIndices.RawPtr()
+                                                               : mesh.impl_->skinWeights.RawPtr()};
+    context.SetVertexBuffers(0, skin != nullptr || vehiclePalette ? 2 : 1, buffers, nullptr,
                              RESOURCE_STATE_TRANSITION_MODE_TRANSITION,
                              SET_VERTEX_BUFFERS_FLAG_RESET);
     context.SetPipelineState(pipeline.state);
@@ -3060,7 +3168,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
             DrawIndexedAttribs attributes;
             attributes.NumIndices = mesh.impl_->count;
             attributes.IndexType = VT_UINT32;
-            if (!instances.empty()) {
+            if (!instances.empty() && !vehiclePalette) {
                 attributes.NumInstances = static_cast<Uint32>(instances.size());
             }
             context.DrawIndexed(attributes);
@@ -3081,11 +3189,36 @@ void DiligentTexturedMeshRenderer::drawImpl(
         DrawAttribs attributes;
         attributes.NumVertices = mesh.impl_->count;
         attributes.StartVertexLocation = mesh.impl_->firstVertex;
-        if (!instances.empty()) {
+        if (!instances.empty() && !vehiclePalette) {
             attributes.NumInstances = static_cast<Uint32>(instances.size());
         }
         context.Draw(attributes);
     }
+}
+
+void DiligentTexturedMeshRenderer::drawVehiclePalette(
+    Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+    Diligent::ITextureView& texture, std::span<const DiligentMeshInstanceTransform> transforms,
+    const DiligentMotionParameters* motion, DiligentMaterialState material,
+    const DiligentLightingParameters& lighting, Diligent::ITextureView* normalMap) {
+    if (transforms.size() != 2) {
+        throw std::invalid_argument("Diligent vehicle palette requires exactly two transforms");
+    }
+    if ((material.alphaMode != DiligentAlphaMode::Opaque &&
+         material.alphaMode != DiligentAlphaMode::Cutout) ||
+        diligentMaterialBlends(material) || material.visibilityFade != 1.0F ||
+        material.depthMode == DiligentDepthMode::Disabled || !material.depthWrite ||
+        !material.colorWriteEnabled) {
+        throw std::invalid_argument("Diligent vehicle palette requires opaque color/depth state");
+    }
+    const auto dimension = texture.GetDesc().TextureDim;
+    if (dimension != Diligent::RESOURCE_DIM_TEX_2D &&
+        dimension != Diligent::RESOURCE_DIM_TEX_2D_ARRAY) {
+        throw std::invalid_argument("Diligent vehicle palette requires a 2D texture view");
+    }
+    drawImpl(context, mesh, texture, dimension == Diligent::RESOURCE_DIM_TEX_2D_ARRAY,
+             transforms.front().modelViewProjection, material, lighting, motion, normalMap, nullptr,
+             transforms, nullptr, 0, true);
 }
 
 void DiligentTexturedMeshRenderer::drawIndexedIndirect(

@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentSceneryAsset.h"
 
+#include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
 #include "map/MapSceneryPlacement.h"
 #include "render/diligent/DiligentTexture2D.h"
@@ -368,7 +369,8 @@ bool DiligentSceneryTreeBatch::draw(DiligentTexturedMeshRenderer& renderer,
 DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
                                            const PreparedSceneryAsset& prepared,
                                            bool generateMipmaps, double textureScale,
-                                           TextureProvider textureProvider) {
+                                           TextureProvider textureProvider,
+                                           MeshProvider meshProvider) {
     diligent_detail::validateTextureScale(textureScale);
     lodThresholds_ = prepared.modelConfiguration.lodThresholds;
     noMapLighting_ = prepared.objectConfiguration.noMapLighting;
@@ -395,6 +397,7 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
 
     std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> textures;
     const auto uploadTexture = [&](const std::filesystem::path& path) {
+        TraceScope trace("render", "DiligentSceneryAsset.uploadTexture");
         if (path.empty()) {
             return std::shared_ptr<DiligentTexture2D>{};
         }
@@ -458,10 +461,14 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
         auto& materialMeshes = meshes[source.meshKey];
         auto mesh = materialMeshes.find(source.materialIndex);
         if (mesh == materialMeshes.end()) {
-            mesh = materialMeshes
-                       .emplace(source.materialIndex,
-                                std::make_shared<DiligentTexturedMesh>(device, vertices->second))
-                       .first;
+            TraceScope trace("render", "DiligentSceneryAsset.uploadMesh");
+            auto resource = meshProvider
+                                ? meshProvider(vertices->second)
+                                : std::make_shared<DiligentTexturedMesh>(device, vertices->second);
+            if (!resource) {
+                throw std::logic_error("Prepared scenery mesh provider returned no mesh");
+            }
+            mesh = materialMeshes.emplace(source.materialIndex, std::move(resource)).first;
         }
         DiligentSceneryBatch batch;
         batch.source = source;
@@ -513,7 +520,15 @@ DiligentSceneryAsset::DiligentSceneryAsset(Diligent::IRenderDevice& device,
             if (source.vertices.size() != source.batch.vertexCount) {
                 throw std::invalid_argument("Prepared scenery tree has inconsistent geometry");
             }
-            tree.mesh = std::make_shared<DiligentTexturedMesh>(device, source.vertices);
+            {
+                TraceScope trace("render", "DiligentSceneryAsset.uploadMesh");
+                tree.mesh = meshProvider
+                                ? meshProvider(source.vertices)
+                                : std::make_shared<DiligentTexturedMesh>(device, source.vertices);
+                if (!tree.mesh) {
+                    throw std::logic_error("Prepared scenery mesh provider returned no mesh");
+                }
+            }
             tree.texture = uploadTexture(source.texturePath);
         }
         trees_.push_back(std::move(tree));

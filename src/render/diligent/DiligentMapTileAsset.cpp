@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentMapTileAsset.h"
 
+#include "core/PerfTrace.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/MapLighting.h"
 #include "render/MatrixMath.h"
@@ -17,8 +18,10 @@ namespace openbus::rendering {
 namespace {
 
 using TextureCache = std::unordered_map<const Image*, std::shared_ptr<DiligentTexture2D>>;
-using TexturePathCache =
-    std::unordered_map<std::filesystem::path, std::shared_ptr<DiligentTexture2D>>;
+struct TexturePathCache {
+    std::unordered_map<std::filesystem::path, std::shared_ptr<DiligentTexture2D>> textures;
+    const DiligentMapPreparedTextures* prepared = nullptr;
+};
 
 std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device,
                                                  const std::shared_ptr<const Image>& image,
@@ -41,17 +44,28 @@ std::shared_ptr<DiligentTexture2D> uploadTexture(Diligent::IRenderDevice& device
                                                  const std::filesystem::path& path,
                                                  TexturePathCache& textureCache,
                                                  bool generateMipmaps, double textureScale) {
+    TraceScope trace("render", "DiligentMapTileAsset.uploadTexture");
     if (path.empty()) {
         return {};
     }
     const std::filesystem::path normalizedPath = path.lexically_normal();
-    const auto found = textureCache.find(normalizedPath);
-    if (found != textureCache.end()) {
+    const auto found = textureCache.textures.find(normalizedPath);
+    if (found != textureCache.textures.end()) {
         return found->second;
     }
-    auto texture = DiligentTexture2D::load(device, normalizedPath, generateMipmaps, textureScale);
+    std::unique_ptr<DiligentTexture2D> texture;
+    if (textureCache.prepared != nullptr) {
+        const auto prepared = textureCache.prepared->textures.find(normalizedPath);
+        if (prepared != textureCache.prepared->textures.end()) {
+            texture = DiligentTexture2D::upload(device, *prepared->second, normalizedPath,
+                                                generateMipmaps, textureScale);
+        }
+    }
+    if (!texture) {
+        texture = DiligentTexture2D::load(device, normalizedPath, generateMipmaps, textureScale);
+    }
     std::shared_ptr<DiligentTexture2D> sharedTexture(std::move(texture));
-    textureCache.emplace(normalizedPath, sharedTexture);
+    textureCache.textures.emplace(normalizedPath, sharedTexture);
     return sharedTexture;
 }
 
@@ -70,6 +84,7 @@ uploadTexture(Diligent::IRenderDevice& device, const std::shared_ptr<const Image
 std::shared_ptr<DiligentTexturedMesh> uploadMesh(Diligent::IRenderDevice& device,
                                                  std::span<const ModelVertex> vertices,
                                                  std::span<const std::uint32_t> indices) {
+    TraceScope trace("render", "DiligentMapTileAsset.uploadMesh");
     if (vertices.empty()) {
         if (!indices.empty()) {
             throw std::invalid_argument("Diligent map geometry has indices but no vertices");
@@ -172,7 +187,17 @@ void uploadWaterAndRoads(Diligent::IRenderDevice& device, int tileX, int tileY,
         batch.texture = uploadTexture(device, source.texture, texturePath, textureCache,
                                       pathTextureCache, generateMipmaps, textureScale);
         if (!texturePath.empty()) {
-            const auto seasonalPaths = seasonalPathCache.seasonalPaths(texturePath);
+            std::shared_ptr<const SharedMapTextureImages::SeasonalPaths> seasonalPaths;
+            if (pathTextureCache.prepared != nullptr) {
+                const auto found =
+                    pathTextureCache.prepared->seasonalPaths.find(texturePath.lexically_normal());
+                if (found != pathTextureCache.prepared->seasonalPaths.end()) {
+                    seasonalPaths =
+                        std::make_shared<SharedMapTextureImages::SeasonalPaths>(found->second);
+                }
+            } else {
+                seasonalPaths = seasonalPathCache.seasonalPaths(texturePath);
+            }
             if (seasonalPaths) {
                 for (std::size_t index = 0; index < seasonalPaths->size(); ++index) {
                     if (!(*seasonalPaths)[index].empty()) {
@@ -312,10 +337,12 @@ DiligentMapTileAsset::DiligentMapTileAsset(
     const openbus::map::MapTerrainMesh* terrain,
     std::span<const DiligentMapTerrainLayerSource> terrainLayers,
     const openbus::map::MapWaterMesh* water, DiligentMapWaterSource waterSource,
-    std::span<const DiligentMapRoadSource> roads, bool generateMipmaps, double textureScale)
+    std::span<const DiligentMapRoadSource> roads, bool generateMipmaps, double textureScale,
+    const DiligentMapPreparedTextures* preparedTextures)
     : tileX_(tileX), tileY_(tileY) {
     TextureCache textureCache;
     TexturePathCache pathTextureCache;
+    pathTextureCache.prepared = preparedTextures;
     if (terrain == nullptr && !terrainLayers.empty()) {
         throw std::invalid_argument("Diligent map terrain layers have no terrain geometry");
     }

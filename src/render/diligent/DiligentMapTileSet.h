@@ -58,9 +58,10 @@ class DiligentMapTileSet final {
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections = {});
     // Publishes at most maxPublications completed preparations on the calling thread, then fills
     // free slots in the four-job worker limit. Call regularly to keep the requested window moving.
-    // Uploads therefore stay on the renderer thread, and preparation failures are rethrown.
+    // Uploads stay on the renderer thread; requested preparation failures are rethrown.
     std::size_t publishReadyTerrainTiles(std::size_t maxPublications = 1);
     [[nodiscard]] bool terrainWindowReady() const;
+    [[nodiscard]] std::size_t pendingTerrainPreparations() const;
     void removeTile(int tileX, int tileY);
     void updateActiveTiles(double worldX, double worldY, int radius);
     // Keeps up to maxInactiveTiles recently used tiles within one tile of the requested window.
@@ -109,6 +110,7 @@ class DiligentMapTileSet final {
         std::optional<openbus::map::MapWaterMesh> water;
         DiligentMapWaterSource waterSource;
         std::vector<openbus::map::RoadMeshGeometry> roadGeometry;
+        std::optional<DiligentMapPreparedTextures> textures;
     };
 
     struct TerrainWindowState {
@@ -140,6 +142,7 @@ class DiligentMapTileSet final {
         std::shared_ptr<const openbus::map::MapRoadConnectionIndex> roadConnections;
         std::size_t baseGroundTextureIndex = 0;
         bool distant = false;
+        bool prepareTextures = false;
     };
 
     struct TileKeyHash {
@@ -151,7 +154,8 @@ class DiligentMapTileSet final {
         const openbus::map::MapTileReference& tile, const std::filesystem::path& omsiRoot,
         std::span<const openbus::map::GroundTextureDefinition> groundTextures,
         std::size_t baseGroundTextureIndex,
-        const openbus::map::MapRoadConnectionIndex* roadConnections, bool distant = false);
+        const openbus::map::MapRoadConnectionIndex* roadConnections, bool distant = false,
+        bool prepareTextures = false);
     void addPreparedTerrainTile(PreparedTerrainTile&& prepared);
     std::size_t schedulePendingTerrainTiles();
     void requireOwnerThread() const;
@@ -161,6 +165,7 @@ class DiligentMapTileSet final {
     openbus::map::MapCoordinates coordinates_;
     bool generateMipmaps_;
     double textureScale_;
+    bool prepareTextures_;
     std::unordered_map<openbus::map::MapTileCoordinate, std::unique_ptr<DiligentMapTileAsset>,
                        TileKeyHash>
         tiles_;

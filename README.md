@@ -471,7 +471,7 @@ The following map behavior is **not implemented** or remains explicitly partial:
   prove visual parity.
 - Supported `.sli` profile-strip road geometry and SCO/model scenery collision
   are connected to ODE for tiles within one tile of the bus. Scenery prefers
-  `[collision_mesh]`, falls back to `[boundingbox]`, then to first-LOD O3D model
+  `[collision_mesh]`, falls back to `[boundingbox]`, then to first-LOD O3D/X model
   geometry; `[nocollision]` is honored unless the SCO also declares `[surface]`.
   Terrain and road/scenery collision are unloaded beyond a two-tile radius, and
   overlapping road/terrain contacts still need tuning.
@@ -879,6 +879,31 @@ The target builds probe dependencies before running tests, including probe
 variants registered with CTest. GPU probes may be reported as skipped when their
 required graphics context is unavailable. The former bgfx lighting preview was
 retired during the Diligent migration.
+
+For a map-wide scenery collision index diagnostic, build
+`OpenBusMapCollisionBuilderProbe` and run it with the map directory and OMSI
+root as its two arguments. A zero unresolved count does not prove collision
+coverage or safe tile traversal. Add `--issues-by-source` to list counts and a
+first example per source tile; omitted geometry can extend beyond that tile.
+Counts are issue reports and may include multiple reports for one placement.
+Collision publication also reports failed road surface height maps; it retains
+the unmodified road mesh when one cannot be applied. It separately reports
+terrain-dependent scenery positions that could not be verified, while retaining
+the renderer-compatible fallback placement. Publication also reports malformed
+collision-relevant spline profile inputs and authored texture offsets; existing
+fallback geometry remains in use. These diagnostics do not establish complete
+road coverage.
+
+For a small road-collision sample, build `OpenBusMapRoadCollisionSourceIndexProbe`
+and run it with the map directory and OMSI root. It builds the first, middle and
+last authored tiles, reporting skipped inputs, profile issues, malformed
+offsets, tile diagnostics and unsupported profile directives. The prototype
+source index treats these unverified inputs, incomplete connection inputs,
+ambiguous IDs and unresolved authored joins as unknown, even when they may be
+unrelated to collision. Its spline-source build caps generated
+road and surface vertices; exceeding the cap fails the build rather than
+returning partial collision. This is not a total memory limit, a map-wide
+completeness check or a physics traversal test.
 
 ## Linting
 
@@ -1671,6 +1696,68 @@ The summary also reports scenery texture lookups versus resolutions and terrain
 texture resolutions versus path reuses. Terrain paths are reused only within a
 tile preparation; missing paths are resolved again rather than cached.
 
+### Persistent vehicle geometry cache
+
+The optional vehicle cache stores **only prepared vertex arrays** for one
+ordered triangle group, after normal vehicle configuration and mesh parsing.
+It does not cache whole vehicles, materials, animation, textures, GPU objects,
+or per-instance state. A hit still parses and resolves the source assets. The
+key contains the exact parsed positions, normals, UVs, colors and selected
+triangle indices, plus geometry-schema/compiler identity. Invalid, non-finite,
+oversized, incompatible or damaged entries use the source path instead. Builds
+using fast-math, non-default rounding or an unsupported floating-point
+architecture also fall back. The parsed geometry snapshot is checked again after
+lookup/preparation; background publication uses that immutable snapshot.
+
+This is **not a filesystem dependency manifest**. Bus/vehicle and model
+configs, referenced configs/includes, mesh and bundle selection, OBJ material
+libraries, CTC/appearance, material and animation definitions, loading options,
+and texture resolution are not persisted by this cache. In particular it does
+not record negative lookups for missing configs/includes, case-insensitive path
+alternatives, model-root/parent/filename mesh candidates and OBJ/O3D/X
+alternatives, `openbus.obx` or bundle entries, OBJ material libraries, CTC
+choices, or texture candidates. Those decisions remain in the existing source
+loaders. Existing in-process definition, parsed-mesh and display-list caches can
+still return stale data after files change; a fresh process is needed to pick up
+edits reliably. File changes during upstream parsing are not detected by the
+geometry snapshot check.
+
+The cache is experimental and off by default; set `OPENBUS_VEHICLE_RENDER_CACHE=1`
+to enable it. Independent reads now share the cache lock, while publication and
+budget maintenance remain exclusive. An earlier real-vehicle test observed lock
+contention and slower warm preparation before this change; the revised path has
+not yet been validated on a real vehicle, so do not assume a speedup.
+`OPENBUS_VEHICLE_CACHE_BUDGET_BYTES` sets its disk
+budget in bytes (default 5 GiB; zero disables it). Invalid settings or an
+unavailable cache directory disable the cache and are logged. The directory is
+`%LOCALAPPDATA%/OpenBus/Cache/VehicleGeometry` on Windows,
+`~/Library/Caches/OpenBus/VehicleGeometry` on macOS, and
+`$XDG_CACHE_HOME/openbus/vehicle-geometry` (or
+`~/.cache/openbus/vehicle-geometry`) on Linux. Stop OpenBus before deleting
+that directory to clear it. Source assets are not modified.
+
+Entries and interrupted temporary files are accounted for when the cache is
+used; oldest-written entries are evicted to make room. Replacement is skipped
+unless both the old entry and its new temporary fit within the budget. A budget
+reduced below an existing entry's size may still evict that entry to enforce
+the new limit. A nonblocking
+interprocess lock, exclusive temporary creation and atomic replacement prevent
+cooperating processes from observing partially published entries. A busy cache,
+disk failure or exhausted publication queue falls back to source preparation.
+A busy lookup is not treated as a miss and is not published; a genuinely missing
+entry may therefore require another load to populate the cache. A publication
+that encounters a busy lock is also dropped rather than retried. Large budget
+reductions may require multiple cache operations to finish eviction; each
+incomplete operation falls back to source and adds no entry, and the cache can
+remain above the reduced budget until maintenance completes. A background
+publication makes up to eight attempts to finish maintenance, including brief
+worker-thread retries after contention, before dropping it.
+Cache hits, misses and stored byte counts are debug-logged; invalid entries and
+publication failures are warnings, capped at 20 per process. Lookup and
+snapshot work currently occur on the loading thread; encoding and publication
+are queued to the asset worker pool. Cache benefit and loading-thread impact
+have not yet been measured.
+
 The Chrome CPU trace is separate. The Linux profiling script starts it
 automatically unless `--memory-only` is set; other instrumented runs start
 paused unless `OPENBUS_TRACE=1` is set. Press **F10** to pause or resume
@@ -1850,6 +1937,17 @@ and frame-time summary files with a status and reason but no timing metrics. Use
 Benchmark runs always record every main frame even if
 `OPENBUS_TRACE_SAMPLE_EVERY_N_FRAMES` is set in the parent environment. The run
 and frame-time CSVs report measured frame summaries.
+Set `OPENBUS_BENCHMARK_ASYNC_GPU_TIMING=1` to collect nonblocking GPU duration
+queries during the measured scene draws. Per-phase log markers report attempted,
+collected, dropped and still-pending samples; incomplete samples can bias
+percentiles. Queries cover scene drawing, not presentation; elapsed GPU time can
+include stalls and is not pure GPU busy time. Queries add measurement overhead.
+The separate `OPENBUS_BENCHMARK_GPU_TIMING=1` diagnostic waits for
+GPU idle and must not be used to infer normal frame throughput.
+Set `OPENBUS_BENCHMARK_COMMAND_COUNTS=1` to log per-phase Diligent draw calls,
+pipeline sets, shader-resource commits and vertex-buffer-set calls. On Vulkan,
+the pipeline counter excludes redundant sets of the already-bound pipeline.
+These counters do not necessarily represent distinct GPU state changes.
 Set `OPENBUS_MAP_AI_HOUR=23` in the parent environment to benchmark at night.
 Set `OPENBUS_BENCHMARK_CAPTURE_DIR` to a directory to capture the standard
 views once after warmup and before measurement. Captures overwrite existing
@@ -1859,6 +1957,11 @@ subsequent timing; use separate runs for performance comparisons. Asset
 readiness can take a different number of simulation frames between runs, so
 check `BENCHMARK_READINESS_FRAMES` and compare repeat-control captures before
 interpreting image differences.
+For static visual checks, `OPENBUS_BENCHMARK_SETTLE_FRAMES` adds up to 100000
+baseline-camera render-only frames after warmup and before capture or measurement.
+Physics steps and scripted simulation updates are skipped, but render state
+and wall-clock variables still update. The log records the frame count; this
+does not guarantee that asynchronous assets or shadow refreshes finish.
 Use `--force-vehicle-spotlights` to force spotlight definition 0 on loaded
 player and AI vehicles after their normal script updates; this benchmark-only
 override measures vehicle-spotlight rendering, not the bus scripts' light

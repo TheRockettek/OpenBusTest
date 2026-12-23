@@ -1920,7 +1920,9 @@ void runFixtureProbe() {
                     version5Spline.splines[0].elevation == 20.0 &&
                     version5Spline.splines[0].localY == 0.5 &&
                     version5Spline.splines[0].cantStart == 3.0 &&
-                    version5Spline.splines[0].cantEnd == 4.0,
+                    version5Spline.splines[0].cantEnd == 4.0 &&
+                    !version5Spline.splines[0].chainOffsetValid &&
+                    !version5Spline.splines[0].chainOffsetMalformed,
                 "version 5 spline reads cant directly as map-editor percentage points");
         const auto version5MixedRecords = loadVersionedSpline(
             "5", "[spline]\nSplines\\legacy.sli\n-1\n10\n20\n0.5\n90\n40\n-20\n1\n2\n3\n4\n"
@@ -1987,6 +1989,43 @@ void runFixtureProbe() {
                     version14Spline.splines[0].chainOffsetValid &&
                     version14Spline.splines[0].chainOffset == 77.0,
                 "version 14 reads raw cant as percentage points before skew and chain fields");
+
+        bool rejectedTruncatedSpline = false;
+        try {
+            static_cast<void>(loadVersionedSpline(
+                "14", "[spline]\n0\nSplines\\v14.sli\n141\n140\n142\n10\n20\n0.5\n45\n50\n"
+                      "-30\n0\n0\n-50\n50\n11.25\n22.5\n"
+                      "[spline]\n0\nSplines\\v14.sli\n142\n141\n0\n10\n20\n0.5\n45\n50\n"
+                      "-30\n0\n0\n-50\n50\n11.25\n22.5\n77\n"));
+        } catch (const std::runtime_error& error) {
+            rejectedTruncatedSpline =
+                std::string(error.what()).find("Truncated [spline] record") != std::string::npos;
+        }
+        require(rejectedTruncatedSpline,
+                "truncated spline must not consume the next spline header");
+        for (const std::string& record : {
+                 "[spline]\n0\nSplines\\v14.sli\n141\n140\n142\n"
+                 "[future_section]\n1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n11\n12\n",
+                 "[spline]\n0\nSplines\\v14.sli\n141\n140\n142\n10\n20\n0.5\n45\n50\n"
+                 "-30\n0\n0\n-50\n50\n11.25\n22.5\n[future_section]\n77\n"}) {
+            bool rejectedUnknownSection = false;
+            try {
+                (void)loadVersionedSpline("14", record);
+            } catch (const std::runtime_error& error) {
+                rejectedUnknownSection =
+                    std::string(error.what()).find("Truncated [spline] record") != std::string::npos;
+            }
+            require(rejectedUnknownSection,
+                    "truncated numeric spline fields must not consume unknown section headers");
+        }
+        const auto bracketedText = loadVersionedSpline(
+            "14", "[spline]\n[custom detail]\n[custom path]\n141\n140\n142\n10\n20\n0.5\n"
+                  "45\n50\n-30\n0\n0\n-50\n50\n11.25\n22.5\n77\n");
+        require(bracketedText.splines.size() == 1 &&
+                    bracketedText.splines.front().assetPath == "[custom path]" &&
+                    bracketedText.splines.front().geometryValid &&
+                    bracketedText.diagnostics.entries.size() == 2,
+                "bracketed spline text remains supported and diagnosed as ambiguous");
 
         const std::string alignmentSpline =
             "[spline]\n0\nSplines\\v14.sli\n141\n140\n142\n10\n20\n0.5\n45\n50\n"

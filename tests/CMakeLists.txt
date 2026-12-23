@@ -49,6 +49,31 @@ add_test(NAME OpenBusRenderBenchmarkStatsProbe COMMAND OpenBusRenderBenchmarkSta
 openbus_add_probe(OpenBusFrameTimingProbe FrameTimingProbe.cpp LIBS openbus_core)
 target_sources(OpenBusFrameTimingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/FrameTiming.cpp")
 openbus_add_probe(OpenBusAtomicFileProbe AtomicFileProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusVehicleGeometryCacheProbe VehicleGeometryCacheProbe.cpp
+    LIBS openbus_assets openbus_core)
+# The loader is compiled separately so lookup hooks never enter openbus_config.
+# This lookup witness is not connected to production vehicle loading.
+openbus_add_probe(OpenBusVehicleFileDependenciesProbe VehicleFileDependenciesProbe.cpp
+    LIBS openbus_config openbus_osc openbus_core)
+target_sources(OpenBusVehicleFileDependenciesProbe PRIVATE
+    "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleFileDependencies.cpp"
+    "${OPENBUS_SOURCE_ROOT}/config/ModelConfigLoader.cpp")
+target_compile_definitions(OpenBusVehicleFileDependenciesProbe PRIVATE
+    OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS OPENBUS_VEHICLE_MESH_LOOKUP_PROBE)
+set_tests_properties(OpenBusVehicleFileDependenciesProbe PROPERTIES TIMEOUT 60)
+# Compile this unintegrated groundwork only into probes. The enabled variant's
+# synthetic identity is for testing and must never be used by production.
+foreach(variant IN ITEMS Enabled NoIdentity)
+    set(probe OpenBusVehicleO3DSourceCache${variant}Probe)
+    openbus_add_probe(${probe} VehicleO3DSourceCacheProbe.cpp LIBS openbus_assets openbus_core)
+    target_sources(${probe} PRIVATE "${OPENBUS_SOURCE_ROOT}/assets/VehicleO3DSourceCache.cpp")
+    if(variant STREQUAL "Enabled")
+        target_compile_definitions(${probe} PRIVATE
+            OPENBUS_VEHICLE_O3D_TEST_IDENTITY
+            OPENBUS_VEHICLE_O3D_PROBE_HOOKS
+            "OPENBUS_VEHICLE_O3D_BUILD_ID=\"probe-only-not-production\"")
+    endif()
+endforeach()
 openbus_add_probe(OpenBusLoggerProbe LoggerProbe.cpp LIBS openbus_core)
 if(WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_library(OpenBusSteamApiFixture SHARED SteamApiFixture.cpp)
@@ -151,6 +176,7 @@ openbus_add_probe(OpenBusSharedMapTextureImagesProbe SharedMapTextureImagesProbe
 openbus_add_probe(OpenBusO3DLoaderProbe O3DLoaderProbe.cpp LIBS openbus_assets
     ARGS "${PROJECT_SOURCE_DIR}/uno3d/SitzeU.o3d")
 openbus_add_probe(OpenBusO3DBonesProbe O3DBonesProbe.cpp LIBS openbus_assets)
+openbus_add_probe(OpenBusO3DAllocationProbe O3DAllocationProbe.cpp LIBS openbus_assets)
 # Exercise text-X geometry parsing without requiring a graphics context.
 openbus_add_probe(OpenBusXLoaderProbe XLoaderProbe.cpp LIBS openbus_assets ZLIB::ZLIB
     ARGS "${OPENBUS_FIXTURES}/scenery_text_mesh.x")
@@ -218,8 +244,17 @@ add_test(NAME OpenBusMapModelPositioningValidationProbe
 openbus_add_probe(OpenBusSceneryMaterialRuntimeProbe SceneryMaterialRuntimeProbe.cpp
     LIBS openbus_map)
 openbus_add_probe(OpenBusMapCollisionBuilderProbe MapCollisionBuilderProbe.cpp LIBS openbus_map)
+openbus_add_probe(OpenBusMapRoadCollisionSourceIndexProbe MapRoadCollisionSourceIndexProbe.cpp
+    LIBS openbus_map)
+target_sources(OpenBusMapRoadCollisionSourceIndexProbe PRIVATE
+    "${OPENBUS_SOURCE_ROOT}/map/MapRoadCollisionSourceIndex.cpp")
 openbus_add_probe(OpenBusMapCollisionStreamerProbe MapCollisionStreamerProbe.cpp
     LIBS openbus_map)
+target_sources(OpenBusMapCollisionStreamerProbe PRIVATE
+    "${OPENBUS_SOURCE_ROOT}/map/MapCollisionStreamer.cpp")
+target_compile_definitions(OpenBusMapCollisionStreamerProbe PRIVATE
+    OPENBUS_COLLISION_STREAMER_PROBE_HOOKS)
+set_tests_properties(OpenBusMapCollisionStreamerProbe PROPERTIES TIMEOUT 30)
 openbus_add_probe(OpenBusMapCollisionSeamProbe MapCollisionSeamProbe.cpp
     LIBS openbus_map)
 openbus_add_probe(OpenBusMapSplineProfileProbe MapSplineProfileProbe.cpp LIBS openbus_map

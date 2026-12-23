@@ -122,10 +122,13 @@ placeMapSplineAttachment(const MapSplineAttachment& attachment,
 
 // Map-wide overload used by the renderer so reciprocal spline links can continue through tile
 // boundaries. The attachment's splineIndex still selects its owner within the source tile.
+// When supplied, incompleteChain reports a broken link that can omit requested row placements;
+// hasRequestedRows reports whether the row has any entries after its repeater start index.
 std::vector<MapSceneryPose> placeMapSplineAttachment(
     const MapSplineAttachment& attachment, const std::vector<MapSplinePlacement>& sourceTileSplines,
     int tileX, int tileY, const MapSplineChainResolver& chainResolver,
-    const MapSplineCantWidthResolver& cantWidth = {}, const MapCoordinates& coordinates = {});
+    const MapSplineCantWidthResolver& cantWidth = {}, const MapCoordinates& coordinates = {},
+    bool* incompleteChain = nullptr, bool* hasRequestedRows = nullptr);
 
 // Returns the first generated pose for a spline-attachment record when it is used as an
 // [attachObj] parent; its ID identifies the authored row, not every repeated child instance.

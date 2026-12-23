@@ -67,6 +67,11 @@ struct MapSplineUnsupportedDirective {
     std::size_t line = 0;
 };
 
+struct MapSplineCollisionInputIssue {
+    std::size_t line = 0;
+    std::string directive;
+};
+
 enum class MirroredRoadDirectionPolicy {
     Correct,
     Authored,
@@ -85,6 +90,9 @@ struct MapSplineProfile {
     // Preserve the spline for rendering; omit its profile strips from map collision.
     bool noCollision = false;
     std::vector<MapSplineUnsupportedDirective> unsupportedDirectives;
+    // Known malformed inputs affecting collision; zero does not prove completeness.
+    std::size_t collisionInputIssueCount = 0;
+    std::optional<MapSplineCollisionInputIssue> firstCollisionInputIssue;
 };
 
 // Reads text-based StreetCreator/OMSI .sli cross-sections, UVs, height profiles,

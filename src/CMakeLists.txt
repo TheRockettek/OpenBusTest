@@ -66,6 +66,7 @@ openbus_add_module(openbus_core
         core/MetarNoaa.cpp
         core/MetarNoaaCache.cpp
         core/MetarNoaaHttp.cpp
+        core/PersistentArtifactCache.cpp
         core/WeatherSelection.cpp
         core/OmsiRoot.cpp
         core/PerfTrace.cpp
@@ -137,6 +138,8 @@ openbus_add_module(openbus_assets
         assets/TextureAssetLoader.cpp
         assets/TextureLoader.cpp
         assets/VehicleTextureResolver.cpp
+        assets/VehicleGeometryCache.cpp
+        assets/VehicleO3DCodec.cpp
         assets/VehicleMeshGeometry.cpp
         assets/WavLoader.cpp
         assets/XLoader.cpp
@@ -147,6 +150,29 @@ openbus_add_module(openbus_assets
         ZLIB::ZLIB
         TIFF::TIFF
 )
+
+# Prepared vehicle vertices depend on the exact geometry implementation and
+# compilation settings. Reconfigure when those sources change so an old cache
+# is not reused after a geometry algorithm edit.
+set(OPENBUS_VEHICLE_GEOMETRY_INPUTS
+    "${OPENBUS_SOURCE_ROOT}/assets/VehicleMeshGeometry.cpp"
+    "${OPENBUS_SOURCE_ROOT}/assets/VehicleMeshGeometry.h"
+    "${OPENBUS_SOURCE_ROOT}/assets/VehicleGeometryCache.cpp"
+    "${OPENBUS_SOURCE_ROOT}/assets/VehicleGeometryCache.h"
+    "${OPENBUS_SOURCE_ROOT}/assets/ObjLoader.h"
+    "${OPENBUS_SOURCE_ROOT}/render/ModelVertex.h"
+    "${PROJECT_SOURCE_DIR}/CMakeLists.txt"
+    "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${OPENBUS_VEHICLE_GEOMETRY_INPUTS})
+set(OPENBUS_VEHICLE_GEOMETRY_ID_INPUT
+    "${CMAKE_CXX_COMPILER_ID};${CMAKE_CXX_COMPILER_VERSION};${CMAKE_SYSTEM_NAME};${CMAKE_SYSTEM_PROCESSOR};${CMAKE_CXX_FLAGS};${CMAKE_CXX_FLAGS_DEBUG};${CMAKE_CXX_FLAGS_RELEASE};${CMAKE_CXX_FLAGS_RELWITHDEBINFO};${CMAKE_CXX_FLAGS_MINSIZEREL};${OPENBUS_CXX_STANDARD}")
+foreach(OPENBUS_GEOMETRY_INPUT IN LISTS OPENBUS_VEHICLE_GEOMETRY_INPUTS)
+    file(SHA256 "${OPENBUS_GEOMETRY_INPUT}" OPENBUS_GEOMETRY_INPUT_HASH)
+    string(APPEND OPENBUS_VEHICLE_GEOMETRY_ID_INPUT ";${OPENBUS_GEOMETRY_INPUT_HASH}")
+endforeach()
+string(SHA256 OPENBUS_VEHICLE_GEOMETRY_ID "${OPENBUS_VEHICLE_GEOMETRY_ID_INPUT}")
+target_compile_definitions(openbus_assets PRIVATE
+    "OPENBUS_VEHICLE_GEOMETRY_ID=\"${OPENBUS_VEHICLE_GEOMETRY_ID}-$<CONFIG>\"")
 
 openbus_add_module(openbus_physics
     SOURCES

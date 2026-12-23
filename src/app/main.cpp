@@ -23,6 +23,7 @@
 #include <GLFW/glfw3.h>
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <chrono>
 #include <cmath>
 #include <cctype>
@@ -2334,6 +2335,8 @@ int main() {
                     const int readyTimeoutSeconds =
                         positiveEnvironmentInt("OPENBUS_BENCHMARK_READY_TIMEOUT", 180, 3600);
                     bool captureGpuFrameTime = false;
+                    std::optional<std::size_t> asyncGpuPhase;
+                    bool asyncGpuSampleDropped = false;
                     const auto renderBenchmarkFrame = [&](RenderBenchmarkPhase phase,
                                                           int frameInPhase, int framesInPhase) {
                         openbus::rendering::TraceScope frameTrace("frame", "main");
@@ -2368,7 +2371,23 @@ int main() {
                         if (captureGpuFrameTime) {
                             renderer.beginBenchmarkGpuFrameTiming();
                         }
-                        renderer.draw(*simulation, *world);
+                        bool asyncGpuActive = false;
+                        if (asyncGpuPhase) {
+                            asyncGpuActive =
+                                renderer.tryBeginAsyncBenchmarkGpuFrameTiming(*asyncGpuPhase);
+                            asyncGpuSampleDropped = !asyncGpuActive;
+                        }
+                        try {
+                            renderer.draw(*simulation, *world);
+                        } catch (...) {
+                            if (asyncGpuActive) {
+                                static_cast<void>(renderer.finishAsyncBenchmarkGpuFrameTiming());
+                            }
+                            throw;
+                        }
+                        if (asyncGpuActive) {
+                            asyncGpuSampleDropped = !renderer.finishAsyncBenchmarkGpuFrameTiming();
+                        }
                         if (captureGpuFrameTime) {
                             renderer.endBenchmarkGpuFrameTiming();
                         }
@@ -2424,6 +2443,35 @@ int main() {
                         }
                     }
 
+                    int settleFrames = 0;
+                    const std::string settleValue =
+                        environmentValue("OPENBUS_BENCHMARK_SETTLE_FRAMES");
+                    if (!settleValue.empty()) {
+                        const auto [end, error] =
+                            std::from_chars(settleValue.data(),
+                                            settleValue.data() + settleValue.size(), settleFrames);
+                        if (error != std::errc{} ||
+                            end != settleValue.data() + settleValue.size() || settleFrames < 0 ||
+                            settleFrames > 100000) {
+                            throw std::invalid_argument("OPENBUS_BENCHMARK_SETTLE_FRAMES must be "
+                                                        "an integer from 0 to 100000");
+                        }
+                    }
+                    for (int frame = 0; frame < settleFrames; ++frame) {
+                        if (renderer.shouldClose()) {
+                            throw std::runtime_error(
+                                "Benchmark window closed during render-only settling");
+                        }
+                        renderer.beginFrame(0.0);
+                        static_cast<void>(
+                            renderer.setBenchmarkFrame(RenderBenchmarkPhase::Baseline, 0, 1));
+                        renderer.draw(*simulation, *world);
+                        renderer.endFrame();
+                    }
+                    if (settleFrames > 0) {
+                        Logger::Marker("BENCHMARK_SETTLE_FRAMES=" + std::to_string(settleFrames));
+                    }
+
                     const std::string benchmarkCaptureDirectory =
                         environmentValue("OPENBUS_BENCHMARK_CAPTURE_DIR");
                     if (!benchmarkCaptureDirectory.empty()) {
@@ -2432,11 +2480,48 @@ int main() {
                     }
 
                     const std::uint64_t benchmarkFirstFrame = renderer.benchmarkLastFrameId() + 1;
+                    const bool asyncGpuRequested = openbus::rendering::parseEnabledFlag(
+                        openbus::getEnvironment("OPENBUS_BENCHMARK_ASYNC_GPU_TIMING"));
+                    const bool asyncGpuEnabled =
+                        asyncGpuRequested && renderer.benchmarkGpuTimingSupported();
+                    if (asyncGpuRequested && !asyncGpuEnabled) {
+                        applicationLog.Warning(
+                            "Asynchronous GPU benchmark timing was requested, but duration "
+                            "queries are unavailable on this device");
+                    }
+                    Logger::Marker(std::string("BENCHMARK_ASYNC_GPU_TIMING=") +
+                                   (asyncGpuEnabled     ? "duration_query"
+                                    : asyncGpuRequested ? "unsupported"
+                                                        : "disabled"));
+                    const bool commandCountsEnabled = openbus::rendering::parseEnabledFlag(
+                        openbus::getEnvironment("OPENBUS_BENCHMARK_COMMAND_COUNTS"));
+                    Logger::Marker(std::string("BENCHMARK_COMMAND_COUNTS=") +
+                                   (commandCountsEnabled ? "enabled" : "disabled"));
                     {
                         openbus::rendering::TraceScope measurement("benchmark",
                                                                    "Benchmark.measure");
                         std::vector<openbus::app::RenderBenchmarkStats> phaseFrameStats(
                             phases.size());
+                        std::vector<openbus::app::RenderBenchmarkStats> phaseGpuStats(
+                            phases.size());
+                        std::vector<std::size_t> gpuAttempts(phases.size(), 0);
+                        std::vector<std::size_t> gpuDropped(phases.size(), 0);
+                        struct CommandTotals {
+                            std::uint64_t draws = 0;
+                            std::uint64_t pipelineSets = 0;
+                            std::uint64_t shaderCommits = 0;
+                            std::uint64_t vertexBufferSets = 0;
+                        };
+                        std::vector<CommandTotals> phaseCommands(phases.size());
+                        const auto collectGpuSamples = [&] {
+                            for (const auto& [phaseIndex, milliseconds] :
+                                 renderer.collectAsyncBenchmarkGpuFrameTimings()) {
+                                if (phaseIndex >= phaseGpuStats.size()) {
+                                    throw std::logic_error("Invalid asynchronous GPU timing phase");
+                                }
+                                phaseGpuStats[phaseIndex].addFrame(milliseconds);
+                            }
+                        };
                         for (auto& stats : phaseFrameStats) {
                             stats.reserve(static_cast<std::size_t>(phaseFrames) *
                                           static_cast<std::size_t>(phaseRepeats));
@@ -2448,14 +2533,58 @@ int main() {
                                 openbus::rendering::TraceScope phaseTrace(
                                     "benchmark", benchmarkPhaseName(phase));
                                 for (int frame = 0; frame < phaseFrames; ++frame) {
+                                    if (asyncGpuEnabled) {
+                                        asyncGpuPhase = phaseIndex;
+                                        asyncGpuSampleDropped = false;
+                                        ++gpuAttempts[phaseIndex];
+                                    }
                                     const auto frameStart = std::chrono::steady_clock::now();
+                                    RenderBenchmarkCommandCounts commandBefore;
+                                    if (commandCountsEnabled) {
+                                        commandBefore = renderer.benchmarkCommandCounts();
+                                    }
                                     renderBenchmarkFrame(phase, frame, phaseFrames);
+                                    if (commandCountsEnabled) {
+                                        const auto commandAfter = renderer.benchmarkCommandCounts();
+                                        auto& total = phaseCommands[phaseIndex];
+                                        for (std::size_t index = 0;
+                                             index < commandBefore.drawCalls.size(); ++index) {
+                                            total.draws += static_cast<std::uint32_t>(
+                                                commandAfter.drawCalls[index] -
+                                                commandBefore.drawCalls[index]);
+                                        }
+                                        total.pipelineSets += static_cast<std::uint32_t>(
+                                            commandAfter.pipelineSets - commandBefore.pipelineSets);
+                                        total.shaderCommits +=
+                                            static_cast<std::uint32_t>(commandAfter.shaderCommits -
+                                                                       commandBefore.shaderCommits);
+                                        total.vertexBufferSets += static_cast<std::uint32_t>(
+                                            commandAfter.vertexBufferSets -
+                                            commandBefore.vertexBufferSets);
+                                    }
+                                    if (asyncGpuEnabled) {
+                                        asyncGpuPhase.reset();
+                                        gpuDropped[phaseIndex] += asyncGpuSampleDropped ? 1 : 0;
+                                        collectGpuSamples();
+                                    }
                                     phaseFrameStats[phaseIndex].addFrame(
                                         std::chrono::duration<double, std::milli>(
                                             std::chrono::steady_clock::now() - frameStart)
                                             .count());
                                 }
                             }
+                        }
+                        if (asyncGpuEnabled) {
+                            const auto deadline =
+                                std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
+                            while (renderer.pendingAsyncBenchmarkGpuFrameTimings() != 0 &&
+                                   std::chrono::steady_clock::now() < deadline) {
+                                collectGpuSamples();
+                                if (renderer.pendingAsyncBenchmarkGpuFrameTimings() != 0) {
+                                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                                }
+                            }
+                            collectGpuSamples();
                         }
                         for (std::size_t phaseIndex = 0; phaseIndex < phases.size(); ++phaseIndex) {
                             const auto frameSummary = phaseFrameStats[phaseIndex].summary();
@@ -2467,6 +2596,37 @@ int main() {
                                    << " p95_ms=" << frameSummary.p95Milliseconds
                                    << " p99_ms=" << frameSummary.p99Milliseconds;
                             Logger::Marker(marker.str());
+                            if (commandCountsEnabled) {
+                                const auto& counts = phaseCommands[phaseIndex];
+                                std::ostringstream commandMarker;
+                                commandMarker << "BENCHMARK_COMMAND_STATS phase="
+                                              << benchmarkPhaseName(phases[phaseIndex])
+                                              << " frames=" << frameSummary.frameCount
+                                              << " draw_calls=" << counts.draws
+                                              << " pipeline_sets=" << counts.pipelineSets
+                                              << " shader_commits=" << counts.shaderCommits
+                                              << " vertex_buffer_sets=" << counts.vertexBufferSets;
+                                Logger::Marker(commandMarker.str());
+                            }
+                            if (asyncGpuEnabled) {
+                                const auto gpuSummary = phaseGpuStats[phaseIndex].summary();
+                                const std::size_t pending = gpuAttempts[phaseIndex] -
+                                                            gpuDropped[phaseIndex] -
+                                                            gpuSummary.frameCount;
+                                std::ostringstream gpuMarker;
+                                gpuMarker << "BENCHMARK_ASYNC_GPU_FRAME_STATS phase="
+                                          << benchmarkPhaseName(phases[phaseIndex])
+                                          << " attempted=" << gpuAttempts[phaseIndex]
+                                          << " samples=" << gpuSummary.frameCount
+                                          << " dropped=" << gpuDropped[phaseIndex]
+                                          << " pending=" << pending;
+                                if (gpuSummary.frameCount != 0) {
+                                    gpuMarker << " p50_ms=" << gpuSummary.p50Milliseconds
+                                              << " p95_ms=" << gpuSummary.p95Milliseconds
+                                              << " p99_ms=" << gpuSummary.p99Milliseconds;
+                                }
+                                Logger::Marker(gpuMarker.str());
+                            }
                         }
                     }
                     Logger::Marker("BENCHMARK_MEASUREMENT_FRAMES first=" +
@@ -2476,6 +2636,12 @@ int main() {
                         openbus::getEnvironment("OPENBUS_BENCHMARK_GPU_TIMING"));
                     if (!gpuTimingRequested) {
                         Logger::Marker("BENCHMARK_GPU_TIMING=disabled");
+                    } else if (asyncGpuEnabled &&
+                               renderer.pendingAsyncBenchmarkGpuFrameTimings() != 0) {
+                        Logger::Marker("BENCHMARK_GPU_TIMING=skipped_pending_async_queries");
+                        applicationLog.Warning(
+                            "Blocking GPU benchmark timing skipped because asynchronous samples "
+                            "are still pending");
                     } else if (!renderer.benchmarkGpuTimingSupported()) {
                         Logger::Marker("BENCHMARK_GPU_TIMING=unsupported");
                         applicationLog.Warning(

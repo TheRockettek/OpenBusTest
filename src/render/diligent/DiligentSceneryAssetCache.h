@@ -3,6 +3,7 @@
 #include "core/AssetWorkerPool.h"
 #include "core/ThreadAffinity.h"
 #include "render/diligent/DiligentSceneryAsset.h"
+#include "render/diligent/DiligentTexture2D.h"
 #include "render/map/SharedMapTextureImages.h"
 
 #include <chrono>
@@ -13,6 +14,8 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <type_traits>
@@ -60,8 +63,11 @@ class DiligentSceneryAssetCache final {
     [[nodiscard]] std::size_t textureBudgetBytes() const;
     [[nodiscard]] std::uint64_t textureQualityRevision() const;
     [[nodiscard]] bool hasIncompleteResources() const;
+    [[nodiscard]] bool hasRetryableResources() const;
 
   private:
+    friend struct DiligentSceneryAssetCacheProbe;
+
     struct Request {
         std::string key;
         std::filesystem::path configPath;
@@ -83,9 +89,44 @@ class DiligentSceneryAssetCache final {
         std::future<PreparedSceneryAsset> preparation;
     };
 
+    struct StagedAssetUpload {
+        std::string key;
+        PreparedSceneryAsset prepared;
+        std::vector<std::filesystem::path> texturePaths;
+        std::size_t nextTexture = 0;
+        std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> textures;
+        std::unordered_map<std::string, std::size_t> incompleteRetryBytes;
+        std::unordered_set<std::string> retriedTextures;
+        std::size_t nextBatch = 0;
+        std::size_t nextTree = 0;
+        // Keys identify vectors in prepared, which remains in place until publication.
+        std::unordered_map<const std::vector<ModelVertex>*, std::shared_ptr<DiligentTexturedMesh>>
+            meshes;
+    };
+
+    struct MipPreparationState {
+        std::mutex mutex;
+        bool cancelled = false;
+        std::optional<diligent_detail::PreparedRgbaMipChain> result;
+    };
+
+    struct PendingMipPreparation {
+        std::string assetKey;
+        std::string textureKey;
+        std::uint64_t qualityRevision = 0;
+        std::weak_ptr<const Image> source;
+        std::shared_ptr<MipPreparationState> state;
+        std::future<void> preparation;
+    };
+
     struct SharedTextureEntry {
         std::weak_ptr<DiligentTexture2D> texture;
         std::size_t estimatedBytes = 0;
+    };
+
+    struct RetiredTextureEntry {
+        std::string key;
+        SharedTextureEntry resource;
     };
 
     [[nodiscard]] static std::string makeKey(const std::filesystem::path& configPath,
@@ -99,13 +140,25 @@ class DiligentSceneryAssetCache final {
     void updateInitialWarmupState();
     void logProgressIfDue();
     void pruneUnusedTextures();
-    std::shared_ptr<DiligentTexture2D> getOrCreateTexture(const std::filesystem::path& path,
-                                                          const Image& image);
+    void restoreRetiredTexture(const std::string& key);
+    void discardStaleMipPreparation();
+    [[nodiscard]] bool hasReadyTexture(const std::vector<std::string>& keys) const;
+    [[nodiscard]] std::vector<std::string> unreadyStagedTextures() const;
+    void deferAssetReplacement(const std::string& key, std::vector<std::string> textureKeys);
+    std::shared_ptr<DiligentTexture2D>
+    getOrCreateTexture(const std::filesystem::path& path, const Image& image,
+                       const diligent_detail::PreparedRgbaMipChain* prepared = nullptr,
+                       bool* uploadAttempted = nullptr);
+    void beginStagedUpload(std::string key, PreparedSceneryAsset prepared);
+    bool advanceStagedUpload();
+    bool publishOneReadySeasonalTexture(std::size_t& published);
 
     openbus::ThreadAffinity ownerThread_;
     Diligent::IRenderDevice& device_;
     bool generateMipmaps_;
     double textureScale_;
+    bool stagedUploads_;
+    bool asyncSceneryMips_;
     std::shared_ptr<openbus::AssetWorkerPool> workerPool_;
     std::size_t workerCount_ = 0;
     std::size_t textureBudgetBytes_ = 0;
@@ -115,7 +168,10 @@ class DiligentSceneryAssetCache final {
     std::unordered_map<std::string, std::unique_ptr<DiligentSceneryAsset>> assets_;
     std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> seasonalTextures_;
     std::unordered_map<std::string, SharedTextureEntry> sharedTextures_;
+    std::vector<RetiredTextureEntry> retiredTextures_;
     std::unordered_map<std::string, PendingAssetPreparation> pending_;
+    std::optional<StagedAssetUpload> stagedAsset_;
+    std::optional<PendingMipPreparation> pendingMipPreparation_;
     std::unordered_map<std::string, PendingSeasonalTexture> pendingSeasonalTextures_;
     std::deque<std::string> pendingOrder_;
     std::deque<std::string> pendingSeasonalTextureOrder_;
@@ -132,11 +188,14 @@ class DiligentSceneryAssetCache final {
     std::unordered_set<std::string> staleSeasonalTextureKeys_;
     std::unordered_set<std::string> incompleteAssetKeys_;
     std::unordered_map<std::string, std::size_t> incompleteAssetRetryBytes_;
+    std::unordered_map<std::string, std::vector<std::string>> incompleteAssetTextureKeys_;
     std::unordered_map<std::string, std::size_t> incompleteSeasonalTextureRetryBytes_;
+    std::unordered_map<std::string, std::vector<std::string>> incompleteSeasonalTextureKeys_;
     std::chrono::steady_clock::time_point nextProgressLog_{};
     bool loadingWasActive_ = false;
     bool initialWarmupStarted_ = false;
     bool initialWarmupComplete_ = false;
+    bool preferSeasonal_ = false;
 
     template <typename Function>
     auto submit(Function&& function) -> std::future<std::invoke_result_t<Function>> {

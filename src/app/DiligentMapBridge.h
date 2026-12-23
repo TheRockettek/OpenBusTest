@@ -579,6 +579,9 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     const bool resourcesPublished = update.publishedResources != 0U;
     if (resourcesPublished) {
         update.hasFreeTextureSelectionSnapshot = false;
+        if (frameRenderer.hasRetryableSceneryResources()) {
+            update.hasSceneryRequestSnapshot = false;
+        }
     }
     openbus::rendering::TraceScope refreshTrace("map",
                                                 "updateDiligentMapScenery.refreshPublishedAssets");

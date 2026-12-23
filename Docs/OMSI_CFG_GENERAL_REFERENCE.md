@@ -124,10 +124,10 @@ mapping, and uses crossed textured planes for `[tree]` previews. Full OMSI LOD
 parity, animated/skinned X content, scenery scripts, and scenery mouse events
 remain incomplete.
 
-Map collision construction prefers supported O3D geometry referenced by
+Map collision construction prefers supported O3D/X geometry referenced by
 SCO/model `[collision_mesh]` records for ordinary tile `[object]` placements.
 When no usable collision mesh is available, `[boundingbox]` supplies a box
-collider; if neither is available, first-LOD O3D model geometry is used.
+collider; if neither is available, first-LOD O3D/X model geometry is used.
 `[nocollision]` excludes the object unless its SCO also declares `[surface]`,
 which enables tyre collision. Collision triangles are spatially indexed and
 clipped into every map tile overlapped by the transformed mesh, so long bridges

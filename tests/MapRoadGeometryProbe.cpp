@@ -117,6 +117,8 @@ void runJoinProbe() {
     auto index = joinsForPair(a, b);
     require(index.joinsFor(a, 0, 0).end.has_value() && index.joinsFor(b, 0, 1).start.has_value(),
             "reciprocal links resolve across tile boundaries");
+    require(index.finalized() && index.unresolvedConnectionCount() == 0,
+            "resolved reciprocal links leave no connection uncertainty");
     const auto first = buildMapRoadSectionGeometry(a, aSamples, section, index.joinsFor(a, 0, 0));
     const auto second = buildMapRoadSectionGeometry(b, bSamples, section, index.joinsFor(b, 0, 1));
     for (std::size_t p = 0; p < section.points.size(); ++p) {

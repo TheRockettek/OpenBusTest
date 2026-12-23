@@ -1,5 +1,6 @@
 #include "ProbeTempDirectory.h"
 #include "assets/O3DLoader.h"
+#include "assets/VehicleO3DCodec.h"
 
 #include <bit>
 #include <chrono>
@@ -99,9 +100,34 @@ int main() {
     try {
         for (const bool longIndices : {false, true}) {
             const auto path = root / (longIndices ? "long.o3d" : "short.o3d");
-            writeFixture(path, makeFixture(longIndices));
+            const auto bytes = makeFixture(longIndices);
+            writeFixture(path, bytes);
             const auto mesh = openbus::rendering::O3DLoader::parse(path);
             require(mesh && mesh->bones.size() == 2, "O3D bone list was not retained");
+            const auto snapshotMesh = openbus::rendering::O3DLoader::parseBytes(bytes);
+            require(snapshotMesh && snapshotMesh->positions.size() == mesh->positions.size() &&
+                        snapshotMesh->triangles.size() == mesh->triangles.size() &&
+                        snapshotMesh->bones.size() == mesh->bones.size() &&
+                        snapshotMesh->bones[0].name == mesh->bones[0].name &&
+                        !snapshotMesh->bones[0].weights.empty() &&
+                        snapshotMesh->bones[0].weights.size() == mesh->bones[0].weights.size() &&
+                        snapshotMesh->bones[0].weights[0].sourceIndex ==
+                            mesh->bones[0].weights[0].sourceIndex &&
+                        snapshotMesh->bones[0].weights[0].weight == mesh->bones[0].weights[0].weight,
+                    "owned O3D snapshot differs from the path-based parse");
+            std::string cacheDiagnostic;
+            const auto cached =
+                openbus::rendering::encodeVehicleO3D(*snapshotMesh, cacheDiagnostic);
+            require(cached.has_value(), "O3D snapshot could not be encoded");
+            const auto restored =
+                openbus::rendering::decodeVehicleO3D(*cached, cacheDiagnostic);
+            require(restored && restored->bones.size() == mesh->bones.size() &&
+                        restored->bones[0].name == mesh->bones[0].name &&
+                        restored->bones[0].weights.size() == mesh->bones[0].weights.size() &&
+                        restored->bones[0].weights[0].sourceIndex ==
+                            mesh->bones[0].weights[0].sourceIndex &&
+                        restored->bones[0].weights[0].weight == mesh->bones[0].weights[0].weight,
+                    "cached O3D snapshot lost bone data");
             require(mesh->normals.size() == 3 && mesh->normals[0].x == 0.0 &&
                         mesh->normals[0].y == 0.0 && mesh->normals[0].z == 1.0 &&
                         mesh->normals[1].x == 1.0 && mesh->normals[1].y == 0.0 &&
@@ -159,6 +185,34 @@ int main() {
             writeFixture(path, truncated);
             require(!openbus::rendering::O3DLoader::parse(path),
                     "truncated bone weight was accepted");
+            require(!openbus::rendering::O3DLoader::parseBytes(truncated) &&
+                        !openbus::rendering::O3DLoader::parseBytes({}),
+                    "invalid owned O3D snapshot was accepted");
+        }
+        auto decodedFixture = makeFixture(true);
+        for (std::size_t offset = 4; offset < 8; ++offset) {
+            decodedFixture[offset] = 0;
+        }
+        require(openbus::rendering::O3DLoader::parseBytes(decodedFixture) != nullptr,
+                "finite encoded positions remain supported");
+        for (const float invalid : {std::numeric_limits<float>::quiet_NaN(),
+                                    std::numeric_limits<float>::signaling_NaN(),
+                                    std::numeric_limits<float>::infinity(),
+                                    -std::numeric_limits<float>::infinity()}) {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                auto bytes = decodedFixture;
+                const std::uint32_t bits = std::bit_cast<std::uint32_t>(invalid);
+                for (std::size_t byte = 0; byte < 4; ++byte) {
+                    bytes[13 + axis * 4 + byte] =
+                        static_cast<std::uint8_t>(bits >> (byte * 8));
+                }
+                std::string diagnostic;
+                require(!openbus::rendering::O3DLoader::parseBytes(bytes) &&
+                            !openbus::rendering::O3DLoader::parseBytesForVehicleCache(
+                                std::move(bytes), diagnostic) &&
+                            diagnostic.find("non-finite") != std::string::npos,
+                        "non-finite encoded positions are rejected before decoding");
+            }
         }
     } catch (const std::exception& error) {
         std::cerr << "O3D bone probe failed: " << error.what() << '\n';

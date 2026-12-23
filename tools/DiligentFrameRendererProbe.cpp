@@ -756,6 +756,33 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     auto rendererOwner =
         openbus::app::createDiligentFrameRenderer(window, framePreferences, true);
     auto& renderer = *rendererOwner;
+    if (renderer.supportsGpuFrameTiming()) {
+        for (std::size_t tag = 0; tag < 64; ++tag) {
+            require(renderer.tryBeginAsyncGpuFrameTiming(tag),
+                    "asynchronous GPU timing rejected an available slot");
+            renderer.endAsyncGpuFrameTiming();
+        }
+        require(!renderer.tryBeginAsyncGpuFrameTiming(64),
+                "asynchronous GPU timing exceeded its bounded slot count");
+        require(renderer.pendingAsyncGpuFrameTimings() == 64,
+                "asynchronous GPU timing lost a pending sample");
+        renderer.waitForIdle();
+        auto samples = renderer.collectAsyncGpuFrameTimings();
+        require(samples.size() == 64 && renderer.pendingAsyncGpuFrameTimings() == 0,
+                "asynchronous GPU timing did not collect completed samples");
+        for (std::size_t index = 0; index < samples.size(); ++index) {
+            require(samples[index].first == index && std::isfinite(samples[index].second) &&
+                        samples[index].second >= 0.0,
+                    "asynchronous GPU timing returned an invalid sample");
+        }
+        require(renderer.tryBeginAsyncGpuFrameTiming(123),
+                "asynchronous GPU timing failed to reuse a completed slot");
+        renderer.endAsyncGpuFrameTiming();
+        renderer.waitForIdle();
+        samples = renderer.collectAsyncGpuFrameTimings();
+        require(samples.size() == 1 && samples[0].first == 123,
+                "asynchronous GPU timing did not preserve the reused slot tag");
+    }
     const auto selectedMultisampling = openbus::rendering::selectDiligentMultisampling(
         renderer.device(), true, msaaDiligentOptions.multisampling);
     require(renderer.targets().samples() == selectedMultisampling.multisampling.samples &&
@@ -3029,6 +3056,10 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         identity, identity, {0.0, 0.0, 0.0}, 160, 120);
     const auto submissionEnvironment = openbus::app::buildDiligentSceneEnvironment(
         submissionCamera, productionWeather, 0.0, false);
+    if (renderer.supportsGpuFrameTiming()) {
+        require(renderer.tryBeginAsyncGpuFrameTiming(456, true),
+                "asynchronous scene timing could not begin");
+    }
     require(renderer.renderFrame(
                 history, 9, 1.096, submissionCamera, 160, 120, submissionEnvironment,
                 [&](DiligentFrameRenderer& activeRenderer) {
@@ -3047,7 +3078,21 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 },
                 renderer.defaultColorFilter(), DiligentDebugView::MotionValidity),
             "Diligent frame transaction did not submit and present a valid scene");
+    if (renderer.supportsGpuFrameTiming()) {
+        require(!renderer.cancelAsyncGpuFrameTiming(),
+                "asynchronous scene timing remained active after presentation");
+        require(renderer.finishAsyncGpuFrameTiming(),
+                "presented asynchronous scene timing was marked dropped");
+        renderer.waitForIdle();
+        const auto samples = renderer.collectAsyncGpuFrameTimings();
+        require(samples.size() == 1 && samples[0].first == 456,
+                "asynchronous scene timing did not submit its sample");
+    }
     bool sceneSubmissionFailurePropagated = false;
+    if (renderer.supportsGpuFrameTiming()) {
+        require(renderer.tryBeginAsyncGpuFrameTiming(457, true),
+                "asynchronous failure test could not begin");
+    }
     try {
         (void)renderer.renderFrame(
             history, 10, 1.112, submissionCamera, 160, 120, submissionEnvironment,
@@ -3059,6 +3104,41 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
     }
     require(sceneSubmissionFailurePropagated && history.frame().frameId == 0,
             "Diligent frame transaction hid a scene exception or retained failed history");
+    if (renderer.supportsGpuFrameTiming()) {
+        require(!renderer.finishAsyncGpuFrameTiming(),
+                "failed scene submission did not drop asynchronous timing");
+        renderer.waitForIdle();
+        require(renderer.collectAsyncGpuFrameTimings().empty(),
+                "failed scene submission produced an asynchronous timing sample");
+        renderer.resize(0, 0);
+        require(renderer.tryBeginAsyncGpuFrameTiming(458, true),
+                "asynchronous suspended-frame test could not begin");
+        require(!renderer.renderFrame(history, 10, 1.112, submissionCamera, 160, 120,
+                                      submissionEnvironment, [](DiligentFrameRenderer&) {}),
+                "a suspended renderer unexpectedly submitted a frame");
+        require(!renderer.finishAsyncGpuFrameTiming(),
+                "suspended scene did not drop asynchronous timing");
+        renderer.resize(160, 120);
+        renderer.waitForIdle();
+        require(renderer.collectAsyncGpuFrameTimings().empty(),
+                "suspended scene produced an asynchronous timing sample");
+        require(renderer.tryBeginAsyncGpuFrameTiming(459, true),
+                "asynchronous skipped-frame test could not begin");
+        require(!renderer.finishAsyncGpuFrameTiming(),
+                "a skipped scene did not drop asynchronous timing");
+        const auto queryDeadline =
+            std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        do {
+            require(renderer.collectAsyncGpuFrameTimings().empty(),
+                    "a skipped scene produced an asynchronous timing sample");
+            if (renderer.pendingAsyncGpuFrameTimings() != 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+        } while (renderer.pendingAsyncGpuFrameTimings() != 0 &&
+                 std::chrono::steady_clock::now() < queryDeadline);
+        require(renderer.pendingAsyncGpuFrameTimings() == 0,
+                "a canceled query did not retire without waiting for GPU idle");
+    }
     require(renderer.renderFrame(
                 history, 11, 1.128, submissionCamera, 160, 120, submissionEnvironment,
                 [&](DiligentFrameRenderer& activeRenderer) {

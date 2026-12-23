@@ -2,6 +2,7 @@
 
 #include "assets/TextureAssetLoader.h"
 #include "core/Logger.h"
+#include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
 #include "render/diligent/DiligentTextureCompression.h"
 
@@ -79,51 +80,69 @@ Image diligent_detail::downsampleTextureMip(const Image& source) {
         throw std::length_error("Diligent generated mip level exceeds the upload limit");
     }
     mip.rgba.resize(byteCount);
+    if (source.width >= 2 && source.height >= 2 && source.width % 2 == 0 &&
+        source.height % 2 == 0) {
+        TraceScope evenTrace("render", "DiligentTexture2D.downsampleEven");
+        const std::size_t sourceRowBytes = static_cast<std::size_t>(source.width) * 4;
+        const std::size_t destinationRowBytes = static_cast<std::size_t>(mip.width) * 4;
+        for (int y = 0; y < mip.height; ++y) {
+            const auto* top = source.rgba.data() + static_cast<std::size_t>(y) * 2 * sourceRowBytes;
+            const auto* bottom = top + sourceRowBytes;
+            auto* destination = mip.rgba.data() + static_cast<std::size_t>(y) * destinationRowBytes;
+            for (int x = 0; x < mip.width; ++x) {
+                const std::size_t sourceOffset = static_cast<std::size_t>(x) * 8;
+                const std::size_t destinationOffset = static_cast<std::size_t>(x) * 4;
+                for (std::size_t channel = 0; channel < 4; ++channel) {
+                    const unsigned sum =
+                        top[sourceOffset + channel] + top[sourceOffset + channel + 4] +
+                        bottom[sourceOffset + channel] + bottom[sourceOffset + channel + 4];
+                    destination[destinationOffset + channel] =
+                        static_cast<std::uint8_t>((sum + 2) / 4);
+                }
+            }
+        }
+        return mip;
+    }
+    TraceScope weightedTrace("render", "DiligentTexture2D.downsampleWeighted");
+    // An odd axis of length 2n+1 covers three texels with weights n-i, n, i+1.
+    const auto axisWeights = [](int coordinate, int sourceSize, int mipSize) {
+        if (sourceSize == 1) {
+            return std::array<std::uint64_t, 3>{1, 0, 0};
+        }
+        if (sourceSize % 2 == 0) {
+            return std::array<std::uint64_t, 3>{1, 1, 0};
+        }
+        return std::array<std::uint64_t, 3>{static_cast<std::uint64_t>(mipSize - coordinate),
+                                            static_cast<std::uint64_t>(mipSize),
+                                            static_cast<std::uint64_t>(coordinate + 1)};
+    };
+    const int columns = source.width == 1 ? 1 : (source.width % 2 == 0 ? 2 : 3);
+    const int rows = source.height == 1 ? 1 : (source.height % 2 == 0 ? 2 : 3);
+    const std::uint64_t totalWeight =
+        static_cast<std::uint64_t>(source.width == 1 ? 1
+                                                     : (source.width % 2 == 0 ? 2 : source.width)) *
+        static_cast<std::uint64_t>(
+            source.height == 1 ? 1 : (source.height % 2 == 0 ? 2 : source.height));
+    const std::size_t sourceRowBytes = static_cast<std::size_t>(source.width) * 4;
     for (int y = 0; y < mip.height; ++y) {
-        const std::uint64_t destinationYBegin =
-            static_cast<std::uint64_t>(y) * static_cast<std::uint64_t>(source.height);
-        const std::uint64_t destinationYEnd =
-            static_cast<std::uint64_t>(y + 1) * static_cast<std::uint64_t>(source.height);
-        const int sourceYBegin =
-            static_cast<int>(destinationYBegin / static_cast<std::uint64_t>(mip.height));
-        const int sourceYEnd =
-            static_cast<int>((destinationYEnd + static_cast<std::uint64_t>(mip.height) - 1) /
-                             static_cast<std::uint64_t>(mip.height));
+        const auto weightsY = axisWeights(y, source.height, mip.height);
+        const std::size_t sourceRow =
+            static_cast<std::size_t>(source.height == 1 ? 0 : y * 2) * sourceRowBytes;
         for (int x = 0; x < mip.width; ++x) {
-            const std::uint64_t destinationXBegin =
-                static_cast<std::uint64_t>(x) * static_cast<std::uint64_t>(source.width);
-            const std::uint64_t destinationXEnd =
-                static_cast<std::uint64_t>(x + 1) * static_cast<std::uint64_t>(source.width);
-            const int sourceXBegin =
-                static_cast<int>(destinationXBegin / static_cast<std::uint64_t>(mip.width));
-            const int sourceXEnd =
-                static_cast<int>((destinationXEnd + static_cast<std::uint64_t>(mip.width) - 1) /
-                                 static_cast<std::uint64_t>(mip.width));
+            const auto weightsX = axisWeights(x, source.width, mip.width);
+            const std::size_t sourceColumn =
+                static_cast<std::size_t>(source.width == 1 ? 0 : x * 2) * 4;
             std::array<std::uint64_t, 4> sums = {};
-            std::uint64_t totalWeight = 0;
-            for (int sourceY = sourceYBegin; sourceY < sourceYEnd; ++sourceY) {
-                const std::uint64_t sourceYBeginScaled =
-                    static_cast<std::uint64_t>(sourceY) * static_cast<std::uint64_t>(mip.height);
-                const std::uint64_t sourceYEndScaled = static_cast<std::uint64_t>(sourceY + 1) *
-                                                       static_cast<std::uint64_t>(mip.height);
-                const std::uint64_t overlapY = std::min(destinationYEnd, sourceYEndScaled) -
-                                               std::max(destinationYBegin, sourceYBeginScaled);
-                for (int sourceX = sourceXBegin; sourceX < sourceXEnd; ++sourceX) {
-                    const std::uint64_t sourceXBeginScaled =
-                        static_cast<std::uint64_t>(sourceX) * static_cast<std::uint64_t>(mip.width);
-                    const std::uint64_t sourceXEndScaled = static_cast<std::uint64_t>(sourceX + 1) *
-                                                           static_cast<std::uint64_t>(mip.width);
-                    const std::uint64_t overlapX = std::min(destinationXEnd, sourceXEndScaled) -
-                                                   std::max(destinationXBegin, sourceXBeginScaled);
-                    const std::uint64_t weight = overlapX * overlapY;
-                    const std::size_t sourceOffset = (static_cast<std::size_t>(sourceY) *
-                                                          static_cast<std::size_t>(source.width) +
-                                                      static_cast<std::size_t>(sourceX)) *
-                                                     4;
+            for (int sy = 0; sy < rows; ++sy) {
+                for (int sx = 0; sx < columns; ++sx) {
+                    const std::uint64_t weight = weightsX[static_cast<std::size_t>(sx)] *
+                                                 weightsY[static_cast<std::size_t>(sy)];
+                    const std::size_t sourceOffset =
+                        sourceRow + static_cast<std::size_t>(sy) * sourceRowBytes + sourceColumn +
+                        static_cast<std::size_t>(sx) * 4;
                     for (std::size_t channel = 0; channel < sums.size(); ++channel) {
                         sums[channel] += source.rgba[sourceOffset + channel] * weight;
                     }
-                    totalWeight += weight;
                 }
             }
             const std::size_t destinationOffset =
@@ -139,6 +158,83 @@ Image diligent_detail::downsampleTextureMip(const Image& source) {
     return mip;
 }
 
+namespace {
+
+void validateRgbaImage(const Image& image) {
+    std::size_t expectedBytes = 0;
+    if (image.width <= 0 || image.height <= 0 ||
+        !checkedTextureBufferSize(static_cast<std::size_t>(image.width),
+                                  static_cast<std::size_t>(image.height), 4, expectedBytes) ||
+        image.rgba.size() != expectedBytes) {
+        throw std::invalid_argument("Diligent texture requires a valid decoded RGBA image");
+    }
+}
+
+std::vector<Image> generateRgbaMipLevels(const Image& baseImage) {
+    TraceScope mipTrace("render", "DiligentTexture2D.generateRgbaMips");
+    std::size_t maximumMipLevels = 1;
+    for (int dimension = std::max(baseImage.width, baseImage.height); dimension > 1;
+         dimension >>= 1) {
+        ++maximumMipLevels;
+    }
+    std::vector<Image> mipImages;
+    mipImages.reserve(maximumMipLevels - 1);
+    std::size_t totalBytes = baseImage.rgba.size();
+    const Image* previous = &baseImage;
+    while (previous->width > 1 || previous->height > 1) {
+        Image mip = diligent_detail::downsampleTextureMip(*previous);
+        if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
+            throw std::length_error("Diligent generated mip chain exceeds the upload limit");
+        }
+        totalBytes += mip.rgba.size();
+        mipImages.push_back(std::move(mip));
+        previous = &mipImages.back();
+    }
+    return mipImages;
+}
+
+const Image& validatePreparedMipChain(const diligent_detail::PreparedRgbaMipChain& prepared) {
+    if (!prepared.source) {
+        throw std::invalid_argument("Diligent prepared mip chain has no source image");
+    }
+    const Image& source = *prepared.source;
+    validateRgbaImage(source);
+    int width = source.width;
+    int height = source.height;
+    std::size_t totalBytes = source.rgba.size();
+    for (const Image& mip : prepared.levels) {
+        if (width == 1 && height == 1) {
+            throw std::invalid_argument("Diligent prepared mip chain has too many levels");
+        }
+        width = std::max(1, width / 2);
+        height = std::max(1, height / 2);
+        validateRgbaImage(mip);
+        if (mip.width != width || mip.height != height ||
+            mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
+            throw std::invalid_argument("Diligent prepared mip chain has invalid dimensions");
+        }
+        totalBytes += mip.rgba.size();
+    }
+    if (width != 1 || height != 1) {
+        throw std::invalid_argument("Diligent prepared mip chain is incomplete");
+    }
+    return source;
+}
+
+} // namespace
+
+diligent_detail::PreparedRgbaMipChain
+diligent_detail::prepareRgbaMipChain(std::shared_ptr<const Image> source) {
+    if (!source) {
+        throw std::invalid_argument("Diligent mip preparation requires a source image");
+    }
+    validateRgbaImage(*source);
+    PreparedRgbaMipChain prepared;
+    prepared.source = std::move(source);
+    prepared.levels = generateRgbaMipLevels(*prepared.source);
+    return prepared;
+}
+
 struct DiligentTexture2D::Impl {
     Diligent::RefCntAutoPtr<Diligent::IRenderDevice> device;
     Diligent::RefCntAutoPtr<Diligent::ITexture> texture;
@@ -147,21 +243,17 @@ struct DiligentTexture2D::Impl {
     double effectiveScale = 1.0;
 
     Impl(Diligent::IRenderDevice& renderDevice, const Image& image, bool generateMipmaps,
-         double textureScale)
+         double textureScale, const std::vector<Image>* preparedMipLevels = nullptr)
         : device(&renderDevice) {
         diligent_detail::validateTextureScale(textureScale);
-        std::size_t expectedBytes = 0;
-        if (image.width <= 0 || image.height <= 0 ||
-            !checkedTextureBufferSize(static_cast<std::size_t>(image.width),
-                                      static_cast<std::size_t>(image.height), 4, expectedBytes) ||
-            image.rgba.size() != expectedBytes) {
-            throw std::invalid_argument("Diligent texture requires a valid decoded RGBA image");
-        }
+        validateRgbaImage(image);
         double uploadScale = textureScale;
         while (true) {
+            TraceScope prepareTrace("render", "DiligentTexture2D.prepareRgbaUpload");
             Image scaledImage;
             const Image* baseImage = &image;
             if (uploadScale != 1.0) {
+                TraceScope scaleTrace("render", "DiligentTexture2D.scaleRgbaImage");
                 if (!TextureLoader::scaleImage(image, uploadScale, scaledImage)) {
                     throw std::runtime_error("Failed to scale decoded Diligent texture");
                 }
@@ -172,34 +264,22 @@ struct DiligentTexture2D::Impl {
             desc.Type = Diligent::RESOURCE_DIM_TEX_2D;
             desc.Width = static_cast<Diligent::Uint32>(baseImage->width);
             desc.Height = static_cast<Diligent::Uint32>(baseImage->height);
-            std::vector<Image> mipImages;
+            std::vector<Image> generatedMipImages;
+            const std::vector<Image>* mipImages = &generatedMipImages;
             if (generateMipmaps) {
-                std::size_t maximumMipLevels = 1;
-                for (int dimension = std::max(baseImage->width, baseImage->height); dimension > 1;
-                     dimension >>= 1) {
-                    ++maximumMipLevels;
-                }
-                mipImages.reserve(maximumMipLevels - 1);
-                std::size_t totalBytes = baseImage->rgba.size();
-                const Image* previous = baseImage;
-                while (previous->width > 1 || previous->height > 1) {
-                    Image mip = diligent_detail::downsampleTextureMip(*previous);
-                    if (mip.rgba.size() > MAX_TEXTURE_BUFFER_BYTES - totalBytes) {
-                        throw std::length_error(
-                            "Diligent generated mip chain exceeds the upload limit");
-                    }
-                    totalBytes += mip.rgba.size();
-                    mipImages.push_back(std::move(mip));
-                    previous = &mipImages.back();
+                if (preparedMipLevels && uploadScale == 1.0) {
+                    mipImages = preparedMipLevels;
+                } else {
+                    generatedMipImages = generateRgbaMipLevels(*baseImage);
                 }
             }
-            desc.MipLevels = static_cast<Diligent::Uint32>(mipImages.size() + 1);
+            desc.MipLevels = static_cast<Diligent::Uint32>(mipImages->size() + 1);
             desc.Format = Diligent::TEX_FORMAT_RGBA8_UNORM;
             desc.Usage = Diligent::USAGE_IMMUTABLE;
             desc.BindFlags = Diligent::BIND_SHADER_RESOURCE;
 
             std::vector<Diligent::TextureSubResData> subresources;
-            subresources.reserve(mipImages.size() + 1);
+            subresources.reserve(mipImages->size() + 1);
             const auto appendSubresource = [&](const Image& mip) {
                 Diligent::TextureSubResData subresource;
                 subresource.pData = mip.rgba.data();
@@ -207,16 +287,20 @@ struct DiligentTexture2D::Impl {
                 subresources.push_back(subresource);
             };
             appendSubresource(*baseImage);
-            for (const Image& mip : mipImages) {
+            for (const Image& mip : *mipImages) {
                 appendSubresource(mip);
             }
             Diligent::TextureData data;
             data.pSubResources = subresources.data();
             data.NumSubresources = static_cast<Diligent::Uint32>(subresources.size());
-            renderDevice.CreateTexture(desc, &data, &texture);
+            prepareTrace.finish();
+            {
+                TraceScope createTrace("render", "DiligentTexture2D.createRgbaTexture");
+                renderDevice.CreateTexture(desc, &data, &texture);
+            }
             if (texture) {
                 gpuBytes = baseImage->rgba.size();
-                for (const Image& mip : mipImages) {
+                for (const Image& mip : *mipImages) {
                     gpuBytes += mip.rgba.size();
                 }
                 effectiveScale = uploadScale;
@@ -226,7 +310,7 @@ struct DiligentTexture2D::Impl {
                 throw DiligentTextureCreationError(
                     "Failed to create Diligent RGBA texture (" + std::to_string(baseImage->width) +
                     "x" + std::to_string(baseImage->height) + ", " +
-                    std::to_string(mipImages.size() + 1) + " mip levels)");
+                    std::to_string(mipImages->size() + 1) + " mip levels)");
             }
             const double reducedScale = std::max(0.25, uploadScale * 0.5);
             textureLog.Warning("Diligent RGBA texture allocation failed for " +
@@ -563,6 +647,10 @@ struct DiligentTexture2D::Impl {
 DiligentTexture2D::DiligentTexture2D(Diligent::IRenderDevice& device, const Image& image,
                                      bool generateMipmaps, double textureScale)
     : impl_(std::make_unique<Impl>(device, image, generateMipmaps, textureScale)) {}
+DiligentTexture2D::DiligentTexture2D(Diligent::IRenderDevice& device,
+                                     const diligent_detail::PreparedRgbaMipChain& prepared)
+    : impl_(std::make_unique<Impl>(device, validatePreparedMipChain(prepared), true, 1.0,
+                                   &prepared.levels)) {}
 DiligentTexture2D::DiligentTexture2D(Diligent::IRenderDevice& device, const CompressedDds& image,
                                      double textureScale)
     : impl_(std::make_unique<Impl>(device, image, textureScale)) {}
@@ -579,6 +667,14 @@ std::unique_ptr<DiligentTexture2D> DiligentTexture2D::load(Diligent::IRenderDevi
         throw std::runtime_error("Failed to load Diligent texture asset: " +
                                  openbus::pathToUtf8(path));
     }
+    return upload(device, asset, path, generateMipmaps, textureScale);
+}
+
+std::unique_ptr<DiligentTexture2D> DiligentTexture2D::upload(Diligent::IRenderDevice& device,
+                                                             const TextureAsset& asset,
+                                                             const std::filesystem::path& path,
+                                                             bool generateMipmaps,
+                                                             double textureScale) {
     try {
         if (asset.compressedDds) {
             return std::make_unique<DiligentTexture2D>(device, *asset.compressedDds, textureScale);

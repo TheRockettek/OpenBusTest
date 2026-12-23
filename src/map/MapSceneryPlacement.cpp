@@ -404,8 +404,15 @@ namespace {
 std::vector<MapSceneryPose> placeMapSplineAttachmentImpl(
     const MapSplineAttachment& attachment, const std::vector<MapSplinePlacement>& splines,
     int tileX, int tileY, const MapSplineChainResolver& chainResolver, bool firstPlacementOnly,
-    const MapSplineCantWidthResolver& cantWidth, const MapCoordinates& coordinates) {
+    const MapSplineCantWidthResolver& cantWidth, const MapCoordinates& coordinates,
+    bool* incompleteChain = nullptr, bool* hasRequestedRows = nullptr) {
     std::vector<MapSceneryPose> placements;
+    if (incompleteChain != nullptr) {
+        *incompleteChain = false;
+    }
+    if (hasRequestedRows != nullptr) {
+        *hasRequestedRows = false;
+    }
     if (!attachment.transformValid || attachment.splineIndex < 0 ||
         static_cast<std::size_t>(attachment.splineIndex) >= splines.size()) {
         return placements;
@@ -423,10 +430,20 @@ std::vector<MapSceneryPose> placeMapSplineAttachmentImpl(
     if (firstRowIndex >= rowCount) {
         return placements;
     }
+    if (hasRequestedRows != nullptr) {
+        *hasRequestedRows = true;
+    }
 
     const double ownerChainOffset = owner.chainOffsetValid ? owner.chainOffset : 0.0;
+    const double lastRequestedDistance =
+        attachment.offset[2] + static_cast<double>(rowCount - 1) * interval - ownerChainOffset;
     MapSplinePlacementReference current{owner, tileX, tileY};
     double accumulatedLength = 0.0;
+    const auto reportInterruptedChain = [&] {
+        if (incompleteChain != nullptr && lastRequestedDistance > accumulatedLength + 1.0e-6) {
+            *incompleteChain = true;
+        }
+    };
     bool backwards = false;
     std::unordered_set<int> visited;
     visited.insert(owner.splineId);
@@ -499,11 +516,16 @@ std::vector<MapSceneryPose> placeMapSplineAttachmentImpl(
 
         accumulatedLength += spline.length;
         const int nextId = backwards ? spline.previousSplineId : spline.nextSplineId;
-        if (nextId == 0 || visited.contains(nextId) || !chainResolver) {
+        if (nextId == 0) {
+            break;
+        }
+        if (visited.contains(nextId) || !chainResolver) {
+            reportInterruptedChain();
             break;
         }
         const std::optional<MapSplinePlacementReference> next = chainResolver(nextId);
-        if (!next.has_value()) {
+        if (!next.has_value() || !next->placement.geometryValid || next->placement.length <= 0.0) {
+            reportInterruptedChain();
             break;
         }
         if (next->placement.previousSplineId == spline.splineId) {
@@ -511,6 +533,11 @@ std::vector<MapSceneryPose> placeMapSplineAttachmentImpl(
         } else if (next->placement.nextSplineId == spline.splineId) {
             backwards = true;
         } else {
+            reportInterruptedChain();
+            break;
+        }
+        if (segmentCount + 1 == 100000) {
+            reportInterruptedChain();
             break;
         }
         visited.insert(nextId);
@@ -544,9 +571,11 @@ std::vector<MapSceneryPose> placeMapSplineAttachment(const MapSplineAttachment& 
 std::vector<MapSceneryPose> placeMapSplineAttachment(
     const MapSplineAttachment& attachment, const std::vector<MapSplinePlacement>& sourceTileSplines,
     int tileX, int tileY, const MapSplineChainResolver& chainResolver,
-    const MapSplineCantWidthResolver& cantWidth, const MapCoordinates& coordinates) {
+    const MapSplineCantWidthResolver& cantWidth, const MapCoordinates& coordinates,
+    bool* incompleteChain, bool* hasRequestedRows) {
     return placeMapSplineAttachmentImpl(attachment, sourceTileSplines, tileX, tileY, chainResolver,
-                                        false, cantWidth, coordinates);
+                                        false, cantWidth, coordinates, incompleteChain,
+                                        hasRequestedRows);
 }
 
 std::optional<MapSceneryPose>

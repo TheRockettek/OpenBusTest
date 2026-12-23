@@ -6,6 +6,7 @@
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <vector>
 
 namespace gli {
 class texture;
@@ -18,6 +19,8 @@ struct ITextureView;
 } // namespace Diligent
 
 namespace openbus::rendering {
+
+struct TextureAsset;
 
 class DiligentTextureCreationError final : public std::runtime_error {
   public:
@@ -33,6 +36,14 @@ void validateTextureScale(double scale);
                                                            bool generateMipmaps,
                                                            std::size_t availableBytes);
 Image downsampleTextureMip(const Image& source);
+
+struct PreparedRgbaMipChain {
+    std::shared_ptr<const Image> source;
+    std::vector<Image> levels;
+};
+
+// CPU-only. The source must remain immutable for the lifetime of the returned chain.
+[[nodiscard]] PreparedRgbaMipChain prepareRgbaMipChain(std::shared_ptr<const Image> source);
 } // namespace diligent_detail
 
 // Immutable Diligent 2D textures uploaded from decoded RGBA8 images or BC1-BC7
@@ -42,6 +53,9 @@ class DiligentTexture2D {
   public:
     DiligentTexture2D(Diligent::IRenderDevice& device, const Image& image,
                       bool generateMipmaps = false, double textureScale = 1.0);
+    // Uploads a CPU-prepared full-scale mip chain; allocation retries may use a lower scale.
+    DiligentTexture2D(Diligent::IRenderDevice& device,
+                      const diligent_detail::PreparedRgbaMipChain& prepared);
     DiligentTexture2D(Diligent::IRenderDevice& device, const CompressedDds& image,
                       double textureScale = 1.0);
     DiligentTexture2D(Diligent::IRenderDevice& device, const gli::texture& image,
@@ -57,6 +71,11 @@ class DiligentTexture2D {
                                                                  const std::filesystem::path& path,
                                                                  bool generateMipmaps = false,
                                                                  double textureScale = 1.0);
+    // Uploads an already decoded asset on the render thread, preserving authored DDS mip chains.
+    [[nodiscard]] static std::unique_ptr<DiligentTexture2D>
+    upload(Diligent::IRenderDevice& device, const TextureAsset& asset,
+           const std::filesystem::path& sourcePath, bool generateMipmaps = false,
+           double textureScale = 1.0);
 
     [[nodiscard]] Diligent::ITextureView& shaderResourceView() const;
     [[nodiscard]] std::size_t estimatedGpuBytes() const noexcept;

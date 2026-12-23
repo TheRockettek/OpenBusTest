@@ -12,6 +12,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,14 @@ struct IRenderDevice;
 namespace openbus::rendering {
 
 class DiligentTexture2D;
+struct TextureAsset;
+
+struct DiligentMapPreparedTextures {
+    std::unordered_map<std::filesystem::path, std::shared_ptr<const TextureAsset>> textures;
+    std::unordered_map<std::filesystem::path,
+                       std::array<std::filesystem::path, map_detail::treeSeasonDirectories.size()>>
+        seasonalPaths;
+};
 
 enum class DiligentMapRoadPass : std::uint8_t {
     Opaque,
@@ -78,6 +87,13 @@ struct DiligentMapTerrainLayerSource {
     std::filesystem::path nightMapPath;
 };
 
+// Performs file I/O and decoding without accessing the graphics device. If the
+// retained-data budget is exceeded, omitted paths are loaded during upload.
+[[nodiscard]] DiligentMapPreparedTextures
+prepareDiligentMapTileTextures(std::span<const DiligentMapTerrainLayerSource> layers,
+                               const DiligentMapWaterSource& water,
+                               std::span<const openbus::map::RoadMeshGeometry> roads);
+
 struct DiligentMapMeshBatch {
     int tileX = 0;
     int tileY = 0;
@@ -131,7 +147,8 @@ class DiligentMapTileAsset final {
                          const openbus::map::MapWaterMesh* water,
                          DiligentMapWaterSource waterSource,
                          std::span<const DiligentMapRoadSource> roads, bool generateMipmaps = false,
-                         double textureScale = 1.0);
+                         double textureScale = 1.0,
+                         const DiligentMapPreparedTextures* preparedTextures = nullptr);
     ~DiligentMapTileAsset();
     DiligentMapTileAsset(const DiligentMapTileAsset&) = delete;
     DiligentMapTileAsset& operator=(const DiligentMapTileAsset&) = delete;

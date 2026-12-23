@@ -21,6 +21,7 @@
 #include "app/vehicle/DiligentVehicleBridge.h"
 #include "app/vehicle/DiligentVehicleSceneBridge.h"
 #include "render/diligent/DiligentMapTileAsset.h"
+#include <Graphics/GraphicsEngine/interface/DeviceContext.h>
 #endif
 
 #include <algorithm>
@@ -160,6 +161,80 @@ double RenderLoop::consumeBenchmarkGpuFrameTimeMilliseconds() {
     return diligentRenderer->consumeGpuFrameTimeMilliseconds();
 #else
     throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+bool RenderLoop::tryBeginAsyncBenchmarkGpuFrameTiming(std::size_t tag) {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    if (diligentRenderer->isSuspended()) {
+        return false;
+    }
+    return diligentRenderer->tryBeginAsyncGpuFrameTiming(tag, true);
+#else
+    (void)tag;
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+bool RenderLoop::finishAsyncBenchmarkGpuFrameTiming() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    return diligentRenderer->finishAsyncGpuFrameTiming();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+std::vector<std::pair<std::size_t, double>> RenderLoop::collectAsyncBenchmarkGpuFrameTimings() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    return diligentRenderer->collectAsyncGpuFrameTimings();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+std::size_t RenderLoop::pendingAsyncBenchmarkGpuFrameTimings() const {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    const auto* diligentRenderer =
+        dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark timing requires the Diligent frame renderer");
+    }
+    return diligentRenderer->pendingAsyncGpuFrameTimings();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+RenderBenchmarkCommandCounts RenderLoop::benchmarkCommandCounts() const {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    const auto* diligentRenderer =
+        dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU benchmark counters require the Diligent frame renderer");
+    }
+    const auto& counts = diligentRenderer->immediateContext().GetStats().CommandCounters;
+    return {{counts.Draw, counts.DrawIndexed, counts.DrawIndirect, counts.DrawIndexedIndirect,
+             counts.MultiDraw, counts.MultiDrawIndexed, counts.DrawMesh, counts.DrawMeshIndirect},
+            counts.SetPipelineState,
+            counts.CommitShaderResources,
+            counts.SetVertexBuffers};
+#else
+    throw std::logic_error("Diligent GPU benchmark counters are not available in this build");
 #endif
 }
 

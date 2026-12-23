@@ -7,6 +7,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <vector>
@@ -24,6 +25,11 @@ struct WheelStaticContactSettings {
 struct BusCollisionEvent {
     std::array<double, 3> position;
     double energy = 0.0;
+};
+
+struct BusCollisionBounds {
+    std::array<double, 3> minimum;
+    std::array<double, 3> maximum;
 };
 
 struct BusPassengerMassPoint {
@@ -77,6 +83,13 @@ class BusSimulation {
     static void updateTogether(BusSimulation& first, const BusStepInput& firstInput,
                                BusSimulation& second, const BusStepInput& secondInput,
                                double elapsedSeconds);
+    // Called on the simulation thread immediately before each fixed step. Returning false
+    // discards accumulated time and prevents either section of a paired step from advancing.
+    // The guard must not recursively step or alter the timing or lifetime of either simulation.
+    // Single-bus stepping in a shared world is rejected while any bus in that world is guarded.
+    void setStepGuard(std::function<bool()> guard);
+    // Reports whether the most recent attempted step was denied or its guard threw.
+    bool isStepBlocked() const;
     static ArticulatedBusCoupling coupleRearSection(BusSimulation& front, BusSimulation& rear);
     void setFrozen(bool frozen);
     bool isFrozen() const;
@@ -99,6 +112,11 @@ class BusSimulation {
     std::optional<double> heightAbovePoint(double x, double y, double z,
                                            double modelOffsetZ = 0.0) const;
     ChassisCollisionBox chassisCollisionBox() const;
+    // Current ODE chassis and wheel geometry bounds in world coordinates, on the simulation
+    // thread. Other articulated sections must be queried separately. These bounds do not cover
+    // movement during the next step and cannot establish collision readiness by themselves.
+    // Returns empty only when this section has no collision geometry; invalid bounds throw.
+    std::optional<BusCollisionBounds> currentCollisionBounds() const;
     BodyPose wheelPose(std::size_t index) const;
     BodyPose wheelMountPose(std::size_t index) const;
     double wheelSteeringAngle(std::size_t index) const;
@@ -122,6 +140,8 @@ class BusSimulation {
 
   private:
     static void validatePair(const BusSimulation& first, const BusSimulation& second);
+    static bool tryStepTogether(BusSimulation& first, const BusStepInput& firstInput,
+                                BusSimulation& second, const BusStepInput& secondInput);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

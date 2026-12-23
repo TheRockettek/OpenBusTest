@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -20,6 +21,9 @@
 namespace openbus::rendering {
 namespace {
 
+static_assert(sizeof(float) == sizeof(std::uint32_t) && std::numeric_limits<float>::is_iec559,
+              "O3D parsing requires IEEE-754 binary32 floats");
+
 constexpr std::uint8_t VertexList = 0x17;
 constexpr std::uint8_t TriangleList = 0x49;
 constexpr std::uint8_t MaterialList = 0x26;
@@ -32,6 +36,12 @@ class Reader {
 
     std::size_t remaining() const {
         return data_.size() - offset_;
+    }
+
+    void requireRecords(std::size_t count, std::size_t minimumBytes) const {
+        if (count > remaining() / minimumBytes) {
+            throw std::runtime_error("O3D record count exceeds remaining file data");
+        }
     }
 
     std::uint8_t u8() {
@@ -256,6 +266,30 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
     }
     std::vector<std::uint8_t> data((std::istreambuf_iterator<char>(input)),
                                    std::istreambuf_iterator<char>());
+    return parseBytes(std::move(data));
+}
+
+std::shared_ptr<ParsedObj> O3DLoader::parseBytes(std::vector<std::uint8_t> data) {
+    return parseBytesImpl(std::move(data), nullptr);
+}
+
+std::shared_ptr<ParsedObj> O3DLoader::parseBytesForVehicleCache(std::vector<std::uint8_t> data,
+                                                                std::string& diagnostic) {
+    diagnostic.clear();
+    return parseBytesImpl(std::move(data), &diagnostic);
+}
+
+std::shared_ptr<ParsedObj> O3DLoader::parseBytesImpl(std::vector<std::uint8_t> data,
+                                                     std::string* cacheDiagnostic) {
+    constexpr std::size_t cacheMaxVertices = 100'000;
+    constexpr std::size_t cacheMaxTriangles = 100'000;
+    constexpr std::size_t cacheMaxMaterials = 1'024;
+    constexpr std::size_t cacheMaxBones = 4'096;
+    constexpr std::size_t cacheMaxWeights = 250'000;
+    if (cacheDiagnostic != nullptr && data.size() > vehicleCacheMaxSourceBytes) {
+        *cacheDiagnostic = "source exceeds cache parsing byte limit";
+        return {};
+    }
     if (data.size() < 3) {
         return {};
     }
@@ -277,10 +311,45 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
         }
 
         auto result = std::make_shared<ParsedObj>();
+        unsigned seenCacheSections = 0;
+        std::size_t cacheWeights = 0;
         while (reader.remaining() > 0) {
-            switch (reader.u8()) {
+            const std::uint8_t section = reader.u8();
+            if (cacheDiagnostic != nullptr) {
+                unsigned flag = 0;
+                switch (section) {
+                case VertexList:
+                    flag = 1U;
+                    break;
+                case TriangleList:
+                    flag = 2U;
+                    break;
+                case MaterialList:
+                    flag = 4U;
+                    break;
+                case BoneList:
+                    flag = 8U;
+                    break;
+                case Transform:
+                    flag = 16U;
+                    break;
+                default:
+                    break;
+                }
+                if ((seenCacheSections & flag) != 0) {
+                    *cacheDiagnostic = "repeated O3D section exceeds cache parsing limits";
+                    return {};
+                }
+                seenCacheSections |= flag;
+            }
+            switch (section) {
             case VertexList: {
                 const std::uint32_t count = readCount(reader, longHeader);
+                reader.requireRecords(count, 32);
+                if (cacheDiagnostic != nullptr && count > cacheMaxVertices) {
+                    *cacheDiagnostic = "vertex count exceeds cache parsing limit";
+                    return {};
+                }
                 if (longHeader && vertexDecodeState.enabled) {
                     vertexDecodeState.vertexCount = static_cast<std::uint16_t>(count % 65000u);
                 }
@@ -288,9 +357,21 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
                 result->normals.reserve(count);
                 result->texCoords.reserve(count);
                 for (std::uint32_t index = 0; index < count; ++index) {
-                    float x = reader.f32();
-                    float y = reader.f32();
-                    float z = reader.f32();
+                    const std::uint32_t xBits = reader.u32();
+                    const std::uint32_t yBits = reader.u32();
+                    const std::uint32_t zBits = reader.u32();
+                    constexpr std::uint32_t exponentMask = 0x7f800000U;
+                    if (vertexDecodeState.enabled && ((xBits & exponentMask) == exponentMask ||
+                                                      (yBits & exponentMask) == exponentMask ||
+                                                      (zBits & exponentMask) == exponentMask)) {
+                        if (cacheDiagnostic != nullptr) {
+                            *cacheDiagnostic = "non-finite O3D position cannot be decoded";
+                        }
+                        return {};
+                    }
+                    float x = std::bit_cast<float>(xBits);
+                    float y = std::bit_cast<float>(yBits);
+                    float z = std::bit_cast<float>(zBits);
                     float normalX = reader.f32();
                     float normalY = reader.f32();
                     float normalZ = reader.f32();
@@ -306,6 +387,11 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
             }
             case TriangleList: {
                 const std::uint32_t count = readCount(reader, longHeader);
+                reader.requireRecords(count, longTriangleIndices ? 14 : 8);
+                if (cacheDiagnostic != nullptr && count > cacheMaxTriangles) {
+                    *cacheDiagnostic = "triangle count exceeds cache parsing limit";
+                    return {};
+                }
                 result->triangles.reserve(count);
                 for (std::uint32_t index = 0; index < count; ++index) {
                     const auto readIndex = [&] {
@@ -329,6 +415,11 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
             }
             case MaterialList: {
                 const std::uint16_t count = reader.u16();
+                reader.requireRecords(count, 45);
+                if (cacheDiagnostic != nullptr && count > cacheMaxMaterials) {
+                    *cacheDiagnostic = "material count exceeds cache parsing limit";
+                    return {};
+                }
                 for (std::uint16_t index = 0; index < count; ++index) {
                     ObjMaterial material;
                     material.materialIndex = index;
@@ -344,11 +435,24 @@ std::shared_ptr<ParsedObj> O3DLoader::parse(const std::filesystem::path& path) {
             }
             case BoneList: {
                 const std::uint16_t count = reader.u16();
+                reader.requireRecords(count, 3);
+                if (cacheDiagnostic != nullptr && count > cacheMaxBones) {
+                    *cacheDiagnostic = "bone count exceeds cache parsing limit";
+                    return {};
+                }
                 result->bones.reserve(result->bones.size() + count);
                 for (std::uint16_t index = 0; index < count; ++index) {
                     ObjBone bone;
                     bone.name = reader.string();
                     const std::uint16_t weights = reader.u16();
+                    reader.requireRecords(weights, longTriangleIndices ? 8 : 6);
+                    if (cacheDiagnostic != nullptr) {
+                        if (weights > cacheMaxWeights - cacheWeights) {
+                            *cacheDiagnostic = "bone weights exceed cache parsing limit";
+                            return {};
+                        }
+                        cacheWeights += weights;
+                    }
                     bone.weights.reserve(weights);
                     for (std::uint16_t weight = 0; weight < weights; ++weight) {
                         const std::uint32_t sourceIndex =

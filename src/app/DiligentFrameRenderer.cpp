@@ -192,6 +192,17 @@ struct DiligentFrameRenderer::Impl {
     Diligent::RefCntAutoPtr<Diligent::IQuery> benchmarkDurationQuery;
     bool benchmarkDurationQueryActive = false;
     bool benchmarkDurationQueryPending = false;
+    struct AsyncDurationSlot {
+        Diligent::RefCntAutoPtr<Diligent::IQuery> query;
+        std::size_t tag = 0;
+        bool pending = false;
+        bool discard = false;
+    };
+    std::array<AsyncDurationSlot, 64> asyncDurationSlots;
+    std::optional<std::size_t> activeAsyncDurationSlot;
+    bool endAsyncDurationBeforePresent = false;
+    bool lastAsyncDurationCancelled = false;
+    std::size_t nextAsyncDurationSlot = 0;
     DiligentMultisamplingSelection multisamplingSelection;
     std::unique_ptr<DiligentTexture2D> fallbackTexture;
     DiligentSceneFrame scene;
@@ -581,7 +592,8 @@ void DiligentFrameRenderer::beginGpuFrameTiming() {
     if (!supportsGpuFrameTiming()) {
         throw std::runtime_error("Diligent duration queries are unavailable on this device");
     }
-    if (impl_->benchmarkDurationQueryActive || impl_->benchmarkDurationQueryPending) {
+    if (impl_->benchmarkDurationQueryActive || impl_->benchmarkDurationQueryPending ||
+        impl_->activeAsyncDurationSlot || pendingAsyncGpuFrameTimings() != 0) {
         throw std::logic_error("A Diligent GPU frame-timing query is already active or pending");
     }
     if (!impl_->benchmarkDurationQuery) {
@@ -618,6 +630,101 @@ double DiligentFrameRenderer::consumeGpuFrameTimeMilliseconds() {
     }
     impl_->benchmarkDurationQueryPending = false;
     return static_cast<double>(result.Duration) * 1000.0 / static_cast<double>(result.Frequency);
+}
+
+bool DiligentFrameRenderer::tryBeginAsyncGpuFrameTiming(std::size_t tag, bool endBeforePresent) {
+    if (!supportsGpuFrameTiming()) {
+        throw std::runtime_error("Diligent duration queries are unavailable on this device");
+    }
+    if (impl_->benchmarkDurationQueryActive || impl_->benchmarkDurationQueryPending ||
+        impl_->activeAsyncDurationSlot) {
+        throw std::logic_error("A Diligent GPU frame-timing query is already active or pending");
+    }
+    auto& slots = impl_->asyncDurationSlots;
+    for (std::size_t offset = 0; offset < slots.size(); ++offset) {
+        const std::size_t index = (impl_->nextAsyncDurationSlot + offset) % slots.size();
+        auto& slot = slots[index];
+        if (slot.pending) {
+            continue;
+        }
+        if (!slot.query) {
+            const Diligent::QueryDesc description{Diligent::QUERY_TYPE_DURATION};
+            device().CreateQuery(description, &slot.query);
+            if (!slot.query) {
+                throw std::runtime_error("Could not create a Diligent GPU duration query");
+            }
+        }
+        slot.tag = tag;
+        slot.discard = false;
+        impl_->lastAsyncDurationCancelled = false;
+        immediateContext().BeginQuery(slot.query);
+        impl_->activeAsyncDurationSlot = index;
+        impl_->endAsyncDurationBeforePresent = endBeforePresent;
+        impl_->nextAsyncDurationSlot = (index + 1) % slots.size();
+        return true;
+    }
+    return false;
+}
+
+void DiligentFrameRenderer::endAsyncGpuFrameTiming() {
+    if (!impl_->activeAsyncDurationSlot) {
+        throw std::logic_error("No asynchronous Diligent GPU frame-timing query is active");
+    }
+    auto& slot = impl_->asyncDurationSlots[*impl_->activeAsyncDurationSlot];
+    immediateContext().EndQuery(slot.query);
+    slot.pending = true;
+    impl_->activeAsyncDurationSlot.reset();
+    impl_->endAsyncDurationBeforePresent = false;
+}
+
+bool DiligentFrameRenderer::cancelAsyncGpuFrameTiming() noexcept {
+    if (!impl_ || !impl_->activeAsyncDurationSlot) {
+        return false;
+    }
+    auto& slot = impl_->asyncDurationSlots[*impl_->activeAsyncDurationSlot];
+    immediateContext().EndQuery(slot.query);
+    slot.pending = true;
+    slot.discard = true;
+    impl_->lastAsyncDurationCancelled = true;
+    impl_->activeAsyncDurationSlot.reset();
+    impl_->endAsyncDurationBeforePresent = false;
+    immediateContext().Flush();
+    return true;
+}
+
+bool DiligentFrameRenderer::finishAsyncGpuFrameTiming() noexcept {
+    cancelAsyncGpuFrameTiming();
+    return !impl_->lastAsyncDurationCancelled;
+}
+
+std::vector<std::pair<std::size_t, double>> DiligentFrameRenderer::collectAsyncGpuFrameTimings() {
+    std::vector<std::pair<std::size_t, double>> samples;
+    for (auto& slot : impl_->asyncDurationSlots) {
+        if (!slot.pending) {
+            continue;
+        }
+        Diligent::QueryDataDuration result{};
+        if (!slot.query->GetData(&result, sizeof(result), true)) {
+            continue;
+        }
+        slot.pending = false;
+        if (slot.discard) {
+            slot.discard = false;
+            continue;
+        }
+        if (result.Frequency == 0) {
+            throw std::runtime_error("Diligent GPU duration query returned a zero frequency");
+        }
+        samples.emplace_back(slot.tag, static_cast<double>(result.Duration) * 1000.0 /
+                                           static_cast<double>(result.Frequency));
+    }
+    return samples;
+}
+
+std::size_t DiligentFrameRenderer::pendingAsyncGpuFrameTimings() const noexcept {
+    return static_cast<std::size_t>(std::count_if(impl_->asyncDurationSlots.begin(),
+                                                  impl_->asyncDurationSlots.end(),
+                                                  [](const auto& slot) { return slot.pending; }));
 }
 
 Diligent::Uint32 DiligentFrameRenderer::maximumAnisotropy() const noexcept {
@@ -1398,6 +1505,10 @@ std::uint64_t DiligentFrameRenderer::sceneryTextureQualityRevision() const noexc
 
 bool DiligentFrameRenderer::hasIncompleteSceneryResources() const noexcept {
     return impl_->sceneryAssets.hasIncompleteResources();
+}
+
+bool DiligentFrameRenderer::hasRetryableSceneryResources() const noexcept {
+    return impl_->sceneryAssets.hasRetryableResources();
 }
 
 std::size_t DiligentFrameRenderer::retainSceneryAssets(
@@ -2752,6 +2863,7 @@ void DiligentFrameRenderer::abortFrame() noexcept {
     if (!impl_) {
         return;
     }
+    cancelAsyncGpuFrameTiming();
     if (!impl_->sceneActive) {
         cancelUiFrame();
         return;
@@ -2785,6 +2897,7 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
                                      std::optional<openbus::rendering::PaniniProjection> panini) {
     openbus::rendering::TraceScope frameTrace("render", "DiligentFrameRenderer::endFrame");
     impl_->requireActiveScene("Frame completion");
+    std::optional<std::size_t> completedAsyncSlot;
     try {
         Diligent::IDeviceContext& context = impl_->frame.immediateContext();
         openbus::rendering::TraceScope composeTrace("render",
@@ -2807,6 +2920,10 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
             captureTrace.finish();
         }
         impl_->scene.completeFrame();
+        if (impl_->activeAsyncDurationSlot && impl_->endAsyncDurationBeforePresent) {
+            completedAsyncSlot = impl_->activeAsyncDurationSlot;
+            endAsyncGpuFrameTiming();
+        }
         openbus::rendering::TraceScope presentTrace("render",
                                                     "DiligentFrameRenderer::endFrame.present");
         impl_->frame.present();
@@ -2817,6 +2934,10 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
         }
         presentTrace.finish();
     } catch (...) {
+        if (completedAsyncSlot) {
+            impl_->asyncDurationSlots[*completedAsyncSlot].discard = true;
+            impl_->lastAsyncDurationCancelled = true;
+        }
         abortFrame();
         throw;
     }

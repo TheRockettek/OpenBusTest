@@ -208,10 +208,12 @@ class DiligentSceneryAsset final {
   public:
     using TextureProvider = std::function<std::shared_ptr<DiligentTexture2D>(
         const std::filesystem::path&, const Image&)>;
+    using MeshProvider =
+        std::function<std::shared_ptr<DiligentTexturedMesh>(const std::vector<ModelVertex>&)>;
 
     DiligentSceneryAsset(Diligent::IRenderDevice& device, const PreparedSceneryAsset& prepared,
                          bool generateMipmaps = false, double textureScale = 1.0,
-                         TextureProvider textureProvider = {});
+                         TextureProvider textureProvider = {}, MeshProvider meshProvider = {});
 
     [[nodiscard]] std::span<const DiligentSceneryBatch> batches() const noexcept;
     [[nodiscard]] std::span<const DiligentSceneryTreeBatch> trees() const noexcept;

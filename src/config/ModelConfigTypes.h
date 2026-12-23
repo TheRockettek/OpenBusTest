@@ -232,6 +232,11 @@ inline bool modelPartInheritsAnimationParent(bool fixed, const std::string& anim
     return !fixed && !animationParent.empty();
 }
 
+struct ModelMeshDiagnosticContext {
+    std::size_t diagnosticIndex = 0;
+    int lodIndex = -1;
+};
+
 struct ModelConfig {
     std::vector<ModelPart> parts;
     std::vector<ModelInteriorLight> interiorLights;
@@ -257,4 +262,5 @@ struct ModelConfig {
     bool absoluteHeight = false;
     bool helpArrow = false;
     ConfigurationDiagnostics diagnostics;
+    std::vector<ModelMeshDiagnosticContext> meshDiagnosticContexts;
 };

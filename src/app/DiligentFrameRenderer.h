@@ -36,6 +36,7 @@
 #include <string_view>
 #include <unordered_map>
 #include <utility>
+#include <vector>
 
 struct GLFWwindow;
 class Variables;
@@ -107,6 +108,15 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void beginGpuFrameTiming();
     void endGpuFrameTiming();
     [[nodiscard]] double consumeGpuFrameTimeMilliseconds();
+    // With endBeforePresent, endFrame closes the query before presenting; otherwise the caller
+    // must close it. Collection never waits for GPU completion.
+    [[nodiscard]] bool tryBeginAsyncGpuFrameTiming(std::size_t tag, bool endBeforePresent = false);
+    void endAsyncGpuFrameTiming();
+    // Close an unfinished query without reporting its sample; return whether one was active.
+    bool cancelAsyncGpuFrameTiming() noexcept;
+    [[nodiscard]] bool finishAsyncGpuFrameTiming() noexcept;
+    [[nodiscard]] std::vector<std::pair<std::size_t, double>> collectAsyncGpuFrameTimings();
+    [[nodiscard]] std::size_t pendingAsyncGpuFrameTimings() const noexcept;
     [[nodiscard]] Diligent::ITextureView& fallbackTexture() const;
     [[nodiscard]] Diligent::Uint32 maximumAnisotropy() const noexcept;
     // Reconfiguration is outside scene submission; a changed configuration invalidates prior
@@ -211,6 +221,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     [[nodiscard]] std::size_t residentSceneryTextureBytes() const noexcept;
     [[nodiscard]] std::uint64_t sceneryTextureQualityRevision() const noexcept;
     [[nodiscard]] bool hasIncompleteSceneryResources() const noexcept;
+    [[nodiscard]] bool hasRetryableSceneryResources() const noexcept;
     // Evicts scenery assets/textures not needed by the next streamed scene window.
     // Call outside scene submission and do not retain returned asset pointers across this call.
     std::size_t retainSceneryAssets(
@@ -449,13 +460,14 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
         openbus::rendering::TraceScope frameTrace("render", "DiligentFrameRenderer::renderFrame");
         openbus::rendering::TraceScope beginTrace("render",
                                                   "DiligentFrameRenderer::renderFrame.begin");
-        if (!beginFrame(history, frameId, timestampSeconds, camera, displayWidth, displayHeight,
-                        environment,
-                        debugView == DiligentDebugView::None && panini ? &*panini : nullptr)) {
-            return false;
-        }
-        beginTrace.finish();
         try {
+            if (!beginFrame(history, frameId, timestampSeconds, camera, displayWidth, displayHeight,
+                            environment,
+                            debugView == DiligentDebugView::None && panini ? &*panini : nullptr)) {
+                abortFrame();
+                return false;
+            }
+            beginTrace.finish();
             openbus::rendering::TraceScope sceneTrace(
                 "render", "DiligentFrameRenderer::renderFrame.sceneCallback");
             std::forward<DrawScene>(drawScene)(*this);

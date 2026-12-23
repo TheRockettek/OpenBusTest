@@ -122,6 +122,29 @@ untagged objects and map traffic-path data remain available. The limit defaults 
 Scenery resources are requested from the player's tile outward and published incrementally to
 avoid concentrating a whole window's GPU uploads into one frame. A smaller radius can reduce
 streaming and texture-memory pressure further.
+`OPENBUS_STAGED_SCENERY_UPLOADS=1` experimentally uploads at most one uncached asset texture or
+one distinct mesh per publication call before publishing its complete scenery asset; cached
+textures and repeated meshes are reused without waiting. It is off by default and can delay visible scenery;
+collision streaming is unchanged. Quality-driven replacements retain the old asset until the new
+one is ready. If its textures cannot fit at the requested quality alongside the old resources, the
+old asset remains visible and the replacement is retried when texture memory is released, a
+needed shared texture becomes available, or quality changes. The same rule applies to seasonal
+textures. Replacement can remain deferred indefinitely if the old and new textures cannot fit
+together; reduce texture quality or make more texture memory available. One additional prepared asset can
+remain in staging while workers continue preparing others. Individual texture or mesh uploads
+and final asset construction can still exceed the time budget. On BRT Berlin, staged and
+unstaged captures differed with directional shadows enabled
+after 2,000 render-only settling frames; repeat controls matched. They matched with directional
+shadows disabled and after 8,000 settling frames with shadows enabled. The cause of the
+intermediate difference is not established.
+With staged uploads enabled, `OPENBUS_ASYNC_SCENERY_MIPS=1` additionally prepares full-scale
+RGBA mip chains on a worker for source images of at least 1 MiB, with at most one preparation in
+flight and a 128 MiB source-plus-mip limit. Smaller images, other texture scales, oversized chains,
+seasonal textures and quality-driven replacements use the existing render-thread preparation.
+GPU creation remains on the render thread; this experimental option can delay scenery and does
+not change collision streaming. Warmed captures have shown small, reproducible pixel differences
+with the option enabled. They disappeared with directional shadows disabled, and after additional
+render-only settling with shadows enabled, but their underlying cause is not yet established.
 When retained scenery resources are still queued or being published, the in-game HUD shows the
 remaining scenery asset and seasonal-texture count in the bottom-right corner; the indicator
 disappears when the active window has no remaining work.
@@ -391,6 +414,13 @@ schedules CPU-side terrain, water, and layer preparation with at most four concu
 Diligent resource creation/uploads on the calling thread. Call it regularly while streaming. Worker
 failures are rethrown at publication, and results outside the latest requested window are discarded
 before GPU upload.
+`OPENBUS_ASYNC_TILE_TEXTURES=1` experimentally prepares file-backed terrain, water and road
+textures on the tile worker, including compressed DDS mip chains. It is off by default. Each
+prepared tile retains at most 64 MiB of texture data; additional textures use the existing
+render-thread loading path with a warning. Texture decoding is serialized across tile workers;
+one texture may temporarily require the loader's larger decode buffers. GPU uploads, scaling and
+mip generation still occur on the render thread, so one driver call can exceed the publication
+budget. This setting does not change scenery-asset publication or collision streaming.
 `DiligentFrameRenderer` owns this handoff and the production frame loop requests, publishes, and
 draws the active tile window. Callers remain responsible for selecting the appropriate road pass. Road sources can
 upload either decoded images or resolved texture paths. `drawWater` sorts active water
@@ -432,6 +462,10 @@ per view and reuse them across those passes. Plans are rebuilt after view or mat
 `OPENBUS_SHARED_VEHICLE_BUFFERS=1` enables experimental shared vertex buffers for vehicle batches.
 Each batch keeps its own draw, material, transform, and ordering; this reduces buffer allocations,
 not draw calls. The default is off.
+`OPENBUS_VEHICLE_TRANSFORM_PALETTE=1` enables an experimental Vulkan-only path that combines
+compatible adjacent opaque vehicle parts in pairs. Incompatible, transparent and special-pass
+draws retain their original path and order. The default is off; the added geometry allocations and
+real-world performance have not yet been validated across vehicles and maps.
 `OPENBUS_MIRROR_SCENERY_INSTANCING=1` enables experimental instancing of compatible adjacent
 opaque scenery in mirror views; incompatible and transparent placements use the normal path.
 It is off by default. `OPENBUS_MIRROR_SCENERY_INSTANCING_DIAGNOSTICS=1` logs the number of

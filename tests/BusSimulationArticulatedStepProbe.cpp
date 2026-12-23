@@ -78,6 +78,12 @@ int main() {
     const BusConfiguration configuration = articulatedSectionConfiguration();
     BusSimulation front(world, configuration, VehiclePlacement{{0.0, 0.0, 0.0}, 0.0});
     BusSimulation rear(world, configuration, VehiclePlacement{{30.0, 0.0, 0.0}, 0.0});
+    const auto frontBounds = front.currentCollisionBounds();
+    const auto rearBounds = rear.currentCollisionBounds();
+    if (!frontBounds || !rearBounds || frontBounds->maximum[0] >= rearBounds->minimum[0]) {
+        std::cerr << "Articulated sections did not retain separate current collision bounds\n";
+        return 1;
+    }
 
     BusConfiguration trailerConfiguration = configuration;
     trailerConfiguration.axles.resize(1);
@@ -126,6 +132,70 @@ int main() {
         std::abs(front.simulationTime() - 4.0 / 60.0) > 1.0e-9 ||
         std::abs(rear.simulationTime() - 4.0 / 60.0) > 1.0e-9) {
         std::cerr << "Articulated update did not synchronize accumulated fixed steps\n";
+        return 1;
+    }
+    int rearChecks = 0;
+    rear.setStepGuard([&rearChecks] { return ++rearChecks == 1; });
+    bool singleStepRejected = false;
+    try {
+        front.update(1.0 / 60.0, 0.0);
+    } catch (const std::invalid_argument&) {
+        singleStepRejected = true;
+    }
+    bool directStepRejected = false;
+    try {
+        front.step(0.0);
+    } catch (const std::invalid_argument&) {
+        directStepRejected = true;
+    }
+    if (!singleStepRejected || !directStepRejected ||
+        std::abs(front.simulationTime() - 4.0 / 60.0) > 1.0e-9 ||
+        std::abs(rear.simulationTime() - 4.0 / 60.0) > 1.0e-9) {
+        std::cerr << "Single-bus stepping bypassed a guard in the shared world\n";
+        return 1;
+    }
+    BusSimulation::updateTogether(front, {}, rear, {}, 3.0 / 60.0);
+    if (rearChecks != 2 || front.lastStepCount() != 1 || rear.lastStepCount() != 1 ||
+        !front.isStepBlocked() || !rear.isStepBlocked() ||
+        std::abs(front.simulationTime() - 5.0 / 60.0) > 1.0e-9 ||
+        std::abs(rear.simulationTime() - 5.0 / 60.0) > 1.0e-9) {
+        std::cerr << "Rear guard did not stop both sections between fixed steps\n";
+        return 1;
+    }
+    BusSimulation::stepTogether(front, {}, rear, {});
+    if (!front.isStepBlocked() || !rear.isStepBlocked() ||
+        std::abs(front.simulationTime() - 5.0 / 60.0) > 1.0e-9 ||
+        std::abs(rear.simulationTime() - 5.0 / 60.0) > 1.0e-9) {
+        std::cerr << "Direct articulated step bypassed the rear guard\n";
+        return 1;
+    }
+    rear.setStepGuard({});
+    BusSimulation::updateTogether(front, {}, rear, {}, 0.0);
+    if (front.lastStepCount() != 0 || rear.lastStepCount() != 0) {
+        std::cerr << "Blocked articulated elapsed time was retained for catch-up\n";
+        return 1;
+    }
+    BusSimulation::updateTogether(front, {}, rear, {}, 1.0 / 60.0);
+    if (front.lastStepCount() != 1 || rear.lastStepCount() != 1 || front.isStepBlocked() ||
+        rear.isStepBlocked() || std::abs(front.simulationTime() - 6.0 / 60.0) > 1.0e-9 ||
+        std::abs(rear.simulationTime() - 6.0 / 60.0) > 1.0e-9) {
+        std::cerr << "Articulated guard did not resume both sections cleanly\n";
+        return 1;
+    }
+    rear.setStepGuard([]() -> bool { throw std::runtime_error("guard failed"); });
+    bool guardFailurePropagated = false;
+    try {
+        BusSimulation::updateTogether(front, {}, rear, {}, 1.0 / 60.0);
+    } catch (const std::runtime_error&) {
+        guardFailurePropagated = true;
+    }
+    rear.setStepGuard({});
+    BusSimulation::updateTogether(front, {}, rear, {}, 0.0);
+    if (!guardFailurePropagated || front.lastStepCount() != 0 || rear.lastStepCount() != 0 ||
+        !front.isStepBlocked() || !rear.isStepBlocked() ||
+        std::abs(front.simulationTime() - 6.0 / 60.0) > 1.0e-9 ||
+        std::abs(rear.simulationTime() - 6.0 / 60.0) > 1.0e-9) {
+        std::cerr << "Articulated guard failure did not discard both accumulators\n";
         return 1;
     }
     for (int step = 0; step < 240; ++step) {

@@ -2,9 +2,253 @@
 
 #include "app/vehicle/Vehicle.h"
 #include "app/vehicle/VehiclePartLoading.h"
-#include "app/vehicle/VehiclePartLoading.h"
+#include "assets/VehicleGeometryCache.h"
 #include "assets/VehicleMeshGeometry.h"
 #include "config/ScriptTextureLimits.h"
+#include "core/PersistentArtifactCache.h"
+
+#include <atomic>
+#include <chrono>
+#include <optional>
+#include <thread>
+
+namespace {
+
+struct GeometryCacheSettings {
+    bool enabled = false;
+    std::filesystem::path directory;
+    std::uint64_t budget = openbus::core::PersistentArtifactCache::defaultBudget;
+};
+
+void logGeometryCacheWarning(const std::string& message) {
+    static std::atomic<unsigned> count{0};
+    const unsigned index = count.fetch_add(1, std::memory_order_relaxed);
+    if (index < 20) {
+        gameLog.Warning(message);
+    } else if (index == 20) {
+        gameLog.Warning("Further vehicle geometry cache warnings suppressed");
+    }
+}
+
+const GeometryCacheSettings& geometryCacheSettings() {
+    static const GeometryCacheSettings settings = [] {
+        GeometryCacheSettings result;
+        const std::string enabled = openbus::environmentValue("OPENBUS_VEHICLE_RENDER_CACHE");
+        if (enabled.empty()) {
+            return result;
+        }
+        if (!parseEnabledFlag(enabled.c_str())) {
+            gameLog.Info("Vehicle geometry cache disabled by OPENBUS_VEHICLE_RENDER_CACHE");
+            return result;
+        }
+        const std::string budget = openbus::environmentValue("OPENBUS_VEHICLE_CACHE_BUDGET_BYTES");
+        if (!budget.empty()) {
+            const auto parsed =
+                std::from_chars(budget.data(), budget.data() + budget.size(), result.budget);
+            if (parsed.ec != std::errc{} || parsed.ptr != budget.data() + budget.size()) {
+                gameLog.Warning("Vehicle geometry cache disabled: invalid "
+                                "OPENBUS_VEHICLE_CACHE_BUDGET_BYTES");
+                return result;
+            }
+        }
+        if (result.budget == 0) {
+            gameLog.Info("Vehicle geometry cache disabled by zero budget");
+            return result;
+        }
+#ifdef _WIN32
+        const std::string root = openbus::environmentValue("LOCALAPPDATA");
+        if (!root.empty()) {
+            result.directory =
+                std::filesystem::path(root) / "OpenBus" / "Cache" / "VehicleGeometry";
+        }
+#elif defined(__APPLE__)
+        const std::string root = openbus::environmentValue("HOME");
+        if (!root.empty()) {
+            result.directory =
+                std::filesystem::path(root) / "Library" / "Caches" / "OpenBus" / "VehicleGeometry";
+        }
+#else
+        const std::string xdg = openbus::environmentValue("XDG_CACHE_HOME");
+        const std::string home = openbus::environmentValue("HOME");
+        if (!xdg.empty() && std::filesystem::path(xdg).is_absolute()) {
+            result.directory = std::filesystem::path(xdg) / "openbus" / "vehicle-geometry";
+        } else if (!home.empty()) {
+            result.directory =
+                std::filesystem::path(home) / ".cache" / "openbus" / "vehicle-geometry";
+        }
+#endif
+        if (result.directory.empty() || !result.directory.is_absolute()) {
+            gameLog.Warning("Vehicle geometry cache disabled: no absolute user-cache directory");
+            return result;
+        }
+        result.enabled = true;
+        gameLog.Info("Vehicle geometry cache: " + result.directory.string() +
+                     ", budget=" + std::to_string(result.budget) + " bytes");
+        return result;
+    }();
+    return settings;
+}
+
+std::atomic<std::size_t> geometryPublicationsBytes{0};
+constexpr std::size_t maxQueuedGeometryBytes = 128U * 1024 * 1024;
+
+struct GeometryPublication {
+    std::size_t reservation = 0;
+    openbus::rendering::VehicleGeometrySnapshot snapshot;
+    std::vector<openbus::rendering::ModelVertex> vertices;
+    ~GeometryPublication() {
+        geometryPublicationsBytes.fetch_sub(reservation, std::memory_order_relaxed);
+    }
+};
+
+std::vector<openbus::rendering::ModelVertex>
+tryPrepareCachedGeometry(AssetRequestManager& assets, const ParsedObj& model,
+                         const std::vector<const ObjTriangle*>& triangles) {
+    using namespace openbus::rendering;
+    TraceScope cacheTrace("vehicle_cache", "prepareGeometry");
+    const auto& settings = geometryCacheSettings();
+    if (!settings.enabled) {
+        return prepareVehicleMeshGeometry(model, triangles);
+    }
+    const auto start = std::chrono::steady_clock::now();
+    std::string reason;
+    auto snapshot = snapshotVehicleGeometry(model, triangles, reason);
+    if (!snapshot) {
+        logGeometryCacheWarning("Vehicle geometry cache bypass: " + reason);
+        return prepareVehicleMeshGeometry(model, triangles);
+    }
+    openbus::core::PersistentArtifactCache cache(settings.directory, settings.budget);
+    auto bytes = cache.read(snapshot->key, reason);
+    if (bytes) {
+        auto vertices = decodeVehicleGeometry(*bytes, snapshot->vertexCount, reason);
+        if (vertices) {
+            auto after = snapshotVehicleGeometry(model, triangles, reason);
+            if (after && after->key == snapshot->key) {
+                const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                                         std::chrono::steady_clock::now() - start)
+                                         .count();
+                gameLog.Debug("Vehicle geometry cache hit bytes=" + std::to_string(bytes->size()) +
+                              " us=" + std::to_string(elapsed));
+                return std::move(*vertices);
+            }
+            reason = "parsed geometry changed during cache lookup";
+        }
+    }
+    if (reason == "miss" || reason == "cache busy" || reason == "key collision") {
+        gameLog.Debug("Vehicle geometry cache source fallback: " + reason);
+    } else {
+        logGeometryCacheWarning("Vehicle geometry cache source fallback: " + reason);
+    }
+    auto vertices = prepareVehicleMeshGeometry(model, triangles);
+    const auto sourceElapsed = std::chrono::duration_cast<std::chrono::microseconds>(
+                                   std::chrono::steady_clock::now() - start)
+                                   .count();
+    gameLog.Debug("Vehicle geometry cache source bytes=" +
+                  std::to_string(vertices.size() * sizeof(ModelVertex)) +
+                  " us=" + std::to_string(sourceElapsed));
+    if (reason == "cache busy" || reason == "cache maintenance incomplete; retry later") {
+        // Neither result establishes a miss; the entry may still be warm.
+        return vertices;
+    }
+    auto after = snapshotVehicleGeometry(model, triangles, reason);
+    if (!after || after->key != snapshot->key) {
+        logGeometryCacheWarning("Vehicle geometry cache not published: parsed geometry changed or "
+                                "is unsupported during preparation: " +
+                                reason);
+        return vertices;
+    }
+    const std::size_t reservation = snapshot->key.size() + vertices.size() * sizeof(ModelVertex);
+    std::size_t current = geometryPublicationsBytes.load(std::memory_order_relaxed);
+    while (current <= maxQueuedGeometryBytes && reservation <= maxQueuedGeometryBytes - current) {
+        if (geometryPublicationsBytes.compare_exchange_weak(current, current + reservation,
+                                                            std::memory_order_relaxed)) {
+            struct ReservationGuard {
+                std::size_t bytes;
+                ~ReservationGuard() {
+                    if (bytes != 0) {
+                        geometryPublicationsBytes.fetch_sub(bytes, std::memory_order_relaxed);
+                    }
+                }
+            } guard{reservation};
+            try {
+                auto publication = std::make_shared<GeometryPublication>();
+                publication->reservation = reservation;
+                guard.bytes = 0;
+                publication->snapshot = std::move(*snapshot);
+                publication->vertices = vertices;
+                assets.submit([publication, settings] {
+                    try {
+                        const auto started = std::chrono::steady_clock::now();
+                        std::string diagnostic;
+                        auto payload = encodeVehicleGeometry(
+                            publication->vertices, publication->snapshot.vertexCount, diagnostic);
+                        if (!payload) {
+                            logGeometryCacheWarning("Vehicle geometry cache not published: " +
+                                                    diagnostic);
+                            return;
+                        }
+                        openbus::core::PersistentArtifactCache writer(settings.directory,
+                                                                      settings.budget);
+                        bool written = false;
+                        bool maintenanceStarted = false;
+                        constexpr int maxMaintenanceAttempts = 8;
+                        for (int attempt = 0; attempt < maxMaintenanceAttempts; ++attempt) {
+                            if (writer.write(publication->snapshot.key, *payload, diagnostic)) {
+                                written = true;
+                                break;
+                            }
+                            if (diagnostic == "cache maintenance incomplete; retry later") {
+                                maintenanceStarted = true;
+                                continue;
+                            }
+                            if (maintenanceStarted && diagnostic == "cache busy" &&
+                                attempt + 1 < maxMaintenanceAttempts) {
+                                std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                                continue;
+                            }
+                            break;
+                        }
+                        if (!written) {
+                            logGeometryCacheWarning("Vehicle geometry cache not published: " +
+                                                    diagnostic);
+                        } else {
+                            const auto elapsed =
+                                std::chrono::duration_cast<std::chrono::microseconds>(
+                                    std::chrono::steady_clock::now() - started)
+                                    .count();
+                            gameLog.Debug("Vehicle geometry cache stored bytes=" +
+                                          std::to_string(payload->size()) +
+                                          " us=" + std::to_string(elapsed));
+                        }
+                    } catch (const std::exception& error) {
+                        logGeometryCacheWarning(
+                            std::string("Vehicle geometry cache worker failed: ") + error.what());
+                    }
+                });
+            } catch (const std::exception& error) {
+                logGeometryCacheWarning(std::string("Vehicle geometry cache queue failed: ") +
+                                        error.what());
+            }
+            return vertices;
+        }
+    }
+    gameLog.Debug("Vehicle geometry cache not published: worker memory limit");
+    return vertices;
+}
+
+std::vector<openbus::rendering::ModelVertex>
+prepareCachedGeometry(AssetRequestManager& assets, const ParsedObj& model,
+                      const std::vector<const ObjTriangle*>& triangles) {
+    try {
+        return tryPrepareCachedGeometry(assets, model, triangles);
+    } catch (const std::exception& error) {
+        logGeometryCacheWarning(std::string("Vehicle geometry cache failed; using source: ") +
+                                error.what());
+        return openbus::rendering::prepareVehicleMeshGeometry(model, triangles);
+    }
+}
+
+} // namespace
 
 bool Vehicle::areObjectsLoaded() const {
     return loaded && pendingParts.empty();
@@ -147,7 +391,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
             std::vector<Vertex> vertices;
             {
                 TraceScope vertexTrace("obj", "loadObj.buildVertices");
-                vertices = openbus::rendering::prepareVehicleMeshGeometry(*parsed, source);
+                vertices = prepareCachedGeometry(*assets, *parsed, source);
             }
             if (vertices.empty())
                 return;

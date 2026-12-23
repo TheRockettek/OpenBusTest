@@ -65,16 +65,16 @@ drawScenePass(std::span<const DiligentVehicleSceneDrawState> drawStates,
             throw std::logic_error("Diligent vehicle asset disappeared during scene submission");
         }
         const std::size_t batches =
-            !plans.empty()
-                ? asset->drawPreparedPass(
-                      viewMeshes != nullptr ? *viewMeshes : frameRenderer.meshes(),
-                      frameRenderer.immediateContext(), fallbackTexture, state.modelViewProjection,
-                      state.modelView, pass, plans[index], state.lighting)
+            !plans.empty() ? asset->drawPreparedPass(
+                                 viewMeshes != nullptr ? *viewMeshes : frameRenderer.meshes(),
+                                 frameRenderer.immediateContext(), fallbackTexture,
+                                 state.modelViewProjection, state.modelView, pass, plans[index],
+                                 state.lighting, nullptr, nullptr, viewMeshes == nullptr)
             : viewMeshes != nullptr
                 ? asset->drawPass(*viewMeshes, frameRenderer.immediateContext(), fallbackTexture,
                                   state.modelViewProjection, state.modelView, pass, state.lighting,
                                   nullptr, state.materialOverrides.overrides, nullptr,
-                                  state.groupTransforms)
+                                  state.groupTransforms, false)
                 : frameRenderer.drawVehiclePass(*asset, fallbackTexture, state.modelViewProjection,
                                                 state.modelView, pass, state.lighting, nullptr,
                                                 state.materialOverrides.overrides, nullptr,

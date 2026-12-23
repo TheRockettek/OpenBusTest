@@ -1,23 +1,84 @@
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
 #include "map/MapCollisionStreamer.h"
+#include "core/Logger.h"
+#include "core/Utf8Path.h"
 #include "ProbeTempDirectory.h"
 
 #include <algorithm>
 #include <array>
 #include <bit>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace {
+
+struct StreamerProbeHooks {
+    std::mutex mutex;
+    std::condition_variable condition;
+    const openbus::map::MapDefinition* map = nullptr;
+    std::filesystem::path terrainPath;
+    bool terrainFailure = false;
+    bool staticEnqueued = false;
+    bool delayedPublication = false;
+    bool retryUnscheduledAtPublication = false;
+};
+
+StreamerProbeHooks streamerProbeHooks;
+void writeTerrain(const std::filesystem::path& path);
+
+} // namespace
+
+namespace openbus::map {
+
+void collisionStreamerProbePoint(const MapDefinition* map, const char* point,
+                                 bool terrainRetryUnscheduled) {
+    std::unique_lock lock(streamerProbeHooks.mutex);
+    if (streamerProbeHooks.map != map) {
+        return;
+    }
+    const std::string_view stage(point);
+    if (stage == "before-static-build") {
+        streamerProbeHooks.condition.wait_for(lock, std::chrono::seconds(5), [map] {
+            return streamerProbeHooks.map != map || streamerProbeHooks.terrainFailure;
+        });
+    } else if (stage == "before-terrain-failure") {
+        streamerProbeHooks.terrainFailure = true;
+        streamerProbeHooks.condition.notify_all();
+        streamerProbeHooks.condition.wait_for(lock, std::chrono::seconds(5), [map] {
+            return streamerProbeHooks.map != map || streamerProbeHooks.staticEnqueued;
+        });
+    } else if (stage == "after-static-enqueued") {
+        streamerProbeHooks.staticEnqueued = true;
+        streamerProbeHooks.condition.notify_all();
+    } else if (stage == "before-static-publication" && streamerProbeHooks.terrainFailure &&
+               streamerProbeHooks.staticEnqueued) {
+        const auto terrainPath = streamerProbeHooks.terrainPath;
+        streamerProbeHooks.delayedPublication = true;
+        streamerProbeHooks.retryUnscheduledAtPublication = terrainRetryUnscheduled;
+        lock.unlock();
+        std::this_thread::sleep_for(std::chrono::milliseconds(200));
+        writeTerrain(terrainPath);
+    }
+}
+
+} // namespace openbus::map
+
+namespace {
+
+using PublicationState = openbus::map::MapCollisionPublicationState;
 
 void writeU16(std::ofstream& output, std::uint16_t value) {
     output.put(static_cast<char>(value & 0xffU));
@@ -139,6 +200,272 @@ void verifyTerrainRetry(const std::filesystem::path& root) {
             std::string::npos;
     }
     require(reportedTerminalFailure, "terrain failure must stop after the bounded retry count");
+    const auto failed = failedStreamer.tilePublication(0, 0, {{0, 0}});
+    require(failed.mapTileExists && failed.geometryResident &&
+                failed.terrain == PublicationState::Failed &&
+                failed.sourceTileStatic == PublicationState::Published,
+            "terminal terrain failure must remain distinct from published static collision");
+    failedStreamer.update(5.0, 5.0, {});
+    writeTerrain(failedTerrainPath);
+    require(failedStreamer.tilePublication(0, 0, {{0, 0}}).terrain ==
+                PublicationState::Pending,
+            "leaving the desired window resets a terrain failure to pending");
+    failedStreamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    require(failedStreamer.tilePublication(0, 0, {{0, 0}}).terrain ==
+                PublicationState::Published,
+            "repaired terrain must report publication after retry");
+}
+
+void verifyRetryDeadlineDuringPublication(const std::filesystem::path& root) {
+    const auto mapRoot = root / "publication-retry-map";
+    const auto terrainPath = mapRoot / "tile_0.terrain";
+    writeText(terrainPath, "invalid");
+    auto map = makeTerrainRetryMap(mapRoot, terrainPath);
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "publication-retry-omsi", world);
+    {
+        std::lock_guard lock(streamerProbeHooks.mutex);
+        streamerProbeHooks.map = &map;
+        streamerProbeHooks.terrainPath = terrainPath;
+        streamerProbeHooks.terrainFailure = false;
+        streamerProbeHooks.staticEnqueued = false;
+        streamerProbeHooks.delayedPublication = false;
+        streamerProbeHooks.retryUnscheduledAtPublication = false;
+    }
+    struct ResetHooks {
+        ~ResetHooks() {
+            std::lock_guard lock(streamerProbeHooks.mutex);
+            streamerProbeHooks.map = nullptr;
+            streamerProbeHooks.condition.notify_all();
+        }
+    } resetHooks;
+    streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    {
+        std::lock_guard lock(streamerProbeHooks.mutex);
+        require(streamerProbeHooks.delayedPublication &&
+                    streamerProbeHooks.retryUnscheduledAtPublication,
+                "fixture must delay publication while the terrain retry is unscheduled");
+    }
+    const auto published = streamer.tilePublication(0, 0, {{0, 0}});
+    require(published.terrain == PublicationState::Published &&
+                published.sourceTileStatic == PublicationState::Published,
+            "a retry due during publication must be scheduled before waiting for a worker");
+}
+
+void verifyStaticFailure(const std::filesystem::path& root) {
+    const std::filesystem::path mapRoot = root / "failed-static-map";
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    openbus::map::MapTileReference tile;
+    tile.textPath = mapRoot / "tile_0.map";
+    map.tiles.push_back(tile);
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "failed-static-omsi", world);
+    bool reportedTerminalFailure = false;
+    try {
+        streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    } catch (const std::runtime_error& error) {
+        reportedTerminalFailure =
+            std::string(error.what()).find("Spawn collision could not be built") !=
+            std::string::npos;
+    }
+    const auto failed = streamer.tilePublication(0, 0, {{0, 0}});
+    require(reportedTerminalFailure && failed.sourceTileStatic == PublicationState::Failed &&
+                failed.terrain == PublicationState::Missing,
+            "terminal static failure and absent terrain must not appear published");
+    streamer.update(5.0, 5.0, {});
+    writeText(tile.textPath, "[version]\n12\n[terrain]\n");
+    require(streamer.tilePublication(0, 0, {{0, 0}}).sourceTileStatic ==
+                PublicationState::Pending,
+            "leaving the desired window resets a static failure to pending");
+    streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    const auto repaired = streamer.tilePublication(0, 0, {{0, 0}});
+    require(repaired.sourceTileStatic == PublicationState::Published &&
+                repaired.staticBuildDiagnostics &&
+                repaired.staticBuildDiagnostics->connectionIndexFinalized &&
+                repaired.staticBuildDiagnostics->connectionInputIssues != 0,
+            "repaired source tile must retain the unverified earlier connection snapshot");
+}
+
+void verifyIncompleteStaticDiagnostics(const std::filesystem::path& root) {
+    const auto mapRoot = root / "incomplete-static-map";
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    openbus::map::MapTileReference source;
+    source.textPath = mapRoot / "tile_0.map";
+    writeText(source.textPath,
+              "[version]\n12\n[terrain]\n"
+              "[spline]\ntest spline\nSplines/Missing.sli\n"
+              "1\n0\n0\n5\n2\n10\n90\n10\n0\n0\n0\n0\n0\n0\n0\n"
+              "[spline]\ntest spline\nSplines/Corrupt.sli\n"
+              "2\n0\n0\n5\n2\n10\n90\n10\n0\n0\n0\n0\n0\ninvalid\n0\n"
+              "[object]\n0\nSceneryobjects\\Test\\Missing.sco\n77\n5\n5\n0\n0\n0\n0\n0\n"
+              "[object]\n0\nSceneryobjects\\Test\\NoCollision.sco\n78\n10\n5\n0\n0\n0\n0\n0\n"
+              "[object]\n0\nSceneryobjects\\Test\\Broken.sco\n79\n15\n5\n0\n0\n0\n0\n0\n"
+              "[object]\n0\nSceneryobjects\\Test\\Valid.sco\n80\n20\n5\n0\n0\n0\n0\n0\n"
+              "[future_section]\nopaque payload\n");
+    const auto omsiRoot = root / "incomplete-static-omsi";
+    writeText(omsiRoot / "Splines" / "Corrupt.sli",
+              "[texture]\nroad.bmp\n[profile]\n0\n"
+              "[profilepnt]\n-2\n0\n0\n0\n[profilepnt]\n2\n0\n1\n0\n"
+              "[profilepnt]\ninvalid\n0\n0\n0\n");
+    writeText(omsiRoot / "Splines" / "texture" / "road.bmp.surf", "invalid");
+    writeText(omsiRoot / "Sceneryobjects" / "Test" / "NoCollision.sco", "[nocollision]\n");
+    writeText(omsiRoot / "Sceneryobjects" / "Test" / "Valid.sco",
+              "[boundingbox]\n2\n2\n2\n0\n0\n0\n");
+    writeText(omsiRoot / "Sceneryobjects" / "Test" / "Broken.sco", "[model]\nbroken.cfg\n");
+    writeText(omsiRoot / "Sceneryobjects" / "Test" / "broken.cfg",
+              "[collision_mesh]\nbroken.o3d\n");
+    writeText(omsiRoot / "Sceneryobjects" / "Test" / "broken.o3d", "invalid");
+    map.tiles.push_back(source);
+    openbus::map::MapTileReference missingTile;
+    missingTile.x = 1;
+    missingTile.textPath = mapRoot / "missing.map";
+    map.tiles.push_back(missingTile);
+
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, omsiRoot, world);
+    require(!streamer.tilePublication(0, 0, {{0, 0}}).staticBuildDiagnostics,
+            "unpublished static collision must not have build diagnostics");
+    streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    const auto published = streamer.tilePublication(0, 0, {{0, 0}});
+    require(published.sourceTileStatic == PublicationState::Published &&
+                published.staticBuildDiagnostics &&
+                published.staticBuildDiagnostics->skippedProfiles == 1 &&
+                published.staticBuildDiagnostics->failedSurfaceHeightMaps == 1 &&
+                published.staticBuildDiagnostics->profilesWithCollisionInputIssues == 1 &&
+                published.staticBuildDiagnostics->malformedSplineChainOffsets == 1 &&
+                published.staticBuildDiagnostics->unsupportedTileSections == 1 &&
+                published.staticBuildDiagnostics->firstUnsupportedTileSection.find(
+                    "[future_section]") != std::string::npos &&
+                published.staticBuildDiagnostics->tileInputDiagnostics == 1 &&
+                published.staticBuildDiagnostics->firstTileInputDiagnostic.find(
+                    "[future_section]") != std::string::npos &&
+                published.staticBuildDiagnostics->firstProfileCollisionInputIssue.find(
+                    "[profilepnt]") != std::string::npos &&
+                published.staticBuildDiagnostics->sceneryIndexTileLoadFailures == 1 &&
+                published.staticBuildDiagnostics->sceneryIndexUnresolvedPlacements == 2 &&
+                published.staticBuildDiagnostics->sceneryTerrainPositionUncertainties == 2 &&
+                published.staticBuildDiagnostics->connectionIndexFinalized &&
+                published.staticBuildDiagnostics->connectionInputIssues != 0 &&
+                !published.staticBuildDiagnostics->firstConnectionInputIssue.empty(),
+            "published collision must retain road and scenery index failures without "
+            "treating no-collision objects as missing");
+    streamer.update(900.0, 900.0, {});
+    const auto evicted = streamer.tilePublication(0, 0, {});
+    require(evicted.sourceTileStatic == PublicationState::Pending &&
+                !evicted.staticBuildDiagnostics,
+            "evicted collision must not retain stale build diagnostics");
+}
+
+void verifyUnsupportedProfileWarning(const std::filesystem::path& root) {
+    const auto mapRoot = root / "unsupported-profile-map";
+    const auto omsiRoot = root / "unsupported-profile-omsi";
+    writeText(omsiRoot / "Splines" / "Test.sli",
+              "[texture]\nroad.bmp\n[profile]\n0\n"
+              "[profilepnt]\n-2\n0\n0\n0\n[profilepnt]\n2\n0\n1\n0\n"
+              "[future_profile_directive]\n");
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    openbus::map::MapTileReference source;
+    source.textPath = mapRoot / "tile_0.map";
+    writeText(source.textPath, "[version]\n14\n[terrain]\n[spline]\n0\nSplines/Test.sli\n"
+                               "10\n0\n0\n5\n2\n10\n90\n10\n0\n0\n0\n0\n0\n0\n0\n0\n");
+    map.tiles.push_back(source);
+
+    {
+        World world(0.0, {}, {}, false);
+        openbus::map::MapCollisionStreamer streamer(map, omsiRoot, world);
+        streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+        const auto publication = streamer.tilePublication(0, 0, {{0, 0}});
+        require(publication.staticBuildDiagnostics &&
+                    publication.staticBuildDiagnostics->profilesWithUnsupportedDirectives == 1 &&
+                    publication.staticBuildDiagnostics->skippedProfiles == 0 &&
+                    publication.staticBuildDiagnostics->skippedSplines == 0 &&
+                    publication.staticBuildDiagnostics->profilesWithCollisionInputIssues == 0 &&
+                    publication.staticBuildDiagnostics->tileInputDiagnostics == 0 &&
+                    publication.staticBuildDiagnostics->unsupportedTileSections == 0,
+                "unsupported profile fixture must isolate that diagnostic");
+    }
+}
+
+void verifySourceTileOverlap(const std::filesystem::path& root) {
+    const auto mapRoot = root / "overlap-map";
+    const auto omsiRoot = root / "overlap-omsi";
+    writeText(omsiRoot / "Splines" / "Test.sli",
+              "[texture]\nroad.bmp\n[profile]\n0\n"
+              "[profilepnt]\n-2\n0\n0\n0\n[profilepnt]\n2\n0\n1\n0\n");
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    for (int x = 0; x < 2; ++x) {
+        openbus::map::MapTileReference tile;
+        tile.x = x;
+        tile.textPath = mapRoot / ("tile_" + std::to_string(x) + ".map");
+        tile.terrainPath = mapRoot / ("tile_" + std::to_string(x) + ".terrain");
+        tile.hasTerrainFile = true;
+        const std::string road =
+            x == 0 ? "[spline]\ntest spline\nSplines/Test.sli\n"
+                     "1\n0\n0\n295\n2\n10\n90\n10\n0\n0\n0\n0\n0\n0\n0\n"
+                   : "";
+        writeText(tile.textPath, "[version]\n12\n[terrain]\n" + road);
+        writeTerrain(tile.terrainPath);
+        map.tiles.push_back(std::move(tile));
+    }
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, omsiRoot, world, 0, 0);
+    streamer.waitForTileCollision(305.0, 10.0, {{1, 0}});
+    const auto target = streamer.tilePublication(1, 0, {{1, 0}});
+    const auto source = streamer.tilePublication(0, 0, {{1, 0}});
+    const auto terrainHit = world.raycastStatic({302.0, 10.0, 10.0}, {0.0, 0.0, -1.0}, 15.0);
+    require(target.terrain == PublicationState::Published &&
+                target.sourceTileStatic == PublicationState::Published &&
+                !source.geometryResident && source.sourceTileStatic == PublicationState::Pending &&
+                terrainHit && *terrainHit > 9.9,
+            "target publication cannot establish collision from an unpublished overlapping road");
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (streamer.tilePublication(0, 0, {{1, 0}}).sourceTileStatic !=
+               PublicationState::Published &&
+           std::chrono::steady_clock::now() < deadline) {
+        streamer.update(305.0, 10.0, {{1, 0}}, {{0, 0}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    streamer.update(305.0, 10.0, {{1, 0}}, {{0, 0}});
+    const auto prefetched = streamer.tilePublication(0, 0, {{1, 0}});
+    const auto roadHit = world.raycastStatic({302.0, 10.0, 10.0}, {0.0, 0.0, -1.0}, 15.0);
+    require(!prefetched.geometryResident &&
+                prefetched.sourceTileStatic == PublicationState::Published &&
+                roadHit && *roadHit > 7.9 && *roadHit < 8.1,
+            "explicit prefetch publishes and retains overlapping source collision without visuals");
+    streamer.waitForTileCollision(305.0, 10.0, {{1, 0}});
+    require(streamer.tilePublication(0, 0, {{1, 0}}).sourceTileStatic ==
+                PublicationState::Published,
+            "waiting for a tile preserves explicit prefetch requests");
+    streamer.update(305.0, 10.0, {}, {{0, 0}});
+    streamer.update(305.0, 10.0, {});
+    const auto released = streamer.tilePublication(0, 0, {{1, 0}});
+    const auto retainedCenter = streamer.tilePublication(1, 0, {});
+    require(released.sourceTileStatic == PublicationState::Pending &&
+                retainedCenter.sourceTileStatic == PublicationState::Published,
+            "released prefetch is evicted while previous active collision remains resident");
+    streamer.update(305.0, 10.0, {{1, 0}}, {{0, 0}});
+    streamer.update(305.0, 10.0, {{1, 0}});
+    streamer.waitForPendingBuilds();
+    streamer.update(305.0, 10.0, {{1, 0}});
+    streamer.update(305.0, 10.0, {{1, 0}});
+    require(streamer.tilePublication(0, 0, {{1, 0}}).sourceTileStatic ==
+                PublicationState::Pending,
+            "a released request must not publish stale completed work");
+    const auto reprefetchDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (streamer.tilePublication(0, 0, {{1, 0}}).sourceTileStatic !=
+               PublicationState::Published &&
+           std::chrono::steady_clock::now() < reprefetchDeadline) {
+        streamer.update(305.0, 10.0, {{1, 0}}, {{0, 0}});
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    streamer.update(5.0, 10.0, {}, {{0, 0}});
+    streamer.update(305.0, 10.0, {});
+    require(streamer.tilePublication(0, 0, {}).sourceTileStatic == PublicationState::Published,
+            "an explicitly requested center remains resident when moving to an unready tile");
 }
 
 void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
@@ -208,6 +535,67 @@ void verifyRetryBudgetAcrossWindowChanges(const std::filesystem::path& root) {
             "a still-active terrain tile must report terminal failure after its bounded retries");
 }
 
+void verifyWaitWithFullPrefetch(const std::filesystem::path& root) {
+    const auto mapRoot = root / "full-prefetch-map";
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    std::vector<openbus::map::MapTileCoordinate> requested;
+    for (int x = 0; x <= 64; ++x) {
+        openbus::map::MapTileReference tile;
+        tile.x = x;
+        tile.textPath = mapRoot / ("tile_" + std::to_string(x) + ".map");
+        tile.terrainPath = mapRoot / ("tile_" + std::to_string(x) + ".terrain");
+        tile.hasTerrainFile = true;
+        writeText(tile.textPath, "[version]\n12\n[terrain]\n");
+        writeTerrain(tile.terrainPath);
+        map.tiles.push_back(std::move(tile));
+        if (x != 0) {
+            requested.emplace_back(x, 0);
+        }
+    }
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "full-prefetch-omsi", world, 0, 0);
+    streamer.update(5.0, 5.0, {}, requested);
+    streamer.waitForPendingBuilds();
+    streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    const auto center = streamer.tilePublication(0, 0, {{0, 0}});
+    require(center.terrain == PublicationState::Published &&
+                center.sourceTileStatic == PublicationState::Published,
+            "center wait drains completed prefetch when both job queues are full");
+}
+
+void verifyExplicitRequestPriority(const std::filesystem::path& root) {
+    const auto mapRoot = root / "explicit-priority-map";
+    openbus::map::MapDefinition map;
+    map.rootPath = mapRoot;
+    std::vector<openbus::map::MapTileCoordinate> visible;
+    for (int x = 0; x <= 64; ++x) {
+        openbus::map::MapTileReference tile;
+        tile.x = x;
+        tile.textPath = mapRoot / ("tile_" + std::to_string(x) + ".map");
+        writeText(tile.textPath, "[version]\n12\n[terrain]\n");
+        map.tiles.push_back(std::move(tile));
+        visible.emplace_back(x, 0);
+    }
+    openbus::map::MapTileReference remote;
+    remote.x = 100;
+    remote.textPath = mapRoot / "remote.map";
+    writeText(remote.textPath, "[version]\n12\n[terrain]\n");
+    map.tiles.push_back(std::move(remote));
+    const std::vector<openbus::map::MapTileCoordinate> requested = {{100, 0}};
+    World world(0.0, {}, {}, false);
+    openbus::map::MapCollisionStreamer streamer(map, root / "priority-omsi", world, 64, 64);
+    streamer.update(5.0, 5.0, visible, requested);
+    streamer.waitForPendingBuilds();
+    streamer.update(5.0, 5.0, visible, requested);
+    streamer.update(5.0, 5.0, visible, requested);
+    require(streamer.tilePublication(0, 0, visible).sourceTileStatic ==
+                PublicationState::Published &&
+                streamer.tilePublication(100, 0, visible).sourceTileStatic ==
+                    PublicationState::Published,
+            "center and explicitly requested source must precede visual-neighbor backlog");
+}
+
 BusConfiguration probeConfiguration() {
     BusConfiguration configuration{};
     configuration.mass = 10000.0;
@@ -232,6 +620,25 @@ BusConfiguration probeConfiguration() {
 void runProbe() {
     const std::filesystem::path root =
         openbus::probe::makeProbeDirectory("OpenBusMapCollisionStreamerProbe");
+#ifdef _WIN32
+    require(_putenv_s("OPENBUS_LOG_FILE", "NUL") == 0 &&
+                _putenv_s("OPENBUS_LOG_LEVEL", "WARNING") == 0,
+            "could not configure collision probe logging");
+#else
+    require(setenv("OPENBUS_LOG_FILE", "/dev/null", 1) == 0 &&
+                setenv("OPENBUS_LOG_LEVEL", "WARNING", 1) == 0,
+            "could not configure collision probe logging");
+#endif
+    std::ostringstream captured;
+    struct RestoreOutput {
+        std::ostringstream& captured;
+        std::streambuf* previous;
+        ~RestoreOutput() {
+            Logger::Flush();
+            std::cout.rdbuf(previous);
+            std::cout << captured.str();
+        }
+    } restore{captured, std::cout.rdbuf(captured.rdbuf())};
     const std::filesystem::path mapRoot = root / "map";
     const std::filesystem::path omsiRoot = root / "omsi";
     openbus::map::MapDefinition map;
@@ -267,6 +674,23 @@ void runProbe() {
     BusSimulation simulation(world, probeConfiguration(),
                              VehiclePlacement{{5.0, 5.0, 0.0}, 0.0});
     openbus::map::MapCollisionStreamer streamer(map, omsiRoot, world);
+    const auto missingTile = streamer.tilePublication(50, 0, {{50, 0}});
+    require(!missingTile.mapTileExists && missingTile.geometryResident &&
+                missingTile.terrain == PublicationState::Missing &&
+                missingTile.sourceTileStatic == PublicationState::Missing,
+            "a geometry coordinate without a map tile has no collision coverage");
+    const auto initial = streamer.tilePublication(0, 0, {});
+    require(initial.mapTileExists && !initial.geometryResident &&
+                initial.terrain == PublicationState::Pending &&
+                initial.sourceTileStatic == PublicationState::Pending &&
+                streamer.loadedTileCount() == 0 && world.loadedMapCollisionTileCount() == 0,
+            "a read-only query must not load a tile or conceal missing geometry");
+    streamer.update(5.0, 5.0, {{0, 0}});
+    streamer.waitForPendingBuilds();
+    const auto unpublished = streamer.tilePublication(0, 0, {{0, 0}});
+    require(unpublished.terrain == PublicationState::Pending &&
+                unpublished.sourceTileStatic == PublicationState::Pending,
+            "worker completion alone is not owner-thread publication");
     const auto updateUntilSettled = [&](double worldX, double worldY,
                                         const std::vector<openbus::map::MapTileCoordinate>& tiles,
                                         std::size_t expectedCount, const char* message) {
@@ -293,6 +717,17 @@ void runProbe() {
     require(rejectedMissingGeometry,
             "spawn collision wait rejects a tile without resident map geometry");
     streamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
+    const auto published = streamer.tilePublication(0, 0, {{0, 0}});
+    require(published.mapTileExists && published.geometryResident &&
+                published.terrain == PublicationState::Published &&
+                published.sourceTileStatic == PublicationState::Published &&
+                published.staticBuildDiagnostics &&
+                published.staticBuildDiagnostics->skippedProfiles == 0 &&
+                published.staticBuildDiagnostics->skippedSplines == 0 &&
+                published.staticBuildDiagnostics->sceneryCollisionMeshesMissing == 0 &&
+                published.staticBuildDiagnostics->sceneryIndexTileLoadFailures == 0 &&
+                published.staticBuildDiagnostics->sceneryIndexUnresolvedPlacements == 0,
+            "terrain and source-tile static publication must be reported independently");
     require(streamer.loadedTileCount() == 1 && world.loadedMapCollisionTileCount() == 1,
             "spawn collision wait makes the current tile resident before returning");
     require(!world.collisionDebugMeshes().empty(),
@@ -312,10 +747,25 @@ void runProbe() {
     updateUntilSettled(905.0, 5.0,
                        openbus::map::selectMapTilesWithinRadius(mapTileCoordinates, 905.0, 5.0, 2),
                        3, "tiles outside the unload radius should be removed as the bus advances");
+    const auto evicted = streamer.tilePublication(0, 0, {{0, 0}});
+    require(evicted.terrain == PublicationState::Pending &&
+                evicted.sourceTileStatic == PublicationState::Pending,
+            "an evicted tile must not retain published component states");
+    const auto noTerrain = streamer.tilePublication(3, 0, {{3, 0}});
+    require(noTerrain.sourceTileStatic == PublicationState::Published &&
+                noTerrain.terrain == PublicationState::Missing,
+            "static publication must not hide a missing terrain sidecar");
     updateUntilSettled(
         -0.01, 5.0,
         openbus::map::selectMapTilesWithinRadius(mapTileCoordinates, -0.01, 5.0, 2), 4,
         "negative world positions should use floor-based tile selection");
+    streamer.waitForTileCollision(
+        5.0, 5.0,
+        openbus::map::selectMapTilesWithinRadius(mapTileCoordinates, -0.01, 5.0, 2));
+    const auto reentered = streamer.tilePublication(0, 0, {{0, 0}});
+    require(reentered.terrain == PublicationState::Published &&
+                reentered.sourceTileStatic == PublicationState::Published,
+            "re-entered tiles must report their newly published components");
     updateUntilSettled(-0.01, 5.0, {{-1, 0}}, 1,
                        "collision residency must follow geometry changes without center movement");
     streamer.setRadius(0);
@@ -338,6 +788,9 @@ void runProbe() {
     streamer.update(605.0, 5.0, {});
     require(streamer.loadedTileCount() == collisionTilesBeforeTeleport,
             "an already-loaded destination must remain while its geometry window is unavailable");
+    const auto retained = streamer.tilePublication(2, 0, {});
+    require(!retained.geometryResident && retained.sourceTileStatic == PublicationState::Published,
+            "retained collision and missing current geometry must be reported independently");
     streamer.update(-895.0, 5.0, {});
     require(streamer.loadedTileCount() == collisionTilesBeforeTeleport,
             "existing collision must remain resident while destination geometry is unavailable");
@@ -354,6 +807,11 @@ void runProbe() {
     World preloadedWorld(0.0, {{0, 0, map.coordinates.tileSize, 1, {0, 0, 0, 0}}}, {}, false);
     openbus::map::MapCollisionStreamer preloadedStreamer(map, omsiRoot, preloadedWorld, 0, 0,
                                                          {{0, 0}});
+    const auto preloaded = preloadedStreamer.tilePublication(0, 0, {{0, 0}});
+    require(preloaded.terrain == PublicationState::Published &&
+                preloaded.sourceTileStatic == PublicationState::Pending &&
+                preloadedStreamer.loadedTileCount() == 1,
+            "preloaded terrain and tile count must not imply static publication");
     const auto hasPreloadedStation = [&]() {
         const auto meshes = preloadedWorld.collisionDebugMeshes();
         return std::any_of(meshes.begin(), meshes.end(), [](const StaticCollisionMesh& mesh) {
@@ -365,10 +823,28 @@ void runProbe() {
     preloadedStreamer.waitForTileCollision(905.0, 5.0, {{3, 0}});
     preloadedStreamer.update(905.0, 5.0, {{3, 0}});
     require(!hasPreloadedStation(), "preloaded tile static collision should unload");
+    const auto preloadedEvicted = preloadedStreamer.tilePublication(0, 0, {{3, 0}});
+    require(!preloadedEvicted.geometryResident &&
+                preloadedEvicted.terrain == PublicationState::Published &&
+                preloadedEvicted.sourceTileStatic == PublicationState::Pending,
+            "preloaded terrain persists independently after source static collision eviction");
     preloadedStreamer.waitForTileCollision(5.0, 5.0, {{0, 0}});
     require(hasPreloadedStation(), "returning to preloaded terrain should restore static collision");
     verifyTerrainRetry(root);
+    verifyRetryDeadlineDuringPublication(root);
+    verifyStaticFailure(root);
+    verifyIncompleteStaticDiagnostics(root);
+    verifyUnsupportedProfileWarning(root);
+    verifySourceTileOverlap(root);
     verifyRetryBudgetAcrossWindowChanges(root);
+    verifyWaitWithFullPrefetch(root);
+    verifyExplicitRequestPriority(root);
+    Logger::Flush();
+    require(captured.str().find(
+                "profiles with unsupported directives=1, first=" +
+                openbus::pathToUtf8(root / "unsupported-profile-omsi")) != std::string::npos &&
+                captured.str().find("[future_profile_directive]") != std::string::npos,
+            "an unsupported profile directive alone must trigger the collision warning");
     openbus::probe::removeProbeDirectory(root);
 }
 

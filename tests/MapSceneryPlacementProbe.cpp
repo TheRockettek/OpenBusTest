@@ -423,6 +423,17 @@ void runProbe() {
                                      missingCrossTileResolver)
                 .empty(),
             "unresolved cross-tile spline IDs do not fabricate attachment poses");
+    bool incompleteChain = false;
+    const auto partialMissingChain = placeMapSplineAttachment(
+        row(0, 0.0, 0.0, 5.0, 10.0, 10.0), {boundaryStart}, 0, 0,
+        missingCrossTileResolver, {}, {}, &incompleteChain);
+    require(partialMissingChain.size() == 1 && incompleteChain,
+            "a missing link reports a partial row when later placements need that link");
+    const auto localRow = placeMapSplineAttachment(
+        row(0, 0.0, 0.0, 5.0, 0.0, 0.0), {boundaryStart}, 0, 0,
+        missingCrossTileResolver, {}, {}, &incompleteChain);
+    require(localRow.size() == 1 && !incompleteChain,
+            "a broken link beyond all requested placements does not invalidate the row");
 
     MapSplinePlacement nonreciprocalNext = boundaryNext;
     nonreciprocalNext.previousSplineId = 0;
@@ -441,6 +452,9 @@ void runProbe() {
     require(nonreciprocalLookups == 1, "nonreciprocal spline target was resolved");
     require(nonreciprocalRow.empty(),
             "resolved spline without a reciprocal link does not extend an attachment row");
+    placeMapSplineAttachment(row(0, 0.0, 0.0, 15.0, 0.0, 0.0), {boundaryStart}, 0, 0,
+                             nonreciprocalResolver, {}, {}, &incompleteChain);
+    require(incompleteChain, "a nonreciprocal link reports omitted row placements");
 
     MapSplinePlacement reverseStart = spline(20, 0, 21, 0.0, 0.0, 0.0, 10.0);
     MapSplinePlacement reverseSegment = spline(21, 22, 20, 0.0, 30.0, 180.0, 20.0);

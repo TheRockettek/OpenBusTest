@@ -46,9 +46,164 @@ double pitchAngle(const BodyPose& pose) {
                                 pose.rotation[3] * pose.rotation[3]));
 }
 
+bool contains(const BusCollisionBounds& bounds, const std::array<double, 3>& center,
+              const std::array<double, 3>& extent) {
+    for (std::size_t axis = 0; axis < 3; ++axis) {
+        if (bounds.minimum[axis] > center[axis] - extent[axis] + 1e-9 ||
+            bounds.maximum[axis] < center[axis] + extent[axis] - 1e-9) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool containsBusGeometry(const BusSimulation& simulation, const BusConfiguration& configuration) {
+    const auto bounds = simulation.currentCollisionBounds();
+    if (!bounds) {
+        return false;
+    }
+    if (configuration.collisionEnabled) {
+        const auto pose = simulation.chassisPose();
+        const std::array<double, 3> offset = {configuration.collisionOffsetX,
+                                               configuration.collisionOffsetY,
+                                               configuration.collisionOffsetZ};
+        const std::array<double, 3> halfSize = {configuration.collisionLength * 0.5,
+                                                 configuration.collisionWidth * 0.5,
+                                                 configuration.collisionHeight * 0.5};
+        std::array<double, 3> center = pose.position;
+        std::array<double, 3> extent = {};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            for (std::size_t local = 0; local < 3; ++local) {
+                center[axis] += pose.rotation[axis * 3 + local] * offset[local];
+                extent[axis] += std::abs(pose.rotation[axis * 3 + local]) * halfSize[local];
+            }
+        }
+        if (!contains(*bounds, center, extent)) {
+            return false;
+        }
+    }
+    for (std::size_t index = 0; index < simulation.wheelCount(); ++index) {
+        const auto pose = simulation.wheelPose(index);
+        std::array<double, 3> extent = {};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            const auto row = axis * 3;
+            extent[axis] =
+                simulation.wheelRadius(index) *
+                    std::hypot(pose.rotation[row], pose.rotation[row + 1]) +
+                simulation.wheelHalfWidth() * std::abs(pose.rotation[row + 2]);
+        }
+        if (!contains(*bounds, pose.position, extent)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
+    {
+        TerrainCollisionGrid terrain;
+        terrain.tileX = -1;
+        terrain.tileY = 2;
+        terrain.intervals = 1;
+        terrain.heights = {0, 0, 0, 0};
+        World boundsWorld(0.0, {terrain}, {}, false);
+        const auto configuration = caetanoConfiguration(true);
+        BusSimulation bus(boundsWorld, configuration, VehiclePlacement{{-150, 750, 3}, 41.0});
+        if (!containsBusGeometry(bus, configuration)) {
+            std::cerr << "Current collision bounds omitted rotated chassis or wheel geometry\n";
+            return 1;
+        }
+        const auto before = *bus.currentCollisionBounds();
+        bus.translateVertically(3.0);
+        const auto after = *bus.currentCollisionBounds();
+        if (!containsBusGeometry(bus, configuration) ||
+            std::abs(after.minimum[2] - before.minimum[2] - 3.0) > 1e-9 ||
+            std::abs(after.maximum[2] - before.maximum[2] - 3.0) > 1e-9) {
+            std::cerr << "Current collision bounds did not follow vertical translation\n";
+            return 1;
+        }
+        auto noChassis = configuration;
+        noChassis.collisionEnabled = false;
+        BusSimulation wheelsOnly(boundsWorld, noChassis,
+                                 VehiclePlacement{{-130, 750, 3}, 0.0});
+        const auto wheelBounds = wheelsOnly.currentCollisionBounds();
+        if (!wheelBounds || !containsBusGeometry(wheelsOnly, noChassis) ||
+            wheelBounds->maximum[0] >= wheelsOnly.positionX() + 5.0) {
+            std::cerr << "Current collision bounds mishandled a section without chassis geometry\n";
+            return 1;
+        }
+    }
+    {
+        World guardedWorld;
+        BusSimulation guarded(guardedWorld, caetanoConfiguration(true),
+                              VehiclePlacement{{0.0, 0.0, 0.0}, 0.0});
+        int checks = 0;
+        guarded.setStepGuard([&checks, remaining = 1]() mutable {
+            ++checks;
+            return remaining-- > 0;
+        });
+        guarded.update(3.0 / 60.0, 0.0);
+        const BodyPose stopped = guarded.chassisPose();
+        if (checks != 2 || guarded.lastStepCount() != 1 || !guarded.isStepBlocked() ||
+            std::abs(guarded.simulationTime() - 1.0 / 60.0) > 1e-9) {
+            std::cerr << "Single-bus guard did not stop between fixed steps\n";
+            return 1;
+        }
+        guarded.step(0.0);
+        if (!guarded.isStepBlocked() || guarded.chassisPose().position != stopped.position ||
+            std::abs(guarded.simulationTime() - 1.0 / 60.0) > 1e-9) {
+            std::cerr << "Single-bus direct step bypassed the guard\n";
+            return 1;
+        }
+        guarded.setStepGuard([] { return true; });
+        guarded.update(0.0, 0.0);
+        if (guarded.lastStepCount() != 0) {
+            std::cerr << "Blocked elapsed time was retained for catch-up\n";
+            return 1;
+        }
+        guarded.update(1.0 / 60.0, 0.0);
+        if (guarded.lastStepCount() != 1 || guarded.isStepBlocked() ||
+            std::abs(guarded.simulationTime() - 2.0 / 60.0) > 1e-9) {
+            std::cerr << "Single-bus guard did not resume cleanly\n";
+            return 1;
+        }
+        guarded.setStepGuard([]() -> bool { throw std::runtime_error("guard failed"); });
+        bool propagated = false;
+        try {
+            guarded.update(1.0 / 60.0, 0.0);
+        } catch (const std::runtime_error&) {
+            propagated = true;
+        }
+        guarded.setStepGuard({});
+        guarded.update(0.0, 0.0);
+        if (!propagated || guarded.lastStepCount() != 0 || !guarded.isStepBlocked() ||
+            std::abs(guarded.simulationTime() - 2.0 / 60.0) > 1e-9) {
+            std::cerr << "Guard failure did not propagate without accumulating time\n";
+            return 1;
+        }
+        bool guardFinished = false;
+        guarded.setStepGuard([&guarded, token = std::make_shared<int>(17), &guardFinished] {
+            guarded.setStepGuard({});
+            guardFinished = *token == 17;
+            return false;
+        });
+        guarded.step(0.0);
+        if (!guardFinished || !guarded.isStepBlocked()) {
+            std::cerr << "A self-clearing guard did not finish safely\n";
+            return 1;
+        }
+        guarded.setFrozen(true);
+        guarded.setStepGuard([] { return false; });
+        guarded.step(0.0);
+        if (!guarded.isStepBlocked() ||
+            std::abs(guarded.simulationTime() - 2.0 / 60.0) > 1e-9) {
+            std::cerr << "Denied frozen step advanced simulation time\n";
+            return 1;
+        }
+    }
+
     {
         World invalidElapsedWorld;
         BusSimulation invalidElapsedSimulation(
@@ -149,8 +304,8 @@ int main(int argc, char** argv) {
 
     BusConfiguration meshCollisionConfiguration = caetanoConfiguration(true);
     meshCollisionConfiguration.hasCollisionMesh = true;
-    meshCollisionConfiguration.collisionMeshVertices = {-1.0, -1.0, 0.0,
-                                                         1.0, -1.0, 0.0,
+    meshCollisionConfiguration.collisionMeshVertices = {-8.0, -1.0, 0.0,
+                                                         8.0, -1.0, 0.0,
                                                          0.0, 1.0, 0.0};
     meshCollisionConfiguration.collisionMeshIndices = {0, 1, 2};
     World meshCollisionWorld;
@@ -160,6 +315,12 @@ int main(int argc, char** argv) {
     const ChassisCollisionBox meshCollision = meshCollisionSimulation.chassisCollisionBox();
     if (!meshCollision.enabled || !meshCollision.mesh) {
         std::cerr << "Configured triangle mesh was not selected as the chassis collider\n";
+        return 1;
+    }
+    const auto meshBounds = meshCollisionSimulation.currentCollisionBounds();
+    if (!meshBounds || meshBounds->minimum[0] > -1008.0 ||
+        meshBounds->maximum[0] < -992.0) {
+        std::cerr << "Current collision bounds omitted the chassis mesh\n";
         return 1;
     }
 

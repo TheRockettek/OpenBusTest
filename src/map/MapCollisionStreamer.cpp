@@ -1,6 +1,7 @@
 #include "map/MapCollisionStreamer.h"
 
 #include "core/PerfTrace.h"
+#include "core/Logger.h"
 #include "physics/World.h"
 #include "map/MapCollisionBuilder.h"
 #include "map/MapTileWindow.h"
@@ -18,13 +19,19 @@
 #include <string>
 #include <stdexcept>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 
 namespace openbus::map {
+#ifdef OPENBUS_COLLISION_STREAMER_PROBE_HOOKS
+void collisionStreamerProbePoint(const MapDefinition* map, const char* point,
+                                 bool terrainRetryUnscheduled);
+#endif
 namespace {
 
 constexpr std::size_t kMaximumBuildAttempts = 3;
+constexpr std::size_t kMaximumScheduledJobsPerKind = 64;
 constexpr auto kBuildRetryDelay = std::chrono::milliseconds(100);
 
 std::uint64_t tileKey(int x, int y) {
@@ -77,6 +84,7 @@ struct MapCollisionStreamer::WorkerState {
         std::optional<TerrainCollisionGrid> terrain;
         PreparedMapTileCollision staticCollision;
         std::vector<MapPoleCollision> poles;
+        MapCollisionStaticBuildDiagnostics staticDiagnostics;
         std::exception_ptr error;
         bool terrainOnly = false;
     };
@@ -142,6 +150,9 @@ struct MapCollisionStreamer::WorkerState {
             result.tileX = job.tileX;
             result.tileY = job.tileY;
             try {
+#ifdef OPENBUS_COLLISION_STREAMER_PROBE_HOOKS
+                collisionStreamerProbePoint(&map, "before-static-build", false);
+#endif
                 openbus::rendering::TraceScope buildTileTrace(
                     "map_collision", "MapCollisionStreamer.buildCollisionTile");
                 const auto tile =
@@ -151,8 +162,80 @@ struct MapCollisionStreamer::WorkerState {
                 if (tile == map.tiles.end()) {
                     throw std::runtime_error("Collision request references a missing map tile");
                 }
+                const auto& scenery = sceneryCollisions();
+                if (!scenery.tileLoadFailures.empty()) {
+                    std::call_once(sceneryFailureWarning, [&scenery] {
+                        const auto& first = scenery.tileLoadFailures.front();
+                        gameLog.Warning("Map scenery collision index omitted " +
+                                        std::to_string(scenery.tileLoadFailures.size()) +
+                                        " tile(s); first failure at " +
+                                        tileLabel(first.tileX, first.tileY) + ": " + first.detail);
+                    });
+                }
+                if (scenery.firstUnresolvedCollisionPlacement) {
+                    std::call_once(sceneryPlacementWarning, [&scenery] {
+                        const auto& first = *scenery.firstUnresolvedCollisionPlacement;
+                        gameLog.Warning("Map scenery collision index has " +
+                                        std::to_string(scenery.unresolvedCollisionPlacements) +
+                                        " unresolved placement issue(s); first object ID=" +
+                                        std::to_string(first.mapObjectId) + " at " +
+                                        tileLabel(first.sourceTileX, first.sourceTileY) +
+                                        ", asset=" + first.assetPath + ": " + first.detail);
+                    });
+                }
+                if (scenery.firstTerrainPositionUncertainty) {
+                    std::call_once(sceneryTerrainWarning, [&scenery] {
+                        const auto& first = *scenery.firstTerrainPositionUncertainty;
+                        gameLog.Warning(
+                            "Map scenery collision index has " +
+                            std::to_string(scenery.terrainPositionUncertainPlacements) +
+                            " terrain-dependent placement(s) with uncertain positions; first "
+                            "object ID=" +
+                            std::to_string(first.mapObjectId) + " at " +
+                            tileLabel(first.sourceTileX, first.sourceTileY) +
+                            ", asset=" + first.assetPath + ": " + first.detail);
+                    });
+                }
                 MapRoadCollisionResult roadCollision = buildMapRoadCollisionTile(
-                    map, omsiRoot, job.tileX, job.tileY, &roadConnections(), &sceneryCollisions());
+                    map, omsiRoot, job.tileX, job.tileY, &roadConnections(), &scenery);
+                if (!roadCollision.connectionIndexFinalized ||
+                    roadCollision.connectionInputIssues != 0 ||
+                    roadCollision.unresolvedConnections != 0) {
+                    std::call_once(roadConnectionWarning, [&roadCollision] {
+                        gameLog.Warning(
+                            "Map road collision connection index is unverified: finalized=" +
+                            std::string(roadCollision.connectionIndexFinalized ? "yes" : "no") +
+                            ", input issues=" +
+                            std::to_string(roadCollision.connectionInputIssues) +
+                            ", unresolved connections=" +
+                            std::to_string(roadCollision.unresolvedConnections) +
+                            (roadCollision.firstConnectionInputIssue.empty()
+                                 ? ""
+                                 : ", first=" + roadCollision.firstConnectionInputIssue));
+                    });
+                }
+                result.staticDiagnostics = {
+                    roadCollision.skippedProfiles,
+                    roadCollision.skippedSplines,
+                    roadCollision.sceneryCollisionMeshesMissing,
+                    scenery.tileLoadFailures.size(),
+                    scenery.unresolvedCollisionPlacements,
+                    roadCollision.failedSurfaceHeightMaps,
+                    scenery.terrainPositionUncertainPlacements,
+                    roadCollision.profilesWithCollisionInputIssues,
+                    roadCollision.firstProfileCollisionInputIssue,
+                    roadCollision.malformedSplineChainOffsets,
+                    roadCollision.unsupportedTileSections,
+                    roadCollision.firstUnsupportedTileSection,
+                    roadCollision.tileInputDiagnostics,
+                    roadCollision.firstTileInputDiagnostic,
+                    roadCollision.profilesWithUnsupportedDirectives,
+                    roadCollision.firstUnsupportedProfileDirective,
+                    roadCollision.connectionIndexFinalized,
+                    roadCollision.connectionInputIssues,
+                    roadCollision.firstConnectionInputIssue,
+                    roadCollision.unresolvedConnections,
+                };
                 result.staticCollision =
                     world.prepareMapTileStaticCollision(std::move(roadCollision.meshes));
                 result.poles = std::move(roadCollision.poles);
@@ -166,6 +249,9 @@ struct MapCollisionStreamer::WorkerState {
                 collisionBusy = false;
             }
             condition.notify_all();
+#ifdef OPENBUS_COLLISION_STREAMER_PROBE_HOOKS
+            collisionStreamerProbePoint(&map, "after-static-enqueued", false);
+#endif
         }
     }
 
@@ -234,6 +320,10 @@ struct MapCollisionStreamer::WorkerState {
     std::unordered_set<std::uint64_t> preloadedTerrainKeys;
     std::shared_future<MapRoadConnectionIndex> connectionsFuture;
     std::shared_future<std::shared_ptr<const MapSceneryCollisionIndex>> sceneryFuture;
+    std::once_flag sceneryFailureWarning;
+    std::once_flag sceneryPlacementWarning;
+    std::once_flag sceneryTerrainWarning;
+    std::once_flag roadConnectionWarning;
     std::mutex mutex;
     std::condition_variable condition;
     std::deque<Job> pending;
@@ -280,7 +370,9 @@ void MapCollisionStreamer::setRadius(int radius) {
 }
 
 void MapCollisionStreamer::update(double worldX, double worldY,
-                                  const std::vector<MapTileCoordinate>& loadedGeometryTiles) {
+                                  const std::vector<MapTileCoordinate>& loadedGeometryTiles,
+                                  const std::vector<MapTileCoordinate>& requestedCollisionTiles) {
+    requestedCollisionTiles_ = requestedCollisionTiles;
     const int centerX = mapWorldTile(worldX, map_.coordinates.tileSize);
     const int centerY = mapWorldTile(worldY, map_.coordinates.tileSize);
 
@@ -289,14 +381,20 @@ void MapCollisionStreamer::update(double worldX, double worldY,
     for (const auto& [tileX, tileY] : loadedGeometryTiles) {
         loadedGeometryTileKeys.insert(tileKey(tileX, tileY));
     }
+    std::unordered_set<std::uint64_t> requestedCollisionKeys;
+    requestedCollisionKeys.reserve(requestedCollisionTiles.size());
+    for (const auto& [tileX, tileY] : requestedCollisionTiles) {
+        requestedCollisionKeys.insert(tileKey(tileX, tileY));
+    }
     std::unordered_set<std::uint64_t> desiredCollisionKeys;
     desiredCollisionKeys.reserve(loadedGeometryTileKeys.size());
     std::vector<const MapTileReference*> desiredTiles;
     desiredTiles.reserve(loadedGeometryTileKeys.size());
     for (const MapTileReference& tile : map_.tiles) {
         const std::uint64_t key = tileKey(tile.x, tile.y);
-        if (loadedGeometryTileKeys.contains(key) &&
-            mapTileWithinRadius(tile.x, tile.y, centerX, centerY, loadRadius_)) {
+        if (requestedCollisionKeys.contains(key) ||
+            (loadedGeometryTileKeys.contains(key) &&
+             mapTileWithinRadius(tile.x, tile.y, centerX, centerY, loadRadius_))) {
             desiredCollisionKeys.insert(key);
             desiredTiles.push_back(&tile);
         }
@@ -313,24 +411,27 @@ void MapCollisionStreamer::update(double worldX, double worldY,
     discardRetriesOutsideWindow(collisionRetries_);
     discardRetriesOutsideWindow(terrainRetries_);
 
+    const std::uint64_t centerKey = tileKey(centerX, centerY);
+    const auto tilePriority = [centerX, centerY, centerKey, &requestedCollisionKeys](int x, int y) {
+        const auto dx = std::abs(static_cast<std::int64_t>(x) - centerX);
+        const auto dy = std::abs(static_cast<std::int64_t>(y) - centerY);
+        const auto key = tileKey(x, y);
+        const int priority = key == centerKey ? 0 : (requestedCollisionKeys.contains(key) ? 1 : 2);
+        return std::tuple{priority, std::max(dx, dy), dx + dy, x, y};
+    };
     std::sort(desiredTiles.begin(), desiredTiles.end(),
-              [centerX, centerY](const auto* left, const auto* right) {
-                  const int leftX = std::abs(left->x - centerX);
-                  const int leftY = std::abs(left->y - centerY);
-                  const int rightX = std::abs(right->x - centerX);
-                  const int rightY = std::abs(right->y - centerY);
-                  const int leftChebyshev = std::max(leftX, leftY);
-                  const int rightChebyshev = std::max(rightX, rightY);
-                  if (leftChebyshev != rightChebyshev) {
-                      return leftChebyshev < rightChebyshev;
-                  }
-                  const int leftManhattan = leftX + leftY;
-                  const int rightManhattan = rightX + rightY;
-                  if (leftManhattan != rightManhattan) {
-                      return leftManhattan < rightManhattan;
-                  }
-                  return std::pair{left->x, left->y} < std::pair{right->x, right->y};
+              [&tilePriority](const auto* left, const auto* right) {
+                  return tilePriority(left->x, left->y) < tilePriority(right->x, right->y);
               });
+    const auto sooner = [&desiredCollisionKeys, &tilePriority](const auto& left,
+                                                               const auto& right) {
+        const bool leftDesired = desiredCollisionKeys.contains(left.key);
+        const bool rightDesired = desiredCollisionKeys.contains(right.key);
+        if (leftDesired != rightDesired) {
+            return leftDesired;
+        }
+        return tilePriority(left.tileX, left.tileY) < tilePriority(right.tileX, right.tileY);
+    };
 
     std::deque<WorkerState::Result> completed;
     {
@@ -352,23 +453,86 @@ void MapCollisionStreamer::update(double worldX, double worldY,
             worker_->terrainScheduledKeys.erase(job->key);
             job = worker_->terrainPending.erase(job);
         }
+        std::sort(worker_->pending.begin(), worker_->pending.end(), sooner);
+        std::sort(worker_->terrainPending.begin(), worker_->terrainPending.end(), sooner);
         if (!worker_->completed.empty()) {
-            completed.push_back(std::move(worker_->completed.front()));
-            worker_->completed.pop_front();
+            const auto next =
+                std::min_element(worker_->completed.begin(), worker_->completed.end(), sooner);
+            completed.push_back(std::move(*next));
+            worker_->completed.erase(next);
             if (completed.front().terrainOnly) {
                 worker_->terrainScheduledKeys.erase(completed.front().key);
             } else {
                 worker_->scheduledKeys.erase(completed.front().key);
             }
         }
+        bool collisionQueueFull = false;
+        bool terrainQueueFull = false;
+        for (const MapTileReference* tile : desiredTiles) {
+            const std::uint64_t key = tileKey(tile->x, tile->y);
+            const auto now = std::chrono::steady_clock::now();
+            const WorkerState::Job candidate{key, tile->x, tile->y};
+            const auto makeRoom = [&](auto& pending, auto& scheduled) {
+                while (scheduled.size() >= kMaximumScheduledJobsPerKind) {
+                    const auto leastUrgent =
+                        std::max_element(pending.begin(), pending.end(), sooner);
+                    if (leastUrgent == pending.end() || !sooner(candidate, *leastUrgent)) {
+                        return false;
+                    }
+                    scheduled.erase(leastUrgent->key);
+                    pending.erase(leastUrgent);
+                }
+                return true;
+            };
+            const bool publishingCollision = !completed.empty() && completed.front().key == key &&
+                                             !completed.front().terrainOnly;
+            const bool publishingTerrain =
+                !completed.empty() && completed.front().key == key && completed.front().terrainOnly;
+            if (!collisionQueueFull && !publishingCollision &&
+                !completedCollisionDiagnostics_.contains(key) &&
+                !hasReachedRetryLimit(collisionRetries_, key) &&
+                isRetryDue(collisionRetries_, key, now) && !worker_->scheduledKeys.contains(key)) {
+                if (makeRoom(worker_->pending, worker_->scheduledKeys)) {
+                    if (worker_->scheduledKeys.insert(key).second) {
+                        worker_->pending.insert(std::upper_bound(worker_->pending.begin(),
+                                                                 worker_->pending.end(), candidate,
+                                                                 sooner),
+                                                candidate);
+                    }
+                } else {
+                    collisionQueueFull = true;
+                }
+            }
+            if (!terrainQueueFull && !publishingTerrain && tile->hasTerrainFile &&
+                !preloadedTerrainKeys_.contains(key) && !terrainLoadedKeys_.contains(key) &&
+                !hasReachedRetryLimit(terrainRetries_, key) &&
+                isRetryDue(terrainRetries_, key, now) &&
+                !worker_->terrainScheduledKeys.contains(key)) {
+                if (makeRoom(worker_->terrainPending, worker_->terrainScheduledKeys)) {
+                    if (worker_->terrainScheduledKeys.insert(key).second) {
+                        worker_->terrainPending.insert(
+                            std::upper_bound(worker_->terrainPending.begin(),
+                                             worker_->terrainPending.end(), candidate, sooner),
+                            candidate);
+                    }
+                } else {
+                    terrainQueueFull = true;
+                }
+            }
+        }
     }
+    worker_->condition.notify_all();
 
     for (WorkerState::Result& result : completed) {
-        if (!desiredCollisionKeys.contains(result.key) ||
-            !loadedGeometryTileKeys.contains(result.key)) {
+        if (!desiredCollisionKeys.contains(result.key)) {
             continue;
         }
         if (result.error != nullptr) {
+#ifdef OPENBUS_COLLISION_STREAMER_PROBE_HOOKS
+            if (result.terrainOnly) {
+                collisionStreamerProbePoint(&map_, "before-terrain-failure", false);
+            }
+#endif
             std::size_t attempt = 0;
             try {
                 std::rethrow_exception(result.error);
@@ -391,6 +555,10 @@ void MapCollisionStreamer::update(double worldX, double worldY,
         }
         try {
             const auto loaded = loadedTiles_.find(result.key);
+            const bool newPrefetchOnly =
+                loaded == loadedTiles_.end() && requestedCollisionKeys.contains(result.key) &&
+                !(loadedGeometryTileKeys.contains(result.key) &&
+                  mapTileWithinRadius(result.tileX, result.tileY, centerX, centerY, loadRadius_));
             if (result.terrainOnly) {
                 if (result.terrain.has_value() && !terrainLoadedKeys_.contains(result.key)) {
                     if (loaded == loadedTiles_.end()) {
@@ -405,6 +573,16 @@ void MapCollisionStreamer::update(double worldX, double worldY,
                     terrainRetries_.erase(result.key);
                 }
             } else {
+#ifdef OPENBUS_COLLISION_STREAMER_PROBE_HOOKS
+                bool terrainRetryUnscheduled;
+                {
+                    std::lock_guard lock(worker_->mutex);
+                    terrainRetryUnscheduled = terrainRetries_.contains(result.key) &&
+                                              !worker_->terrainScheduledKeys.contains(result.key);
+                }
+                collisionStreamerProbePoint(&map_, "before-static-publication",
+                                            terrainRetryUnscheduled);
+#endif
                 if (loaded != loadedTiles_.end()) {
                     world_.addMapTileStaticCollisionPrepared(result.tileX, result.tileY,
                                                              std::move(result.staticCollision),
@@ -415,8 +593,53 @@ void MapCollisionStreamer::update(double worldX, double worldY,
                                                        std::move(result.poles));
                     loadedTiles_.emplace(result.key, std::pair{result.tileX, result.tileY});
                 }
-                completedCollisionKeys_.insert(result.key);
+                completedCollisionDiagnostics_.insert_or_assign(result.key,
+                                                                result.staticDiagnostics);
+                const auto& diagnostics = result.staticDiagnostics;
+                if (diagnostics.skippedProfiles != 0 || diagnostics.skippedSplines != 0 ||
+                    diagnostics.sceneryCollisionMeshesMissing != 0 ||
+                    diagnostics.failedSurfaceHeightMaps != 0 ||
+                    diagnostics.profilesWithCollisionInputIssues != 0 ||
+                    diagnostics.malformedSplineChainOffsets != 0 ||
+                    diagnostics.unsupportedTileSections != 0 ||
+                    diagnostics.tileInputDiagnostics != 0 ||
+                    diagnostics.profilesWithUnsupportedDirectives != 0) {
+                    gameLog.Warning(
+                        "Map collision publication has incomplete or unverified inputs at " +
+                        tileLabel(result.tileX, result.tileY) +
+                        ": skipped profiles=" + std::to_string(diagnostics.skippedProfiles) +
+                        ", skipped splines=" + std::to_string(diagnostics.skippedSplines) +
+                        ", missing scenery meshes=" +
+                        std::to_string(diagnostics.sceneryCollisionMeshesMissing) +
+                        ", failed road height maps=" +
+                        std::to_string(diagnostics.failedSurfaceHeightMaps) +
+                        ", profile paths with collision input issues=" +
+                        std::to_string(diagnostics.profilesWithCollisionInputIssues) +
+                        (diagnostics.firstProfileCollisionInputIssue.empty()
+                             ? ""
+                             : ", first=" + diagnostics.firstProfileCollisionInputIssue) +
+                        ", malformed spline texture offsets=" +
+                        std::to_string(diagnostics.malformedSplineChainOffsets) +
+                        ", unsupported tile sections=" +
+                        std::to_string(diagnostics.unsupportedTileSections) +
+                        (diagnostics.firstUnsupportedTileSection.empty()
+                             ? ""
+                             : ", first=" + diagnostics.firstUnsupportedTileSection) +
+                        ", tile input diagnostics=" +
+                        std::to_string(diagnostics.tileInputDiagnostics) +
+                        (diagnostics.firstTileInputDiagnostic.empty()
+                             ? ""
+                             : ", first=" + diagnostics.firstTileInputDiagnostic) +
+                        ", profiles with unsupported directives=" +
+                        std::to_string(diagnostics.profilesWithUnsupportedDirectives) +
+                        (diagnostics.firstUnsupportedProfileDirective.empty()
+                             ? ""
+                             : ", first=" + diagnostics.firstUnsupportedProfileDirective));
+                }
                 collisionRetries_.erase(result.key);
+            }
+            if (newPrefetchOnly && loadedTiles_.contains(result.key)) {
+                prefetchOnlyKeys_.insert(result.key);
             }
         } catch (const std::exception& error) {
             const std::size_t attempt = result.terrainOnly
@@ -428,54 +651,50 @@ void MapCollisionStreamer::update(double worldX, double worldY,
         }
     }
 
-    for (const MapTileReference* tile : desiredTiles) {
-        const std::uint64_t key = tileKey(tile->x, tile->y);
-        std::lock_guard<std::mutex> lock(worker_->mutex);
-        const auto now = std::chrono::steady_clock::now();
-        if (!completedCollisionKeys_.contains(key) &&
-            !hasReachedRetryLimit(collisionRetries_, key) &&
-            isRetryDue(collisionRetries_, key, now) && worker_->scheduledKeys.insert(key).second) {
-            worker_->pending.push_back({key, tile->x, tile->y});
-        }
-        if (tile->hasTerrainFile && !preloadedTerrainKeys_.contains(key) &&
-            !terrainLoadedKeys_.contains(key) && !hasReachedRetryLimit(terrainRetries_, key) &&
-            isRetryDue(terrainRetries_, key, now) &&
-            worker_->terrainScheduledKeys.insert(key).second) {
-            worker_->terrainPending.push_back({key, tile->x, tile->y});
-        }
-    }
-    worker_->condition.notify_all();
-
-    const std::uint64_t centerKey = tileKey(centerX, centerY);
     const auto centerTile =
         std::find_if(map_.tiles.begin(), map_.tiles.end(), [&](const MapTileReference& tile) {
             return tile.x == centerX && tile.y == centerY;
         });
     const bool centerTileExists = centerTile != map_.tiles.end();
-    const bool centerGeometryReady = loadedGeometryTileKeys.contains(centerKey);
+    const bool centerGeometryReady =
+        loadedGeometryTileKeys.contains(centerKey) || requestedCollisionKeys.contains(centerKey);
     const bool centerTerrainReady =
         !centerTileExists || !centerTile->hasTerrainFile || terrainLoadedKeys_.contains(centerKey);
     const bool preserveCollisionUntilCenterReady =
-        centerTileExists && (!centerGeometryReady || !completedCollisionKeys_.contains(centerKey) ||
-                             !centerTerrainReady);
-    if (!preserveCollisionUntilCenterReady) {
-        const auto tile =
-            std::find_if(loadedTiles_.begin(), loadedTiles_.end(), [&](const auto& loadedTile) {
-                const auto [tileX, tileY] = loadedTile.second;
-                return !loadedGeometryTileKeys.contains(loadedTile.first) ||
-                       !mapTileWithinRadius(tileX, tileY, centerX, centerY, unloadRadius_);
-            });
-        if (tile != loadedTiles_.end()) {
-            const auto [tileX, tileY] = tile->second;
-            world_.removeMapTileCollision(tileX, tileY);
-            completedCollisionKeys_.erase(tile->first);
-            if (!preloadedTerrainKeys_.contains(tile->first)) {
-                terrainLoadedKeys_.erase(tile->first);
-            }
-            collisionRetries_.erase(tile->first);
-            terrainRetries_.erase(tile->first);
-            loadedTiles_.erase(tile);
+        centerTileExists &&
+        (!centerGeometryReady || !completedCollisionDiagnostics_.contains(centerKey) ||
+         !centerTerrainReady);
+    for (const MapTileReference* tile : desiredTiles) {
+        const std::uint64_t key = tileKey(tile->x, tile->y);
+        if ((loadedGeometryTileKeys.contains(key) &&
+             mapTileWithinRadius(tile->x, tile->y, centerX, centerY, loadRadius_)) ||
+            (key == centerKey && requestedCollisionKeys.contains(key))) {
+            prefetchOnlyKeys_.erase(key);
         }
+    }
+    const auto tile =
+        std::find_if(loadedTiles_.begin(), loadedTiles_.end(), [&](const auto& loadedTile) {
+            const auto [tileX, tileY] = loadedTile.second;
+            if (requestedCollisionKeys.contains(loadedTile.first)) {
+                return false;
+            }
+            if (preserveCollisionUntilCenterReady) {
+                return prefetchOnlyKeys_.contains(loadedTile.first);
+            }
+            return !loadedGeometryTileKeys.contains(loadedTile.first) ||
+                   !mapTileWithinRadius(tileX, tileY, centerX, centerY, unloadRadius_);
+        });
+    if (tile != loadedTiles_.end()) {
+        const auto [tileX, tileY] = tile->second;
+        world_.removeMapTileCollision(tileX, tileY);
+        completedCollisionDiagnostics_.erase(tile->first);
+        prefetchOnlyKeys_.erase(tile->first);
+        if (!preloadedTerrainKeys_.contains(tile->first)) {
+            terrainLoadedKeys_.erase(tile->first);
+        }
+        collisionRetries_.erase(tile->first);
+        terrainRetries_.erase(tile->first);
+        loadedTiles_.erase(tile);
     }
 }
 
@@ -508,7 +727,8 @@ void MapCollisionStreamer::waitForTileCollision(
                                  std::to_string(centerX) + "," + std::to_string(centerY) + ")");
     }
 
-    update(worldX, worldY, loadedGeometryTiles);
+    const std::vector<MapTileCoordinate> retainedRequests = requestedCollisionTiles_;
+    update(worldX, worldY, loadedGeometryTiles, retainedRequests);
     while (true) {
         if (hasReachedRetryLimit(collisionRetries_, key)) {
             throw std::runtime_error("Spawn collision could not be built for tile (" +
@@ -518,7 +738,7 @@ void MapCollisionStreamer::waitForTileCollision(
             throw std::runtime_error("Spawn terrain collision could not be loaded for tile (" +
                                      std::to_string(centerX) + "," + std::to_string(centerY) + ")");
         }
-        if (completedCollisionKeys_.contains(key) &&
+        if (completedCollisionDiagnostics_.contains(key) &&
             (!mapTile->hasTerrainFile || terrainLoadedKeys_.contains(key))) {
             return;
         }
@@ -527,25 +747,35 @@ void MapCollisionStreamer::waitForTileCollision(
             std::unique_lock<std::mutex> lock(worker_->mutex);
             openbus::rendering::TraceScope blockedTrace("map_collision",
                                                         "MapCollisionStreamer.waitForWorkerResult");
-            const auto hasResult = [this, key] {
-                return worker_->stopping ||
-                       std::any_of(
-                           worker_->completed.begin(), worker_->completed.end(),
-                           [key](const WorkerState::Result& result) { return result.key == key; });
+            const auto hasResult = [this] {
+                return worker_->stopping || !worker_->completed.empty();
             };
             std::optional<std::chrono::steady_clock::time_point> retryAt;
-            const auto collisionRetry = collisionRetries_.find(key);
-            if (collisionRetry != collisionRetries_.end() &&
-                collisionRetry->second.attempts < kMaximumBuildAttempts) {
-                retryAt = collisionRetry->second.retryAt;
+            bool needsScheduling = false;
+            const auto now = std::chrono::steady_clock::now();
+            const auto consider = [&](bool ready, const auto& scheduled, const auto& retries) {
+                if (ready || scheduled.contains(key)) {
+                    return;
+                }
+                const auto retry = retries.find(key);
+                if (retry == retries.end() || retry->second.retryAt <= now) {
+                    needsScheduling = true;
+                } else if (!retryAt || retry->second.retryAt < *retryAt) {
+                    retryAt = retry->second.retryAt;
+                }
+            };
+            consider(completedCollisionDiagnostics_.contains(key), worker_->scheduledKeys,
+                     collisionRetries_);
+            if (mapTile->hasTerrainFile) {
+                consider(terrainLoadedKeys_.contains(key), worker_->terrainScheduledKeys,
+                         terrainRetries_);
             }
-            const auto terrainRetry = terrainRetries_.find(key);
-            if (mapTile->hasTerrainFile && terrainRetry != terrainRetries_.end() &&
-                terrainRetry->second.attempts < kMaximumBuildAttempts &&
-                (!retryAt || terrainRetry->second.retryAt < *retryAt)) {
-                retryAt = terrainRetry->second.retryAt;
+            if (needsScheduling) {
+                lock.unlock();
+                update(worldX, worldY, loadedGeometryTiles, retainedRequests);
+                continue;
             }
-            if (retryAt && *retryAt > std::chrono::steady_clock::now()) {
+            if (retryAt) {
                 worker_->condition.wait_until(lock, *retryAt, hasResult);
             } else {
                 worker_->condition.wait(lock, hasResult);
@@ -555,8 +785,42 @@ void MapCollisionStreamer::waitForTileCollision(
                     "Map collision streaming stopped before spawn tile was ready");
             }
         }
-        update(worldX, worldY, loadedGeometryTiles);
+        update(worldX, worldY, loadedGeometryTiles, retainedRequests);
     }
+}
+
+MapCollisionTilePublication MapCollisionStreamer::tilePublication(
+    int tileX, int tileY, const std::vector<MapTileCoordinate>& loadedGeometryTiles) const {
+    MapCollisionTilePublication publication;
+    publication.geometryResident =
+        std::find(loadedGeometryTiles.begin(), loadedGeometryTiles.end(),
+                  MapTileCoordinate{tileX, tileY}) != loadedGeometryTiles.end();
+    const auto tile =
+        std::find_if(map_.tiles.begin(), map_.tiles.end(), [&](const auto& reference) {
+            return reference.x == tileX && reference.y == tileY;
+        });
+    if (tile == map_.tiles.end()) {
+        return publication;
+    }
+
+    publication.mapTileExists = true;
+    const std::uint64_t key = tileKey(tileX, tileY);
+    const auto state = [key](const auto& published, const auto& retries) {
+        if (published.contains(key)) {
+            return MapCollisionPublicationState::Published;
+        }
+        return hasReachedRetryLimit(retries, key) ? MapCollisionPublicationState::Failed
+                                                  : MapCollisionPublicationState::Pending;
+    };
+    publication.sourceTileStatic = state(completedCollisionDiagnostics_, collisionRetries_);
+    const auto diagnostics = completedCollisionDiagnostics_.find(key);
+    if (diagnostics != completedCollisionDiagnostics_.end()) {
+        publication.staticBuildDiagnostics = diagnostics->second;
+    }
+    if (terrainLoadedKeys_.contains(key) || tile->hasTerrainFile) {
+        publication.terrain = state(terrainLoadedKeys_, terrainRetries_);
+    }
+    return publication;
 }
 
 std::size_t MapCollisionStreamer::loadedTileCount() const {

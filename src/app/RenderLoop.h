@@ -118,6 +118,13 @@ struct RenderBenchmarkInput {
     double brake = 0.0;
 };
 
+struct RenderBenchmarkCommandCounts {
+    std::array<std::uint32_t, 8> drawCalls = {};
+    std::uint32_t pipelineSets = 0;
+    std::uint32_t shaderCommits = 0;
+    std::uint32_t vertexBufferSets = 0;
+};
+
 struct StartupSelection {
     std::filesystem::path mapDirectory;
     openbus::map::MapDefinition mapDefinition;
@@ -189,6 +196,12 @@ class RenderLoop {
     void beginBenchmarkGpuFrameTiming();
     void endBenchmarkGpuFrameTiming();
     [[nodiscard]] double consumeBenchmarkGpuFrameTimeMilliseconds();
+    [[nodiscard]] bool tryBeginAsyncBenchmarkGpuFrameTiming(std::size_t tag);
+    [[nodiscard]] bool finishAsyncBenchmarkGpuFrameTiming();
+    [[nodiscard]] std::vector<std::pair<std::size_t, double>>
+    collectAsyncBenchmarkGpuFrameTimings();
+    [[nodiscard]] std::size_t pendingAsyncBenchmarkGpuFrameTimings() const;
+    [[nodiscard]] RenderBenchmarkCommandCounts benchmarkCommandCounts() const;
     bool benchmarkClickTargetFound() const;
     Vehicle* AddVehicle(const std::filesystem::path& vehicleConfigPath,
                         const std::filesystem::path& modelConfigPath,

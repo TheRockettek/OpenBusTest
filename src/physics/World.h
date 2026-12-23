@@ -88,6 +88,7 @@ class World {
   private:
     std::unique_ptr<Impl> impl_;
     std::size_t busSimulationCount_ = 0;
+    std::size_t guardedBusSimulationCount_ = 0;
     void registerBusSimulation();
     void unregisterBusSimulation() noexcept;
     friend class BusSimulation;

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -53,6 +54,21 @@ class MapRoadConnectionIndex {
     void addSpline(const MapSplinePlacement& spline, int tileX, int tileY,
                    std::optional<double> cantHalfWidth = std::nullopt);
     void finalize();
+    // Missing inputs and unresolved links can affect joins outside their authored tile.
+    void recordInputIssue(std::string detail);
+    [[nodiscard]] std::size_t inputIssueCount() const noexcept {
+        return inputIssueCount_;
+    }
+    [[nodiscard]] const std::string& firstInputIssue() const noexcept {
+        return firstInputIssue_;
+    }
+    // Counts ambiguous IDs and unresolved authored link ends.
+    [[nodiscard]] std::size_t unresolvedConnectionCount() const noexcept {
+        return unresolvedConnectionCount_;
+    }
+    [[nodiscard]] bool finalized() const noexcept {
+        return finalized_;
+    }
     [[nodiscard]] std::uint64_t sourceSignature() const noexcept {
         return sourceSignature_;
     }
@@ -71,6 +87,11 @@ class MapRoadConnectionIndex {
     std::unordered_map<int, Placement> placements_;
     std::unordered_set<int> ambiguousIds_;
     std::unordered_map<int, MapRoadSplineJoins> joins_;
+    std::size_t inputIssueCount_ = 0;
+    std::string firstInputIssue_;
+    std::size_t unresolvedConnectionCount_ = 0;
+    std::size_t unindexedLinkedSplines_ = 0;
+    bool finalized_ = false;
     std::uint64_t sourceSignature_ = 14695981039346656037ULL;
 };
 

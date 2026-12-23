@@ -4,6 +4,7 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentRuntimeTexture2D.h"
 #include "render/diligent/DiligentSceneLighting.h"
+#include "render/diligent/DiligentVehiclePaletteFallback.h"
 #include "render/MatrixMath.h"
 #include "config/ModelConfigTypes.h"
 #include "core/Environment.h"
@@ -15,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <new>
 #include <stdexcept>
 #include <string>
 #include <unordered_map>
@@ -411,6 +413,52 @@ DiligentVehicleAsset::DiligentVehicleAsset(Diligent::IRenderDevice& device,
         }
         submeshes_.push_back(std::move(submesh));
     }
+
+    // Off by default. Keep the prototype independent of persistent vehicle assets,
+    // bounded in both individual allocation and total additional GPU geometry.
+    if (parseEnabledFlag(openbus::getEnvironment("OPENBUS_VEHICLE_TRANSFORM_PALETTE")) &&
+        diligentVehiclePaletteDeviceSupported(device)) {
+        diligent_detail::tryVehiclePaletteResource(
+            [&] {
+                try {
+                    palettePairs_.resize(submeshes_.size());
+                    std::size_t bytes = 0;
+                    constexpr std::size_t bytesPerVertex =
+                        sizeof(ModelVertex) + sizeof(std::uint32_t);
+                    constexpr std::size_t maxVertices =
+                        DILIGENT_VEHICLE_PALETTE_PAIR_MAX_BYTES / bytesPerVertex;
+                    for (std::size_t index = 0; index + 1 < submeshes_.size();) {
+                        const auto& first = submeshes_[index];
+                        const auto& second = submeshes_[index + 1];
+                        const std::size_t firstCount = batches[index].vertices.size();
+                        const std::size_t secondCount = batches[index + 1].vertices.size();
+                        if (first.texture != second.texture ||
+                            first.textureArray != second.textureArray || firstCount > maxVertices ||
+                            secondCount > maxVertices - firstCount) {
+                            ++index;
+                            continue;
+                        }
+                        const std::size_t pairBytes = (firstCount + secondCount) * bytesPerVertex;
+                        if (pairBytes > DILIGENT_VEHICLE_PALETTE_ASSET_MAX_BYTES - bytes) {
+                            break;
+                        }
+                        palettePairs_[index] = DiligentTexturedMesh::createVehiclePalettePair(
+                            device, batches[index].vertices, batches[index + 1].vertices);
+                        bytes += pairBytes;
+                        index += 2;
+                    }
+                } catch (const std::bad_alloc&) {
+                    throw diligent_detail::VehiclePaletteResourceError(
+                        "palette geometry allocation failed");
+                }
+            },
+            [&](const char* reason) {
+                palettePairs_.clear();
+                gameLog.Warning(std::string("Vehicle transform palette disabled; using individual "
+                                            "draws: ") +
+                                reason);
+            });
+    }
 }
 
 void DiligentVehicleAsset::synchronizeAuxiliaryTextures(
@@ -659,7 +707,8 @@ std::size_t DiligentVehicleAsset::drawPass(
     const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion,
     std::span<const DiligentVehicleMaterialOverride> materialOverrides,
     Diligent::ITextureView* normalMap,
-    std::span<const DiligentVehicleGroupTransform> groupTransforms) const {
+    std::span<const DiligentVehicleGroupTransform> groupTransforms,
+    bool allowVehiclePalette) const {
     if (pass != DiligentVehicleRenderPass::All && pass != DiligentVehicleRenderPass::Opaque &&
         pass != DiligentVehicleRenderPass::NearOpaqueDepth &&
         pass != DiligentVehicleRenderPass::Transparent) {
@@ -668,7 +717,7 @@ std::size_t DiligentVehicleAsset::drawPass(
     const auto plan = prepareDrawPlan(modelView, materialOverrides, groupTransforms,
                                       pass != DiligentVehicleRenderPass::NearOpaqueDepth);
     return drawPreparedPass(renderer, context, fallbackTexture, modelViewProjection, modelView,
-                            pass, plan, lighting, motion, normalMap);
+                            pass, plan, lighting, motion, normalMap, allowVehiclePalette);
 }
 
 DiligentVehicleDrawPlan DiligentVehicleAsset::prepareDrawPlan(
@@ -806,7 +855,7 @@ std::size_t DiligentVehicleAsset::drawPreparedPass(
     Diligent::ITextureView& fallbackTexture, const Matrix4& modelViewProjection,
     const Matrix4& modelView, DiligentVehicleRenderPass pass, const DiligentVehicleDrawPlan& plan,
     const DiligentLightingParameters& lighting, const DiligentMotionParameters* motion,
-    Diligent::ITextureView* normalMap) const {
+    Diligent::ITextureView* normalMap, bool allowVehiclePalette) const {
     if (pass != DiligentVehicleRenderPass::All && pass != DiligentVehicleRenderPass::Opaque &&
         pass != DiligentVehicleRenderPass::NearOpaqueDepth &&
         pass != DiligentVehicleRenderPass::Transparent) {
@@ -905,6 +954,83 @@ std::size_t DiligentVehicleAsset::drawPreparedPass(
                      materialOverride, textureOverride, selectedLighting, selectedMotion,
                      normalMap);
     };
+    const auto drawPalettePair = [&](std::size_t index) {
+        if (!allowVehiclePalette || paletteDrawDisabled_ || index >= palettePairs_.size() ||
+            !palettePairs_[index]) {
+            return false;
+        }
+        std::array<DiligentMaterialState, 2> materials;
+        std::array<Diligent::ITextureView*, 2> textures = {};
+        std::array<Diligent::ITextureView*, 2> normalMaps = {};
+        std::array<const DiligentMotionParameters*, 2> motions = {};
+        std::array<DiligentMeshInstanceTransform, 2> transforms;
+        std::array<DiligentLightingParameters, 2> objectLighting;
+        for (std::size_t slot = 0; slot < 2; ++slot) {
+            const std::size_t part = index + slot;
+            const auto& submesh = submeshes_[part];
+            const auto* override = selectedOverrides[part];
+            const auto* group = selectedTransforms[part];
+            // Runtime textures and group-specific lighting require their existing path.
+            if ((group != nullptr && (group->isGroundShadow || group->lighting.has_value())) ||
+                (override != nullptr && (override->runtimeTexture || override->freeMapTexture ||
+                                         override->textMapTexture || override->transMapTexture))) {
+                return false;
+            }
+            materials[slot] = override != nullptr && override->material != nullptr
+                                  ? *override->material
+                                  : submesh.material;
+            bindAuxiliaryTextures(materials[slot], submesh.auxiliaryTextures);
+            const auto& material = materials[slot];
+            if ((material.alphaMode != DiligentAlphaMode::Opaque &&
+                 material.alphaMode != DiligentAlphaMode::Cutout) ||
+                diligentMaterialBlends(material) || material.visibilityFade != 1.0F ||
+                material.depthMode == DiligentDepthMode::Disabled || !material.depthWrite ||
+                !material.colorWriteEnabled) {
+                return false;
+            }
+            textures[slot] = override != nullptr && override->baseTexture != nullptr
+                                 ? override->baseTexture
+                             : submesh.textureArray ? &submesh.textureArray->shaderResourceView()
+                             : submesh.texture      ? &submesh.texture->shaderResourceView()
+                                                    : &fallbackTexture;
+            normalMaps[slot] = normalMap != nullptr ? normalMap
+                               : submesh.auxiliaryTextures.normalMap
+                                   ? &submesh.auxiliaryTextures.normalMap->shaderResourceView()
+                                   : nullptr;
+            const Matrix4& view = group != nullptr ? group->modelView : modelView;
+            objectLighting[slot] = diligentLightingForObject(lighting, view);
+            motions[slot] =
+                group != nullptr && group->motion.has_value() ? &*group->motion : motion;
+            transforms[slot].modelViewProjection =
+                group != nullptr ? group->modelViewProjection : modelViewProjection;
+            transforms[slot].objectToView = objectLighting[slot].objectToView;
+            transforms[slot].normalTransform = objectLighting[slot].normalTransform;
+            if (motions[slot] != nullptr) {
+                transforms[slot].previousModelViewProjection =
+                    motions[slot]->previousModelViewProjection;
+                transforms[slot].motionHistoryValid = motions[slot]->historyValid;
+            }
+        }
+        if (!(materials[0] == materials[1]) || textures[0] != textures[1] ||
+            normalMaps[0] != normalMaps[1] || (motions[0] == nullptr) != (motions[1] == nullptr) ||
+            (motions[0] != nullptr && (motions[0]->viewportWidth != motions[1]->viewportWidth ||
+                                       motions[0]->viewportHeight != motions[1]->viewportHeight))) {
+            return false;
+        }
+        return diligent_detail::tryVehiclePaletteResource(
+            [&] {
+                TraceScope trace("render", "DiligentVehicleAsset.drawPalettePair");
+                renderer.drawVehiclePalette(context, *palettePairs_[index], *textures[0],
+                                            transforms, motions[0], materials[0], objectLighting[0],
+                                            normalMaps[0]);
+            },
+            [&](const char* reason) {
+                paletteDrawDisabled_ = true;
+                gameLog.Warning(std::string("Vehicle transform palette draw disabled; using "
+                                            "individual draws: ") +
+                                reason);
+            });
+    };
     std::size_t submitted = 0;
     if (pass == DiligentVehicleRenderPass::NearOpaqueDepth) {
         for (const std::size_t index : nearOpaqueDepthOrder) {
@@ -913,8 +1039,14 @@ std::size_t DiligentVehicleAsset::drawPreparedPass(
         }
     } else {
         if (pass != DiligentVehicleRenderPass::Transparent) {
-            for (const std::size_t index : opaqueOrder) {
-                drawSubmesh(index, false);
+            for (std::size_t position = 0; position < opaqueOrder.size(); ++position) {
+                const std::size_t index = opaqueOrder[position];
+                if (position + 1 < opaqueOrder.size() && opaqueOrder[position + 1] == index + 1 &&
+                    drawPalettePair(index)) {
+                    ++position;
+                } else {
+                    drawSubmesh(index, false);
+                }
                 ++submitted;
             }
         }

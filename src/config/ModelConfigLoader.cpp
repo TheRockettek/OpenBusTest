@@ -8,6 +8,10 @@
 #include "config/ScriptTextureLimits.h"
 #include "core/Variables.h"
 
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+#include "config/VehicleMeshLookupProbe.h"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <filesystem>
@@ -24,6 +28,37 @@ using openbus::config::parseDouble;
 using openbus::config::parseInt;
 using openbus::config::Reader;
 using openbus::config::trim;
+
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+thread_local bool observingVehicleMesh = false;
+
+struct VehicleMeshProbeScope {
+    bool active;
+    explicit VehicleMeshProbeScope(ModelConfigKind kind)
+        : active(kind != ModelConfigKind::SceneryObject) {
+        if (active) {
+            openbus::app::vehicle::vehicleMeshLookupBegin();
+            observingVehicleMesh = true;
+        }
+    }
+    ~VehicleMeshProbeScope() {
+        if (active) {
+            observingVehicleMesh = false;
+        }
+    }
+};
+
+bool observedBundleExists(const std::filesystem::path& requested,
+                          const std::filesystem::path& resolved) {
+    const bool exists = std::filesystem::exists(resolved);
+    if (observingVehicleMesh) {
+        openbus::app::vehicle::vehicleMeshLookupObserved(
+            openbus::app::vehicle::VehicleMeshLookupKind::BundleExists, requested, resolved,
+            exists);
+    }
+    return exists;
+}
+#endif
 
 std::string kindName(ModelConfigKind kind) {
     switch (kind) {
@@ -316,7 +351,17 @@ std::filesystem::path resolveMesh(const std::filesystem::path& modelRoot,
                  {root / relative, root / relative.filename()}) {
                 const std::filesystem::path resolved =
                     openbus::assets::resolveCaseInsensitivePath(candidate);
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+                const bool regular = std::filesystem::is_regular_file(resolved);
+                if (observingVehicleMesh) {
+                    openbus::app::vehicle::vehicleMeshLookupObserved(
+                        openbus::app::vehicle::VehicleMeshLookupKind::RegularFile, candidate,
+                        resolved, regular);
+                }
+                if (regular) {
+#else
                 if (std::filesystem::is_regular_file(resolved)) {
+#endif
                     return resolved;
                 }
             }
@@ -683,10 +728,18 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
         if (keyword == "mesh") {
             currentItem = nullptr;
             Line meshLine;
+            const std::size_t diagnosticStart = result.diagnostics.entries.size();
             if (!reader.readPayload(meshLine, result.diagnostics, "mesh")) {
+                for (std::size_t index = diagnosticStart; index < result.diagnostics.entries.size();
+                     ++index) {
+                    result.meshDiagnosticContexts.push_back({index, currentLodIndex});
+                }
                 continue;
             }
             const std::string meshValue = trim(meshLine.text);
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+            VehicleMeshProbeScope probeScope(kind);
+#endif
             std::filesystem::path objPath;
             std::string bundleEntry;
             const std::filesystem::path bundlePath =
@@ -700,7 +753,11 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
                 resolveMesh(modelRoot, meshValue, false, preferSourceX);
             if (!resolvedMesh.empty()) {
                 objPath = resolvedMesh;
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+            } else if (observedBundleExists(modelRoot / "openbus.obx", bundlePath)) {
+#else
             } else if (std::filesystem::exists(bundlePath)) {
+#endif
                 std::filesystem::path relativeMesh = meshValue;
                 relativeMesh.replace_extension(".obj");
                 bundleEntry = lower(openbus::pathToUtf8(relativeMesh));
@@ -711,6 +768,11 @@ ModelConfig loadModelConfig(const std::filesystem::path& configPath,
             if (objPath.empty()) {
                 bundleEntry.clear();
             }
+#ifdef OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+            if (probeScope.active) {
+                openbus::app::vehicle::vehicleMeshLookupEnd(objPath, bundleEntry);
+            }
+#endif
             if (objPath.empty()) {
                 result.diagnostics.warning(meshLine.number, "mesh",
                                            "mesh was not found: " + meshValue);

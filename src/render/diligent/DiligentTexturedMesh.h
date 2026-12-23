@@ -11,6 +11,7 @@
 #include <Graphics/GraphicsEngine/interface/GraphicsTypes.h>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -29,6 +30,11 @@ enum class DiligentIndexBufferUsage : std::uint8_t {
     Immutable,
     Dynamic,
 };
+
+// Conservative prototype bounds, including the per-vertex palette-index stream.
+inline constexpr std::size_t DILIGENT_VEHICLE_PALETTE_PAIR_MAX_BYTES = 2U * 1024U * 1024U;
+inline constexpr std::size_t DILIGENT_VEHICLE_PALETTE_ASSET_MAX_BYTES = 16U * 1024U * 1024U;
+[[nodiscard]] bool diligentVehiclePaletteDeviceSupported(const Diligent::IRenderDevice& device);
 
 // Triangle lists in OpenBus model-vertex layout with immutable vertices. Indices, when supplied,
 // are zero-based uint32 vertex offsets and must form complete triangles. Optional human skin
@@ -50,6 +56,10 @@ class DiligentTexturedMesh {
     [[nodiscard]] static std::vector<std::unique_ptr<DiligentTexturedMesh>>
     createSharedVertexMeshes(Diligent::IRenderDevice& device,
                              std::span<const std::span<const ModelVertex>> vertexLists);
+    // Experimental two-entry palette: each list is assigned its own transform index.
+    [[nodiscard]] static std::unique_ptr<DiligentTexturedMesh>
+    createVehiclePalettePair(Diligent::IRenderDevice& device, std::span<const ModelVertex> first,
+                             std::span<const ModelVertex> second);
     ~DiligentTexturedMesh();
     DiligentTexturedMesh(const DiligentTexturedMesh&) = delete;
     DiligentTexturedMesh& operator=(const DiligentTexturedMesh&) = delete;
@@ -188,6 +198,7 @@ struct DiligentMaterialState {
     // Matches OpenBus's model draw default; disable for sorted transparent surfaces as needed.
     bool depthWrite = true;
     bool colorWriteEnabled = true;
+    bool operator==(const DiligentMaterialState&) const = default;
 };
 
 [[nodiscard]] inline bool diligentMaterialBlends(const DiligentMaterialState& material) noexcept {
@@ -390,6 +401,13 @@ class DiligentTexturedMeshRenderer {
                        DiligentMaterialState material = {},
                        const DiligentLightingParameters& lighting = {},
                        Diligent::ITextureView* normalMap = nullptr);
+    // Restricted to validated two-entry vehicle palette meshes on supported devices.
+    void drawVehiclePalette(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
+                            Diligent::ITextureView& texture,
+                            std::span<const DiligentMeshInstanceTransform> transforms,
+                            const DiligentMotionParameters* motion, DiligentMaterialState material,
+                            const DiligentLightingParameters& lighting,
+                            Diligent::ITextureView* normalMap = nullptr);
     void drawSkinned(Diligent::IDeviceContext& context, const DiligentTexturedMesh& mesh,
                      Diligent::ITextureView& texture, const Matrix4& modelViewProjection,
                      const DiligentSkinDraw& skin, DiligentMaterialState material = {},
@@ -428,7 +446,8 @@ class DiligentTexturedMeshRenderer {
                   const DiligentMotionParameters* motion, Diligent::ITextureView* normalMap,
                   const DiligentSkinDraw* skin = nullptr,
                   std::span<const DiligentMeshInstanceTransform> instances = {},
-                  Diligent::IBuffer* indirectArgs = nullptr, Diligent::Uint64 indirectOffset = 0);
+                  Diligent::IBuffer* indirectArgs = nullptr, Diligent::Uint64 indirectOffset = 0,
+                  bool vehiclePalette = false);
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };

@@ -11,6 +11,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <limits>
 #include <cstdint>
 #include <ode/ode.h>
 #include <stdexcept>
@@ -206,6 +207,8 @@ struct BusSimulation::Impl {
     bool dropped = false;
     bool dropReported = false;
     bool frozen = false;
+    std::shared_ptr<std::function<bool()>> stepGuard;
+    bool stepBlocked = false;
     double simulationTime = 0.0;
     CollisionProfileCounters collisionProfileCounters;
     std::chrono::steady_clock::time_point collisionProfileWindowStart;
@@ -1142,16 +1145,56 @@ struct BusSimulation::Impl {
         simulationTime += fixedStep;
     }
 
-    void fixedUpdate(double driveCommand, double steering,
+    static bool permitStep(Impl& first, Impl* second = nullptr) {
+        if (!first.stepGuard && (second == nullptr || !second->stepGuard)) {
+            first.stepBlocked = false;
+            if (second != nullptr) {
+                second->stepBlocked = false;
+            }
+            return true;
+        }
+        const double firstElapsed = std::exchange(first.accumulator, 0.0);
+        const double secondElapsed =
+            second != nullptr ? std::exchange(second->accumulator, 0.0) : 0.0;
+        first.stepBlocked = true;
+        if (second != nullptr) {
+            second->stepBlocked = true;
+        }
+        const auto firstGuard = first.stepGuard;
+        const auto secondGuard = second != nullptr ? second->stepGuard : nullptr;
+        if ((firstGuard && !(*firstGuard)()) || (secondGuard && !(*secondGuard)())) {
+            return false;
+        }
+        first.accumulator = firstElapsed;
+        first.stepBlocked = false;
+        if (second != nullptr) {
+            second->accumulator = secondElapsed;
+            second->stepBlocked = false;
+        }
+        return true;
+    }
+
+    void requireCoordinatedStep() const {
+        if (world.busSimulationCount_ > 1 && world.guardedBusSimulationCount_ != 0) {
+            throw std::invalid_argument("A guarded shared world requires coordinated bus stepping");
+        }
+    }
+
+    bool fixedUpdate(double driveCommand, double steering,
                      const std::vector<double>& wheelBrakeForces,
                      const std::vector<double>& wheelSpringFactors, bool scriptDriven) {
         openbus::rendering::TraceScope trace("physics", "BusSimulation::fixedUpdate");
+        requireCoordinatedStep();
+        if (!permitStep(*this)) {
+            return false;
+        }
         prepareFixedUpdate(driveCommand, steering, wheelBrakeForces, wheelSpringFactors,
                            scriptDriven);
         if (!frozen) {
             world.collideAndStep(fixedStep, this, &nearCallback);
         }
         finishFixedUpdate();
+        return true;
     }
 
     void update(double elapsedSeconds, double driveCommand, double steering,
@@ -1161,11 +1204,15 @@ struct BusSimulation::Impl {
         if (!std::isfinite(elapsedSeconds)) {
             throw std::invalid_argument("Simulation elapsed time must be finite");
         }
+        requireCoordinatedStep();
         accumulator += std::clamp(elapsedSeconds, 0.0, MAX_FRAME_SECONDS);
         lastSteps = 0;
         dropped = false;
         while (accumulator >= fixedStep && lastSteps < maxCatchUpSteps) {
-            fixedUpdate(driveCommand, steering, wheelBrakeForces, wheelSpringFactors, scriptDriven);
+            if (!fixedUpdate(driveCommand, steering, wheelBrakeForces, wheelSpringFactors,
+                             scriptDriven)) {
+                break;
+            }
             accumulator -= fixedStep;
             ++lastSteps;
         }
@@ -1197,6 +1244,9 @@ BusSimulation::BusSimulation(World& world, BusConfiguration configuration,
 }
 
 BusSimulation::~BusSimulation() {
+    if (impl_->stepGuard) {
+        --impl_->world.guardedBusSimulationCount_;
+    }
     impl_->world.unregisterBusSimulation();
     simulationLog.Log("Bus simulation stopped at " + std::to_string(impl_->simulationTime) +
                       " seconds");
@@ -1353,6 +1403,11 @@ void BusSimulation::stepWithWheelTorqueAndBrakeForces(
 
 void BusSimulation::stepTogether(BusSimulation& first, const BusStepInput& firstInput,
                                  BusSimulation& second, const BusStepInput& secondInput) {
+    tryStepTogether(first, firstInput, second, secondInput);
+}
+
+bool BusSimulation::tryStepTogether(BusSimulation& first, const BusStepInput& firstInput,
+                                    BusSimulation& second, const BusStepInput& secondInput) {
     validatePair(first, second);
     if (first.impl_->world.busSimulationCount_ != 2) {
         throw std::invalid_argument(
@@ -1361,6 +1416,9 @@ void BusSimulation::stepTogether(BusSimulation& first, const BusStepInput& first
 
     Impl& firstImpl = *first.impl_;
     Impl& secondImpl = *second.impl_;
+    if (!Impl::permitStep(firstImpl, &secondImpl)) {
+        return false;
+    }
     firstImpl.prepareFixedUpdate(firstInput.driveCommand, firstInput.steering,
                                  firstInput.wheelBrakeForces, firstInput.wheelSpringFactors,
                                  firstInput.scriptDriven);
@@ -1373,6 +1431,7 @@ void BusSimulation::stepTogether(BusSimulation& first, const BusStepInput& first
     }
     firstImpl.finishFixedUpdate();
     secondImpl.finishFixedUpdate();
+    return true;
 }
 
 void BusSimulation::updateTogether(BusSimulation& first, const BusStepInput& firstInput,
@@ -1402,7 +1461,9 @@ void BusSimulation::updateTogether(BusSimulation& first, const BusStepInput& fir
     secondImpl.dropped = false;
     while (firstImpl.accumulator >= firstImpl.fixedStep &&
            firstImpl.lastSteps < firstImpl.maxCatchUpSteps) {
-        stepTogether(first, firstInput, second, secondInput);
+        if (!tryStepTogether(first, firstInput, second, secondInput)) {
+            break;
+        }
         firstImpl.accumulator -= firstImpl.fixedStep;
         secondImpl.accumulator -= secondImpl.fixedStep;
         ++firstImpl.lastSteps;
@@ -1427,6 +1488,22 @@ void BusSimulation::updateTogether(BusSimulation& first, const BusStepInput& fir
         firstImpl.dropReported = false;
         secondImpl.dropReported = false;
     }
+}
+
+void BusSimulation::setStepGuard(std::function<bool()> guard) {
+    const bool hadGuard = static_cast<bool>(impl_->stepGuard);
+    const bool hasGuard = static_cast<bool>(guard);
+    auto next = hasGuard ? std::make_shared<std::function<bool()>>(std::move(guard)) : nullptr;
+    impl_->stepGuard = std::move(next);
+    if (!hadGuard && hasGuard) {
+        ++impl_->world.guardedBusSimulationCount_;
+    } else if (hadGuard && !hasGuard) {
+        --impl_->world.guardedBusSimulationCount_;
+    }
+}
+
+bool BusSimulation::isStepBlocked() const {
+    return impl_->stepBlocked;
 }
 
 void BusSimulation::setFrozen(bool frozen) {
@@ -1627,6 +1704,48 @@ ChassisCollisionBox BusSimulation::chassisCollisionBox() const {
             impl_->configuration.collisionOffsetZ,
             impl_->configuration.collisionEnabled,
             impl_->configuration.hasCollisionMesh && impl_->configuration.collisionEnabled};
+}
+
+std::optional<BusCollisionBounds> BusSimulation::currentCollisionBounds() const {
+    std::optional<BusCollisionBounds> result;
+    const auto include = [&](dGeomID geometry) {
+        if (geometry == nullptr) {
+            return;
+        }
+        dReal odeBounds[6];
+        dGeomGetAABB(geometry, odeBounds);
+        const auto minimum =
+            impl_->world.toWorldCoordinates({odeBounds[0], odeBounds[2], odeBounds[4]});
+        const auto maximum =
+            impl_->world.toWorldCoordinates({odeBounds[1], odeBounds[3], odeBounds[5]});
+        BusCollisionBounds bounds;
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            if (!std::isfinite(minimum[axis]) || !std::isfinite(maximum[axis]) ||
+                minimum[axis] > maximum[axis]) {
+                throw std::runtime_error("Bus collision geometry has invalid world bounds");
+            }
+            bounds.minimum[axis] =
+                std::nextafter(minimum[axis], -std::numeric_limits<double>::infinity());
+            bounds.maximum[axis] =
+                std::nextafter(maximum[axis], std::numeric_limits<double>::infinity());
+            if (!std::isfinite(bounds.minimum[axis]) || !std::isfinite(bounds.maximum[axis])) {
+                throw std::runtime_error("Bus collision geometry world bounds overflow");
+            }
+        }
+        if (!result) {
+            result = bounds;
+        } else {
+            for (std::size_t axis = 0; axis < 3; ++axis) {
+                result->minimum[axis] = std::min(result->minimum[axis], bounds.minimum[axis]);
+                result->maximum[axis] = std::max(result->maximum[axis], bounds.maximum[axis]);
+            }
+        }
+    };
+    include(impl_->chassisGeom);
+    for (const auto& corner : impl_->corners) {
+        include(corner.wheelGeom);
+    }
+    return result;
 }
 
 BodyPose BusSimulation::wheelPose(std::size_t index) const {

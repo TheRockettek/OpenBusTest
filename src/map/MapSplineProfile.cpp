@@ -137,11 +137,18 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
     bool hasCurrentTexture = false;
     std::vector<bool> scaleTextureByLength;
     std::vector<bool> hasPatchworkChain;
+    std::vector<std::size_t> sectionLines;
     const auto logStatus = [&](std::size_t line, const std::string& tag,
                                openbus::config::ConfigurationTagStatus status,
                                const std::string& detail) {
         openbus::config::logConfigurationTagStatus("spline profile (.sli)", path, line, tag, status,
                                                    detail);
+    };
+    const auto collisionInputIssue = [&](std::size_t line, const std::string& directive) {
+        ++profile.collisionInputIssueCount;
+        if (!profile.firstCollisionInputIssue || line < profile.firstCollisionInputIssue->line) {
+            profile.firstCollisionInputIssue = MapSplineCollisionInputIssue{line, directive};
+        }
     };
 
     for (std::size_t cursor = 0; cursor < lines.size();) {
@@ -164,6 +171,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
             double width = 0.0;
             if (!readPayload(lines, cursor, widthText) || !parseReal(widthText, width) ||
                 width < 0.0) {
+                collisionInputIssue(sectionLine, "halfcantwidth");
                 logStatus(
                     sectionLine, "halfcantwidth", openbus::config::ConfigurationTagStatus::Ignored,
                     "invalid or missing non-negative width; height-profile fallback retained");
@@ -171,6 +179,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                     "spline profile (.sli)", path, sectionLine, "halfcantwidth",
                     "invalid or missing non-negative width; height-profile fallback retained");
             } else if (profile.explicitCantHalfWidth.has_value()) {
+                collisionInputIssue(sectionLine, "halfcantwidth");
                 logStatus(sectionLine, "halfcantwidth",
                           openbus::config::ConfigurationTagStatus::Ignored,
                           "duplicate width ignored; first valid directive retained");
@@ -196,6 +205,9 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                           numeric;
             }
             heightProfile.valid = complete && numeric;
+            if (!heightProfile.valid) {
+                collisionInputIssue(sectionLine, "heightprofile");
+            }
             profile.heightProfiles.push_back(std::move(heightProfile));
             logStatus(sectionLine, "heightprofile", openbus::config::ConfigurationTagStatus::Active,
                       "height-profile record is retained for spline geometry");
@@ -273,6 +285,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                           "texture mapping has runtime handling");
             } else {
                 hasCurrentTexture = false;
+                collisionInputIssue(sectionLine, "texture");
                 logStatus(sectionLine, "texture", openbus::config::ConfigurationTagStatus::Ignored,
                           "texture mapping has no filename");
             }
@@ -312,10 +325,12 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                               : "custom or malformed material binding is not applied");
             if (!applied) {
                 profile.unsupportedDirectives.push_back({"matl", sectionLine});
+                collisionInputIssue(sectionLine, "matl");
             }
         } else if (section == "[patchwork_chain]" && hasCurrentTexture) {
             hasPatchworkChain[currentTextureIndex] = true;
             profile.unsupportedDirectives.push_back({"patchwork_chain", sectionLine});
+            collisionInputIssue(sectionLine, "patchwork_chain");
             logStatus(sectionLine, "patchwork_chain",
                       openbus::config::ConfigurationTagStatus::Ignored,
                       "texture variation is not implemented; a valid [matl] texture is used "
@@ -360,12 +375,14 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                         static_cast<std::size_t>(textureIndex) < scaleTextureByLength.size() &&
                         scaleTextureByLength[static_cast<std::size_t>(textureIndex)];
                     profile.sections.push_back({textureIndex, scalesByLength, {}});
+                    sectionLines.push_back(sectionLine);
                     currentSection = &profile.sections.back();
                     logStatus(sectionLine, "profile",
                               openbus::config::ConfigurationTagStatus::Active,
                               "profile strip has runtime handling");
                 } else {
                     currentSection = nullptr;
+                    collisionInputIssue(sectionLine, "profile");
                     logStatus(sectionLine, "profile",
                               openbus::config::ConfigurationTagStatus::Ignored,
                               "invalid texture index; profile strip ignored");
@@ -375,6 +392,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                 }
             } else {
                 currentSection = nullptr;
+                collisionInputIssue(sectionLine, "profile");
                 logStatus(sectionLine, "profile", openbus::config::ConfigurationTagStatus::Ignored,
                           "missing texture index; profile strip ignored");
                 openbus::config::logUnhandledConfigurationTag(
@@ -389,6 +407,7 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
                           openbus::config::ConfigurationTagStatus::Active,
                           "profile point has runtime handling");
             } else {
+                collisionInputIssue(sectionLine, "profilepnt");
                 logStatus(sectionLine, "profilepnt",
                           openbus::config::ConfigurationTagStatus::Ignored,
                           "expected four finite numeric fields; profile point ignored");
@@ -399,6 +418,9 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
         } else if (section == "[matl_alpha]" || section == "[profilepnt]" ||
                    section == "[scaletexbylength]") {
             const std::string keyword = section.substr(1, section.size() - 2);
+            if (section != "[matl_alpha]") {
+                collisionInputIssue(sectionLine, keyword);
+            }
             logStatus(sectionLine, keyword, openbus::config::ConfigurationTagStatus::Ignored,
                       "directive has no applicable preceding texture mapping");
             openbus::config::logUnhandledConfigurationTag(
@@ -425,6 +447,13 @@ MapSplineProfile loadMapSplineProfile(const std::filesystem::path& path) {
         }
     }
 
+    for (std::size_t i = 0; i < profile.sections.size(); ++i) {
+        const auto& section = profile.sections[i];
+        if (section.points.size() < 2 || section.textureIndex < 0 ||
+            static_cast<std::size_t>(section.textureIndex) >= profile.textures.size()) {
+            collisionInputIssue(sectionLines[i], "profile");
+        }
+    }
     return profile;
 }
 
