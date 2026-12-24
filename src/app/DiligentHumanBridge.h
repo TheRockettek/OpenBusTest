@@ -25,8 +25,9 @@ struct DiligentPassengerAnimation {
 
 [[nodiscard]] inline DiligentPassengerAnimation
 makeDiligentPassengerAnimation(double seatHeight,
-                                const openbus::app::PassengerSeatTransition& transition) noexcept {
-    return {transition.pathProgress, 1.0 - transition.seatedFraction,
+                               const openbus::app::PassengerSeatTransition& transition) noexcept {
+    return {transition.pathProgress,
+            1.0 - transition.seatedFraction,
             {seatHeight, transition.seatedFraction}};
 }
 

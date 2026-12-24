@@ -442,8 +442,7 @@ inline double passengerBoardingDoorClearanceProgress(const PassengerCabinTravelP
                                                      bool hasSeat) {
     const auto distances = passengerCabinDoorDistances(path);
     constexpr double clearanceMeters = 0.6;
-    if (!distances ||
-        distances->distanceToDoor + clearanceMeters >= distances->pathLength) {
+    if (!distances || distances->distanceToDoor + clearanceMeters >= distances->pathLength) {
         return 1.0;
     }
     const double walkingPortion = hasSeat ? 1.0 - passengerSeatTransitionPortion : 1.0;

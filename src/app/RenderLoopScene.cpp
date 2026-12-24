@@ -1360,9 +1360,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         const bool hasSeat = seatHeight > 0.0;
                         const auto transition =
                             passengerSeatTransition(progress, boarding, hasSeat);
-                        const auto animation =
-                            openbus::rendering::makeDiligentPassengerAnimation(seatHeight,
-                                                                               transition);
+                        const auto animation = openbus::rendering::makeDiligentPassengerAnimation(
+                            seatHeight, transition);
                         const auto sampled = openbus::rendering::sampleHumanPath(
                             path.positions, animation.pathProgress, startHeading, endHeading);
                         openbus::map::MapTrafficPose passengerPose;

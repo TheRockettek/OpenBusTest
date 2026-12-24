@@ -889,7 +889,8 @@ void MapPassengerServiceRuntime::setPassengerAnimationDurationForSeat(std::size_
 void MapPassengerServiceRuntime::setBoardingDoorClearanceProgress(std::size_t seatIndex,
                                                                   double progress) {
     if (!std::isfinite(progress) || progress < 0.0 || progress > 1.0) {
-        throw std::invalid_argument("Boarding door clearance progress must be finite and in [0, 1]");
+        throw std::invalid_argument(
+            "Boarding door clearance progress must be finite and in [0, 1]");
     }
     const auto passenger =
         std::ranges::find(boardingPassengers_, seatIndex, &BoardingPassenger::seatIndex);
