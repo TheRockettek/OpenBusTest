@@ -1821,6 +1821,17 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
   poses; validate joint alignment and visual parity in-game. Generic
   vehicle and scenery skeletal skinning remains unsupported. Seat height,
   mass, voice, and age remain for passenger boarding work.
+- [~] Pedestrian skin preparation now retains valid authored influences when
+  other records are invalid, infers missing or ambiguous vertices and their
+  coincident seams, and normalizes authored joints with their meshes. An
+  installed sample had three unweighted vertices; another had 17,173
+  out-of-range records but complete valid vertex coverage. Their native
+  out-of-range index semantics remain unverified. Hip motion now uses a small
+  bounded vertical-axis twist instead of sideways body roll. Focused CPU and
+  Diligent Vulkan probes pass, and Cotterell and Bad Karlstein load and render
+  humans. Close-up CPU-rendered standing and four walking phases of three
+  installed models preserve recognizable shapes and upright torsos; live
+  close-up walking and OMSI-native visual parity still need confirmation.
 - [~] Real-map benchmark smoke checks load type-1 human paths and spawn the
   configured population on installed Bad Karlstein and Cotterell maps. Bad
   Karlstein exposed 166 human-path splines and queued two actors, with one

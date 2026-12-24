@@ -460,11 +460,14 @@ void verifyPassengerServiceBehavior() {
                 "multi-boarder service reaches its stop");
         auto firstBoarder = network.nextPassenger(100, 0, multiBoarder);
         network.advanceService(multiBoarder, 0, firstBoarder, 0.1, true, true, true);
+        multiBoarder.setPassengerAnimationDuration(2.0);
+        multiBoarder.setBoardingDoorClearanceProgress(*multiBoarder.boardingSeatIndex(), 0.3);
+        network.advanceService(multiBoarder, 0, std::nullopt, 0.6, true, true, true);
         auto secondBoarder = network.nextPassenger(100, 0, multiBoarder);
         network.advanceService(multiBoarder, 0, secondBoarder, 0.1, true, true, true);
         require(multiBoarder.boardingPassengers().size() == 2 &&
                     !multiBoarder.canStartBoardingPassenger() && network.queues.at(100) == 2,
-                "two passengers can board concurrently while later passengers remain queued");
+                "successive boarders retain separate reservations and are spaced");
         network.departService(multiBoarder);
         require(network.queues.at(100) == 4 && network.waitingPassengers(100).size() == 4,
                 "departure restores both active boarding reservations to the shared queue");
@@ -1062,6 +1065,10 @@ void verifyPassengerServiceBehavior() {
         const auto firstSeat = service.boardingSeatIndex();
         require(firstSeat.has_value(), "first passenger begins boarding");
         service.setPassengerAnimationDurationForSeat(*firstSeat, 2.0);
+        service.setBoardingDoorClearanceProgress(*firstSeat, 0.3);
+        require(!service.canStartBoardingPassenger(),
+                "the next passenger waits for boarding separation");
+        service.advance(0.6, true, true, true, true, nullptr, true, nullptr, true);
         const openbus::map::MapPassengerBoardingSelection secondPassenger{
             .modelIndex = 777, .queueSlot = 1, .destinationStopId = 908};
         service.advance(0.1, true, true, true, true, nullptr, true, &secondPassenger, true);
@@ -1073,14 +1080,102 @@ void verifyPassengerServiceBehavior() {
         require(second != boarding.end(), "the second passenger receives a separate seat");
         service.setPassengerAnimationDurationForSeat(second->seatIndex, 1.0);
         service.advance(0.5, true, true, true, true, nullptr, true);
-        requireNear(service.boardingProgressForSeat(*firstSeat), 0.3,
+        requireNear(service.boardingProgressForSeat(*firstSeat), 0.6,
                     "the first boarding animation progresses independently");
         requireNear(service.boardingProgressForSeat(second->seatIndex), 0.5,
                     "the second boarding animation progresses independently");
-        service.advance(0.5, true, true, true, true, nullptr, true);
+        service.setBoardingDoorClearanceProgress(*firstSeat, 0.9);
+        service.setBoardingDoorClearanceProgress(second->seatIndex, 0.4);
+        service.advance(0.1, true, true, true, true, nullptr, true, nullptr, true);
+        require(!service.canStartBoardingPassenger(),
+                "an earlier boarder returning near the door blocks new arrivals");
+        service.setBoardingDoorClearanceProgress(*firstSeat, 0.3);
+        require(service.canStartBoardingPassenger(),
+                "boarding resumes when every active rider has cleared the doorway");
+        service.advance(0.4, true, true, true, true, nullptr, true);
         require(service.boardingPassengers().size() == 1 && service.onboardPassengerCount() == 1 &&
                     service.canStartBoardingPassenger(),
                 "a completed boarder frees a seat and a concurrency slot");
+    }
+    {
+        openbus::app::PassengerNetwork network;
+        openbus::app::PassengerStopRouteState route;
+        route.timetableKey = "boarding-flow";
+        route.stops = openbus::app::PassengerStops(
+            {{.stopId = 909, .waitingPassengers = 5}, {.stopId = 910}});
+        route.stopPoses = {MapTrafficPose{}, MapTrafficPose{}};
+        network.routes.push_back(route);
+        network.initializeQueues(route.stops.values());
+        const auto original = network.waitingPassengers(909);
+        MapPassengerServiceRuntime service(4);
+        require(service.arrive({.stopId = 909, .dwellSeconds = 20.0, .nextStopId = 910}),
+                "boarding flow fixture reaches its stop");
+        for (std::size_t index = 0; index < 4; ++index) {
+            const auto next = network.nextPassenger(909, 0, service);
+            require(next.has_value(), "the next boarding rider is available");
+            network.advanceService(service, 0, next, 0.01, true, true, true);
+            const auto boarders = service.boardingPassengers();
+            require(boarders.size() == index + 1,
+                    "each boarding rider keeps an independent reservation");
+            service.setPassengerAnimationDurationForSeat(boarders.back().seatIndex, 10.0);
+            service.setBoardingDoorClearanceProgress(boarders.back().seatIndex, 0.06);
+            if (index == 0) {
+                network.advanceService(service, 0, std::nullopt, 0.6, false, true, true);
+                require(!service.canStartBoardingPassenger() &&
+                            service.boardingProgressForSeat(boarders.back().seatIndex) == 0.0,
+                        "a closed entry door pauses boarders and their spacing");
+            }
+            if (index < 3) {
+                network.advanceService(service, 0, std::nullopt, 0.6, true, true, true);
+                require(service.canStartBoardingPassenger(),
+                        "another rider can start after sufficient boarding movement");
+            }
+        }
+        require(network.queues.at(909) == 1 && !service.canAcceptWaitingPassenger(),
+                "four passengers can board concurrently but cannot exceed cabin capacity");
+        network.departService(service);
+        require(network.queues.at(909) == original.size(),
+                "cancelling multiple boarders restores the shared queue");
+        const auto& returned = network.waitingPassengers(909);
+        for (const auto& rider : original) {
+            require(std::ranges::any_of(returned, [&](const auto& candidate) {
+                        return candidate.modelIndex == rider.modelIndex &&
+                               candidate.queueSlot == rider.queueSlot;
+                    }),
+                    "cancelled boarders retain their identities and queue positions");
+        }
+    }
+    {
+        openbus::app::PassengerCabinTravelPathData path;
+        path.positions = {{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {6.0, 0.0, 0.0}};
+        path.doorPointIndex = 1;
+        const double duration = openbus::app::passengerCabinTravelDuration(
+            path, path.positions.front(), path.positions.back(), true);
+        const double clearance = openbus::app::passengerBoardingDoorClearanceProgress(path, true);
+        requireNear(clearance, 0.8 * 2.6 / 6.0,
+                    "boarding clearance includes the distance through the entry door");
+        MapPassengerServiceRuntime service(2);
+        service.setWaitingPassengers(911, 2);
+        require(service.arrive({.stopId = 911, .dwellSeconds = 20.0, .nextStopId = 912}),
+                "door clearance fixture starts service");
+        service.advance(0.01, true, true, true, true, nullptr, true);
+        const auto firstSeat = *service.boardingSeatIndex();
+        service.setPassengerAnimationDurationForSeat(firstSeat, duration);
+        service.setBoardingDoorClearanceProgress(firstSeat, clearance);
+        service.advance(0.6, true, true, true, true, nullptr, true, nullptr, true);
+        require(!service.canStartBoardingPassenger(),
+                "elapsed time alone does not admit a rider closer to the door");
+        service.advance(clearance * duration - 0.6 - 0.01, true, true, true, true, nullptr, true,
+                        nullptr, true);
+        require(!service.canStartBoardingPassenger(),
+                "the next rider waits until the doorway is clear");
+        service.advance(0.011, true, true, true, true, nullptr, true, nullptr, true);
+        require(service.canStartBoardingPassenger() &&
+                    clearance * duration >= 2.6 / openbus::app::passengerApproachSpeedMetersPerSecond,
+                "the next rider can start after the previous rider clears the doorway");
+        path.doorPointIndex.reset();
+        requireNear(openbus::app::passengerBoardingDoorClearanceProgress(path, true), 1.0,
+                    "an unknown entry path waits until the prior boarding is complete");
     }
     {
         VehicleConfig cabin;

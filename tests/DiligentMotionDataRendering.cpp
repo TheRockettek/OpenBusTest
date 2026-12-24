@@ -304,6 +304,22 @@ void verifyDiligentMotionDataRendering(Diligent::IRenderDevice& device,
     drawSkin(parsedHumanMesh, &previousBones);
     require(readPixel(-4.0F, 0.0F, true),
             "Diligent did not render production-prepared human geometry and resolved weights");
+    HumanSkinWeights mixedWeights;
+    mixedWeights.hasWeights = true;
+    mixedWeights.vertices.resize(quad.size());
+    for (std::size_t index = 0; index < quad.size(); index += 2) {
+        mixedWeights.vertices[index][humanBoneSlotIndex(HumanBoneSlot::LeftUpperLeg)] = 1.0F;
+    }
+    HumanJoints inferenceJoints;
+    inferenceJoints.hip[2] = 1.0;
+    inferenceJoints.symmetryCenterX = 2.0;
+    const auto mixedGeometry = prepareHumanMeshGeometry(parsedHuman, mixedWeights, inferenceJoints,
+                                                        true, 1.0, 1.0, {0.0, 0.0}, 0.0);
+    DiligentTexturedMesh mixedHumanMesh(device, mixedGeometry.verticesByMaterial.at(4),
+                                        mixedGeometry.weightsByMaterial.at(4));
+    drawSkin(mixedHumanMesh, &previousBones);
+    require(readPixel(-16.0F, 0.0F, true),
+            "Diligent did not animate inferred missing weights with authored standing weights");
     drawSkin(skinnedMesh, nullptr);
     require(readPixel(0.0F, 0.0F, false),
             "Diligent skinned motion accepted a missing previous palette");

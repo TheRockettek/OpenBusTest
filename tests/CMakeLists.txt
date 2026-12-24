@@ -431,6 +431,9 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
     openbus_add_probe(OpenBusDiligentVehicleScriptTextureProbe
         DiligentVehicleScriptTextureProbe.cpp LIBS openbus_diligent_app)
+    openbus_add_probe(OpenBusDiligentHumanPlacementProbe
+        DiligentHumanPlacementProbe.cpp LIBS openbus_diligent_app)
+    set_tests_properties(OpenBusDiligentHumanPlacementProbe PROPERTIES SKIP_RETURN_CODE 77)
     openbus_add_probe(OpenBusDiligentVehicleInteriorLightControllerProbe
         DiligentVehicleInteriorLightControllerProbe.cpp
         LIBS openbus_diligent_app openbus_scripting openbus_osc)

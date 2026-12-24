@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/traffic/PassengerApproach.h"
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/MotionData.h"
 #include "render/map/MapRenderer.h"
@@ -15,6 +16,19 @@ namespace openbus::rendering {
 
 class DiligentFrameRenderer;
 class MapRenderer;
+
+struct DiligentPassengerAnimation {
+    double pathProgress = 0.0;
+    double gaitWeight = 0.0;
+    HumanSeatPose seat;
+};
+
+[[nodiscard]] inline DiligentPassengerAnimation
+makeDiligentPassengerAnimation(double seatHeight,
+                                const openbus::app::PassengerSeatTransition& transition) noexcept {
+    return {transition.pathProgress, 1.0 - transition.seatedFraction,
+            {seatHeight, transition.seatedFraction}};
+}
 
 struct DiligentHumanSceneDrawState {
     std::uint64_t objectId = 0;

@@ -25,6 +25,7 @@ struct HumanSkinWeights {
     std::size_t invalidRecords = 0;
     std::size_t unboundBones = 0;
     std::size_t unweightedVertices = 0;
+    std::size_t invalidatedVertices = 0;
     bool hasWeights = false;
 };
 
@@ -41,6 +42,7 @@ struct HumanJoints {
     std::array<double, 3> hand = {};
     std::array<double, 3> waist = {};
     std::array<double, 3> neck = {};
+    double symmetryCenterX = 0.0;
 };
 
 HumanSkinWeights resolveHumanSkinWeights(const ParsedObj& mesh,

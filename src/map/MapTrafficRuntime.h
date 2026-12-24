@@ -366,8 +366,6 @@ struct MapTrafficPassengerStop {
 
 class MapPassengerServiceRuntime {
   public:
-    static constexpr std::size_t maxConcurrentBoardingPassengers = 2;
-
     explicit MapPassengerServiceRuntime(std::size_t seatCount = 0);
 
     void setWaitingPassengers(int stopId, std::size_t count);
@@ -421,6 +419,8 @@ class MapPassengerServiceRuntime {
     std::size_t waitingPassengers(int stopId) const noexcept;
     void setPassengerAnimationDuration(double seconds);
     void setPassengerAnimationDurationForSeat(std::size_t seatIndex, double seconds);
+    // Unknown entry paths retain the conservative default of complete boarding.
+    void setBoardingDoorClearanceProgress(std::size_t seatIndex, double progress);
     void appendSeats(std::size_t count);
     void setAlightingPassengerAnimationDuration(double seconds);
     void setQueuedAlightingPassengerAnimation(std::size_t seatIndex, double seconds,
@@ -452,6 +452,7 @@ class MapPassengerServiceRuntime {
         double accumulatorSeconds = 0.0;
         double animationSeconds = 0.75;
         bool animationDurationSet = false;
+        double doorClearanceProgress = 1.0;
         std::optional<std::size_t> pathLinkIndex;
         std::vector<std::pair<double, std::optional<std::size_t>>> pathLinkProgressProfile;
     };

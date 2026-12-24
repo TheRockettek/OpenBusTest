@@ -411,31 +411,54 @@ inline double passengerCabinTravelDuration(const PassengerCabinTravelPathData& p
     return std::max(0.75, duration);
 }
 
-inline std::optional<double>
-passengerAlightingDoorWaitProgress(const PassengerCabinTravelPathData& path, bool hasSeat) {
+struct PassengerCabinDoorDistances {
+    double pathLength = 0.0;
+    double distanceToDoor = 0.0;
+};
+
+inline std::optional<PassengerCabinDoorDistances>
+passengerCabinDoorDistances(const PassengerCabinTravelPathData& path) {
     if (!path.doorPointIndex || *path.doorPointIndex >= path.positions.size() ||
         path.positions.size() < 2) {
         return std::nullopt;
     }
-    double length = 0.0;
-    double distanceToDoor = 0.0;
+    PassengerCabinDoorDistances distances;
     for (std::size_t index = 1; index < path.positions.size(); ++index) {
         const auto& from = path.positions[index - 1];
         const auto& to = path.positions[index];
         const double segment = std::hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]);
-        if (!std::isfinite(segment) || !std::isfinite(length + segment)) {
+        if (!std::isfinite(segment) || !std::isfinite(distances.pathLength + segment)) {
             throw std::invalid_argument("Passenger cabin path length must be finite");
         }
-        length += segment;
+        distances.pathLength += segment;
         if (index <= *path.doorPointIndex) {
-            distanceToDoor = length;
+            distances.distanceToDoor = distances.pathLength;
         }
     }
-    if (length <= 1.0e-9) {
+    return distances.pathLength > 1.0e-9 ? std::optional{distances} : std::nullopt;
+}
+
+inline double passengerBoardingDoorClearanceProgress(const PassengerCabinTravelPathData& path,
+                                                     bool hasSeat) {
+    const auto distances = passengerCabinDoorDistances(path);
+    constexpr double clearanceMeters = 0.6;
+    if (!distances ||
+        distances->distanceToDoor + clearanceMeters >= distances->pathLength) {
+        return 1.0;
+    }
+    const double walkingPortion = hasSeat ? 1.0 - passengerSeatTransitionPortion : 1.0;
+    return walkingPortion * (distances->distanceToDoor + clearanceMeters) / distances->pathLength;
+}
+
+inline std::optional<double>
+passengerAlightingDoorWaitProgress(const PassengerCabinTravelPathData& path, bool hasSeat) {
+    const auto distances = passengerCabinDoorDistances(path);
+    if (!distances) {
         return std::nullopt;
     }
     constexpr double clearanceMeters = 0.5;
-    const double walkingProgress = std::max(0.0, distanceToDoor - clearanceMeters) / length;
+    const double walkingProgress =
+        std::max(0.0, distances->distanceToDoor - clearanceMeters) / distances->pathLength;
     const double progress = hasSeat ? passengerSeatTransitionPortion +
                                           (1.0 - passengerSeatTransitionPortion) * walkingProgress
                                     : walkingProgress;
@@ -477,6 +500,8 @@ inline void updatePassengerCabinPathOccupancy(
         path, startWorld, passengerCabinWorldPoint(vehiclePose, endLocal), hasSeat);
     if (boarding) {
         service.setPassengerAnimationDurationForSeat(seatIndex, duration);
+        service.setBoardingDoorClearanceProgress(
+            seatIndex, passengerBoardingDoorClearanceProgress(path, hasSeat));
     } else {
         service.setAlightingPassengerAnimationDuration(duration);
     }
@@ -510,6 +535,8 @@ inline void updatePassengerCabinPathOccupancy(
     const double duration = passengerCabinTravelDuration(path, startWorld, endWorld, hasSeat);
     if (boarding) {
         service.setPassengerAnimationDurationForSeat(seatIndex, duration);
+        service.setBoardingDoorClearanceProgress(
+            seatIndex, passengerBoardingDoorClearanceProgress(path, hasSeat));
     } else {
         service.setAlightingPassengerAnimationDuration(duration);
     }

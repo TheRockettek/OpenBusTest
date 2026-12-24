@@ -27,10 +27,12 @@ are placed beside their assigned call. Before boarding, a rider is assigned a
 destination 15–45 m forward on a nearby directed human spline where available.
 If no suitable spline exists, the mapped stop is used instead and the fallback
 is logged.
-Up to two riders may be in the cabin-entry/aisle boarding animation at once,
-with separate seat reservations, route progress, and queue identities. Later
-riders remain queued while both boarding slots are occupied; boarding remains
-gated on the configured entry door and any active ticket-sale flow.
+Multiple riders may be in the cabin-entry/aisle boarding animation at once,
+with separate seat reservations, route progress, and queue identities. A new
+boarder waits until the previous rider has cleared the entry path and moved
+at least 0.6 seconds; reservations remain limited by available passenger
+positions. Boarding remains gated on the configured entry door and each
+rider's ticket-sale flow.
 When the human lane network is still being prepared, an eligible scheduled bus
 holds its dwell rather than departing solely because destination selection is
 pending. If no located mapped journey is available, the rider waits and the
@@ -221,11 +223,12 @@ movement completes. The queue scale helper is separate from the ambient
 pedestrian population target and applies only to scheduled queue sizes. The
 component has deterministic probe coverage and is owned by each vehicle using
 the configured passenger seats.
-Human gait phase, resting upper-arm pose, arm swing, hip sway, and torso bob
+Human gait phase, resting upper-arm pose, arm swing, hip twist, and torso lean
 use the `.hum` `[walk_param]` step length, upper-arm beta, arm-swing multiplier,
-hip setting, and waist-animation setting. The right-shoulder coordinates in
-`[links]` set the approximate arm pivot and are mirrored for the other side;
-the right-hip coordinates likewise set the hip-sway pivot, and the right-knee
+hip setting, and waist-animation setting. Authored `[links]` joint locations
+are transformed with the mesh normalization and mirrored about its original
+center for the other side. The right-shoulder coordinates set the approximate
+arm pivot; the right-hip coordinates set the hip-twist pivot, and the right-knee
 coordinates set the lower-leg gait pivot. Right-elbow and right-hand
 coordinates set approximate forearm and wrist flex pivots while walking; neck
 Y/Z coordinates set an approximate head-stabilization pivot, and waist Y/Z

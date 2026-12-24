@@ -568,9 +568,19 @@ bool MapPassengerServiceRuntime::boardingPassenger() const noexcept {
 }
 
 bool MapPassengerServiceRuntime::canStartBoardingPassenger() const noexcept {
-    if (!dwelling_ || !acceptsBoarding() ||
-        boardingPassengers_.size() >= maxConcurrentBoardingPassengers || alightingSeat_ ||
-        !queuedAlightingSeats_.empty()) {
+    constexpr double boardingSpacingSeconds = 0.6;
+    if (!dwelling_ || !acceptsBoarding() || alightingSeat_ || !queuedAlightingSeats_.empty()) {
+        return false;
+    }
+    for (const auto& passenger : boardingPassengers_) {
+        if (!passenger.animationDurationSet ||
+            passenger.accumulatorSeconds <
+                passenger.doorClearanceProgress * passenger.animationSeconds) {
+            return false;
+        }
+    }
+    if (!boardingPassengers_.empty() &&
+        boardingPassengers_.back().accumulatorSeconds < boardingSpacingSeconds) {
         return false;
     }
     for (std::size_t seat = 0; seat < seatDestinations_.size(); ++seat) {
@@ -874,6 +884,19 @@ void MapPassengerServiceRuntime::setPassengerAnimationDurationForSeat(std::size_
         passenger->animationDurationSet = true;
     }
     updatePassengerPathLinkIndex();
+}
+
+void MapPassengerServiceRuntime::setBoardingDoorClearanceProgress(std::size_t seatIndex,
+                                                                  double progress) {
+    if (!std::isfinite(progress) || progress < 0.0 || progress > 1.0) {
+        throw std::invalid_argument("Boarding door clearance progress must be finite and in [0, 1]");
+    }
+    const auto passenger =
+        std::ranges::find(boardingPassengers_, seatIndex, &BoardingPassenger::seatIndex);
+    if (passenger == boardingPassengers_.end()) {
+        throw std::logic_error("Cannot set door clearance without an active boarding passenger");
+    }
+    passenger->doorClearanceProgress = progress;
 }
 
 void MapPassengerServiceRuntime::appendSeats(std::size_t count) {

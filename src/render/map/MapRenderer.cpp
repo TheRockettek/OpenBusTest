@@ -1212,7 +1212,9 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
     std::vector<HumanMeshGeometry> preparedGeometry;
     std::vector<std::size_t> geometryIndexByBatch;
     std::vector<int> materialIndexByBatch;
-    const HumanJoints seatedJoints = joints.value_or(approximateHumanJoints(gait));
+    const HumanJoints normalizedJoints =
+        joints ? normalizeHumanJoints(*joints, modelScale, horizontalCenter, minimum[2])
+               : approximateHumanJoints(gait);
     for (const ParsedHumanPart& parsedPart : parsedParts) {
         const ModelPart& part = *parsedPart.part;
         HumanSkinWeights skin;
@@ -1220,17 +1222,13 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
             skin = resolveHumanSkinWeights(*parsedPart.mesh, part.boneBindings);
             if (skin.invalidRecords != 0 || skin.unboundBones != 0 ||
                 skin.unweightedVertices != 0) {
-                gameLog.Log(LogLevel::Info,
-                            "Human skin weights for " + openbus::pathToUtf8(part.objPath) +
-                                ": invalid records=" + std::to_string(skin.invalidRecords) +
-                                ", unbound bones=" + std::to_string(skin.unboundBones) +
-                                ", unweighted vertices=" + std::to_string(skin.unweightedVertices));
-            }
-            if (skin.hasWeights && !hasCompleteHumanSkinWeights(skin)) {
-                gameLog.Log(LogLevel::Info,
-                            "Using approximate bone skinning instead of incomplete weights for " +
-                                openbus::pathToUtf8(part.objPath));
-                skin.hasWeights = false;
+                gameLog.Log(
+                    LogLevel::Info,
+                    "Human skin weights for " + openbus::pathToUtf8(part.objPath) +
+                        ": invalid records=" + std::to_string(skin.invalidRecords) +
+                        ", unbound bones=" + std::to_string(skin.unboundBones) +
+                        ", unweighted vertices=" + std::to_string(skin.unweightedVertices) +
+                        ", invalidated vertices=" + std::to_string(skin.invalidatedVertices));
             }
         } else if (!parsedPart.mesh->bones.empty() || !part.boneBindings.empty()) {
             gameLog.Log(LogLevel::Info,
@@ -1238,13 +1236,13 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
                         "and bone bindings: " +
                             openbus::pathToUtf8(part.objPath));
         }
-        const bool inferSeatedWeights = !skin.hasWeights || skin.unweightedVertices != 0;
-        if (inferSeatedWeights) {
-            gameLog.Log(LogLevel::Info, "Using approximate seated skin weights for human mesh: " +
+        const bool inferMissingWeights = !skin.hasWeights || skin.unweightedVertices != 0;
+        if (inferMissingWeights) {
+            gameLog.Log(LogLevel::Info, "Using approximate missing skin weights for human mesh: " +
                                             openbus::pathToUtf8(part.objPath));
         }
         auto geometry =
-            prepareHumanMeshGeometry(*parsedPart.mesh, skin, seatedJoints, inferSeatedWeights,
+            prepareHumanMeshGeometry(*parsedPart.mesh, skin, normalizedJoints, inferMissingWeights,
                                      gait.heightMeters, modelScale, horizontalCenter, minimum[2]);
         const std::size_t geometryIndex = preparedGeometry.size();
         auto& verticesByMaterial = geometry.verticesByMaterial;
@@ -1348,7 +1346,7 @@ void MapRenderer::loadHumanTrafficModelNow(const std::filesystem::path& humanCon
     asset.geometryIndexByBatch = std::move(geometryIndexByBatch);
     asset.materialIndexByBatch = std::move(materialIndexByBatch);
     asset.gait = gait;
-    asset.joints = joints;
+    asset.joints = joints ? std::optional<HumanJoints>(normalizedJoints) : std::nullopt;
     asset.seatHeight = seatHeight;
     impl_->sceneryBatches.reserve(impl_->sceneryBatches.size() + batches.size());
     for (Impl::ModelBatch& batch : batches) {

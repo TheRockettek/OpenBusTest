@@ -25,8 +25,9 @@ Matrix4 rotateAt(const std::array<double, 3>& pivot, double angle, double x, dou
                            translationMatrix({-pivot[0], -pivot[1], -pivot[2]}));
 }
 
-std::array<double, 3> sideJoint(const std::array<double, 3>& joint, double side) {
-    return {side * std::abs(joint[0]), joint[1], joint[2]};
+std::array<double, 3> sideJoint(const std::array<double, 3>& joint, double side,
+                                double symmetryCenterX) {
+    return {symmetryCenterX + side * std::abs(joint[0] - symmetryCenterX), joint[1], joint[2]};
 }
 
 double smoothWeight(double lower, double upper, double value) {
@@ -63,6 +64,7 @@ HumanSkinWeights resolveHumanSkinWeights(const ParsedObj& mesh,
                                          const std::vector<ModelBoneBinding>& bindings) {
     HumanSkinWeights result;
     result.vertices.resize(mesh.positions.size());
+    std::vector<bool> invalidVertices(mesh.positions.size(), false);
     std::unordered_map<std::string, int> boneIndices;
     std::unordered_map<std::string, std::unordered_map<std::uint32_t, float>> seenWeights;
     for (const ModelBoneBinding& binding : bindings) {
@@ -76,22 +78,29 @@ HumanSkinWeights resolveHumanSkinWeights(const ParsedObj& mesh,
     for (const ObjBone& bone : mesh.bones) {
         const std::string name = boneKey(bone.name);
         const auto binding = boneIndices.find(name);
-        if (binding == boneIndices.end()) {
-            ++result.unboundBones;
-            continue;
-        }
-        const std::optional<HumanBoneSlot> slot = humanBoneSlotFromOmsiIndex(binding->second);
+        const std::optional<HumanBoneSlot> slot = binding == boneIndices.end()
+                                                      ? std::nullopt
+                                                      : humanBoneSlotFromOmsiIndex(binding->second);
         if (!slot) {
             ++result.unboundBones;
+            for (const ObjBoneWeight& weight : bone.weights) {
+                if (weight.sourceIndex < invalidVertices.size() && weight.weight != 0.0F) {
+                    invalidVertices[weight.sourceIndex] = true;
+                }
+            }
             continue;
         }
         const std::size_t slotIndex = humanBoneSlotIndex(*slot);
         auto& seenForBone = seenWeights[name];
         seenForBone.reserve(seenForBone.size() + bone.weights.size());
         for (const ObjBoneWeight& weight : bone.weights) {
-            if (weight.sourceIndex >= result.vertices.size() || !std::isfinite(weight.weight) ||
-                weight.weight < 0.0F || weight.weight > 1.0F) {
+            if (weight.sourceIndex >= result.vertices.size()) {
                 ++result.invalidRecords;
+                continue;
+            }
+            if (!std::isfinite(weight.weight) || weight.weight < 0.0F || weight.weight > 1.0F) {
+                ++result.invalidRecords;
+                invalidVertices[weight.sourceIndex] = true;
                 continue;
             }
             const auto [previous, inserted] =
@@ -99,13 +108,19 @@ HumanSkinWeights resolveHumanSkinWeights(const ParsedObj& mesh,
             if (!inserted) {
                 if (previous->second != weight.weight) {
                     ++result.invalidRecords;
+                    invalidVertices[weight.sourceIndex] = true;
                 }
                 continue;
             }
             result.vertices[weight.sourceIndex][slotIndex] += weight.weight;
         }
     }
-    for (HumanVertexWeights& weights : result.vertices) {
+    for (std::size_t vertex = 0; vertex < result.vertices.size(); ++vertex) {
+        HumanVertexWeights& weights = result.vertices[vertex];
+        if (invalidVertices[vertex]) {
+            weights.fill(0.0F);
+            ++result.invalidatedVertices;
+        }
         float sum = 0.0F;
         for (std::size_t index = 0; index < HUMAN_BONE_COUNT; ++index) {
             sum += weights[index];
@@ -140,7 +155,7 @@ HumanVertexWeights inferHumanSkinWeights(const std::array<double, 3>& position,
         throw std::invalid_argument("Human skin inference requires a positive finite height");
     }
     HumanVertexWeights weights = {};
-    const std::size_t side = position[0] < 0.0 ? 0 : 1;
+    const std::size_t side = position[0] < joints.symmetryCenterX ? 0 : 1;
     const HumanBoneSlot upperLeg =
         side == 0 ? HumanBoneSlot::LeftUpperLeg : HumanBoneSlot::RightUpperLeg;
     const HumanBoneSlot lowerLegSlot =
@@ -149,19 +164,20 @@ HumanVertexWeights inferHumanSkinWeights(const std::array<double, 3>& position,
         side == 0 ? HumanBoneSlot::LeftUpperArm : HumanBoneSlot::RightUpperArm;
     const HumanBoneSlot lowerArm =
         side == 0 ? HumanBoneSlot::LeftLowerArm : HumanBoneSlot::RightLowerArm;
-    const double x = std::abs(position[0]);
+    const double x = std::abs(position[0] - joints.symmetryCenterX);
     const double leg = 1.0 - smoothWeight(joints.hip[2] - 0.04 * height,
                                           joints.hip[2] + 0.04 * height, position[2]);
     const double lowerLeg = 1.0 - smoothWeight(joints.knee[2] - 0.03 * height,
                                                joints.knee[2] + 0.03 * height, position[2]);
-    const double arm = (1.0 - leg) *
-                       smoothWeight(std::abs(joints.shoulder[0]) + 0.02 * height,
-                                    std::abs(joints.shoulder[0]) + 0.12 * height, x) *
-                       smoothWeight(joints.hip[2], joints.hip[2] + 0.15 * height, position[2]);
+    const double arm =
+        (1.0 - leg) *
+        smoothWeight(std::abs(joints.shoulder[0] - joints.symmetryCenterX) + 0.02 * height,
+                     std::abs(joints.shoulder[0] - joints.symmetryCenterX) + 0.12 * height, x) *
+        smoothWeight(joints.hip[2], joints.hip[2] + 0.15 * height, position[2]);
     const double sideSign = side == 0 ? -1.0 : 1.0;
-    const auto shoulder = sideJoint(joints.shoulder, sideSign);
-    const auto elbow = sideJoint(joints.elbow, sideSign);
-    const auto hand = sideJoint(joints.hand, sideSign);
+    const auto shoulder = sideJoint(joints.shoulder, sideSign, joints.symmetryCenterX);
+    const auto elbow = sideJoint(joints.elbow, sideSign, joints.symmetryCenterX);
+    const auto hand = sideJoint(joints.hand, sideSign, joints.symmetryCenterX);
     const double upperArmDistance = distanceToSegment(position, shoulder, elbow);
     const double lowerArmDistance = distanceToSegment(position, elbow, hand);
     const double upperArmAffinity =
@@ -201,8 +217,8 @@ HumanBonePalette makeHumanBonePalette(const HumanJoints& joints, const HumanGait
     const double seated = std::clamp(seatedFraction, 0.0, 1.0);
     const double weight = std::clamp(gait.weight, 0.0, 1.0);
     const double sway = std::sin(gait.phaseRadians) * weight * (1.0 - seated);
-    const Matrix4 hip =
-        rotateAt({0.0, joints.hip[1], joints.hip[2]}, sway * 5.0 * gait.hipSway, 0, 1, 0);
+    const Matrix4 hip = rotateAt({joints.symmetryCenterX, joints.hip[1], joints.hip[2]},
+                                 std::clamp(sway * gait.hipSway, -2.0, 2.0), 0, 0, 1);
     const Matrix4 chest =
         multiplyMatrix4(hip, rotateAt(joints.waist, sway * 2.0 * gait.waistAnimation, 1, 0, 0));
     palette[humanBoneSlotIndex(HumanBoneSlot::Hip)] = hip;
@@ -224,25 +240,29 @@ HumanBonePalette makeHumanBonePalette(const HumanJoints& joints, const HumanGait
             index == 0 ? HumanBoneSlot::LeftHand : HumanBoneSlot::RightHand;
         const double swing = std::sin(phase) * weight * (1.0 - seated);
         const double kneeBend = std::max(0.0, std::cos(phase)) * weight * (1.0 - seated);
-        const Matrix4 upperLeg = multiplyMatrix4(
-            hip, rotateAt(sideJoint(joints.hip, side), swing * 24.0 + seated * 90.0, 1, 0, 0));
+        const Matrix4 upperLeg =
+            multiplyMatrix4(hip, rotateAt(sideJoint(joints.hip, side, joints.symmetryCenterX),
+                                          swing * 24.0 + seated * 90.0, 1, 0, 0));
         palette[humanBoneSlotIndex(upperLegSlot)] = upperLeg;
         palette[humanBoneSlotIndex(lowerLegSlot)] =
-            multiplyMatrix4(upperLeg, rotateAt(sideJoint(joints.knee, side),
+            multiplyMatrix4(upperLeg, rotateAt(sideJoint(joints.knee, side, joints.symmetryCenterX),
                                                -kneeBend * 28.0 - seated * 90.0, 1, 0, 0));
         const Matrix4 shoulderSwing =
-            rotateAt(sideJoint(joints.shoulder, side), -swing * 18.0 * gait.armSwing, 1, 0, 0);
+            rotateAt(sideJoint(joints.shoulder, side, joints.symmetryCenterX),
+                     -swing * 18.0 * gait.armSwing, 1, 0, 0);
         const Matrix4 shoulderLower =
-            rotateAt(sideJoint(joints.shoulder, side), side * gait.upperArmBetaDegrees, 0, 1, 0);
+            rotateAt(sideJoint(joints.shoulder, side, joints.symmetryCenterX),
+                     side * gait.upperArmBetaDegrees, 0, 1, 0);
         const Matrix4 upperArm =
             multiplyMatrix4(chest, multiplyMatrix4(shoulderSwing, shoulderLower));
         palette[humanBoneSlotIndex(upperArmSlot)] = upperArm;
-        const Matrix4 lowerArm =
-            multiplyMatrix4(upperArm, rotateAt(sideJoint(joints.elbow, side),
-                                               swing * 8.0 * gait.armSwing, 1, 0, 0));
+        const Matrix4 lowerArm = multiplyMatrix4(
+            upperArm, rotateAt(sideJoint(joints.elbow, side, joints.symmetryCenterX),
+                               swing * 8.0 * gait.armSwing, 1, 0, 0));
         palette[humanBoneSlotIndex(lowerArmSlot)] = lowerArm;
-        palette[humanBoneSlotIndex(handSlot)] = multiplyMatrix4(
-            lowerArm, rotateAt(sideJoint(joints.hand, side), swing * 4.0 * gait.armSwing, 1, 0, 0));
+        palette[humanBoneSlotIndex(handSlot)] =
+            multiplyMatrix4(lowerArm, rotateAt(sideJoint(joints.hand, side, joints.symmetryCenterX),
+                                               swing * 4.0 * gait.armSwing, 1, 0, 0));
     }
     return palette;
 }

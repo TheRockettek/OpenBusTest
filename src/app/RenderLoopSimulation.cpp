@@ -1457,8 +1457,8 @@ void RenderLoop::updatePlayerVariables(BusSimulation& simulation, double throttl
             }
             if (queue != passengerNetwork_.queues.end()) {
                 passengerNetwork_.advanceService(
-                    service, *serviceRouteIndex, nextPassenger, passengerServiceTimeStep,
-                    entryOpen && passengerReady, exitOpen,
+                    service, *serviceRouteIndex, passengerReady ? nextPassenger : std::nullopt,
+                    passengerServiceTimeStep, entryOpen, exitOpen,
                     (playerServiceActive && activePlayerPassengerStopServiceGeneration_ ==
                                                 playerPassengerServiceGeneration_) ||
                         passengerDestinationPending || passengerTicketSalePending,

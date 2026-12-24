@@ -752,8 +752,9 @@ uses the caller-provided previous rendered palette; if it is absent, motion is m
 The shared `prepareHumanMeshGeometry` path expands parsed human triangles into the same
 material-grouped vertices and source-position-aligned skin weights used by the production
 loader. Those groups can be uploaded directly to `DiligentTexturedMesh` without an OpenGL
-intermediate. The caller supplies the common multi-part bounds and chooses authored or inferred
-seated weights; material setup and draw ordering remain its responsibility.
+intermediate. The caller supplies common multi-part bounds and normalized joints; missing or
+ambiguous vertex influences can be inferred while retaining usable authored weights for standing
+and seated poses. Material setup and draw ordering remain its responsibility.
 The production scene adapter supplies pedestrian poses and motion history; this reusable mesh
 component does not retain poses automatically or implement procedural gait deformation.
 

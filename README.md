@@ -285,12 +285,12 @@ open route end after 785.68 m. Pedestrian model choices come from the map's
 a pedestrian roster. Pedestrians follow the authored human-path offsets and
 heights, render the configured `.hum` model meshes and textures, and wait at
 scheduled pedestrian crossing paths while their assigned signal phase is not
-green (states 6-8). Procedural gait animation, including lowering outstretched
-arms, is applied to loaded pedestrian meshes; full skeletal skinning and
-`[links]` behavior are not implemented. OMSI `[setbone]` records, including
-signed pedestrian bone indices, are accepted without applying skeletal
-transforms. Active pedestrian traffic actors also occupy collision footprints,
-so road AI stops/yields rather than sweeping through them. Pedestrians likewise
+green (states 6-8). Pedestrian O3D weights and `[setbone]` bindings drive a
+13-bone procedural gait using joint locations from `[links]`. Missing or
+ambiguous vertex influences use approximate weights; the gait and native
+animation parity remain approximate. Active pedestrian traffic actors also
+occupy collision footprints, so road AI stops/yields rather than sweeping
+through them. Pedestrians likewise
 pause before occupied vehicle footprints and resume when clear; this is
 kinematic avoidance, not physical collision response. Vehicles follow the lane
 offsets, heights, and effective travel directions shown by the F2 overlay,

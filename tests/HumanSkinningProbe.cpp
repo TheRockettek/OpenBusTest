@@ -31,7 +31,7 @@ void runProbe() {
     mesh.bones = {{"left", {{0, 0.25F}, {0, 0.25F}, {1, 1.0F}, {9, 1.0F}}},
                   {"right", {{0, 0.75F}, {2, 0.5F}, {3, -1.0F},
                              {3, std::numeric_limits<float>::quiet_NaN()}}},
-                  {"unbound", {{0, 1.0F}}}};
+                  {"unbound", {{9, 1.0F}}}};
     const auto resolved = resolveHumanSkinWeights(mesh, {{"LEFT", -2}, {"right", -3}});
     require(resolved.hasWeights && resolved.invalidRecords == 3 && resolved.unboundBones == 1 &&
                 resolved.unweightedVertices == 1 && !hasCompleteHumanSkinWeights(resolved),
@@ -86,8 +86,28 @@ void runProbe() {
     const auto conflictingWeights = resolveHumanSkinWeights(
         aliasMesh, {{"left", -2}, {"left_alias", -2}, {"right", -3}});
     require(conflictingWeights.invalidRecords == 1 &&
-                !hasCompleteHumanSkinWeights(conflictingWeights),
+                conflictingWeights.invalidatedVertices == 1 &&
+                conflictingWeights.unweightedVertices == 1 &&
+                !conflictingWeights.hasWeights,
             "conflicting duplicate weights were not surfaced as invalid");
+
+    ParsedObj partialMesh;
+    partialMesh.positions.resize(3);
+    partialMesh.bones = {{"left", {{0, 1.0F}, {7, 1.0F}, {1, 0.4F}, {1, 0.6F}}},
+                         {"right", {{1, 0.5F}, {2, 1.0F}}}};
+    const auto partial = resolveHumanSkinWeights(partialMesh, {{"left", -2}, {"right", -3}});
+    require(partial.hasWeights && partial.invalidRecords == 2 &&
+                partial.invalidatedVertices == 1 && partial.unweightedVertices == 1 &&
+                near(partial.vertices[0][humanBoneSlotIndex(HumanBoneSlot::LeftUpperLeg)], 1.0) &&
+                near(partial.vertices[1][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)], 0.0) &&
+                near(partial.vertices[2][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)], 1.0),
+            "invalid records discarded unrelated valid weights or retained an ambiguous vertex");
+    partialMesh.bones.push_back({"missing", {{2, 1.0F}}});
+    const auto unbound = resolveHumanSkinWeights(partialMesh, {{"left", -2}, {"right", -3}});
+    require(unbound.unboundBones == 1 && unbound.invalidatedVertices == 2 &&
+                near(unbound.vertices[0][humanBoneSlotIndex(HumanBoneSlot::LeftUpperLeg)], 1.0) &&
+                near(unbound.vertices[2][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)], 0.0),
+            "an unbound influence did not invalidate only its affected vertex");
 
     ParsedObj completeMesh;
     completeMesh.positions.resize(1);
@@ -159,6 +179,9 @@ void runProbe() {
             "human coordinates, texture coordinates, normals, or color defaults changed");
     require(geometry.weightsByMaterial.at(7)[1][1] == 1.0F &&
                 geometry.weightsByMaterial.at(0)[1][0] == 1.0F &&
+                geometry.weightsByMaterial.at(7)[2] ==
+                    inferHumanSkinWeights({-0.5, 0.5, 1.0}, approximateHumanJoints(geometryGait),
+                                          2.0) &&
                 geometry.seatedWeightsByMaterial.at(7)[0][0] == 1.0F &&
                 geometry.seatedWeightsByMaterial.at(7)[2] ==
                     inferHumanSkinWeights({-0.5, 0.5, 1.0}, approximateHumanJoints(geometryGait),
@@ -173,6 +196,25 @@ void runProbe() {
                     inferHumanSkinWeights({-0.5, -0.5, 0.0}, approximateHumanJoints(geometryGait),
                                           2.0),
             "human geometry did not infer seated weights for an unweighted mesh");
+    ParsedObj seamMesh;
+    seamMesh.positions = {{0.1, 0.0, 0.2}, {0.1, 0.0, 0.2}, {0.2, 0.0, 0.3}};
+    seamMesh.triangles = {{{{{1, 0, 0}, {2, 0, 0}, {3, 0, 0}}}, "body"}};
+    HumanSkinWeights seamSkin;
+    seamSkin.hasWeights = true;
+    seamSkin.vertices.resize(3);
+    seamSkin.vertices[0][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)] = 1.0F;
+    seamSkin.vertices[2][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)] = 1.0F;
+    HumanGaitParameters seamGait;
+    seamGait.heightMeters = 2.0;
+    const auto seamGeometry =
+        prepareHumanMeshGeometry(seamMesh, seamSkin, approximateHumanJoints(seamGait), true, 2.0,
+                                 1.0, {0.0, 0.0}, 0.0);
+    const auto& seamWeights = seamGeometry.weightsByMaterial.at(0);
+    require(seamWeights[0] == seamWeights[1] &&
+                seamWeights[0] == inferHumanSkinWeights({0.1, 0.0, 0.2},
+                                                        approximateHumanJoints(seamGait), 2.0) &&
+                seamWeights[2][humanBoneSlotIndex(HumanBoneSlot::RightUpperLeg)] == 1.0F,
+            "inferred weights tore a coincident seam or replaced unrelated authored weights");
     const auto authoredGeometry = prepareHumanMeshGeometry(
         geometryMesh, geometrySkin, HumanJoints{}, false, 2.0, 0.5, {2.0, 3.0}, 3.0);
     require(authoredGeometry.seatedWeightsByMaterial.empty() &&
@@ -200,6 +242,26 @@ void runProbe() {
     require(joints && near(joints->hip[1], -0.02) && near(joints->elbow[1], -0.05) &&
                 near(joints->hand[0], 0.65) && near(joints->neck[2], 1.5),
             "full authored joint coordinates were not preserved");
+    const auto normalizedJoints = normalizeHumanJoints(*joints, 2.0, {0.05, 0.1}, 0.2);
+    require(near(normalizedJoints.symmetryCenterX, -0.1) &&
+                near(normalizedJoints.shoulder[0], 0.22) &&
+                near(normalizedJoints.shoulder[1], -0.24) &&
+                near(normalizedJoints.shoulder[2], 2.3) &&
+                near(normalizedJoints.neck[0], -0.1),
+            "authored joints did not follow the mesh normalization");
+    HumanGaitParameters symmetricGait;
+    symmetricGait.upperArmBetaDegrees = 90.0;
+    const auto symmetricPose = makeHumanBonePalette(normalizedJoints, symmetricGait);
+    const auto leftShoulderPoint = transformPoint(
+        symmetricPose[humanBoneSlotIndex(HumanBoneSlot::LeftUpperArm)],
+        {normalizedJoints.symmetryCenterX -
+             (normalizedJoints.shoulder[0] - normalizedJoints.symmetryCenterX) - 0.2,
+         normalizedJoints.shoulder[1], normalizedJoints.shoulder[2], 1.0});
+    require(near(leftShoulderPoint[0],
+                 normalizedJoints.symmetryCenterX -
+                     (normalizedJoints.shoulder[0] - normalizedJoints.symmetryCenterX)) &&
+                near(leftShoulderPoint[2], normalizedJoints.shoulder[2] - 0.2),
+            "normalized left shoulder did not mirror about the shifted model center");
     HumanGaitParameters gait;
     gait.upperArmBetaDegrees = 0.0;
     const auto bind = makeHumanBonePalette(*joints, gait);
@@ -228,6 +290,17 @@ void runProbe() {
     const auto rightLeg = transformPoint(walking[1], {0.1, -0.02, 0.6, 1.0});
     require((leftLeg[1] + 0.02) * (rightLeg[1] + 0.02) < 0.0,
             "walking legs did not swing in opposite directions");
+    gait.hipSway = 2.0;
+    for (const double phase : {0.0, std::numbers::pi / 2.0, std::numbers::pi,
+                               3.0 * std::numbers::pi / 2.0}) {
+        gait.phaseRadians = phase;
+        const auto stableWalking = makeHumanBonePalette(*joints, gait);
+        const auto pelvis = transformPoint(stableWalking[humanBoneSlotIndex(HumanBoneSlot::Hip)],
+                                           {0.0, joints->hip[1], joints->hip[2] + 0.5, 1.0});
+        require(near(pelvis[0], 0.0) && near(pelvis[1], joints->hip[1]) &&
+                    near(pelvis[2], joints->hip[2] + 0.5),
+                "walking hip motion tilted the torso sideways");
+    }
 
     gait.weight = 0.0;
     gait.upperArmBetaDegrees = 0.0;

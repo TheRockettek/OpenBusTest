@@ -1320,8 +1320,10 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         service.passengerModelIndexOnSeat(seatIndex).value_or(modelOffset +
                                                                               seatIndex) %
                         scheduledPassengerHumanModels_.size();
+                    const auto animation = openbus::rendering::makeDiligentPassengerAnimation(
+                        seat.seatHeight, {1.0, 1.0});
                     appendHumanPlacement(scheduledPassengerHumanModels_[modelIndex], passengerPose,
-                                         0.0, 0.0, std::nullopt,
+                                         0.0, animation.gaitWeight, animation.seat,
                                          openbus::app::seatedPassengerMotionObjectKey(
                                              bus.motionObjectId, seatIndex));
                 }
@@ -1358,8 +1360,11 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                         const bool hasSeat = seatHeight > 0.0;
                         const auto transition =
                             passengerSeatTransition(progress, boarding, hasSeat);
+                        const auto animation =
+                            openbus::rendering::makeDiligentPassengerAnimation(seatHeight,
+                                                                               transition);
                         const auto sampled = openbus::rendering::sampleHumanPath(
-                            path.positions, transition.pathProgress, startHeading, endHeading);
+                            path.positions, animation.pathProgress, startHeading, endHeading);
                         openbus::map::MapTrafficPose passengerPose;
                         passengerPose.position = sampled.position;
                         passengerPose.headingRadians = sampled.headingRadians;
@@ -1371,13 +1376,13 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                            path.positions[index][2] - path.positions[index - 1][2]);
                         }
                         const double gaitPhase = openbus::app::passengerWalkingGaitPhase(
-                            pathLength * transition.pathProgress /
+                            pathLength * animation.pathProgress /
                             openbus::app::passengerApproachSpeedMetersPerSecond);
                         const std::size_t selectedModel =
                             modelIndex % scheduledPassengerHumanModels_.size();
                         appendHumanPlacement(scheduledPassengerHumanModels_[selectedModel],
-                                             passengerPose, gaitPhase,
-                                             1.0 - transition.seatedFraction, std::nullopt,
+                                             passengerPose, gaitPhase, animation.gaitWeight,
+                                             animation.seat,
                                              openbus::app::seatedPassengerMotionObjectKey(
                                                  bus.motionObjectId, seatIndex));
                     };
