@@ -16,18 +16,20 @@ namespace openbus::app {
 struct TrafficSplineDebugVertex {
     std::array<double, 3> position = {};
     std::array<float, 3> color = {};
+    bool directionArrow = false;
 };
 
 inline void appendTrafficSplineDebugLine(std::vector<TrafficSplineDebugVertex>& vertices,
                                          const std::array<double, 3>& start,
                                          const std::array<double, 3>& end,
-                                         const std::array<float, 3>& color) {
+                                         const std::array<float, 3>& color,
+                                         std::size_t pathSegmentIndex) {
     if (!std::all_of(start.begin(), start.end(),
                      [](double value) { return std::isfinite(value); }) ||
         !std::all_of(end.begin(), end.end(), [](double value) { return std::isfinite(value); })) {
         return;
     }
-    vertices.push_back({start, color});
+    vertices.push_back({start, color, pathSegmentIndex % 8 == 0});
     vertices.push_back({end, color});
 }
 

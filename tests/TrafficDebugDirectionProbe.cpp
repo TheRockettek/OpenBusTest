@@ -89,7 +89,8 @@ int main(int argc, char** argv) {
         const std::array<double, 3> worldEnd = {3282000.325, 3282000.45, 10.0};
         const std::array<float, 3> debugColor = {0.25F, 0.5F, 1.0F};
         std::vector<openbus::app::TrafficSplineDebugVertex> debugVertices;
-        openbus::app::appendTrafficSplineDebugLine(debugVertices, worldStart, worldEnd, debugColor);
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, worldStart, worldEnd, debugColor,
+                                                   0);
         require(debugVertices.size() == 2, "F2 debug line stores both world-coordinate endpoints");
         requireNear(debugVertices[0].position[0], worldStart[0],
                     "F2 debug line retains large world-coordinate start precision");
@@ -100,11 +101,20 @@ int main(int argc, char** argv) {
                 "F2 debug line does not narrow world coordinates to float");
         const std::array<double, 3> localStart = {12.125, 24.25, 1.0};
         const std::array<double, 3> localEnd = {12.325, 24.45, 1.0};
-        openbus::app::appendTrafficSplineDebugLine(debugVertices, localStart, localEnd, debugColor);
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, localStart, localEnd, debugColor,
+                                                   0);
         requireNear(debugVertices[2].position[0], localStart[0],
                     "F2 debug line retains local-map start coordinates");
         requireNear(debugVertices[3].position[0], localEnd[0],
                     "F2 debug line retains local-map end coordinates");
+        require(debugVertices[0].directionArrow && debugVertices[2].directionArrow,
+                "each short path retains an arrow candidate regardless of preceding paths");
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, localStart, localEnd, debugColor,
+                                                   1);
+        openbus::app::appendTrafficSplineDebugLine(debugVertices, localStart, localEnd, debugColor,
+                                                   8);
+        require(!debugVertices[4].directionArrow && debugVertices[6].directionArrow,
+                "direction arrows repeat at the path-local spacing");
 
         openbus::map::MapTrafficRouteSegment source;
         source.spline.placement.length = 20.0;

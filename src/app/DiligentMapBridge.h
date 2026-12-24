@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -115,6 +116,7 @@ struct DiligentMapSceneryUpdate {
     std::uint64_t requestedTextureQualityRevision = 0;
     bool requestedHasIncompleteResources = false;
     bool hasSceneryRequestSnapshot = false;
+    std::chrono::steady_clock::time_point nextSceneryRetryCheck{};
     std::uint64_t placementSnapshotRevision = 0;
     std::size_t placementSnapshotSeasonIndex = 0;
     bool hasPlacementSnapshotRevision = false;
@@ -548,12 +550,19 @@ updateDiligentMapScenery(openbus::rendering::DiligentFrameRenderer& frameRendere
     const std::size_t residentTextureBytes = frameRenderer.residentSceneryTextureBytes();
     const std::uint64_t textureQualityRevision = frameRenderer.sceneryTextureQualityRevision();
     const bool hasIncompleteResources = frameRenderer.hasIncompleteSceneryResources();
+    bool retryableResources = false;
+    const auto now = std::chrono::steady_clock::now();
+    if (hasIncompleteResources && now >= update.nextSceneryRetryCheck) {
+        update.nextSceneryRetryCheck = now + std::chrono::seconds(1);
+        retryableResources = frameRenderer.hasRetryableSceneryResources();
+    }
     const bool requestSnapshotCurrent =
         update.hasSceneryRequestSnapshot && update.requestedAssetSources == sources.assets &&
         update.requestedSeasonalTexturePaths == update.retainedTexturePaths &&
         update.requestedTextureQualityRevision == textureQualityRevision &&
         update.requestedHasIncompleteResources == hasIncompleteResources &&
-        (!hasIncompleteResources || update.requestedResidentTextureBytes == residentTextureBytes);
+        (!hasIncompleteResources || update.requestedResidentTextureBytes == residentTextureBytes) &&
+        !retryableResources;
     if (!requestSnapshotCurrent) {
         openbus::rendering::TraceScope requestTrace("map",
                                                     "updateDiligentMapScenery.requestResources");

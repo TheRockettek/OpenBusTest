@@ -4,12 +4,14 @@
 #include "core/Variables.h"
 #include "ProbeTempDirectory.h"
 #include "render/BusModelLoader.h"
+#include "render/MatrixMath.h"
 
 #include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 
 int main() {
@@ -48,6 +50,23 @@ int main() {
         *rotationAxle != 2) {
         std::cerr << "Vehicle wheel animations did not identify their configured steering axles\n";
         return 1;
+    }
+    ModelAnimation trafficSteering;
+    trafficSteering.type = "anim_rot";
+    trafficSteering.originOperations.push_back(
+        {ModelAnimationOriginType::RotationY, {90.0, 0.0, 0.0}});
+    for (const double curvature : {-0.05, 0.05}) {
+        const double left = openbus::app::vehicle::trafficWheelSteeringAngle(curvature, 5.0, 1.0);
+        const double right = openbus::app::vehicle::trafficWheelSteeringAngle(curvature, 5.0, -1.0);
+        const auto transform = openbus::rendering::modelAnimationTransform(
+            trafficSteering, left * 180.0 / std::numbers::pi);
+        const auto forward = openbus::rendering::transformPoint(transform, {1.0, 0.0, 0.0, 0.0});
+        if (forward[1] * curvature >= 0.0 ||
+            (curvature > 0.0 ? std::abs(right) <= std::abs(left)
+                             : std::abs(left) <= std::abs(right))) {
+            std::cerr << "Traffic wheels do not steer into the route curve\n";
+            return 1;
+        }
     }
 
     openbus::rendering::ParsedObj mesh;

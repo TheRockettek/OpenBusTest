@@ -22,7 +22,8 @@ struct SharedVehicleDefinition {
     std::vector<std::string> modelStringVariables;
 };
 
-// Thread-safe; returns the cached definition when the same pair was loaded before.
+// Thread-safe; caches by path spelling and kind, not file contents. Different spellings
+// may load separately, and changes to existing files do not invalidate cached definitions.
 [[nodiscard]] std::shared_ptr<const SharedVehicleDefinition>
 sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
                         const std::filesystem::path& modelConfigPath, VehicleFileKind configKind);

@@ -137,10 +137,13 @@ unstaged captures differed with directional shadows enabled
 after 2,000 render-only settling frames; repeat controls matched. They matched with directional
 shadows disabled and after 8,000 settling frames with shadows enabled. The cause of the
 intermediate difference is not established.
-With staged uploads enabled, `OPENBUS_ASYNC_SCENERY_MIPS=1` additionally prepares full-scale
-RGBA mip chains on a worker for source images of at least 1 MiB, with at most one preparation in
-flight and a 128 MiB source-plus-mip limit. Smaller images, other texture scales, oversized chains,
-seasonal textures and quality-driven replacements use the existing render-thread preparation.
+With staged uploads enabled, `OPENBUS_ASYNC_SCENERY_MIPS=1` additionally scales RGBA images and
+prepares their mip chains on a worker for source images of at least 1 MiB, including reduced-quality
+and budget-selected scales. At most one preparation is in flight, with a 128 MiB estimated
+source-plus-prepared-image limit. Smaller images, oversized chains, seasonal textures and textures
+without mipmaps use the existing render-thread preparation. If the selected scale changes while
+preparation is in flight, or the required floating-point environment is unavailable, the upload
+falls back to the render-thread path. Stale jobs are cancelled before fallback work proceeds.
 GPU creation remains on the render thread; this experimental option can delay scenery and does
 not change collision streaming. Warmed captures have shown small, reproducible pixel differences
 with the option enabled. They disappeared with directional shadows disabled, and after additional
@@ -237,7 +240,11 @@ the background while the existing textures remain in use.
 The Diligent scenery texture cache targets 90% of the selected discrete GPU's device-local memory
 capacity. If Diligent does not report it, Vulkan heap information is queried; the 4 GiB fallback is
 used only when neither source can provide a usable value. This is a capacity estimate, not a live
-free-memory query, so other rendering resources share the remaining VRAM.
+free-memory query, so other rendering resources share the remaining VRAM. A scenery texture that
+fails driver allocation is retried after at least 30 seconds, even if a shared texture becomes
+available meanwhile. Changing texture quality starts a new attempt; existing scenery stays visible
+during replacement. Budget-limited replacements still require sufficient texture memory or lower
+quality.
 
 The renderer environment-variable inventory also contains developer and experimental controls,
 including occlusion-query experiments, benchmark/capture settings, and verbose asset diagnostics.
@@ -459,6 +466,9 @@ transparent passes. Mirror preparation does not record main-view motion history.
 one-per-batch material overrides use direct lookup; other inputs retain first-match selection.
 The main view and each mirror also prepare vehicle pass membership and transparent batch order once
 per view and reuse them across those passes. Plans are rebuilt after view or material changes.
+`OPENBUS_INDEXED_VEHICLE_BATCH_MERGE=1` enables an experimental lookup index for opaque
+vehicle batch merging during mesh loading. It retains the existing compatibility checks and
+first-match ordering; it is off by default pending validation with real vehicles and maps.
 `OPENBUS_SHARED_VEHICLE_BUFFERS=1` enables experimental shared vertex buffers for vehicle batches.
 Each batch keeps its own draw, material, transform, and ordering; this reduces buffer allocations,
 not draw calls. The default is off.

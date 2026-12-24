@@ -13,10 +13,11 @@ namespace openbus::app::vehicle {
 struct VehicleMeshLookupTrace;
 
 // Probe-only groundwork for one ordered lookup whose candidates are all tested
-// as regular files. It is not a complete vehicle dependency manifest. In
-// particular, selected bundles and OBJ material lookups need their own
-// semantics. The caller must build from these bytes or otherwise prove that the
-// loader used the same bytes. This witness cannot make filesystem reads atomic.
+// as regular files. It is not a complete vehicle dependency manifest. OBJ
+// material lookups and bundle parser semantics need separate coverage. The
+// caller must build from these bytes or otherwise prove that the loader used
+// the same bytes; ObjLoader's process-wide bundle cache does not provide that
+// guarantee. This witness cannot make filesystem reads atomic.
 // Limits are per lookup only; aggregate memory, directory scan work and I/O
 // latency are not bounded. Final symlinks are rejected on Windows.
 //
@@ -36,8 +37,8 @@ class VehicleFileDependencies {
             const std::filesystem::path& expectedSelected, std::string& diagnostic);
 
     // Validate the loader's observed predicates and resolutions before
-    // capturing the ordered search. A bundle-existence check is accepted only
-    // when the bundle is missing; selected bundles deliberately fail closed.
+    // capturing the ordered search. A selected bundle must be a regular file;
+    // its entry name and complete file bytes are recorded, not parsed.
     static std::optional<VehicleFileDependencies>
     captureObserved(const VehicleMeshLookupTrace& trace, std::string& diagnostic);
 
@@ -52,12 +53,16 @@ class VehicleFileDependencies {
     std::span<const std::uint8_t> selectedBytes() const {
         return selectedBytes_;
     }
+    const std::string& selectedBundleEntry() const {
+        return selectedBundleEntry_;
+    }
 
   private:
     VehicleFileDependencies() = default;
     std::vector<std::filesystem::path> candidates_;
     std::filesystem::path selectedPath_;
     std::vector<std::uint8_t> selectedBytes_;
+    std::string selectedBundleEntry_;
 };
 
 } // namespace openbus::app::vehicle

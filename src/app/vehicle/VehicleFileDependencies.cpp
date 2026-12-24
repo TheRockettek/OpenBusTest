@@ -2,22 +2,11 @@
 
 #include "config/VehicleMeshLookupProbe.h"
 #include "core/AssetPath.h"
+#include "core/RegularFileReader.h"
 
 #include <algorithm>
 #include <array>
-#include <cerrno>
 #include <system_error>
-
-#ifdef _WIN32
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
-#else
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
-#endif
 
 #ifdef OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS
 void vehicleDependenciesProbePoint(const char* stage);
@@ -29,86 +18,6 @@ namespace {
 constexpr std::size_t chunkSize = 64U * 1024;
 
 enum class CandidateState { Missing, Regular, Unsupported };
-
-// Do not open an unchecked replacement FIFO for blocking reads. Verify the
-// opened handle itself, not just the preceding path status. This does not make
-// disk or network I/O time-bounded.
-class RegularFile {
-  public:
-    explicit RegularFile(const std::filesystem::path& path) {
-#ifdef OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS
-        vehicleDependenciesProbePoint("before-open");
-#endif
-#ifdef _WIN32
-        handle_ = CreateFileW(path.c_str(), GENERIC_READ,
-                              FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                              OPEN_EXISTING,
-                              FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-        BY_HANDLE_FILE_INFORMATION info{};
-        if (handle_ != INVALID_HANDLE_VALUE &&
-            (GetFileType(handle_) != FILE_TYPE_DISK ||
-             !GetFileInformationByHandle(handle_, &info) ||
-             (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))) {
-            CloseHandle(handle_);
-            handle_ = INVALID_HANDLE_VALUE;
-        }
-#else
-        handle_ = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
-        struct stat info{};
-        if (handle_ >= 0 && (::fstat(handle_, &info) != 0 || !S_ISREG(info.st_mode))) {
-            ::close(handle_);
-            handle_ = -1;
-        }
-#endif
-    }
-    ~RegularFile() {
-#ifdef _WIN32
-        if (handle_ != INVALID_HANDLE_VALUE) {
-            CloseHandle(handle_);
-        }
-#else
-        if (handle_ >= 0) {
-            ::close(handle_);
-        }
-#endif
-    }
-    RegularFile(const RegularFile&) = delete;
-    RegularFile& operator=(const RegularFile&) = delete;
-
-    bool valid() const {
-#ifdef _WIN32
-        return handle_ != INVALID_HANDLE_VALUE;
-#else
-        return handle_ >= 0;
-#endif
-    }
-    bool read(char* buffer, std::size_t capacity, std::size_t& count) {
-#ifdef _WIN32
-        DWORD readCount = 0;
-        if (!ReadFile(handle_, buffer, static_cast<DWORD>(capacity), &readCount, nullptr)) {
-            return false;
-        }
-        count = readCount;
-#else
-        ssize_t readCount;
-        do {
-            readCount = ::read(handle_, buffer, capacity);
-        } while (readCount < 0 && errno == EINTR);
-        if (readCount < 0) {
-            return false;
-        }
-        count = static_cast<std::size_t>(readCount);
-#endif
-        return true;
-    }
-
-  private:
-#ifdef _WIN32
-    HANDLE handle_ = INVALID_HANDLE_VALUE;
-#else
-    int handle_ = -1;
-#endif
-};
 
 CandidateState candidateState(const std::filesystem::path& requested,
                               std::filesystem::path& resolved, std::string& diagnostic) {
@@ -130,9 +39,12 @@ CandidateState candidateState(const std::filesystem::path& requested,
 
 bool readSelected(const std::filesystem::path& path, std::vector<std::uint8_t>& bytes,
                   std::string& diagnostic) {
-    RegularFile input(path);
+#ifdef OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS
+    vehicleDependenciesProbePoint("before-open");
+#endif
+    openbus::RegularFileReader input(path);
     if (!input.valid()) {
-        diagnostic = "cannot open selected regular source";
+        diagnostic = "cannot open selected regular source with verified reader";
         return false;
     }
     std::array<char, chunkSize> buffer{};
@@ -154,7 +66,10 @@ bool readSelected(const std::filesystem::path& path, std::vector<std::uint8_t>& 
 }
 
 bool sameBytes(const std::filesystem::path& path, std::span<const std::uint8_t> bytes) {
-    RegularFile input(path);
+#ifdef OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS
+    vehicleDependenciesProbePoint("before-open");
+#endif
+    openbus::RegularFileReader input(path);
     if (!input.valid()) {
         return false;
     }
@@ -188,16 +103,25 @@ VehicleFileDependencies::captureObserved(const VehicleMeshLookupTrace& trace,
                                          std::string& diagnostic) {
     diagnostic.clear();
     if (!trace.complete || trace.observations.empty() ||
-        trace.observations.size() > maxCandidates || !trace.bundleEntry.empty()) {
-        diagnostic = "incomplete lookup or selected bundle is unsupported";
+        trace.observations.size() > maxCandidates) {
+        diagnostic = "incomplete or oversized lookup";
+        return std::nullopt;
+    }
+    const auto& lastObservation = trace.observations.back();
+    const bool selectedBundle =
+        lastObservation.kind == VehicleMeshLookupKind::BundleExists && lastObservation.matched;
+    if (selectedBundle != !trace.bundleEntry.empty() ||
+        trace.bundleEntry.find('\0') != std::string::npos) {
+        diagnostic = "bundle entry does not match the observed selection";
         return std::nullopt;
     }
     try {
         std::size_t pathUnits = trace.selectedPath.native().size();
-        if (pathUnits > maxPathUnits) {
+        if (pathUnits > maxPathUnits || trace.bundleEntry.size() > maxPathUnits - pathUnits) {
             diagnostic = "observed paths exceed snapshot limit";
             return std::nullopt;
         }
+        pathUnits += trace.bundleEntry.size();
         std::vector<std::filesystem::path> candidates;
         candidates.reserve(trace.observations.size());
         for (std::size_t index = 0; index < trace.observations.size(); ++index) {
@@ -214,10 +138,6 @@ VehicleFileDependencies::captureObserved(const VehicleMeshLookupTrace& trace,
                 return std::nullopt;
             }
             pathUnits += observation.resolved.native().size();
-            if (observation.kind == VehicleMeshLookupKind::BundleExists && observation.matched) {
-                diagnostic = "selected bundle is unsupported";
-                return std::nullopt;
-            }
             if (observation.kind != VehicleMeshLookupKind::BundleExists &&
                 observation.kind != VehicleMeshLookupKind::RegularFile) {
                 diagnostic = "unsupported lookup predicate";
@@ -242,7 +162,11 @@ VehicleFileDependencies::captureObserved(const VehicleMeshLookupTrace& trace,
             }
             candidates.push_back(observation.requested);
         }
-        return capture(candidates, trace.selectedPath, diagnostic);
+        auto result = capture(candidates, trace.selectedPath, diagnostic);
+        if (result) {
+            result->selectedBundleEntry_ = trace.bundleEntry;
+        }
+        return result;
     } catch (const std::filesystem::filesystem_error& error) {
         diagnostic = std::string("dependency lookup failed: ") + error.what();
         return std::nullopt;

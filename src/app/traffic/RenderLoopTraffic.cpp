@@ -656,6 +656,11 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
             playerObstacleIndex = external.size() - 1;
         }
     }
+    // Pedestrians obstruct road traffic but intentionally do not block one another.
+    std::vector<MapTrafficObstacle> humanObstacles;
+    if (trafficInputDue) {
+        humanObstacles = external;
+    }
     const TrafficVehicleState* trafficVehicleData = trafficFleet_.vehicles.data();
     if (trafficFleet_.indexedVehicleData != trafficVehicleData ||
         trafficFleet_.indexedVehicleCount != trafficFleet_.vehicles.size()) {
@@ -1477,7 +1482,6 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
         if (trafficInputDue) {
             std::vector<openbus::app::MapTrafficWorker::ActorInput> actors;
             std::vector<openbus::app::MapTrafficWorker::HumanInput> humans;
-            std::vector<MapTrafficObstacle> humanObstacles = external;
             {
                 TraceScope actorCollectionTrace(
                     "traffic", "RenderLoop::updateTrafficDriving.vehicleMovement.actorCollection");

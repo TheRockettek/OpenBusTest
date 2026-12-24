@@ -27,6 +27,10 @@
 #include <memory>
 #include <string>
 
+#ifdef OPENBUS_TEXTURE_SCALING_PROBE_HOOKS
+void textureScalingProbeChunk();
+#endif
+
 namespace openbus::rendering {
 namespace {
 
@@ -722,6 +726,14 @@ std::size_t preferredMipLevelForScale(double scale, std::size_t levelCount) {
 }
 
 bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledImage) {
+    return scaleImage(image, scale, scaledImage, {});
+}
+
+bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledImage,
+                               std::stop_token stop) {
+    if (stop.stop_requested()) {
+        return false;
+    }
     if (!std::isfinite(scale) || scale <= 0.0 || scale > 1.0 || image.width <= 0 ||
         image.height <= 0) {
         return false;
@@ -747,6 +759,9 @@ bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledIm
     const double scaleX = static_cast<double>(image.width) / width;
     const double scaleY = static_cast<double>(image.height) / height;
     for (int y = 0; y < height; ++y) {
+        if (stop.stop_requested()) {
+            return false;
+        }
         const double sourceTop = y * scaleY;
         const double sourceBottom = (y + 1) * scaleY;
         const int firstSourceY = static_cast<int>(std::floor(sourceTop));
@@ -761,15 +776,24 @@ bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledIm
                 const double overlapY =
                     std::max(0.0, std::min(sourceBottom, sourceY + 1.0) -
                                       std::max(sourceTop, static_cast<double>(sourceY)));
-                for (int sourceX = firstSourceX; sourceX < lastSourceX; ++sourceX) {
-                    const double overlapX =
-                        std::max(0.0, std::min(sourceRight, sourceX + 1.0) -
-                                          std::max(sourceLeft, static_cast<double>(sourceX)));
-                    const double weight = overlapX * overlapY;
-                    const std::size_t sourceOffset =
-                        (static_cast<std::size_t>(sourceY) * image.width + sourceX) * 4;
-                    for (std::size_t channel = 0; channel < channels.size(); ++channel) {
-                        channels[channel] += image.rgba[sourceOffset + channel] * weight;
+                for (int sourceX = firstSourceX; sourceX < lastSourceX;) {
+                    if (stop.stop_requested()) {
+                        return false;
+                    }
+#ifdef OPENBUS_TEXTURE_SCALING_PROBE_HOOKS
+                    textureScalingProbeChunk();
+#endif
+                    const int end = sourceX + std::min(lastSourceX - sourceX, 4096);
+                    for (; sourceX < end; ++sourceX) {
+                        const double overlapX =
+                            std::max(0.0, std::min(sourceRight, sourceX + 1.0) -
+                                              std::max(sourceLeft, static_cast<double>(sourceX)));
+                        const double weight = overlapX * overlapY;
+                        const std::size_t sourceOffset =
+                            (static_cast<std::size_t>(sourceY) * image.width + sourceX) * 4;
+                        for (std::size_t channel = 0; channel < channels.size(); ++channel) {
+                            channels[channel] += image.rgba[sourceOffset + channel] * weight;
+                        }
                     }
                 }
             }
@@ -780,6 +804,9 @@ bool TextureLoader::scaleImage(const Image& image, double scale, Image& scaledIm
                     std::clamp(std::lround(channels[channel] / totalArea), 0L, 255L));
             }
         }
+    }
+    if (stop.stop_requested()) {
+        return false;
     }
     scaledImage = std::move(result);
     return true;

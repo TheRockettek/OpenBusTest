@@ -358,7 +358,6 @@ void Vehicle::updateTrafficWheelAnimations(double traveledDistanceMeters,
                                            double routeCurvaturePerMeter,
                                            double speedMetersPerSecond) {
     constexpr double radiansPerSecondToRpm = 60.0 / (2.0 * std::numbers::pi);
-    const double physicalCurvaturePerMeter = -routeCurvaturePerMeter;
     for (std::size_t axleIndex = 0; axleIndex < trafficAxles.size(); ++axleIndex) {
         const BusAxle& axle = trafficAxles[axleIndex];
         const double wheelRadius = axle.wheelDiameter * 0.5;
@@ -377,9 +376,8 @@ void Vehicle::updateTrafficWheelAnimations(double traveledDistanceMeters,
             const double sideOffset =
                 (side[0] == 'l' ? 1.0 : -1.0) *
                 std::max(0.0, axle.trackWidth * 0.5 - trafficWheelHalfWidthMeters);
-            const double steeringAngle =
-                std::atan2(trafficWheelbaseMeters * physicalCurvaturePerMeter,
-                           1.0 - physicalCurvaturePerMeter * sideOffset);
+            const double steeringAngle = openbus::app::vehicle::trafficWheelSteeringAngle(
+                routeCurvaturePerMeter, trafficWheelbaseMeters, sideOffset);
             variables.set("axle_steering" + variableSuffix, std::clamp(steeringAngle, -0.65, 0.65));
         }
     }

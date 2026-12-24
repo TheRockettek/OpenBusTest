@@ -1,6 +1,7 @@
 #pragma once
 
 #include <charconv>
+#include <cmath>
 #include <cstddef>
 #include <optional>
 #include <string_view>
@@ -33,6 +34,14 @@ inline std::optional<std::size_t> wheelAnimationAxleIndex(std::string_view varia
 inline bool wheelAnimationSteersAxle(std::string_view variable, std::size_t axleIndex) noexcept {
     const auto variableAxle = wheelAnimationAxleIndex(variable, "axle_steering_");
     return variableAxle.has_value() && *variableAxle == axleIndex;
+}
+
+inline double trafficWheelSteeringAngle(double routeCurvaturePerMeter, double wheelbaseMeters,
+                                        double sideOffsetMeters) noexcept {
+    const double physicalCurvaturePerMeter = -routeCurvaturePerMeter;
+    // The usual +90-degree steering origin rotates opposite world yaw.
+    return -std::atan2(wheelbaseMeters * physicalCurvaturePerMeter,
+                       1.0 - physicalCurvaturePerMeter * sideOffsetMeters);
 }
 
 } // namespace openbus::app::vehicle

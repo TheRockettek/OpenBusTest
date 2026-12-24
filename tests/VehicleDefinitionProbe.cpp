@@ -146,6 +146,25 @@ int main() {
     const std::filesystem::path modelConfigPath = root / "model/model.cfg";
     const std::shared_ptr<const SharedVehicleDefinition> definition =
         sharedVehicleDefinition(vehicleConfigPath, modelConfigPath, VehicleFileKind::Vehicle);
+    const auto repeatedDefinition =
+        sharedVehicleDefinition(vehicleConfigPath, modelConfigPath, VehicleFileKind::Vehicle);
+    const std::filesystem::path caseVariantPath = root / "model/MODEL.CFG";
+    const bool distinctCasePaths = !std::filesystem::exists(caseVariantPath);
+    if (distinctCasePaths) {
+        std::ofstream caseVariant(caseVariantPath);
+        caseVariant << "[mesh]\nvariant.o3d\n";
+        caseVariant.close();
+        std::ofstream variantMesh(root / "model/variant.o3d", std::ios::binary);
+        variantMesh.close();
+    }
+    const auto caseVariant =
+        sharedVehicleDefinition(vehicleConfigPath, caseVariantPath, VehicleFileKind::Vehicle);
+    const bool cacheIdentityPreserved =
+        repeatedDefinition == definition && caseVariant != definition &&
+        caseVariant->cacheKey != definition->cacheKey &&
+        (!distinctCasePaths ||
+         (caseVariant->modelConfiguration.parts.size() == 1 &&
+          caseVariant->modelConfiguration.parts[0].objPath == root / "model/variant.o3d"));
     const bool loaded = definition->vehicleConfiguration.friendlyVehicleName == "AI car" &&
                         !definition->vehicleConfiguration.diagnostics.hasErrors() &&
                         definition->modelConfigPath == modelConfigPath &&
@@ -197,10 +216,11 @@ int main() {
         nestedDefinition->modelConfiguration.parts[0].objPath == nestedModelRoot / "body.o3d";
     openbus::probe::removeProbeDirectory(root);
 
-    if (!loaded || !diagnosticsLogged || !nestedModelRootResolved) {
+    if (!loaded || !diagnosticsLogged || !nestedModelRootResolved || !cacheIdentityPreserved) {
         std::cerr << "Shared vehicle definition probe failed: loaded=" << loaded
                   << ", diagnosticsLogged=" << diagnosticsLogged
-                  << ", nestedModelRootResolved=" << nestedModelRootResolved << '\n';
+                  << ", nestedModelRootResolved=" << nestedModelRootResolved
+                  << ", cacheIdentityPreserved=" << cacheIdentityPreserved << '\n';
         for (const ConfigurationDiagnostic& diagnostic :
              definition->vehicleConfiguration.diagnostics.entries) {
             std::cerr << diagnostic.keyword << ": " << diagnostic.message << '\n';

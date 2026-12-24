@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <span>
+#include <stop_token>
 #include <string>
 #include <type_traits>
 #include <unordered_map>
@@ -97,6 +98,7 @@ class DiligentSceneryAssetCache final {
         std::unordered_map<std::string, std::shared_ptr<DiligentTexture2D>> textures;
         std::unordered_map<std::string, std::size_t> incompleteRetryBytes;
         std::unordered_set<std::string> retriedTextures;
+        bool allocationFailed = false;
         std::size_t nextBatch = 0;
         std::size_t nextTree = 0;
         // Keys identify vectors in prepared, which remains in place until publication.
@@ -107,6 +109,8 @@ class DiligentSceneryAssetCache final {
     struct MipPreparationState {
         std::mutex mutex;
         bool cancelled = false;
+        bool unsupportedRounding = false;
+        std::stop_source stop;
         std::optional<diligent_detail::PreparedRgbaMipChain> result;
     };
 
@@ -144,11 +148,12 @@ class DiligentSceneryAssetCache final {
     void discardStaleMipPreparation();
     [[nodiscard]] bool hasReadyTexture(const std::vector<std::string>& keys) const;
     [[nodiscard]] std::vector<std::string> unreadyStagedTextures() const;
-    void deferAssetReplacement(const std::string& key, std::vector<std::string> textureKeys);
+    void deferAssetReplacement(const std::string& key, std::vector<std::string> textureKeys,
+                               bool allocationFailed);
     std::shared_ptr<DiligentTexture2D>
     getOrCreateTexture(const std::filesystem::path& path, const Image& image,
-                       const diligent_detail::PreparedRgbaMipChain* prepared = nullptr,
-                       bool* uploadAttempted = nullptr);
+                       std::optional<diligent_detail::PreparedRgbaMipChain>* prepared = nullptr,
+                       bool* uploadAttempted = nullptr, bool* allocationFailed = nullptr);
     void beginStagedUpload(std::string key, PreparedSceneryAsset prepared);
     bool advanceStagedUpload();
     bool publishOneReadySeasonalTexture(std::size_t& published);
@@ -189,8 +194,12 @@ class DiligentSceneryAssetCache final {
     std::unordered_set<std::string> incompleteAssetKeys_;
     std::unordered_map<std::string, std::size_t> incompleteAssetRetryBytes_;
     std::unordered_map<std::string, std::vector<std::string>> incompleteAssetTextureKeys_;
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+        incompleteAssetAllocationRetry_;
     std::unordered_map<std::string, std::size_t> incompleteSeasonalTextureRetryBytes_;
     std::unordered_map<std::string, std::vector<std::string>> incompleteSeasonalTextureKeys_;
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point>
+        incompleteSeasonalAllocationRetry_;
     std::chrono::steady_clock::time_point nextProgressLog_{};
     bool loadingWasActive_ = false;
     bool initialWarmupStarted_ = false;

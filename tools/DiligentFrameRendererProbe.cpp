@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentMapTileSet.h"
 #include "render/diligent/DiligentSceneryAsset.h"
+#include "ProbeTempDirectory.h"
 
 #ifndef NOMINMAX
 #define NOMINMAX
@@ -66,6 +67,20 @@
 #include <utility>
 
 void runDiligentVehicleSourceBridgeProbe(Diligent::ITextureView& reflectionTexture);
+
+#ifdef OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+namespace {
+int forcedSceneryAllocationFailures = 0;
+}
+
+bool textureAllocationProbeShouldFail(std::uint32_t, std::uint32_t) {
+    if (forcedSceneryAllocationFailures > 0) {
+        --forcedSceneryAllocationFailures;
+        return true;
+    }
+    return false;
+}
+#endif
 
 namespace {
 
@@ -1382,8 +1397,9 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
         std::vector<SceneryPlacement> placements;
         std::vector<SceneryPlacement> noPlacements;
         std::size_t seasonIndex = 0;
-        ScenerySources activeSceneryAssetSources() const {
-            return {};
+        ScenerySources scenerySources;
+        const ScenerySources& activeSceneryAssetSources() const {
+            return scenerySources;
         }
         const std::vector<SceneryPlacement>& activeSceneryPlacements() const {
             return streamingAdvanced ? placements : noPlacements;
@@ -1446,6 +1462,51 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                 emptySceneryUpdate.removedResources == 0 &&
                 emptySceneryUpdate.placements.empty(),
             "Diligent map bridge changed scenery resources for an empty active window");
+#ifdef OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+    {
+        const auto directory =
+            openbus::probe::makeProbeDirectory("openbus_scenery_allocation_retry", false);
+        struct Cleanup {
+            std::filesystem::path path;
+            ~Cleanup() {
+                openbus::probe::removeProbeDirectory(path);
+            }
+        } cleanup{directory};
+        const auto path = directory / "seasonal.tga";
+        const std::array<std::uint8_t, 34> pixels = {
+            0,   0,   2,   0,   0,   0,   0,   0, 0,   0,   0,   0,   2,   0,   2,   0,   32,
+            32,  255, 0,   0,   255, 0,   255, 0, 255, 0,   0,   255, 255, 255, 255, 255, 255};
+        {
+            std::ofstream output(path, std::ios::binary);
+            output.write(reinterpret_cast<const char*>(pixels.data()),
+                         static_cast<std::streamsize>(pixels.size()));
+            require(static_cast<bool>(output), "Could not write scenery retry texture fixture");
+        }
+        TestMapSource retrySource{map, {}, readyRoadIndex, 0};
+        retrySource.scenerySources.seasonalTextures.push_back(path);
+        openbus::app::DiligentMapSceneryUpdate update;
+        forcedSceneryAllocationFailures = 3;
+        const auto failureDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!renderer.hasIncompleteSceneryResources() &&
+               std::chrono::steady_clock::now() < failureDeadline) {
+            openbus::app::updateDiligentMapScenery(renderer, retrySource, update);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(renderer.hasIncompleteSceneryResources() && forcedSceneryAllocationFailures == 0 &&
+                    !renderer.seasonalSceneryTexture(path),
+                "Map scenery did not record the injected seasonal allocation failure");
+        const auto retryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!renderer.seasonalSceneryTexture(path) &&
+               std::chrono::steady_clock::now() < retryDeadline) {
+            openbus::app::updateDiligentMapScenery(renderer, retrySource, update);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(renderer.seasonalSceneryTexture(path) &&
+                    !renderer.hasIncompleteSceneryResources(),
+                "Map scenery did not automatically retry the failed seasonal allocation");
+        renderer.retainSceneryAssets({}, {});
+    }
+#endif
     TestMapSource placedScenerySource{map, {}, readyRoadIndex, 0};
     placedScenerySource.assetRoot = "test/assets";
     placedScenerySource.seasonIndex = 4;

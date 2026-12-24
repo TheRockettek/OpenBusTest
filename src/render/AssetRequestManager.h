@@ -71,6 +71,8 @@ class AssetRequestManager {
                                    openbus::AssetWorkerPool::WorkClass::AssetRequest);
     }
 
+    // Shares requests with the same path spelling and bundle entry. Cached results do not
+    // automatically invalidate when source files change.
     std::shared_future<std::shared_ptr<ParsedObj>> requestObj(const std::filesystem::path& path,
                                                               const std::string& bundleEntry = {});
     std::shared_ptr<TextureCacheEntry> requestTexture(const std::filesystem::path& root,
@@ -83,6 +85,19 @@ class AssetRequestManager {
     QueueStats queueStats() const;
 
   private:
+    struct ObjCacheKey {
+        std::string path;
+        std::string bundleEntry;
+        bool operator==(const ObjCacheKey&) const = default;
+    };
+    struct ObjCacheKeyHash {
+        std::size_t operator()(const ObjCacheKey& key) const noexcept {
+            const std::size_t pathHash = std::hash<std::string>{}(key.path);
+            const std::size_t entryHash = std::hash<std::string>{}(key.bundleEntry);
+            return pathHash ^ (entryHash + 0x9e3779b9U + (pathHash << 6) + (pathHash >> 2));
+        }
+    };
+
     struct DecodedTexture {
         std::shared_ptr<Image> image;
         std::shared_ptr<gli::texture> compressedTexture;
@@ -98,7 +113,8 @@ class AssetRequestManager {
 
     std::shared_ptr<openbus::AssetWorkerPool> workerPool_;
     std::mutex parsedObjMutex_;
-    std::unordered_map<std::string, std::shared_future<std::shared_ptr<ParsedObj>>> parsedObjCache_;
+    std::unordered_map<ObjCacheKey, std::shared_future<std::shared_ptr<ParsedObj>>, ObjCacheKeyHash>
+        parsedObjCache_;
     std::mutex textureMutex_;
     std::unordered_map<std::string, std::shared_ptr<TextureCacheEntry>> textureCache_;
     std::unordered_map<std::string, std::shared_ptr<TextureCacheEntry>> textureAliases_;

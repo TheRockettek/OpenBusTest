@@ -3,6 +3,7 @@
 #include "core/PerfTrace.h"
 
 #include <algorithm>
+#include <bit>
 #include <charconv>
 #include <cmath>
 #include <cstring>
@@ -10,6 +11,8 @@
 #include <fstream>
 #include <limits>
 #include <mutex>
+#include <new>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
@@ -236,14 +239,35 @@ void writeParsed(std::ostream& output, const ParsedObj& object) {
 
 class BundleReader {
   public:
-    explicit BundleReader(const std::vector<std::uint8_t>& data) : data_(data) {}
+    explicit BundleReader(std::span<const std::uint8_t> data, bool limited = false)
+        : data_(data), limited_(limited) {}
 
     std::uint32_t u32() {
         ensure(4);
-        const std::uint32_t value = data_[offset_] | (data_[offset_ + 1] << 8) |
-                                    (data_[offset_ + 2] << 16) | (data_[offset_ + 3] << 24);
+        const std::uint32_t value = static_cast<std::uint32_t>(data_[offset_]) |
+                                    (static_cast<std::uint32_t>(data_[offset_ + 1]) << 8) |
+                                    (static_cast<std::uint32_t>(data_[offset_ + 2]) << 16) |
+                                    (static_cast<std::uint32_t>(data_[offset_ + 3]) << 24);
         offset_ += 4;
         return value;
+    }
+
+    std::size_t count(std::size_t minimumBytes) {
+        const std::uint32_t result = u32();
+        if (result > 100000000 || result > (data_.size() - offset_) / minimumBytes) {
+            throw std::runtime_error("Invalid object bundle count");
+        }
+        return result;
+    }
+
+    void claim(std::size_t count, std::size_t bytesPerItem) {
+        if (!limited_) {
+            return;
+        }
+        if (count > remainingBudget_ / bytesPerItem) {
+            throw std::runtime_error("Object bundle decoded data exceeds cache limit");
+        }
+        remainingBudget_ -= count * bytesPerItem;
     }
 
     template <typename T> T value() {
@@ -257,7 +281,32 @@ class BundleReader {
     std::string string() {
         const std::uint32_t length = u32();
         ensure(length);
+        claim(length, 4);
         std::string result(reinterpret_cast<const char*>(data_.data() + offset_), length);
+        offset_ += length;
+        return result;
+    }
+
+    bool boolean() {
+        const auto bytes = take(sizeof(bool));
+        const bool falseValue = false;
+        const bool trueValue = true;
+        std::array<std::uint8_t, sizeof(bool)> falseBytes;
+        std::array<std::uint8_t, sizeof(bool)> trueBytes;
+        std::memcpy(falseBytes.data(), &falseValue, sizeof(bool));
+        std::memcpy(trueBytes.data(), &trueValue, sizeof(bool));
+        if (std::equal(bytes.begin(), bytes.end(), falseBytes.begin())) {
+            return false;
+        }
+        if (std::equal(bytes.begin(), bytes.end(), trueBytes.begin())) {
+            return true;
+        }
+        throw std::runtime_error("Invalid object bundle boolean");
+    }
+
+    std::span<const std::uint8_t> take(std::size_t length) {
+        ensure(length);
+        const auto result = data_.subspan(offset_, length);
         offset_ += length;
         return result;
     }
@@ -268,35 +317,53 @@ class BundleReader {
             throw std::runtime_error("Invalid object bundle");
         }
     }
-    const std::vector<std::uint8_t>& data_;
+    std::span<const std::uint8_t> data_;
     std::size_t offset_ = 0;
+    bool limited_ = false;
+    std::size_t remainingBudget_ = 64U * 1024 * 1024;
 };
 
-std::shared_ptr<ParsedObj> readParsed(BundleReader& reader) {
+void validateBundleTextureReference(BundleReader& reader, const std::string& reference) {
+    const auto components = 1U + static_cast<std::size_t>(std::count_if(
+                                     reference.begin(), reference.end(), [](char character) {
+                                         return character == '/' || character == '\\';
+                                     }));
+    if (reference.size() > 64U * 1024 || components > 256 ||
+        reference.find('\0') != std::string::npos) {
+        throw std::runtime_error("Object bundle texture reference exceeds cache limits");
+    }
+    reader.claim(reference.size(), 8);
+    reader.claim(components, 128);
+}
+
+std::shared_ptr<ParsedObj> readParsed(BundleReader& reader, bool limited) {
     auto result = std::make_shared<ParsedObj>();
-    const auto readCount = [](std::uint32_t count) {
-        if (count > 100000000)
-            throw std::runtime_error("Object bundle count is too large");
-        return static_cast<std::size_t>(count);
-    };
-    result->positions.resize(readCount(reader.u32()));
+    auto count = reader.count(3 * sizeof(double));
+    reader.claim(count, sizeof(ObjPosition));
+    result->positions.resize(count);
     for (ObjPosition& value : result->positions) {
         value.x = reader.value<double>();
         value.y = reader.value<double>();
         value.z = reader.value<double>();
     }
-    result->normals.resize(readCount(reader.u32()));
+    count = reader.count(3 * sizeof(double));
+    reader.claim(count, sizeof(ObjNormal));
+    result->normals.resize(count);
     for (ObjNormal& value : result->normals) {
         value.x = reader.value<double>();
         value.y = reader.value<double>();
         value.z = reader.value<double>();
     }
-    result->texCoords.resize(readCount(reader.u32()));
+    count = reader.count(2 * sizeof(double));
+    reader.claim(count, sizeof(ObjTexCoord));
+    result->texCoords.resize(count);
     for (ObjTexCoord& value : result->texCoords) {
         value.u = reader.value<double>();
         value.v = reader.value<double>();
     }
-    result->triangles.resize(readCount(reader.u32()));
+    count = reader.count(9 * sizeof(int) + 4);
+    reader.claim(count, sizeof(ObjTriangle));
+    result->triangles.resize(count);
     for (ObjTriangle& triangle : result->triangles) {
         for (ObjIndex& index : triangle.indices) {
             index.position = reader.value<int>();
@@ -305,13 +372,21 @@ std::shared_ptr<ParsedObj> readParsed(BundleReader& reader) {
         }
         triangle.material = reader.string();
     }
-    const std::size_t materialCount = readCount(reader.u32());
+    const std::size_t materialCount = reader.count(3 * 4 + sizeof(int) + 11 * sizeof(double));
+    reader.claim(materialCount, 512);
     for (std::size_t index = 0; index < materialCount; ++index) {
         const std::string name = reader.string();
         ObjMaterial material;
         material.materialIndex = reader.value<int>();
-        material.texturePath = reader.string();
+        const std::string texturePath = reader.string();
+        if (limited) {
+            validateBundleTextureReference(reader, texturePath);
+        }
+        material.texturePath = texturePath;
         material.textureName = reader.string();
+        if (limited) {
+            validateBundleTextureReference(reader, material.textureName);
+        }
         for (double& value : material.color)
             value = reader.value<double>();
         for (double& value : material.specular)
@@ -324,8 +399,8 @@ std::shared_ptr<ParsedObj> readParsed(BundleReader& reader) {
     }
     for (double& value : result->transform)
         value = reader.value<double>();
-    result->hasTransform = reader.value<bool>();
-    result->backFaceCulling = reader.value<bool>();
+    result->hasTransform = reader.boolean();
+    result->backFaceCulling = reader.boolean();
     for (double& value : result->boundsCenter)
         value = reader.value<double>();
     for (double& value : result->boundsSize)
@@ -334,11 +409,31 @@ std::shared_ptr<ParsedObj> readParsed(BundleReader& reader) {
     return result;
 }
 
+std::shared_ptr<ParsedObj> parseBundleData(std::span<const std::uint8_t> data,
+                                           std::string_view entryName, bool limited = false) {
+    BundleReader reader(data);
+    for (const char expected : std::string_view(BUNDLE_MAGIC)) {
+        if (reader.value<std::uint8_t>() != static_cast<std::uint8_t>(expected))
+            return {};
+    }
+    const std::size_t count = reader.count(8);
+    for (std::size_t index = 0; index < count; ++index) {
+        const std::string name = reader.string();
+        const auto objectData = reader.take(reader.u32());
+        if (name == entryName) {
+            BundleReader objectReader(objectData, limited);
+            return readParsed(objectReader, limited);
+        }
+    }
+    return {};
+}
+
 std::shared_ptr<ParsedObj> parseBundle(const std::filesystem::path& path,
                                        const std::string& entryName) {
     static std::mutex cacheMutex;
     static std::unordered_map<std::string, std::shared_ptr<std::vector<std::uint8_t>>> cache;
-    const std::string key = std::filesystem::absolute(path).lexically_normal().string();
+    // Lexically removing ".." can change the target when a parent is a symlink.
+    const std::string key = (path.is_absolute() ? path : std::filesystem::absolute(path)).string();
     std::shared_ptr<std::vector<std::uint8_t>> data;
     {
         std::lock_guard<std::mutex> lock(cacheMutex);
@@ -360,29 +455,126 @@ std::shared_ptr<ParsedObj> parseBundle(const std::filesystem::path& path,
         std::lock_guard<std::mutex> lock(cacheMutex);
         cache.emplace(key, data);
     }
-    BundleReader reader(*data);
-    for (const char expected : std::string(BUNDLE_MAGIC)) {
-        if (reader.value<std::uint8_t>() != static_cast<std::uint8_t>(expected))
-            return {};
-    }
-    const std::uint32_t count = reader.u32();
-    for (std::uint32_t index = 0; index < count; ++index) {
-        const std::string name = reader.string();
-        const std::uint32_t size = reader.u32();
-        if (name == entryName) {
-            std::vector<std::uint8_t> objectData(size);
-            for (std::uint8_t& value : objectData)
-                value = reader.value<std::uint8_t>();
-            BundleReader objectReader(objectData);
-            return readParsed(objectReader);
-        }
-        for (std::uint32_t byte = 0; byte < size; ++byte)
-            reader.value<std::uint8_t>();
-    }
-    return {};
+    return parseBundleData(*data, entryName);
 }
 
 } // namespace
+
+namespace {
+bool validBundleSnapshot(const ParsedObj& mesh) {
+    static_assert(sizeof(double) == sizeof(std::uint64_t) &&
+                  std::numeric_limits<double>::is_iec559);
+    const auto finite = [](double value) {
+        return (std::bit_cast<std::uint64_t>(value) & 0x7ff0000000000000ULL) !=
+               0x7ff0000000000000ULL;
+    };
+    const auto representable = [&](double value) {
+        return finite(value) &&
+               std::abs(value) <= static_cast<double>((std::numeric_limits<float>::max)());
+    };
+    const auto finiteValues = [&](const auto& values) {
+        return std::all_of(values.begin(), values.end(), representable);
+    };
+    for (const auto& position : mesh.positions) {
+        if (!representable(position.x) || !representable(position.y) ||
+            !representable(position.z)) {
+            return false;
+        }
+    }
+    for (const auto& normal : mesh.normals) {
+        if (!representable(normal.x) || !representable(normal.y) || !representable(normal.z)) {
+            return false;
+        }
+    }
+    for (const auto& coordinate : mesh.texCoords) {
+        if (!representable(coordinate.u) || !representable(coordinate.v)) {
+            return false;
+        }
+    }
+    if (mesh.positions.empty() || mesh.triangles.empty() || !finiteValues(mesh.transform) ||
+        !finiteValues(mesh.boundsCenter) || !finiteValues(mesh.boundsSize) ||
+        !representable(mesh.boundsRadius) || mesh.boundsRadius < 0.0 ||
+        std::any_of(
+            mesh.boundsSize.begin(), mesh.boundsSize.end(),
+            [](double size) { return size < 0.0; })) {
+        return false;
+    }
+    constexpr std::size_t maxBatchComparisons = 2U * 1024 * 1024;
+    std::set<std::string_view> groups;
+    for (const auto& triangle : mesh.triangles) {
+        groups.insert(triangle.material);
+        if (groups.size() > 2048) {
+            return false;
+        }
+        for (const auto& index : triangle.indices) {
+            if (index.position <= 0 ||
+                static_cast<std::size_t>(index.position) > mesh.positions.size() ||
+                index.normal < 0 || static_cast<std::size_t>(index.normal) > mesh.normals.size() ||
+                index.texCoord < 0 ||
+                static_cast<std::size_t>(index.texCoord) > mesh.texCoords.size()) {
+                return false;
+            }
+        }
+    }
+    std::size_t maxTextureUnits = 0;
+    std::size_t maxTextureComponents = 0;
+    for (const auto& [name, material] : mesh.materials) {
+        if (!finiteValues(material.color) || !finiteValues(material.specular) ||
+            !finiteValues(material.emission) || !representable(material.specularPower) ||
+            !representable(material.alpha)) {
+            return false;
+        }
+        const auto& nativePath = material.texturePath.native();
+        maxTextureUnits =
+            std::max({maxTextureUnits, nativePath.size(), material.textureName.size()});
+        const auto componentCount = [](const auto& text) {
+            return 1U + static_cast<std::size_t>(
+                            std::count_if(text.begin(), text.end(), [](auto character) {
+                                return character == '/' || character == '\\';
+                            }));
+        };
+        maxTextureComponents = std::max({maxTextureComponents, componentCount(nativePath),
+                                         componentCount(material.textureName)});
+    }
+    constexpr std::size_t maxRepeatedTextureUnits = 64U * 1024 * 1024;
+    constexpr std::size_t maxRepeatedTextureComponents = 2U * 1024 * 1024;
+    const std::size_t batchComparisons = groups.size() * (groups.size() - 1) / 2;
+    if ((maxTextureUnits && mesh.triangles.size() > maxRepeatedTextureUnits / maxTextureUnits) ||
+        (maxTextureComponents &&
+         mesh.triangles.size() > maxRepeatedTextureComponents / maxTextureComponents) ||
+        batchComparisons > maxBatchComparisons ||
+        (maxTextureUnits && batchComparisons > maxRepeatedTextureUnits / maxTextureUnits)) {
+        return false;
+    }
+    return true;
+}
+} // namespace
+
+std::shared_ptr<ParsedObj> ObjLoader::parseBundleSnapshotForVehicleCache(
+    std::span<const std::uint8_t> bytes, std::string_view bundleEntry, std::string& diagnostic) {
+    diagnostic.clear();
+    constexpr std::size_t maxSourceBytes = 8U * 1024 * 1024;
+    if (bytes.size() > maxSourceBytes || bundleEntry.empty()) {
+        diagnostic = "invalid or oversized bundle snapshot";
+        return {};
+    }
+    try {
+        auto result = parseBundleData(bytes, bundleEntry, true);
+        if (!result) {
+            diagnostic = "bundle entry not found or invalid bundle magic";
+        } else if (!validBundleSnapshot(*result)) {
+            diagnostic = "bundle snapshot contains unsupported geometry or material values";
+            return {};
+        }
+        return result;
+    } catch (const std::bad_alloc&) {
+        diagnostic = "bundle snapshot allocation failed";
+        return {};
+    } catch (const std::runtime_error& error) {
+        diagnostic = std::string("invalid bundle snapshot: ") + error.what();
+        return {};
+    }
+}
 
 std::shared_ptr<ParsedObj> ObjLoader::parse(const std::filesystem::path& path,
                                             const std::string& bundleEntry) {

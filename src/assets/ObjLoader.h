@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -79,6 +81,13 @@ class ObjLoader {
   public:
     static std::shared_ptr<ParsedObj> parse(const std::filesystem::path& path,
                                             const std::string& bundleEntry = {});
+    // Experimental cache groundwork: reads only the supplied bundle snapshot,
+    // bypassing the path-keyed process cache. The input and estimated decoded
+    // data are limited, but total allocations are not hard-bounded. This does
+    // not verify lookup dependencies or the bundle format's native ABI identity.
+    static std::shared_ptr<ParsedObj>
+    parseBundleSnapshotForVehicleCache(std::span<const std::uint8_t> bytes,
+                                       std::string_view bundleEntry, std::string& diagnostic);
     static bool writeBundle(const std::filesystem::path& output, const std::filesystem::path& root,
                             const std::vector<std::filesystem::path>& objects);
 };

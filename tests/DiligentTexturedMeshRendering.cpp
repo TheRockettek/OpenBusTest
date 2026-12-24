@@ -43,7 +43,9 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
+#include <cfenv>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -63,11 +65,69 @@
 #include <utility>
 #include <vector>
 
+#if defined(_WIN32) && defined(_MSC_VER)
+#include <float.h>
+#endif
+
 #ifdef near
 #undef near
 #endif
 #ifdef far
 #undef far
+#endif
+
+#ifdef OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+namespace {
+struct TextureAllocationProbeState {
+    bool active = false;
+    int failuresRemaining = 0;
+    std::array<std::pair<std::uint32_t, std::uint32_t>, 3> sizes{};
+    std::size_t count = 0;
+    const openbus::rendering::diligent_detail::PreparedRgbaMipChain* prepared = nullptr;
+    bool preparedReleasedBeforeRetry = false;
+};
+TextureAllocationProbeState textureAllocationProbe;
+} // namespace
+
+bool textureAllocationProbeShouldFail(std::uint32_t width, std::uint32_t height) {
+    auto& probe = textureAllocationProbe;
+    if (!probe.active) {
+        return false;
+    }
+    if (probe.count < probe.sizes.size()) {
+        probe.sizes[probe.count] = {width, height};
+    }
+    if (probe.count == 1 && probe.prepared) {
+        probe.preparedReleasedBeforeRetry =
+            !probe.prepared->scaledBase && probe.prepared->levels.empty();
+    }
+    ++probe.count;
+    if (probe.failuresRemaining > 0) {
+        --probe.failuresRemaining;
+        return true;
+    }
+    return false;
+}
+#endif
+
+#ifdef OPENBUS_MIP_CANCELLATION_PROBE_HOOKS
+namespace {
+struct ActiveMipCancellationProbe {
+    std::promise<void> entered;
+    std::promise<void> release;
+    std::shared_future<void> resume = release.get_future().share();
+    std::atomic<int> chunks{0};
+};
+std::atomic<ActiveMipCancellationProbe*> activeMipCancellationProbe{nullptr};
+} // namespace
+
+void mipCancellationProbeChunk() {
+    auto* probe = activeMipCancellationProbe.load();
+    if (probe && probe->chunks.fetch_add(1) == 0) {
+        probe->entered.set_value();
+        probe->resume.wait();
+    }
+}
 #endif
 
 namespace openbus::rendering {
@@ -113,10 +173,56 @@ struct DiligentSceneryAssetCacheProbe {
         cache.textureBudgetBytes_ = bytes;
     }
 
+    static void pruneUnusedTextures(DiligentSceneryAssetCache& cache) {
+        cache.pruneUnusedTextures();
+    }
+
+    static bool waitForCancelledMip(DiligentSceneryAssetCache& cache) {
+        if (!cache.pendingMipPreparation_) {
+            return false;
+        }
+        auto& pending = *cache.pendingMipPreparation_;
+        if (pending.preparation.wait_for(std::chrono::seconds(5)) != std::future_status::ready) {
+            return false;
+        }
+        std::lock_guard lock(pending.state->mutex);
+        return pending.state->cancelled && pending.state->stop.stop_requested() &&
+               !pending.state->result;
+    }
+
+    static bool expireAssetAllocationRetry(DiligentSceneryAssetCache& cache,
+                                           const std::filesystem::path& path,
+                                           const std::filesystem::path& root) {
+        const auto key = cache.makeKey(path, root);
+        const auto retry = cache.incompleteAssetAllocationRetry_.find(key);
+        if (retry == cache.incompleteAssetAllocationRetry_.end()) {
+            return false;
+        }
+        retry->second = std::chrono::steady_clock::time_point::min();
+        return true;
+    }
+
+    static bool expireSeasonalAllocationRetry(DiligentSceneryAssetCache& cache,
+                                              const std::filesystem::path& path) {
+        const auto retry = cache.incompleteSeasonalAllocationRetry_.find(cache.makeTextureKey(path));
+        if (retry == cache.incompleteSeasonalAllocationRetry_.end()) {
+            return false;
+        }
+        retry->second = std::chrono::steady_clock::time_point::min();
+        return true;
+    }
+
     static std::shared_ptr<DiligentTexture2D>
     texture(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
             const Image& image) {
         return cache.getOrCreateTexture(path, image);
+    }
+
+    static std::shared_ptr<DiligentTexture2D>
+    textureWithPreparedMips(DiligentSceneryAssetCache& cache, const std::filesystem::path& path,
+                            const Image& image,
+                            std::optional<diligent_detail::PreparedRgbaMipChain>& prepared) {
+        return cache.getOrCreateTexture(path, image, &prepared);
     }
 
     static bool discardsCancelledMatchingJob(DiligentSceneryAssetCache& cache) {
@@ -139,6 +245,101 @@ struct DiligentSceneryAssetCacheProbe {
         cache.pendingMipPreparation_.reset();
         cache.stagedAsset_.reset();
         return discarded;
+    }
+
+    static bool defersIneligibleMipFallback(DiligentSceneryAssetCache& cache) {
+        auto image = std::make_shared<Image>();
+        image->width = 512;
+        image->height = 512;
+        image->rgba.resize(512 * 512 * 4);
+        DiligentSceneryAssetCache::StagedAssetUpload staged;
+        staged.key = "asset";
+        staged.texturePaths.emplace_back("texture.tga");
+        staged.prepared.decodedTextures.emplace("texture.tga", image);
+        cache.stagedAsset_.emplace(std::move(staged));
+        auto state = std::make_shared<DiligentSceneryAssetCache::MipPreparationState>();
+        std::promise<void> completion;
+        cache.pendingMipPreparation_.emplace(DiligentSceneryAssetCache::PendingMipPreparation{
+            "asset", "texture.tga", cache.textureQualityRevision_, image, state,
+            completion.get_future()});
+
+        std::fenv_t original;
+        if (std::fegetenv(&original) != 0 || std::fesetround(FE_DOWNWARD) != 0) {
+            throw std::runtime_error("Cannot configure render-thread rounding test");
+        }
+        bool deferred = false;
+        try {
+            (void)cache.advanceStagedUpload();
+            deferred = cache.pendingMipPreparation_ && state->stop.stop_requested() &&
+                       cache.stagedAsset_ && cache.stagedAsset_->nextTexture == 0 &&
+                       cache.residentTextureBytes_ == 0;
+            completion.set_value();
+            (void)cache.advanceStagedUpload();
+            deferred = deferred && !cache.pendingMipPreparation_ && cache.stagedAsset_ &&
+                       cache.stagedAsset_->nextTexture == 1 && cache.residentTextureBytes_ > 0;
+        } catch (...) {
+            std::fesetenv(&original);
+            throw;
+        }
+        if (std::fesetenv(&original) != 0) {
+            throw std::runtime_error("Cannot restore render-thread rounding");
+        }
+        cache.stagedAsset_.reset();
+        cache.discardStaleMipPreparation();
+        return deferred && !cache.pendingMipPreparation_;
+    }
+
+    static bool publishesCachedTextureWhileCancelling(DiligentSceneryAssetCache& cache,
+                                                      bool retryOmittedTexture = false) {
+        auto image = std::make_shared<Image>();
+        image->width = 512;
+        image->height = 512;
+        image->rgba.resize(512 * 512 * 4);
+        auto texture = cache.getOrCreateTexture("texture.tga", *image);
+        if (!texture) {
+            throw std::runtime_error("Cannot prepare cached scenery texture");
+        }
+        const auto residentBytes = cache.residentTextureBytes_;
+        DiligentSceneryAssetCache::StagedAssetUpload staged;
+        staged.key = "asset";
+        if (retryOmittedTexture) {
+            staged.texturePaths.emplace_back("omitted.tga");
+            staged.prepared.decodedTextures.emplace("omitted.tga", image);
+            staged.textures.emplace("omitted.tga", nullptr);
+            staged.incompleteRetryBytes.emplace("omitted.tga", residentBytes + 1);
+            staged.nextTexture = 1;
+        }
+        staged.texturePaths.emplace_back("texture.tga");
+        staged.prepared.decodedTextures.emplace("texture.tga", image);
+        cache.stagedAsset_.emplace(std::move(staged));
+        auto state = std::make_shared<DiligentSceneryAssetCache::MipPreparationState>();
+        std::promise<void> completion;
+        cache.pendingMipPreparation_.emplace(DiligentSceneryAssetCache::PendingMipPreparation{
+            "asset", "texture.tga", cache.textureQualityRevision_, image, state,
+            completion.get_future()});
+
+        const bool published = cache.advanceStagedUpload();
+        bool correct = state->stop.stop_requested() && cache.pendingMipPreparation_ &&
+                       cache.residentTextureBytes_ == residentBytes;
+        if (retryOmittedTexture) {
+            correct = correct && !published && cache.stagedAsset_ &&
+                      cache.stagedAsset_->nextTexture == 2 &&
+                      !cache.stagedAsset_->textures.at("omitted.tga") &&
+                      !cache.stagedAsset_->retriedTextures.contains("omitted.tga");
+        } else {
+            correct = correct && published;
+        }
+        completion.set_value();
+        if (retryOmittedTexture) {
+            (void)cache.advanceStagedUpload();
+            correct = correct && cache.stagedAsset_ &&
+                      cache.stagedAsset_->textures.at("omitted.tga") &&
+                      cache.stagedAsset_->retriedTextures.contains("omitted.tga") &&
+                      cache.residentTextureBytes_ > residentBytes;
+        } else {
+            cache.discardStaleMipPreparation();
+        }
+        return correct && !cache.pendingMipPreparation_;
     }
 };
 
@@ -594,6 +795,198 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         incompleteMipsRejected = true;
     }
     require(incompleteMipsRejected, "Diligent texture accepted an incomplete prepared mip chain");
+    const auto sourceForScaling = std::make_shared<const Image>(mixedMipSource);
+#ifdef OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+    {
+        auto disposable = diligent_detail::prepareRgbaMipChain(sourceForScaling, 0.75);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 1;
+        textureAllocationProbe.prepared = &disposable;
+        DiligentTexture2D retried(device, std::move(disposable));
+        textureAllocationProbe.active = false;
+        require(textureAllocationProbe.count == 2 &&
+                    textureAllocationProbe.sizes[0] == std::pair<Uint32, Uint32>{5, 4} &&
+                    textureAllocationProbe.sizes[1] == std::pair<Uint32, Uint32>{3, 2} &&
+                    textureAllocationProbe.preparedReleasedBeforeRetry &&
+                    retried.effectiveTextureScale() == 0.375 &&
+                    retried.estimatedGpuBytes() ==
+                        diligent_detail::estimateRgbaTextureBytes(7, 5, 0.375, true),
+                "Failed allocation did not release prepared data and retry at reduced scale");
+        Image expected;
+        require(TextureLoader::scaleImage(*sourceForScaling, 0.375, expected),
+                "Failed to scale allocation retry reference");
+        Uint32 level = 0;
+        while (true) {
+            verifyMipReadback(retried, expected, level++);
+            if (expected.width == 1 && expected.height == 1) {
+                break;
+            }
+            expected = referenceMip(expected);
+        }
+    }
+    {
+        const auto retained = diligent_detail::prepareRgbaMipChain(sourceForScaling, 0.75);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 1;
+        textureAllocationProbe.prepared = &retained;
+        DiligentTexture2D retried(device, retained);
+        textureAllocationProbe.active = false;
+        require(textureAllocationProbe.count == 2 &&
+                    !textureAllocationProbe.preparedReleasedBeforeRetry && retained.scaledBase &&
+                    !retained.levels.empty() && retried.effectiveTextureScale() == 0.375,
+                "Retry modified a retained prepared chain");
+    }
+    {
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        bool failed = false;
+        try {
+            DiligentTexture2D unavailable(device, *sourceForScaling, true);
+        } catch (const DiligentTextureCreationError&) {
+            failed = true;
+        }
+        textureAllocationProbe.active = false;
+        require(failed && textureAllocationProbe.count == 3 &&
+                    textureAllocationProbe.sizes[0] == std::pair<Uint32, Uint32>{7, 5} &&
+                    textureAllocationProbe.sizes[1] == std::pair<Uint32, Uint32>{4, 3} &&
+                    textureAllocationProbe.sizes[2] == std::pair<Uint32, Uint32>{2, 1},
+                "Exhausted texture allocation retries did not report failure");
+    }
+    {
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        std::optional<diligent_detail::PreparedRgbaMipChain> prepared =
+            diligent_detail::prepareRgbaMipChain(sourceForScaling);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        auto texture = DiligentSceneryAssetCacheProbe::textureWithPreparedMips(
+            cache, "allocation-retry.tga", *sourceForScaling, prepared);
+        textureAllocationProbe.active = false;
+        require(!texture && !prepared && cache.residentTextureBytes() == 0 &&
+                    textureAllocationProbe.count == 3,
+                "Failed scenery upload retained an invalid prepared chain or resident bytes");
+        texture = DiligentSceneryAssetCacheProbe::texture(cache, "allocation-retry.tga",
+                                                           *sourceForScaling);
+        require(texture && texture->effectiveTextureScale() == 1.0 &&
+                    cache.residentTextureBytes() == texture->estimatedGpuBytes(),
+                "Scenery texture could not be uploaded after allocation failure cleared");
+    }
+    {
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(
+            cache, diligent_detail::estimateRgbaTextureBytes(7, 5, 0.5, true));
+        auto reduced = DiligentSceneryAssetCacheProbe::texture(cache, "allocation-upgrade.tga",
+                                                                 *sourceForScaling);
+        require(reduced && reduced->effectiveTextureScale() == 0.5,
+                "Could not create a reduced scenery texture for allocation recovery");
+        const auto oldBytes = cache.residentTextureBytes();
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        std::optional<diligent_detail::PreparedRgbaMipChain> prepared =
+            diligent_detail::prepareRgbaMipChain(sourceForScaling);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        auto kept = DiligentSceneryAssetCacheProbe::textureWithPreparedMips(
+            cache, "allocation-upgrade.tga", *sourceForScaling, prepared);
+        textureAllocationProbe.active = false;
+        require(kept == reduced && !prepared && cache.residentTextureBytes() == oldBytes,
+                "Failed texture upgrade did not retain the prior resource and its accounting");
+        auto upgraded = DiligentSceneryAssetCacheProbe::texture(cache, "allocation-upgrade.tga",
+                                                                *sourceForScaling);
+        require(upgraded && upgraded != reduced && upgraded->effectiveTextureScale() == 1.0 &&
+                    cache.residentTextureBytes() == oldBytes + upgraded->estimatedGpuBytes(),
+                "Scenery texture upgrade could not recover after allocation failure cleared");
+    }
+#endif
+    {
+        std::stop_source cancellation;
+        cancellation.request_stop();
+        Image unchanged{1, 1, {1, 2, 3, 4}};
+        require(!TextureLoader::scaleImage(*sourceForScaling, 0.75, unchanged,
+                                           cancellation.get_token()) &&
+                    unchanged.width == 1 && unchanged.height == 1 &&
+                    unchanged.rgba == std::vector<std::uint8_t>({1, 2, 3, 4}) &&
+                    !diligent_detail::prepareRgbaMipChainOnWorker(sourceForScaling, 0.75,
+                                                                  cancellation.get_token()),
+                "Cancelled scenery preparation must not produce or mutate an image");
+    }
+#if defined(_WIN32) && defined(_MSC_VER)
+    {
+        std::optional<diligent_detail::PreparedRgbaMipChain> workerMips;
+        std::exception_ptr workerError;
+        bool restoredExceptions = false;
+        std::thread worker([&] {
+            unsigned int original = 0;
+            unsigned int current = 0;
+            if (_controlfp_s(&original, 0, 0) != 0 || std::fesetround(FE_DOWNWARD) != 0) {
+                workerError = std::make_exception_ptr(
+                    std::runtime_error("Cannot configure worker floating-point test"));
+                return;
+            }
+            std::feclearexcept(FE_ALL_EXCEPT);
+            if (_controlfp_s(&current, original & ~_EM_INEXACT, _MCW_EM) != 0) {
+                workerError = std::make_exception_ptr(
+                    std::runtime_error("Cannot unmask worker inexact exception"));
+                return;
+            }
+            try {
+                workerMips =
+                    diligent_detail::prepareRgbaMipChainOnWorker(sourceForScaling, 0.75, {});
+                restoredExceptions = _controlfp_s(&current, 0, 0) == 0 &&
+                                     (current & _EM_INEXACT) == 0 &&
+                                     std::fegetround() == FE_DOWNWARD;
+            } catch (...) {
+                workerError = std::current_exception();
+            }
+            _controlfp_s(&current, original, _MCW_EM);
+        });
+        worker.join();
+        if (workerError) {
+            std::rethrow_exception(workerError);
+        }
+        require(restoredExceptions && workerMips && workerMips->scaledBase,
+                "Worker scaling must mask and restore floating-point exceptions");
+        Image expected;
+        require(TextureLoader::scaleImage(*sourceForScaling, 0.75, expected) &&
+                    workerMips->scaledBase->rgba == expected.rgba,
+                "Worker floating-point environment changed scaled pixels");
+    }
+#endif
+    auto scaledMips = diligent_detail::prepareRgbaMipChain(sourceForScaling, 0.75);
+    auto invalidScaledMips = scaledMips;
+    invalidScaledMips.scaledBase.reset();
+    bool invalidScaleRejected = false;
+    try {
+        DiligentTexture2D invalidPreparedTexture(device, invalidScaledMips);
+    } catch (const std::invalid_argument&) {
+        invalidScaleRejected = true;
+    }
+    require(invalidScaleRejected, "Diligent texture accepted a missing scaled mip base");
+    {
+        DiligentSceneryAssetCache budgetChanged(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(
+            budgetChanged, diligent_detail::estimateRgbaTextureBytes(7, 5, 0.5, true));
+        std::optional<diligent_detail::PreparedRgbaMipChain> prepared = std::move(scaledMips);
+        auto texture = DiligentSceneryAssetCacheProbe::textureWithPreparedMips(
+            budgetChanged, "budget-changed.tga", *sourceForScaling, prepared);
+        require(texture && texture->effectiveTextureScale() == 0.5 && !prepared,
+                "A budget change must not upload mips prepared for a different scale");
+        Image expected;
+        require(TextureLoader::scaleImage(*sourceForScaling, 0.5, expected),
+                "Failed to scale changed-budget reference");
+        Uint32 level = 0;
+        while (true) {
+            verifyMipReadback(*texture, expected, level++);
+            if (expected.width == 1 && expected.height == 1) {
+                break;
+            }
+            expected = referenceMip(expected);
+        }
+    }
     constexpr std::array<std::uint8_t, 16> solidRedBc3Block = {
         255, 255, 0, 0, 0, 0, 0, 0, 0, 248, 0, 248, 0, 0, 0, 0,
     };
@@ -2712,6 +3105,328 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     }
     const auto asyncSceneryPath = textureDirectory / "prepared-async.sco";
     const auto oddAsyncSceneryPath = textureDirectory / "prepared-async-odd.sco";
+#ifdef OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+    {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(stagedSetting.set("1"), "Could not configure staged allocation retry test");
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained =
+            {{{preparedSceneryPath, textureDirectory}}};
+        cache.retain(retained, {});
+        auto occupied = DiligentSceneryAssetCacheProbe::texture(
+            cache, "staged-allocation-occupant.tga", *preparedScenery.decodedTextures.begin()->second);
+        require(static_cast<bool>(occupied), "Could not create staged retry memory fixture");
+        PreparedSceneryAsset fixture = preparedScenery;
+        fixture.batches.resize(1);
+        DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                               std::move(fixture));
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        cache.publishReady();
+        require(textureAllocationProbe.count == 3 &&
+                    !cache.find(preparedSceneryPath, textureDirectory),
+                "Could not create an allocation failure during staging");
+        occupied.reset();
+        DiligentSceneryAssetCacheProbe::pruneUnusedTextures(cache);
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!cache.find(preparedSceneryPath, textureDirectory) &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+        }
+        textureAllocationProbe.active = false;
+        require(cache.find(preparedSceneryPath, textureDirectory) &&
+                    cache.hasIncompleteResources() && textureAllocationProbe.count == 3,
+                "A texture eviction bypassed allocation backoff during staging");
+    }
+    for (const char* staged : {"0", "1"}) {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(stagedSetting.set(staged), "Could not configure scenery allocation retry test");
+        for (const int failures : {1, 3}) {
+            DiligentSceneryAssetCache cache(device, true);
+            DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+            const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained =
+                {{{preparedSceneryPath, textureDirectory}}};
+            cache.retain(retained, {});
+            auto occupied = DiligentSceneryAssetCacheProbe::texture(
+                cache, "allocation-occupant.tga", *preparedScenery.decodedTextures.begin()->second);
+            require(static_cast<bool>(occupied), "Could not create retry memory fixture");
+            PreparedSceneryAsset fixture = preparedScenery;
+            fixture.batches.resize(1);
+            DiligentSceneryAssetCacheProbe::queue(cache, preparedSceneryPath, textureDirectory,
+                                                   std::move(fixture));
+            textureAllocationProbe = {};
+            textureAllocationProbe.active = true;
+            textureAllocationProbe.failuresRemaining = failures;
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!cache.find(preparedSceneryPath, textureDirectory) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                cache.publishReady();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            textureAllocationProbe.active = false;
+            const auto* original = cache.find(preparedSceneryPath, textureDirectory);
+            require(original && cache.hasIncompleteResources() && !cache.hasRetryableResources() &&
+                        !cache.request(preparedSceneryPath, textureDirectory),
+                    "Failed scenery allocation did not wait for its retry deadline");
+            occupied.reset();
+            DiligentSceneryAssetCacheProbe::pruneUnusedTextures(cache);
+            require(!cache.hasRetryableResources() &&
+                        !cache.request(preparedSceneryPath, textureDirectory),
+                    "Texture eviction bypassed the scenery allocation cooldown");
+            require(DiligentSceneryAssetCacheProbe::expireAssetAllocationRetry(
+                        cache, preparedSceneryPath, textureDirectory) &&
+                        cache.hasRetryableResources(),
+                    "Failed scenery allocation did not become retryable at its deadline");
+            textureAllocationProbe = {};
+            textureAllocationProbe.active = true;
+            textureAllocationProbe.failuresRemaining = 3;
+            require(cache.request(preparedSceneryPath, textureDirectory),
+                    "Could not request an allocation retry");
+            require(!cache.hasRetryableResources(),
+                    "In-flight scenery retry was reported as retryable");
+            auto retryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (cache.remainingResourceCount() != 0 &&
+                   std::chrono::steady_clock::now() < retryDeadline) {
+                cache.publishReady();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            textureAllocationProbe.active = false;
+            require(cache.find(preparedSceneryPath, textureDirectory) == original &&
+                        cache.hasIncompleteResources() && !cache.hasRetryableResources() &&
+                        !cache.request(preparedSceneryPath, textureDirectory),
+                    "Repeated allocation failure did not retain the old asset and back off");
+            require(DiligentSceneryAssetCacheProbe::expireAssetAllocationRetry(
+                        cache, preparedSceneryPath, textureDirectory) &&
+                        cache.hasRetryableResources() &&
+                        cache.request(preparedSceneryPath, textureDirectory),
+                    "Repeated allocation failure did not schedule another retry");
+            retryDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (cache.remainingResourceCount() != 0 &&
+                   std::chrono::steady_clock::now() < retryDeadline) {
+                cache.publishReady();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            const auto* recovered = cache.find(preparedSceneryPath, textureDirectory);
+            require(recovered && recovered != original && recovered->batches().size() == 1 &&
+                        recovered->batches()[0].textures.base &&
+                        recovered->batches()[0].textures.base->effectiveTextureScale() == 1.0 &&
+                        !cache.hasIncompleteResources(),
+                    "Scenery did not recover automatically after a transient allocation failure");
+        }
+    }
+    for (const char* staged : {"0", "1"}) {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        require(stagedSetting.set(staged), "Could not configure shared texture retry test");
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        const auto multiTextureSceneryPath = textureDirectory / "prepared-text.sco";
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained =
+            {{{multiTextureSceneryPath, textureDirectory}}};
+        cache.retain(retained, {});
+        PreparedSceneryAsset fixture = preparedTextScenery;
+        const auto texturePath = fixture.batches.front().texturePath;
+        auto image = fixture.decodedTextures.at(openbus::pathToUtf8(texturePath.lexically_normal()));
+        DiligentSceneryAssetCacheProbe::queue(cache, multiTextureSceneryPath, textureDirectory,
+                                               std::move(fixture));
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 6;
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!cache.find(multiTextureSceneryPath, textureDirectory) &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        textureAllocationProbe.active = false;
+        const auto* incomplete = cache.find(multiTextureSceneryPath, textureDirectory);
+        require(incomplete && incomplete->batches().size() == 2 &&
+                    !incomplete->batches()[0].textures.base &&
+                    !incomplete->batches()[1].textures.base &&
+                    cache.hasIncompleteResources() && !cache.hasRetryableResources(),
+                "Could not create an allocation-failed asset for shared texture recovery");
+        auto shared = DiligentSceneryAssetCacheProbe::texture(cache, texturePath, *image);
+        require(shared && !cache.hasRetryableResources() &&
+                    !cache.request(multiTextureSceneryPath, textureDirectory),
+                "A ready shared texture bypassed the allocation cooldown");
+        require(DiligentSceneryAssetCacheProbe::expireAssetAllocationRetry(
+                    cache, multiTextureSceneryPath, textureDirectory) &&
+                    cache.hasRetryableResources() &&
+                    cache.request(multiTextureSceneryPath, textureDirectory) &&
+                    !cache.hasRetryableResources(),
+                "A ready shared texture was not reused after the allocation cooldown");
+        deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.remainingResourceCount() != 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto* asset = cache.find(multiTextureSceneryPath, textureDirectory);
+        require(asset && asset->batches().size() == 2 &&
+                    asset->batches()[0].textures.base == shared &&
+                    asset->batches()[1].textures.base && !cache.hasIncompleteResources(),
+                "Scenery did not adopt the ready shared texture");
+    }
+    {
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        const std::array<std::filesystem::path, 1> retained = {imagePath};
+        cache.retain({}, retained);
+        auto image = preparedScenery.decodedTextures.begin()->second;
+        auto occupied =
+            DiligentSceneryAssetCacheProbe::texture(cache, "seasonal-occupant.tga", *image);
+        require(static_cast<bool>(occupied), "Could not create seasonal retry memory fixture");
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        cache.publishReady();
+        textureAllocationProbe.active = false;
+        require(!cache.seasonalTexture(imagePath) && cache.hasIncompleteResources() &&
+                    !cache.hasRetryableResources() && !cache.requestSeasonalTexture(imagePath),
+                "Failed seasonal allocation did not wait for its retry deadline");
+        occupied.reset();
+        DiligentSceneryAssetCacheProbe::pruneUnusedTextures(cache);
+        require(!cache.hasRetryableResources() && !cache.requestSeasonalTexture(imagePath),
+                "Texture eviction bypassed the seasonal allocation cooldown");
+        require(DiligentSceneryAssetCacheProbe::expireSeasonalAllocationRetry(cache, imagePath) &&
+                    cache.hasRetryableResources(),
+                "Failed seasonal allocation did not become retryable at its deadline");
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        require(cache.requestSeasonalTexture(imagePath), "Could not request seasonal retry");
+        require(!cache.hasRetryableResources(),
+                "In-flight seasonal retry was reported as retryable");
+        auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.remainingResourceCount() != 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        textureAllocationProbe.active = false;
+        require(!cache.seasonalTexture(imagePath) && cache.hasIncompleteResources() &&
+                    !cache.hasRetryableResources() && !cache.requestSeasonalTexture(imagePath),
+                "Repeated seasonal allocation failure did not back off");
+        require(DiligentSceneryAssetCacheProbe::expireSeasonalAllocationRetry(cache, imagePath) &&
+                    cache.hasRetryableResources() && cache.requestSeasonalTexture(imagePath),
+                "Repeated seasonal allocation failure did not schedule another retry");
+        deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.remainingResourceCount() != 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(cache.seasonalTexture(imagePath) && !cache.hasIncompleteResources(),
+                "Seasonal texture did not recover after a transient allocation failure");
+    }
+    {
+        DiligentSceneryAssetCache cache(device, true);
+        DiligentSceneryAssetCacheProbe::setBudget(cache, 1024);
+        const std::array<std::filesystem::path, 1> retained = {imagePath};
+        cache.retain({}, retained);
+        auto image = preparedScenery.decodedTextures.begin()->second;
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        cache.publishReady();
+        const auto* original = cache.seasonalTexture(imagePath);
+        require(original, "Could not create original seasonal texture");
+        cache.setTextureQuality(true, 0.5);
+        DiligentSceneryAssetCacheProbe::queueTexture(cache, imagePath, image);
+        textureAllocationProbe = {};
+        textureAllocationProbe.active = true;
+        textureAllocationProbe.failuresRemaining = 3;
+        cache.publishReady();
+        textureAllocationProbe.active = false;
+        require(cache.seasonalTexture(imagePath) == original && cache.hasIncompleteResources() &&
+                    !cache.hasRetryableResources(),
+                "Failed seasonal replacement did not retain the old resource and back off");
+        require(DiligentSceneryAssetCacheProbe::expireSeasonalAllocationRetry(cache, imagePath) &&
+                    cache.requestSeasonalTexture(imagePath),
+                "Failed seasonal replacement did not become retryable");
+        const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (cache.remainingResourceCount() != 0 &&
+               std::chrono::steady_clock::now() < deadline) {
+            cache.publishReady();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        const auto* recovered = cache.seasonalTexture(imagePath);
+        require(recovered && recovered != original && recovered->effectiveTextureScale() == 0.5 &&
+                    !cache.hasIncompleteResources(),
+                "Seasonal replacement did not recover at the requested quality");
+    }
+#endif
+#ifdef OPENBUS_MIP_CANCELLATION_PROBE_HOOKS
+    for (const bool changeQuality : {false, true}) {
+        ScopedEnvironmentSetting stagedSetting("OPENBUS_STAGED_SCENERY_UPLOADS");
+        ScopedEnvironmentSetting asyncSetting("OPENBUS_ASYNC_SCENERY_MIPS");
+        require(stagedSetting.set("1") && asyncSetting.set("1"),
+                "Could not enable asynchronous mip cancellation fixture");
+        ActiveMipCancellationProbe control;
+        auto entered = control.entered.get_future();
+        DiligentSceneryAssetCache cache(device, true);
+        struct ReleaseProbe {
+            ActiveMipCancellationProbe& control;
+            bool released = false;
+            void unblock() {
+                if (!released) {
+                    control.release.set_value();
+                    released = true;
+                }
+            }
+            ~ReleaseProbe() {
+                activeMipCancellationProbe.store(nullptr);
+                unblock();
+            }
+        } releaseProbe{control};
+        const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
+            {{preparedSceneryPath, textureDirectory}}};
+        cache.retain(retained, {});
+        PreparedSceneryAsset fixture = preparedScenery;
+        auto image = std::make_shared<Image>(
+            Image{512, 512, std::vector<std::uint8_t>(512 * 512 * 4, 17)});
+        fixture.decodedTextures.begin()->second = image;
+        DiligentSceneryAssetCacheProbe::stage(cache, preparedSceneryPath, textureDirectory,
+                                               std::move(fixture));
+        activeMipCancellationProbe.store(&control);
+        cache.publishReady();
+        const bool active = entered.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+        if (changeQuality) {
+            cache.setTextureQuality(true, 0.5);
+        } else {
+            cache.retain({}, {});
+        }
+        releaseProbe.unblock();
+        const bool cancelled = DiligentSceneryAssetCacheProbe::waitForCancelledMip(cache);
+        activeMipCancellationProbe.store(nullptr);
+        require(active && cancelled && control.chunks.load() == 1 &&
+                    !cache.find(preparedSceneryPath, textureDirectory) &&
+                    cache.residentTextureBytes() == 0,
+                "Staged scenery did not cancel its active mip preparation");
+        if (changeQuality) {
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+            while (!cache.find(preparedSceneryPath, textureDirectory) &&
+                   std::chrono::steady_clock::now() < deadline) {
+                cache.publishReady();
+                std::this_thread::sleep_for(std::chrono::milliseconds(1));
+            }
+            const auto* asset = cache.find(preparedSceneryPath, textureDirectory);
+            require(asset, "Scenery did not publish after active mip cancellation");
+            require(asset->batches().size() == preparedScenery.batches.size(),
+                    "Scenery published the wrong number of batches after cancellation");
+            require(static_cast<bool>(asset->batches()[0].textures.base),
+                    "Scenery published without its texture after cancellation");
+            require(asset->batches()[0].textures.base->effectiveTextureScale() == 0.5,
+                    "Scenery did not restart at the new texture quality after cancellation");
+            Image expected{256, 256, std::vector<std::uint8_t>(256 * 256 * 4, 17)};
+            verifyMipReadback(*asset->batches()[0].textures.base, expected, 0);
+        } else {
+            cache.publishReady();
+            require(cache.remainingResourceCount() == 0,
+                    "Cancelled scenery retained pending resources");
+        }
+    }
+#endif
     {
         for (const auto& [name, size] :
              std::array<std::pair<std::string, std::size_t>, 2>{
@@ -2763,34 +3478,51 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                     "Failed to decode asynchronous mip texture fixture");
             const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained = {
                 {{sceneryPath, textureDirectory}}};
-            for (const char* enabled : {"0", "1"}) {
-                require(asyncSetting.set(enabled), "Could not configure asynchronous scenery mips");
-                DiligentSceneryAssetCache asyncCache(device, true);
-                asyncCache.retain(retained, {});
-                require(asyncCache.request(sceneryPath, textureDirectory),
-                        "Asynchronous mip scenery was not queued");
-                const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-                while (asyncCache.find(sceneryPath, textureDirectory) == nullptr &&
-                       std::chrono::steady_clock::now() < deadline) {
-                    asyncCache.publishReady();
-                    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-                }
-                const auto* asset = asyncCache.find(sceneryPath, textureDirectory);
-                require(asset && asset->batches().size() == 1 && asset->batches()[0].textures.base &&
-                            asset->batches()[0].textures.base->shaderResourceView()
-                                    .GetTexture()->GetDesc().MipLevels == 10,
-                        "Scenery mip preparation did not publish the complete texture");
-                Image expected = decodedAsyncFixture;
-                for (Uint32 level = 0; level < 10; ++level) {
-                    verifyMipReadback(*asset->batches()[0].textures.base, expected, level);
-                    if (level < 9) {
+            for (const double scale : {1.0, 0.75, 0.5}) {
+                for (const char* enabled : {"0", "1"}) {
+                    require(asyncSetting.set(enabled),
+                            "Could not configure asynchronous scenery mips");
+                    DiligentSceneryAssetCache asyncCache(device, true, scale);
+                    asyncCache.retain(retained, {});
+                    require(asyncCache.request(sceneryPath, textureDirectory),
+                            "Asynchronous mip scenery was not queued");
+                    const auto deadline =
+                        std::chrono::steady_clock::now() + std::chrono::seconds(5);
+                    while (asyncCache.find(sceneryPath, textureDirectory) == nullptr &&
+                           std::chrono::steady_clock::now() < deadline) {
+                        asyncCache.publishReady();
+                        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    }
+                    const auto* asset = asyncCache.find(sceneryPath, textureDirectory);
+                    require(asset && asset->batches().size() == 1 &&
+                                asset->batches()[0].textures.base,
+                            "Scenery mip preparation did not publish the texture");
+                    Image expected;
+                    if (scale == 1.0) {
+                        expected = decodedAsyncFixture;
+                    } else {
+                        require(TextureLoader::scaleImage(decodedAsyncFixture, scale, expected),
+                                "Failed to scale asynchronous scenery reference");
+                    }
+                    Uint32 level = 0;
+                    while (true) {
+                        verifyMipReadback(*asset->batches()[0].textures.base, expected, level++);
+                        if (expected.width == 1 && expected.height == 1) {
+                            break;
+                        }
                         expected = referenceMip(expected);
                     }
+                    require(asset->batches()[0]
+                                    .textures.base->shaderResourceView()
+                                    .GetTexture()
+                                    ->GetDesc()
+                                    .MipLevels == level,
+                            "Scenery mip preparation did not publish the complete chain");
+                    asyncCache.retain({}, {});
+                    require(asyncCache.remainingResourceCount() == 0 &&
+                                asyncCache.residentTextureBytes() == 0,
+                            "Asynchronous scenery resources were not released after cancellation");
                 }
-                asyncCache.retain({}, {});
-                require(asyncCache.remainingResourceCount() == 0 &&
-                            asyncCache.residentTextureBytes() == 0,
-                        "Asynchronous scenery resources were not released after cancellation");
             }
         }
     }
@@ -2802,8 +3534,24 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
         DiligentSceneryAssetCache cancellationProbe(device, true);
         require(DiligentSceneryAssetCacheProbe::discardsCancelledMatchingJob(cancellationProbe),
                 "A cancelled mip job was reused when its asset was requested again");
-        const auto verifyCancelledMips = [&](bool changeQuality) {
-            DiligentSceneryAssetCache asyncCache(device, true);
+        DiligentSceneryAssetCache fallbackProbe(device, true, 0.5);
+        require(DiligentSceneryAssetCacheProbe::defersIneligibleMipFallback(fallbackProbe),
+                "Ineligible mip preparation must be cancelled before synchronous fallback");
+        DiligentSceneryAssetCache cacheHitProbe(device, true, 0.5);
+        require(
+            DiligentSceneryAssetCacheProbe::publishesCachedTextureWhileCancelling(cacheHitProbe),
+            "A cancelled mip job must not delay an already-cached texture");
+        DiligentSceneryAssetCache retryProbe(device, true, 0.5);
+        require(
+            DiligentSceneryAssetCacheProbe::publishesCachedTextureWhileCancelling(retryProbe, true),
+            "A texture retry must wait for cancelled preparation to finish");
+        const auto verifyCancelledMips = [&](bool changeQuality, double scale,
+                                             bool budgetReduction) {
+            DiligentSceneryAssetCache asyncCache(device, true, scale);
+            if (budgetReduction) {
+                DiligentSceneryAssetCacheProbe::setBudget(
+                    asyncCache, diligent_detail::estimateRgbaTextureBytes(512, 512, 0.5, true));
+            }
             const auto pool = openbus::AssetWorkerPool::acquireShared();
             const std::array<std::pair<std::filesystem::path, std::filesystem::path>, 1> retained =
                 {{{asyncSceneryPath, textureDirectory}}};
@@ -2868,21 +3616,26 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
                 std::this_thread::sleep_for(std::chrono::milliseconds(1));
             }
             const auto* asset = asyncCache.find(asyncSceneryPath, textureDirectory);
+            const Uint32 expectedWidth =
+                changeQuality || budgetReduction || scale == 0.5 ? 256U : 512U;
+            const Uint32 expectedMips = changeQuality ? 1U : expectedWidth == 256U ? 9U : 10U;
             require(asset && asset->batches().size() == 1 && asset->batches()[0].textures.base &&
                         asset->batches()[0]
                                 .textures.base->shaderResourceView()
                                 .GetTexture()
                                 ->GetDesc()
-                                .Width == (changeQuality ? 256U : 512U) &&
+                                .Width == expectedWidth &&
                         asset->batches()[0]
                                 .textures.base->shaderResourceView()
                                 .GetTexture()
                                 ->GetDesc()
-                                .MipLevels == (changeQuality ? 1U : 10U),
+                                .MipLevels == expectedMips,
                     "Cancelled asynchronous mips were published after a reload or quality change");
         };
-        verifyCancelledMips(false);
-        verifyCancelledMips(true);
+        verifyCancelledMips(false, 1.0, false);
+        verifyCancelledMips(true, 1.0, false);
+        verifyCancelledMips(false, 0.5, false);
+        verifyCancelledMips(false, 1.0, true);
     }
     require(sceneryCache.request(preparedSceneryPath, textureDirectory) &&
                 sceneryCache.find(preparedSceneryPath, textureDirectory) == nullptr,

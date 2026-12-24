@@ -1,6 +1,7 @@
 // Mesh parsing, display-list construction and the shared display cache.
 
 #include "app/vehicle/Vehicle.h"
+#include "app/vehicle/VehicleOpaqueBatchMerge.h"
 #include "app/vehicle/VehiclePartLoading.h"
 #include "assets/VehicleGeometryCache.h"
 #include "assets/VehicleMeshGeometry.h"
@@ -378,6 +379,7 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
     }
 
     std::vector<DisplayPart>* destination = &displayLists;
+    std::optional<openbus::app::vehicle::VehicleOpaqueBatchIndex> opaqueBatchIndex;
     auto makeBatch =
         [&](const std::vector<const ObjTriangle*>& source, const std::filesystem::path& texturePath,
             const std::string& textureName, const std::array<double, 3>& color,
@@ -437,43 +439,14 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
             }
             batch.vertexCount = batch.vertices.size();
 
-            const auto canMergeOpaqueBatches = [](const Batch& first, const Batch& second) {
-                return first.alphaMode == 0 && second.alphaMode == 0 && !first.noZwrite &&
-                       !second.noZwrite && !first.noZcheck && !second.noZcheck &&
-                       first.texturePath == second.texturePath &&
-                       first.textureRoot == second.textureRoot &&
-                       first.textureName == second.textureName &&
-                       first.environmentTextureName == second.environmentTextureName &&
-                       first.environmentStrength == second.environmentStrength &&
-                       first.environmentMask.name == second.environmentMask.name &&
-                       first.color == second.color && first.specularColor == second.specularColor &&
-                       first.emissionColor == second.emissionColor &&
-                       first.specularPower == second.specularPower &&
-                       first.textured == second.textured && first.hasNormals == second.hasNormals &&
-                       first.textureAddressS == second.textureAddressS &&
-                       first.textureAddressT == second.textureAddressT &&
-                       first.lightmap.name == second.lightmap.name &&
-                       first.nightmap.name == second.nightmap.name &&
-                       first.transmap.name == second.transmap.name &&
-                       first.bumpmap.name == second.bumpmap.name &&
-                       first.bumpmapStrength == second.bumpmapStrength &&
-                       first.interiorLightIndexes == second.interiorLightIndexes &&
-                       first.lightmapStrengthVariable == second.lightmapStrengthVariable &&
-                       first.freeTextureName == second.freeTextureName &&
-                       first.freeTextureVariable == second.freeTextureVariable &&
-                       first.scriptTextureIndex == second.scriptTextureIndex &&
-                       first.textTextureIndex == second.textTextureIndex &&
-                       first.texcoordTransXVariable == second.texcoordTransXVariable &&
-                       first.texcoordTransYVariable == second.texcoordTransYVariable &&
-                       first.alphaScaleVariable == second.alphaScaleVariable &&
-                       first.baseTextureLayer == second.baseTextureLayer &&
-                       first.textureLayer == second.textureLayer && first.textureChanges.empty() &&
-                       second.textureChanges.empty();
-            };
+            if (opaqueBatchIndex) {
+                opaqueBatchIndex->append(std::move(batch));
+                return;
+            }
             std::vector<Batch>& batches = destination->back().batches;
             const auto compatibleBatch =
                 std::find_if(batches.begin(), batches.end(), [&](const Batch& existing) {
-                    return canMergeOpaqueBatches(existing, batch);
+                    return openbus::app::vehicle::canMergeOpaqueBatches(existing, batch);
                 });
             if (compatibleBatch != batches.end()) {
                 Batch& merged = *compatibleBatch;
@@ -797,6 +770,9 @@ void Vehicle::loadObj(const Part& part, const std::shared_ptr<ParsedObj>& parsed
         }
     }
     destination->push_back(std::move(displayPart));
+    if (parseEnabledFlag(openbus::getEnvironment("OPENBUS_INDEXED_VEHICLE_BATCH_MERGE"))) {
+        opaqueBatchIndex.emplace(destination->back().batches);
+    }
     for (const std::string& key : groupOrder) {
         const MaterialState& state = groupStates[key];
         makeBatch(groups[key], groupTextures[key], groupTextureNames[key], groupColors[key],

@@ -2,6 +2,7 @@
 
 #include "core/Environment.h"
 #include "core/Logger.h"
+#include "core/Utf8Path.h"
 #include "core/Variables.h"
 #include "render/CameraMath.h"
 
@@ -18,12 +19,9 @@ using openbus::rendering::translate;
 
 namespace {
 
-std::string normalizedConfigPath(const std::filesystem::path& path) {
-    std::string key = std::filesystem::absolute(path).lexically_normal().generic_string();
-    std::transform(key.begin(), key.end(), key.begin(), [](unsigned char character) {
-        return static_cast<char>(std::tolower(character));
-    });
-    return key;
+std::string configPathIdentity(const std::filesystem::path& path) {
+    // Case and ".." can distinguish files, including on case-sensitive Windows directories.
+    return openbus::pathToUtf8(path.is_absolute() ? path : std::filesystem::absolute(path));
 }
 
 std::filesystem::path modelRootFor(const std::filesystem::path& modelConfigPath) {
@@ -51,8 +49,10 @@ sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
                         const std::filesystem::path& modelConfigPath, VehicleFileKind configKind) {
     static std::mutex cacheMutex;
     static std::unordered_map<std::string, std::shared_ptr<const SharedVehicleDefinition>> cache;
-    const std::string key = normalizedConfigPath(busConfigPath) + "|" +
-                            normalizedConfigPath(modelConfigPath) + "|" +
+    const std::string busKey = configPathIdentity(busConfigPath);
+    const std::string modelKey = configPathIdentity(modelConfigPath);
+    const std::string key = std::to_string(busKey.size()) + ":" + busKey +
+                            std::to_string(modelKey.size()) + ":" + modelKey + ":" +
                             std::to_string(static_cast<int>(configKind));
     std::lock_guard<std::mutex> lock(cacheMutex);
     const auto existing = cache.find(key);

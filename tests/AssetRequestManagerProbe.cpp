@@ -6,12 +6,14 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cstdint>
 #include <fstream>
 #include <future>
 #include <iostream>
 #include <mutex>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -32,6 +34,143 @@ bool writeTinyTga(const std::filesystem::path& path) {
     output.write(reinterpret_cast<const char*>(data.data()),
                  static_cast<std::streamsize>(data.size()));
     return output.good();
+}
+
+bool writeTinyObj(const std::filesystem::path& path, int x) {
+    std::ofstream output(path, std::ios::binary);
+    output << "v " << x << " 0 0\nv 0 1 0\nv 0 0 1\nf 1 2 3\n";
+    return output.good();
+}
+
+bool testObjRequestIdentity(openbus::rendering::AssetRequestManager& assets,
+                            const std::filesystem::path& directory) {
+    using openbus::rendering::ObjLoader;
+    const auto source = directory / "part.obj";
+    const auto bundle = directory / "parts.obx";
+    if (!writeTinyObj(source, 1) || !ObjLoader::writeBundle(bundle, directory, {source})) {
+        std::cerr << "could not create model request identity fixture\n";
+        return false;
+    }
+    const auto firstRequest = assets.requestObj(bundle, "part.obj");
+    const auto repeatedRequest = assets.requestObj(bundle, "part.obj");
+    const auto actual = firstRequest.get();
+    const auto repeated = repeatedRequest.get();
+    const auto wrongCase = assets.requestObj(bundle, "PART.OBJ").get();
+    if (!actual || actual != repeated || wrongCase) {
+        std::cerr << "model request cache confused case-sensitive bundle entries\n";
+        return false;
+    }
+    const auto otherBundle = directory / "other-parts.obx";
+    if (!ObjLoader::writeBundle(otherBundle, directory, {source})) {
+        std::cerr << "could not create reverse-order bundle fixture\n";
+        return false;
+    }
+    const auto missingFirst = assets.requestObj(otherBundle, "PART.OBJ").get();
+    const auto foundSecond = assets.requestObj(otherBundle, "part.obj").get();
+    if (missingFirst || !foundSecond) {
+        std::cerr << "missing bundle entry poisoned a differently cased valid request\n";
+        return false;
+    }
+#ifndef _WIN32
+    const auto lowerPath = directory / "case.obj";
+    const auto upperPath = directory / "CASE.obj";
+    if (!writeTinyObj(lowerPath, 2) || !writeTinyObj(upperPath, 3)) {
+        std::cerr << "could not create case-sensitive model fixture\n";
+        return false;
+    }
+    if (!std::filesystem::equivalent(lowerPath, upperPath)) {
+        const auto lower = assets.requestObj(lowerPath).get();
+        const auto upper = assets.requestObj(upperPath).get();
+        if (!lower || !upper || lower->positions.empty() || upper->positions.empty() ||
+            lower->positions[0].x != 2 || upper->positions[0].x != 3) {
+            std::cerr << "model request cache confused distinct case-sensitive paths\n";
+            return false;
+        }
+    } else {
+        std::cerr << "Skipping model path case test on a case-insensitive filesystem\n";
+    }
+
+    const auto nestedDirectory = directory / "nested";
+    std::filesystem::create_directories(nestedDirectory / "child");
+    const auto directPath = directory / "linked.obj";
+    const auto nestedPath = nestedDirectory / "linked.obj";
+    if (!writeTinyObj(directPath, 6) || !writeTinyObj(nestedPath, 7)) {
+        std::cerr << "could not create linked model fixture\n";
+        return false;
+    }
+    const auto link = directory / "link";
+    std::error_code linkError;
+    std::filesystem::create_directory_symlink(std::filesystem::path("nested") / "child", link,
+                                              linkError);
+    if (linkError) {
+        if (linkError != std::errc::operation_not_supported &&
+            linkError != std::errc::function_not_supported &&
+            linkError != std::errc::operation_not_permitted &&
+            linkError != std::errc::permission_denied) {
+            std::cerr << "could not create symbolic-link fixture: " << linkError.message() << '\n';
+            return false;
+        }
+        std::cerr << "Skipping symbolic-link model tests: " << linkError.message() << '\n';
+    } else {
+        const auto linked = assets.requestObj(link / ".." / "linked.obj").get();
+        const auto direct = assets.requestObj(directPath).get();
+        if (!linked || !direct || linked->positions.empty() || direct->positions.empty() ||
+            linked->positions[0].x != 7 || direct->positions[0].x != 6) {
+            std::cerr << "model request cache normalized through a symbolic link\n";
+            return false;
+        }
+        const auto directSource = directory / "direct-source";
+        const auto nestedSource = nestedDirectory / "nested-source";
+        std::filesystem::create_directories(directSource);
+        std::filesystem::create_directories(nestedSource);
+        if (!writeTinyObj(directSource / "entry.obj", 8) ||
+            !writeTinyObj(nestedSource / "entry.obj", 9) ||
+            !ObjLoader::writeBundle(directory / "linked.obx", directSource,
+                                    {directSource / "entry.obj"}) ||
+            !ObjLoader::writeBundle(nestedDirectory / "linked.obx", nestedSource,
+                                    {nestedSource / "entry.obj"})) {
+            std::cerr << "could not create linked bundle fixtures\n";
+            return false;
+        }
+        const auto linkedBundle = assets.requestObj(link / ".." / "linked.obx", "entry.obj").get();
+        const auto directBundle = assets.requestObj(directory / "linked.obx", "entry.obj").get();
+        if (!linkedBundle || !directBundle || linkedBundle->positions.empty() ||
+            directBundle->positions.empty() || linkedBundle->positions[0].x != 9 ||
+            directBundle->positions[0].x != 8) {
+            std::cerr << "bundle cache normalized through a symbolic link\n";
+            return false;
+        }
+    }
+
+    const auto firstSource = directory / "b|c";
+    const auto secondSource = directory / "c";
+    const auto firstBundle = directory / "a";
+    const auto secondBundle = directory / "a|b";
+    errno = 0;
+    if (!writeTinyObj(firstSource, 4)) {
+        if (errno == EINVAL) {
+            std::cerr << "Skipping delimiter model test on a filesystem that rejects '|'\n";
+            return true;
+        }
+        std::cerr << "could not create delimiter model source: "
+                  << std::error_code(errno, std::generic_category()).message() << '\n';
+        return false;
+    }
+    if (!writeTinyObj(secondSource, 5) ||
+        !ObjLoader::writeBundle(firstBundle, directory, {firstSource}) ||
+        !ObjLoader::writeBundle(secondBundle, directory, {secondSource})) {
+        std::cerr << "could not create delimiter model fixture\n";
+        return false;
+    }
+    const auto first = assets.requestObj(firstBundle, "b|c").get();
+    const auto second = assets.requestObj(secondBundle, "c").get();
+    if (!first || !second || first->positions.empty() || second->positions.empty() ||
+        first->positions[0].x != 4 || second->positions[0].x != 5) {
+        std::cerr << "model request cache confused path and bundle entry boundaries\n";
+        return false;
+    }
+#endif
+    return true;
 }
 
 bool waitForCompletion(const std::shared_ptr<openbus::rendering::AssetRequestManager::
@@ -57,6 +196,9 @@ int main() {
     bool passed = true;
     {
         openbus::rendering::AssetRequestManager assets;
+        if (!testObjRequestIdentity(assets, directory)) {
+            passed = false;
+        }
         const std::size_t hardwareWorkers =
             std::max<std::size_t>(1, std::thread::hardware_concurrency());
         const std::size_t expectedWorkerCount = std::min<std::size_t>(24, hardwareWorkers);

@@ -497,6 +497,10 @@ MapTrafficDrivingRouteMetadata analyzeMapTrafficDrivingRoute(const MapTrafficRou
     if (route.loopStartDistance.has_value()) {
         combineRouteHash(std::hash<double>{}(*route.loopStartDistance));
     }
+    combineRouteHash(std::hash<double>{}(route.totalLength));
+    for (const double endDistance : route.cumulativeEndDistances) {
+        combineRouteHash(std::hash<double>{}(endDistance));
+    }
     combineRouteHash(route.segments.size());
     for (const MapTrafficRouteSegment& segment : route.segments) {
         combineRouteHash(std::hash<bool>{}(segment.reversed));
@@ -507,6 +511,7 @@ MapTrafficDrivingRouteMetadata analyzeMapTrafficDrivingRoute(const MapTrafficRou
             combineRouteHash(std::hash<int>{}(segment.spline.placement.splineId));
             combineRouteHash(std::hash<int>{}(segment.spline.tileX));
             combineRouteHash(std::hash<int>{}(segment.spline.tileY));
+            combineRouteHash(std::hash<double>{}(splineDistanceAtRouteStart(segment)));
         } else {
             for (const auto& point : segment.points) {
                 for (const double coordinate : point) {
@@ -1055,11 +1060,17 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
         if (first.lateralOffsetMeters != second.lateralOffsetMeters ||
             first.route.closed != second.route.closed ||
             first.route.loopStartDistance != second.route.loopStartDistance ||
+            first.route.totalLength != second.route.totalLength ||
+            first.route.cumulativeEndDistances != second.route.cumulativeEndDistances ||
             first.route.segments.size() != second.route.segments.size()) {
             return false;
         }
         for (std::size_t index = 0; index < first.route.segments.size(); ++index) {
-            if (!sameDirectedSegment(first.route.segments[index], second.route.segments[index])) {
+            const auto& firstSegment = first.route.segments[index];
+            const auto& secondSegment = second.route.segments[index];
+            if (!sameDirectedSegment(firstSegment, secondSegment) ||
+                (firstSegment.points.empty() && splineDistanceAtRouteStart(firstSegment) !=
+                                                    splineDistanceAtRouteStart(secondSegment))) {
                 return false;
             }
         }
@@ -1084,6 +1095,10 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
             if (actor.route.loopStartDistance.has_value()) {
                 combineRouteHash(routeHash, std::hash<double>{}(*actor.route.loopStartDistance));
             }
+            combineRouteHash(routeHash, std::hash<double>{}(actor.route.totalLength));
+            for (const double endDistance : actor.route.cumulativeEndDistances) {
+                combineRouteHash(routeHash, std::hash<double>{}(endDistance));
+            }
             combineRouteHash(routeHash, actor.route.segments.size());
             for (const MapTrafficRouteSegment& segment : actor.route.segments) {
                 combineRouteHash(routeHash, std::hash<bool>{}(segment.reversed));
@@ -1095,6 +1110,8 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                                      std::hash<int>{}(segment.spline.placement.splineId));
                     combineRouteHash(routeHash, std::hash<int>{}(segment.spline.tileX));
                     combineRouteHash(routeHash, std::hash<int>{}(segment.spline.tileY));
+                    combineRouteHash(routeHash,
+                                     std::hash<double>{}(splineDistanceAtRouteStart(segment)));
                 } else {
                     for (const auto& point : segment.points) {
                         for (const double coordinate : point) {
@@ -1135,12 +1152,10 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
             sameDirectedSegment(firstSegment, secondSegment)) {
             return true;
         }
-        if (!firstSegment.points.empty() || !secondSegment.points.empty()) {
-            return false;
-        }
         const auto projectsToSameFlow = [&](const MapTrafficActor& pathActor, double pathDistance,
                                             const MapTrafficPose& pathOrigin,
                                             const MapTrafficActor& targetActor,
+                                            double targetDistance,
                                             const MapTrafficPose& targetPose) {
             if (std::abs(pathOrigin.position[2] - targetPose.position[2]) >
                 trafficVerticalClearanceMeters) {
@@ -1185,10 +1200,75 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
             const double dy = targetPose.position[1] - projected->position[1];
             const double lateral = std::abs(dx * std::cos(projected->headingRadians) -
                                             dy * std::sin(projected->headingRadians));
-            return lateral <= (pathActor.widthMeters + targetActor.widthMeters) * 0.5 - 0.3;
+            if (lateral > (pathActor.widthMeters + targetActor.widthMeters) * 0.5 - 0.3) {
+                return false;
+            }
+            if (firstSegment.points.empty() && secondSegment.points.empty()) {
+                return true;
+            }
+            if (pathActor.articulatedRear || targetActor.articulatedRear) {
+                return false;
+            }
+            // A single overlapping pose cannot distinguish a shared curved lane from a merge.
+            // Compare the centerlines across both vehicle bodies.
+            const auto targetCenter = sampleMapTrafficRoute(targetActor.route, targetDistance,
+                                                            targetActor.lateralOffsetMeters);
+            if (!targetCenter) {
+                return false;
+            }
+            double centerDistance = finalDistance;
+            for (int refinement = 0; refinement < 4; ++refinement) {
+                const auto center = sampleMapTrafficRoute(pathActor.route, centerDistance,
+                                                          pathActor.lateralOffsetMeters);
+                if (!center) {
+                    return false;
+                }
+                centerDistance += (targetCenter->position[0] - center->position[0]) *
+                                      std::sin(center->headingRadians) +
+                                  (targetCenter->position[1] - center->position[1]) *
+                                      std::cos(center->headingRadians);
+            }
+            const double halfLength =
+                std::max(actorRearExtentMeters(pathActor), actorRearExtentMeters(targetActor)) +
+                2.0;
+            const double originalOffset = pathDistance - centerDistance;
+            const double beginOffset = std::min(-halfLength, originalOffset - halfLength);
+            const double endOffset = std::max(halfLength, originalOffset + halfLength);
+            if (endOffset - beginOffset > 40.0) {
+                return false;
+            }
+            const int sampleCount = static_cast<int>(std::ceil(endOffset - beginOffset));
+            for (int sample = 0; sample <= sampleCount; ++sample) {
+                const double offset = beginOffset + (endOffset - beginOffset) *
+                                                        static_cast<double>(sample) / sampleCount;
+                const double pathSample = centerDistance + offset;
+                const double targetSample = targetDistance + offset;
+                const auto inRoute = [](const MapTrafficRoute& route, double distance) {
+                    return route.closed || (distance >= 0.0 && (route.loopStartDistance ||
+                                                                distance <= route.totalLength));
+                };
+                if (!inRoute(pathActor.route, pathSample) ||
+                    !inRoute(targetActor.route, targetSample)) {
+                    return false;
+                }
+                const auto first = sampleMapTrafficRoute(pathActor.route, pathSample,
+                                                         pathActor.lateralOffsetMeters);
+                const auto second = sampleMapTrafficRoute(targetActor.route, targetSample,
+                                                          targetActor.lateralOffsetMeters);
+                if (!first || !second ||
+                    std::hypot(first->position[0] - second->position[0],
+                               first->position[1] - second->position[1]) > 0.25 ||
+                    std::abs(first->position[2] - second->position[2]) > 0.25 ||
+                    std::cos(first->headingRadians - second->headingRadians) < 0.985) {
+                    return false;
+                }
+            }
+            return true;
         };
-        return projectsToSameFlow(firstActor, firstDistance, firstPose, secondActor, secondPose) ||
-               projectsToSameFlow(secondActor, secondDistance, secondPose, firstActor, firstPose);
+        return projectsToSameFlow(firstActor, firstDistance, firstPose, secondActor, secondDistance,
+                                  secondPose) ||
+               projectsToSameFlow(secondActor, secondDistance, secondPose, firstActor,
+                                  firstDistance, firstPose);
     };
     const auto isBehindOnRoute = [](const MapTrafficActor& candidate,
                                     const MapTrafficActor& other) {
@@ -2315,6 +2395,17 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
         std::vector<double> priorityStopDistances(actors.size(),
                                                   std::numeric_limits<double>::infinity());
         std::vector<std::vector<std::size_t>> yieldsTo(actors.size());
+        const auto recordPriorityYield = [&](std::size_t lowIndex, std::size_t highIndex,
+                                             double stopDistance) {
+            canStillYield[lowIndex] = 1;
+            auto& higherPriority = yieldsTo[lowIndex];
+            if (stopDistance < priorityStopDistances[lowIndex]) {
+                priorityStopDistances[lowIndex] = stopDistance;
+                higherPriority.insert(higherPriority.begin(), highIndex);
+            } else {
+                higherPriority.push_back(highIndex);
+            }
+        };
         const double priorityYieldClearanceMeters = deferrableSamplingQueries ? 2.0 : 1.0;
         const double junctionYieldBufferMeters = deferrableSamplingQueries ? 1.5 : 0.0;
         std::vector<std::optional<JunctionClaim>> previewClaims(actors.size());
@@ -2470,9 +2561,16 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                     approachingFromRight(lowIndex, highIndex) !=
                         approachingFromRight(highIndex, lowIndex);
                 bool legacyTieBreaksInFavorOfHigh = false;
+                const bool lowYieldedToHigh =
+                    low.blockReason == MapTrafficBlockReason::JunctionTraffic &&
+                    low.blockingActor == &high;
                 if (movementTurnClass[highIndex] != movementTurnClass[lowIndex]) {
                     legacyTieBreaksInFavorOfHigh =
                         movementTurnClass[highIndex] < movementTurnClass[lowIndex];
+                } else if (actorCenterInJunction[lowIndex] && actorCenterInJunction[highIndex]) {
+                    // A fixed order prevents braking from reversing precedence or forming
+                    // cycles between vehicles already on junction paths.
+                    legacyTieBreaksInFavorOfHigh = highIndex < lowIndex;
                 } else if (movementSpeedClass[highIndex] != movementSpeedClass[lowIndex]) {
                     legacyTieBreaksInFavorOfHigh =
                         movementSpeedClass[highIndex] > movementSpeedClass[lowIndex];
@@ -2571,10 +2669,7 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                                                     0.5 - junctionYieldBufferMeters;
                         if (stopDistance - low.distanceMeters >=
                             low.speedMetersPerSecond * low.speedMetersPerSecond / (2.0 * braking)) {
-                            canStillYield[lowIndex] = 1;
-                            priorityStopDistances[lowIndex] =
-                                std::min(priorityStopDistances[lowIndex], stopDistance);
-                            yieldsTo[lowIndex].push_back(highIndex);
+                            recordPriorityYield(lowIndex, highIndex, stopDistance);
                             continue;
                         }
                     }
@@ -2597,10 +2692,7 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                                                     junctionYieldBufferMeters;
                         if (stopDistance - low.distanceMeters >=
                             low.speedMetersPerSecond * low.speedMetersPerSecond / (2.0 * braking)) {
-                            canStillYield[lowIndex] = 1;
-                            priorityStopDistances[lowIndex] =
-                                std::min(priorityStopDistances[lowIndex], stopDistance);
-                            yieldsTo[lowIndex].push_back(highIndex);
+                            recordPriorityYield(lowIndex, highIndex, stopDistance);
                             continue;
                         }
                     }
@@ -2609,16 +2701,35 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                     lowIsAdjacentFrontOnlyTurn
                         ? priorityYieldClearanceMeters
                         : low.lengthMeters * 0.5 + priorityYieldClearanceMeters;
+                std::optional<bool> footprintBlocksHigh;
+                const auto currentFootprintBlocksHigh = [&] {
+                    if (footprintBlocksHigh) {
+                        return *footprintBlocksHigh;
+                    }
+                    const JunctionClaim& lowPreview = previewClaim(lowIndex);
+                    const JunctionClaim& highPreview = previewClaim(highIndex);
+                    for (std::size_t sample = 0; sample < highPreview.distances.size(); ++sample) {
+                        if (claimSamplesConflict(lowPreview, 0, highPreview, sample, low, high)) {
+                            footprintBlocksHigh = true;
+                            return true;
+                        }
+                    }
+                    footprintBlocksHigh = false;
+                    return false;
+                };
                 if (conflict.has_value() &&
                     (!committedTurningInJunction[lowIndex] || highPrecedesJunctionYielder ||
                      lowIsAdjacentFrontOnlyTurn) &&
-                    *conflict - low.distanceMeters >=
-                        low.speedMetersPerSecond * low.speedMetersPerSecond / (2.0 * braking) +
-                            conflictStopBuffer) {
-                    canStillYield[lowIndex] = 1;
-                    priorityStopDistances[lowIndex] =
-                        std::min(priorityStopDistances[lowIndex], *conflict - conflictStopBuffer);
-                    yieldsTo[lowIndex].push_back(highIndex);
+                    (!actorCenterInJunction[lowIndex] || !actorCenterInJunction[highIndex] ||
+                     low.speedMetersPerSecond >= 0.3 || !currentFootprintBlocksHigh()) &&
+                    (*conflict - low.distanceMeters >=
+                         low.speedMetersPerSecond * low.speedMetersPerSecond / (2.0 * braking) +
+                             conflictStopBuffer ||
+                     (actorCenterInJunction[lowIndex] && actorCenterInJunction[highIndex] &&
+                      (lowYieldedToHigh || low.speedMetersPerSecond < 0.3) &&
+                      *conflict - low.distanceMeters >= low.lengthMeters * 0.5 &&
+                      !currentFootprintBlocksHigh()))) {
+                    recordPriorityYield(lowIndex, highIndex, *conflict - conflictStopBuffer);
                 }
             }
         }
@@ -3543,8 +3654,33 @@ void advanceMapTrafficDriving(const std::vector<MapTrafficActor*>& actors,
                         if (yieldsForPriority(claim.actorIndex, index)) {
                             continue;
                         }
-                        if (const auto conflict = claimsConflict(wanted, claim);
-                            conflict.has_value() &&
+                        const auto& claimSegment =
+                            routeSegmentAtDistance(claim.actor->route, claim.actor->distanceMeters);
+                        const auto nextSignal = nextTrafficSignalApproach(*claim.actor);
+                        const double predictionSpeed =
+                            std::max(claim.actor->speedMetersPerSecond,
+                                     claim.actor->cruiseSpeedMetersPerSecond);
+                        const double claimStopLimit =
+                            claim.distances.back() + actorRearExtentMeters(*claim.actor) +
+                            actorFootprintSearchDiameter(actor) +
+                            predictionSpeed * predictionSpeed /
+                                (2.0 * std::min(braking, signalApproachDeceleration));
+                        const bool movingRoundaboutTraffic =
+                            claimSegment.pathRules.roundabout &&
+                            claim.actor->speedMetersPerSecond > 0.3 &&
+                            claim.actor->blockReason == MapTrafficBlockReason::None &&
+                            (!nextSignal ||
+                             claim.actor->distanceMeters + nextSignal->distanceToStopMeters >
+                                 claimStopLimit) &&
+                            (!claim.actor->scheduledStopDistanceMeters ||
+                             *claim.actor->scheduledStopDistanceMeters > claimStopLimit);
+                        // A moving circulating claim may have passed before entry; a held
+                        // claim remains a spatial obstacle rather than a predicted arrival.
+                        const auto conflict =
+                            movingRoundaboutTraffic
+                                ? firstConflictOnArrival(wanted, actor, claim, *claim.actor)
+                                : claimsConflict(wanted, claim);
+                        if (conflict.has_value() &&
                             *conflict - priorityYieldClearanceMeters < conflictStopDistance) {
                             conflictingActor = claim.actor;
                             conflictStopDistance = *conflict - priorityYieldClearanceMeters;

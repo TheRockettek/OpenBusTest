@@ -13,6 +13,7 @@
 #include <Graphics/GraphicsEngineVulkan/interface/RenderDeviceVk.h>
 
 #include <algorithm>
+#include <cfenv>
 #include <bit>
 #include <cctype>
 #include <chrono>
@@ -34,6 +35,12 @@ namespace {
 
 constexpr auto activeSceneryUploadBudget = std::chrono::milliseconds(4);
 constexpr auto initialSceneryWarmupUploadBudget = std::chrono::milliseconds(12);
+#ifdef OPENBUS_SCENERY_ALLOCATION_RETRY_TEST_DELAY_MS
+constexpr auto sceneryAllocationRetryDelay =
+    std::chrono::milliseconds(OPENBUS_SCENERY_ALLOCATION_RETRY_TEST_DELAY_MS);
+#else
+constexpr auto sceneryAllocationRetryDelay = std::chrono::seconds(30);
+#endif
 constexpr std::size_t minAsyncSceneryMipSourceBytes = std::size_t{1} << 20;
 constexpr std::size_t maxAsyncSceneryMipBytes = std::size_t{128} << 20;
 
@@ -245,15 +252,23 @@ std::vector<std::string> DiligentSceneryAssetCache::unreadyStagedTextures() cons
 }
 
 void DiligentSceneryAssetCache::deferAssetReplacement(const std::string& key,
-                                                      std::vector<std::string> textureKeys) {
+                                                      std::vector<std::string> textureKeys,
+                                                      bool allocationFailed) {
     pruneUnusedTextures();
     staleAssetKeys_.erase(key);
     incompleteAssetKeys_.insert(key);
     incompleteAssetRetryBytes_.insert_or_assign(key, residentTextureBytes_);
     incompleteAssetTextureKeys_.insert_or_assign(key, std::move(textureKeys));
+    if (allocationFailed) {
+        incompleteAssetAllocationRetry_.insert_or_assign(key, std::chrono::steady_clock::now() +
+                                                                  sceneryAllocationRetryDelay);
+    } else {
+        incompleteAssetAllocationRetry_.erase(key);
+    }
     textureLog.Warning("Keeping the previous scenery asset because its replacement could not "
                        "allocate all textures at the requested quality; it will be retried if "
-                       "texture memory becomes available or the quality changes.");
+                       "texture memory becomes available, the quality changes, or a failed "
+                       "allocation is retried.");
 }
 
 void DiligentSceneryAssetCache::discardStaleMipPreparation() {
@@ -281,6 +296,7 @@ void DiligentSceneryAssetCache::discardStaleMipPreparation() {
     {
         std::lock_guard lock(pendingMipPreparation_->state->mutex);
         pendingMipPreparation_->state->cancelled = true;
+        pendingMipPreparation_->state->stop.request_stop();
         pendingMipPreparation_->state->result.reset();
     }
     if (pendingMipPreparation_->preparation.wait_for(std::chrono::seconds(0)) !=
@@ -297,12 +313,15 @@ void DiligentSceneryAssetCache::discardStaleMipPreparation() {
     }
 }
 
-std::shared_ptr<DiligentTexture2D>
-DiligentSceneryAssetCache::getOrCreateTexture(const std::filesystem::path& path, const Image& image,
-                                              const diligent_detail::PreparedRgbaMipChain* prepared,
-                                              bool* uploadAttempted) {
+std::shared_ptr<DiligentTexture2D> DiligentSceneryAssetCache::getOrCreateTexture(
+    const std::filesystem::path& path, const Image& image,
+    std::optional<diligent_detail::PreparedRgbaMipChain>* prepared, bool* uploadAttempted,
+    bool* allocationFailed) {
     if (uploadAttempted) {
         *uploadAttempted = false;
+    }
+    if (allocationFailed) {
+        *allocationFailed = false;
     }
     const std::string requestedKey = makeGpuTextureKey(path, generateMipmaps_, textureScale_);
     auto cached = sharedTextures_.find(requestedKey);
@@ -347,22 +366,35 @@ DiligentSceneryAssetCache::getOrCreateTexture(const std::filesystem::path& path,
 
     std::shared_ptr<DiligentTexture2D> texture;
     try {
-        if (prepared && prepared->source.get() != &image) {
+        if (prepared && *prepared && (*prepared)->source.get() != &image) {
             throw std::logic_error("Prepared scenery mips do not match the source image");
+        }
+        if (prepared && *prepared && (*prepared)->textureScale != uploadScale) {
+            prepared->reset();
         }
         if (uploadAttempted) {
             *uploadAttempted = true;
         }
-        if (prepared && generateMipmaps_ && uploadScale == 1.0) {
-            texture = std::make_shared<DiligentTexture2D>(device_, *prepared);
+        if (prepared && *prepared && generateMipmaps_) {
+            texture = std::make_shared<DiligentTexture2D>(device_, std::move(**prepared));
+            prepared->reset();
         } else {
             texture =
                 std::make_shared<DiligentTexture2D>(device_, image, generateMipmaps_, uploadScale);
         }
     } catch (const DiligentTextureCreationError& error) {
+        if (prepared) {
+            prepared->reset();
+        }
+        if (allocationFailed) {
+            *allocationFailed = true;
+        }
         textureLog.Warning("Diligent scenery texture could not be allocated: " +
                            openbus::pathToUtf8(path) + ": " + error.what());
         return reducedCachedTexture;
+    }
+    if (allocationFailed && texture->effectiveTextureScale() < uploadScale) {
+        *allocationFailed = true;
     }
     estimatedBytes = texture->estimatedGpuBytes();
     if (estimatedBytes >
@@ -404,16 +436,22 @@ bool DiligentSceneryAssetCache::request(const std::filesystem::path& configPath,
     if (assets_.contains(key) && !staleAssetKeys_.contains(key)) {
         const auto retryAt = incompleteAssetRetryBytes_.find(key);
         const auto textures = incompleteAssetTextureKeys_.find(key);
+        const auto allocationRetry = incompleteAssetAllocationRetry_.find(key);
+        const bool allocationRetryDue = allocationRetry != incompleteAssetAllocationRetry_.end() &&
+                                        std::chrono::steady_clock::now() >= allocationRetry->second;
+        const bool sharedReady =
+            textures != incompleteAssetTextureKeys_.end() && hasReadyTexture(textures->second);
         if (!incompleteAssetKeys_.contains(key) || retryAt == incompleteAssetRetryBytes_.end() ||
-            (residentTextureBytes_ >= retryAt->second &&
-             (textures == incompleteAssetTextureKeys_.end() ||
-              !hasReadyTexture(textures->second)))) {
+            (allocationRetry != incompleteAssetAllocationRetry_.end()
+                 ? !allocationRetryDue
+                 : !sharedReady && residentTextureBytes_ >= retryAt->second)) {
             return false;
         }
         staleAssetKeys_.insert(key);
     }
     queued_.push_back({key, configPath, omsiRoot});
     queuedKeys_.insert(key);
+    incompleteAssetAllocationRetry_.erase(key);
     scheduleQueued();
     return true;
 }
@@ -431,16 +469,23 @@ bool DiligentSceneryAssetCache::requestSeasonalTexture(const std::filesystem::pa
     if (seasonalTextures_.contains(key) && !staleSeasonalTextureKeys_.contains(key)) {
         const auto retryAt = incompleteSeasonalTextureRetryBytes_.find(key);
         const auto textures = incompleteSeasonalTextureKeys_.find(key);
+        const auto allocationRetry = incompleteSeasonalAllocationRetry_.find(key);
+        const bool allocationRetryDue =
+            allocationRetry != incompleteSeasonalAllocationRetry_.end() &&
+            std::chrono::steady_clock::now() >= allocationRetry->second;
+        const bool sharedReady =
+            textures != incompleteSeasonalTextureKeys_.end() && hasReadyTexture(textures->second);
         if (retryAt == incompleteSeasonalTextureRetryBytes_.end() ||
-            (residentTextureBytes_ >= retryAt->second &&
-             (textures == incompleteSeasonalTextureKeys_.end() ||
-              !hasReadyTexture(textures->second)))) {
+            (allocationRetry != incompleteSeasonalAllocationRetry_.end()
+                 ? !allocationRetryDue
+                 : !sharedReady && residentTextureBytes_ >= retryAt->second)) {
             return false;
         }
         staleSeasonalTextureKeys_.insert(key);
     }
     queuedSeasonalTextures_.push_back({key, texturePath});
     queuedSeasonalTextureKeys_.insert(key);
+    incompleteSeasonalAllocationRetry_.erase(key);
     scheduleSeasonalTextures();
     return true;
 }
@@ -552,7 +597,7 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
     }
     try {
         const auto uploadTexture = [&](const std::filesystem::path& path, const std::string& key,
-                                       const diligent_detail::PreparedRgbaMipChain* mips =
+                                       std::optional<diligent_detail::PreparedRgbaMipChain>* mips =
                                            nullptr) {
             TraceScope trace("render", "DiligentSceneryAssetCache.uploadStagedTexture");
             const auto image = stagedAsset_->prepared.decodedTextures.find(key);
@@ -561,7 +606,10 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                                             key);
             }
             bool needsUpload = false;
-            auto texture = getOrCreateTexture(path, *image->second, mips, &needsUpload);
+            bool allocationFailed = false;
+            auto texture =
+                getOrCreateTexture(path, *image->second, mips, &needsUpload, &allocationFailed);
+            stagedAsset_->allocationFailed = stagedAsset_->allocationFailed || allocationFailed;
             if (!texture) {
                 stagedAsset_->incompleteRetryBytes.insert_or_assign(key, residentTextureBytes_);
             } else {
@@ -572,7 +620,7 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
         };
         const auto ensureMipPreparation = [&](const std::filesystem::path& path,
                                               const std::string& key) {
-            if (!asyncSceneryMips_ || !generateMipmaps_ || textureScale_ != 1.0) {
+            if (!asyncSceneryMips_ || !generateMipmaps_) {
                 return false;
             }
             discardStaleMipPreparation();
@@ -594,8 +642,6 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                 textureBudgetBytes_ - std::min(textureBudgetBytes_, residentTextureBytes_);
             const auto selectedScale = diligent_detail::selectRgbaTextureScale(
                 image->second->width, image->second->height, textureScale_, true, available);
-            const std::size_t estimatedBytes = diligent_detail::estimateRgbaTextureBytes(
-                image->second->width, image->second->height, 1.0, true);
             std::size_t sourceBytes = 0;
             if (!checkedTextureBufferSize(static_cast<std::size_t>(image->second->width),
                                           static_cast<std::size_t>(image->second->height), 4,
@@ -605,21 +651,41 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                                             key);
             }
             const std::size_t sourceCapacity = image->second->rgba.capacity();
-            if (!selectedScale || *selectedScale != 1.0 ||
+            if (!selectedScale || (cachedTexture && *selectedScale < textureScale_) ||
                 sourceBytes < minAsyncSceneryMipSourceBytes ||
-                sourceCapacity > maxAsyncSceneryMipBytes ||
-                estimatedBytes - sourceBytes > maxAsyncSceneryMipBytes - sourceCapacity) {
+                sourceCapacity > maxAsyncSceneryMipBytes) {
+                return false;
+            }
+            if (*selectedScale != 1.0 && std::fegetround() != FE_TONEAREST) {
+                textureLog.Warning("Scenery scaling uses the render thread because its "
+                                   "floating-point rounding mode is unsupported.");
+                return false;
+            }
+            const std::size_t estimatedBytes = diligent_detail::estimateRgbaTextureBytes(
+                image->second->width, image->second->height, *selectedScale, true);
+            const std::size_t preparedBytes =
+                *selectedScale == 1.0 ? estimatedBytes - sourceBytes : estimatedBytes;
+            if (preparedBytes > maxAsyncSceneryMipBytes - sourceCapacity) {
                 return false;
             }
             if (!pendingMipPreparation_) {
                 std::shared_ptr<const Image> source = image->second;
                 auto state = std::make_shared<MipPreparationState>();
-                auto preparation = submit([source, state] {
+                const double uploadScale = *selectedScale;
+                auto preparation = submit([source, state, uploadScale] {
                     TraceScope trace("render", "DiligentSceneryAssetCache.prepareTextureMips");
-                    auto prepared = diligent_detail::prepareRgbaMipChain(source);
+                    std::optional<diligent_detail::PreparedRgbaMipChain> prepared;
+                    try {
+                        prepared = diligent_detail::prepareRgbaMipChainOnWorker(
+                            source, uploadScale, state->stop.get_token());
+                    } catch (const diligent_detail::MipPreparationEnvironmentError&) {
+                        std::lock_guard lock(state->mutex);
+                        state->unsupportedRounding = true;
+                        return;
+                    }
                     std::lock_guard lock(state->mutex);
-                    if (!state->cancelled) {
-                        state->result.emplace(std::move(prepared));
+                    if (!state->cancelled && prepared) {
+                        state->result = std::move(prepared);
                     }
                 });
                 pendingMipPreparation_.emplace(PendingMipPreparation{
@@ -632,7 +698,26 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
             const auto& path = stagedAsset_->texturePaths[stagedAsset_->nextTexture];
             const std::string key = openbus::pathToUtf8(path.lexically_normal());
             std::optional<diligent_detail::PreparedRgbaMipChain> preparedMips;
-            if (ensureMipPreparation(path, key)) {
+            std::shared_ptr<DiligentTexture2D> readyTexture;
+            const bool preparingMips = ensureMipPreparation(path, key);
+            if (!preparingMips && pendingMipPreparation_) {
+                {
+                    std::lock_guard lock(pendingMipPreparation_->state->mutex);
+                    pendingMipPreparation_->state->cancelled = true;
+                }
+                discardStaleMipPreparation();
+                if (pendingMipPreparation_) {
+                    const auto cached = sharedTextures_.find(
+                        makeGpuTextureKey(path, generateMipmaps_, textureScale_));
+                    if (cached != sharedTextures_.end()) {
+                        readyTexture = cached->second.texture.lock();
+                    }
+                    if (!readyTexture || readyTexture->effectiveTextureScale() < textureScale_) {
+                        return false;
+                    }
+                }
+            }
+            if (preparingMips) {
                 if (pendingMipPreparation_->preparation.wait_for(std::chrono::seconds(0)) !=
                     std::future_status::ready) {
                     return false;
@@ -648,14 +733,22 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                 preparation.get();
                 {
                     std::lock_guard lock(state->mutex);
-                    if (!state->result) {
+                    if (state->unsupportedRounding) {
+                        textureLog.Warning("Scenery scaling uses the render thread because the "
+                                           "worker floating-point rounding mode is unsupported.");
+                    } else if (!state->result) {
                         throw std::logic_error("Ready scenery mip preparation has no result");
+                    } else if (state->result->textureScale != 1.0 &&
+                               std::fegetround() != FE_TONEAREST) {
+                        textureLog.Warning("Scenery scaling uses the render thread because its "
+                                           "floating-point rounding mode changed.");
+                    } else {
+                        preparedMips = std::move(state->result);
                     }
-                    preparedMips = std::move(state->result);
                 }
             }
             const bool needsUpload =
-                uploadTexture(path, key, preparedMips ? &*preparedMips : nullptr);
+                uploadTexture(path, key, preparedMips ? &preparedMips : nullptr);
             ++stagedAsset_->nextTexture;
             if (needsUpload) {
                 if (stagedAsset_->nextTexture < stagedAsset_->texturePaths.size()) {
@@ -694,7 +787,13 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                     image->width, image->height, 0.25, generateMipmaps_);
                 if (available < minimumBytes) {
                     retryBytes = residentTextureBytes_;
-                } else if (stagedAsset_->retriedTextures.insert(key).second) {
+                } else if (!stagedAsset_->allocationFailed &&
+                           !stagedAsset_->retriedTextures.contains(key)) {
+                    discardStaleMipPreparation();
+                    if (pendingMipPreparation_) {
+                        return false;
+                    }
+                    stagedAsset_->retriedTextures.insert(key);
                     (void)uploadTexture(path, key);
                     return false;
                 }
@@ -709,9 +808,10 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
                         })) {
             const std::string key = stagedAsset_->key;
             auto textureKeys = unreadyStagedTextures();
+            const bool allocationFailed = stagedAsset_->allocationFailed;
             stagedAsset_.reset();
             discardStaleMipPreparation();
-            deferAssetReplacement(key, std::move(textureKeys));
+            deferAssetReplacement(key, std::move(textureKeys), allocationFailed);
             return false;
         }
 
@@ -763,17 +863,21 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
     }
 
     bool omittedTexture = false;
-    const auto textureProvider = [this, &omittedTexture](const std::filesystem::path& path,
-                                                         const Image&) {
-        const auto texture =
-            stagedAsset_->textures.find(openbus::pathToUtf8(path.lexically_normal()));
-        if (texture == stagedAsset_->textures.end()) {
-            throw std::logic_error("Prepared scenery texture was not staged: " +
-                                   openbus::pathToUtf8(path));
-        }
-        omittedTexture = omittedTexture || !texture->second;
-        return texture->second;
-    };
+    bool reducedTexture = false;
+    const auto textureProvider =
+        [this, &omittedTexture, &reducedTexture](const std::filesystem::path& path, const Image&) {
+            const auto texture =
+                stagedAsset_->textures.find(openbus::pathToUtf8(path.lexically_normal()));
+            if (texture == stagedAsset_->textures.end()) {
+                throw std::logic_error("Prepared scenery texture was not staged: " +
+                                       openbus::pathToUtf8(path));
+            }
+            omittedTexture = omittedTexture || !texture->second;
+            reducedTexture =
+                reducedTexture ||
+                (texture->second && texture->second->effectiveTextureScale() < textureScale_);
+            return texture->second;
+        };
     const auto meshProvider = [this](const std::vector<ModelVertex>& vertices) {
         const auto mesh = stagedAsset_->meshes.find(&vertices);
         if (mesh == stagedAsset_->meshes.end()) {
@@ -796,10 +900,11 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
     if (omittedTexture && assets_.contains(stagedAsset_->key)) {
         const std::string key = stagedAsset_->key;
         auto textureKeys = unreadyStagedTextures();
+        const bool allocationFailed = stagedAsset_->allocationFailed;
         asset.reset();
         stagedAsset_.reset();
         discardStaleMipPreparation();
-        deferAssetReplacement(key, std::move(textureKeys));
+        deferAssetReplacement(key, std::move(textureKeys), allocationFailed);
         return false;
     }
     StagedAssetUpload upload = std::move(*stagedAsset_);
@@ -807,9 +912,9 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
     discardStaleMipPreparation();
     assets_.insert_or_assign(upload.key, std::move(asset));
     staleAssetKeys_.erase(upload.key);
-    if (omittedTexture) {
+    if (omittedTexture || reducedTexture) {
         incompleteAssetKeys_.insert(upload.key);
-        std::size_t retryBytes = 0;
+        std::size_t retryBytes = residentTextureBytes_;
         for (const auto& [key, bytes] : upload.incompleteRetryBytes) {
             (void)key;
             retryBytes = std::max(retryBytes, bytes);
@@ -823,10 +928,17 @@ bool DiligentSceneryAssetCache::advanceStagedUpload() {
             }
         }
         incompleteAssetTextureKeys_.insert_or_assign(upload.key, std::move(textureKeys));
+        if (upload.allocationFailed) {
+            incompleteAssetAllocationRetry_.insert_or_assign(
+                upload.key, std::chrono::steady_clock::now() + sceneryAllocationRetryDelay);
+        } else {
+            incompleteAssetAllocationRetry_.erase(upload.key);
+        }
     } else {
         incompleteAssetKeys_.erase(upload.key);
         incompleteAssetRetryBytes_.erase(upload.key);
         incompleteAssetTextureKeys_.erase(upload.key);
+        incompleteAssetAllocationRetry_.erase(upload.key);
     }
     return true;
 }
@@ -854,7 +966,9 @@ bool DiligentSceneryAssetCache::publishOneReadySeasonalTexture(std::size_t& publ
             continue;
         }
         TraceScope uploadTrace("render", "DiligentSceneryAssetCache.uploadSeasonalTexture");
-        std::shared_ptr<DiligentTexture2D> texture = getOrCreateTexture(path, *image);
+        bool allocationFailed = false;
+        std::shared_ptr<DiligentTexture2D> texture =
+            getOrCreateTexture(path, *image, nullptr, nullptr, &allocationFailed);
         const auto previous = seasonalTextures_.find(textureKey);
         if ((!texture || texture->effectiveTextureScale() < textureScale_) &&
             previous != seasonalTextures_.end() && previous->second) {
@@ -866,6 +980,12 @@ bool DiligentSceneryAssetCache::publishOneReadySeasonalTexture(std::size_t& publ
             incompleteSeasonalTextureKeys_.insert_or_assign(
                 textureKey,
                 std::vector<std::string>{makeGpuTextureKey(path, generateMipmaps_, textureScale_)});
+            if (allocationFailed) {
+                incompleteSeasonalAllocationRetry_.insert_or_assign(
+                    textureKey, std::chrono::steady_clock::now() + sceneryAllocationRetryDelay);
+            } else {
+                incompleteSeasonalAllocationRetry_.erase(textureKey);
+            }
             textureLog.Warning("Keeping the previous seasonal scenery texture because its "
                                "replacement could not be allocated at the requested quality: " +
                                openbus::pathToUtf8(path));
@@ -873,15 +993,22 @@ bool DiligentSceneryAssetCache::publishOneReadySeasonalTexture(std::size_t& publ
         }
         seasonalTextures_.insert_or_assign(textureKey, texture);
         pruneUnusedTextures();
-        if (texture == nullptr) {
+        if (!texture || texture->effectiveTextureScale() < textureScale_) {
             incompleteSeasonalTextureRetryBytes_.insert_or_assign(textureKey,
                                                                   residentTextureBytes_);
             incompleteSeasonalTextureKeys_.insert_or_assign(
                 textureKey,
                 std::vector<std::string>{makeGpuTextureKey(path, generateMipmaps_, textureScale_)});
+            if (allocationFailed) {
+                incompleteSeasonalAllocationRetry_.insert_or_assign(
+                    textureKey, std::chrono::steady_clock::now() + sceneryAllocationRetryDelay);
+            } else {
+                incompleteSeasonalAllocationRetry_.erase(textureKey);
+            }
         } else {
             incompleteSeasonalTextureRetryBytes_.erase(textureKey);
             incompleteSeasonalTextureKeys_.erase(textureKey);
+            incompleteSeasonalAllocationRetry_.erase(textureKey);
         }
         staleSeasonalTextureKeys_.erase(textureKey);
         ++published;
@@ -947,11 +1074,15 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
             }
             bool omittedTexture = false;
             bool reducedTexture = false;
+            bool allocationFailed = false;
             std::vector<std::string> unreadyTextures;
             const auto trackedTextureProvider =
-                [this, &omittedTexture, &reducedTexture,
+                [this, &omittedTexture, &reducedTexture, &allocationFailed,
                  &unreadyTextures](const std::filesystem::path& path, const Image& image) {
-                    std::shared_ptr<DiligentTexture2D> texture = getOrCreateTexture(path, image);
+                    bool textureAllocationFailed = false;
+                    std::shared_ptr<DiligentTexture2D> texture =
+                        getOrCreateTexture(path, image, nullptr, nullptr, &textureAllocationFailed);
+                    allocationFailed = allocationFailed || textureAllocationFailed;
                     omittedTexture = omittedTexture || texture == nullptr;
                     reducedTexture = reducedTexture ||
                                      (texture && texture->effectiveTextureScale() < textureScale_);
@@ -972,7 +1103,7 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
             }
             if ((omittedTexture || reducedTexture) && assets_.contains(assetKey)) {
                 asset.reset();
-                deferAssetReplacement(assetKey, std::move(unreadyTextures));
+                deferAssetReplacement(assetKey, std::move(unreadyTextures), allocationFailed);
                 didWork = true;
                 preferSeasonal_ = true;
                 continue;
@@ -980,14 +1111,21 @@ std::size_t DiligentSceneryAssetCache::publishReady() {
             assets_.insert_or_assign(assetKey, std::move(asset));
             staleAssetKeys_.erase(assetKey);
             pruneUnusedTextures();
-            if (omittedTexture) {
+            if (omittedTexture || reducedTexture) {
                 incompleteAssetKeys_.insert(assetKey);
                 incompleteAssetRetryBytes_.insert_or_assign(assetKey, residentTextureBytes_);
                 incompleteAssetTextureKeys_.insert_or_assign(assetKey, std::move(unreadyTextures));
+                if (allocationFailed) {
+                    incompleteAssetAllocationRetry_.insert_or_assign(
+                        assetKey, std::chrono::steady_clock::now() + sceneryAllocationRetryDelay);
+                } else {
+                    incompleteAssetAllocationRetry_.erase(assetKey);
+                }
             } else {
                 incompleteAssetKeys_.erase(assetKey);
                 incompleteAssetRetryBytes_.erase(assetKey);
                 incompleteAssetTextureKeys_.erase(assetKey);
+                incompleteAssetAllocationRetry_.erase(assetKey);
             }
             ++published;
             didWork = true;
@@ -1137,6 +1275,7 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
         stagedAsset_->nextTexture = 0;
         stagedAsset_->incompleteRetryBytes.clear();
         stagedAsset_->retriedTextures.clear();
+        stagedAsset_->allocationFailed = false;
         pruneUnusedTextures();
     }
     discardStaleMipPreparation();
@@ -1151,8 +1290,10 @@ void DiligentSceneryAssetCache::setTextureQuality(bool generateMipmaps, double t
     incompleteAssetKeys_.clear();
     incompleteAssetRetryBytes_.clear();
     incompleteAssetTextureKeys_.clear();
+    incompleteAssetAllocationRetry_.clear();
     incompleteSeasonalTextureRetryBytes_.clear();
     incompleteSeasonalTextureKeys_.clear();
+    incompleteSeasonalAllocationRetry_.clear();
 }
 
 std::size_t DiligentSceneryAssetCache::retain(
@@ -1189,6 +1330,7 @@ std::size_t DiligentSceneryAssetCache::retain(
         incompleteAssetKeys_.erase(stagedAsset_->key);
         incompleteAssetRetryBytes_.erase(stagedAsset_->key);
         incompleteAssetTextureKeys_.erase(stagedAsset_->key);
+        incompleteAssetAllocationRetry_.erase(stagedAsset_->key);
         stagedAsset_.reset();
         discardStaleMipPreparation();
     }
@@ -1205,6 +1347,7 @@ std::size_t DiligentSceneryAssetCache::retain(
             incompleteAssetKeys_.erase(asset->first);
             incompleteAssetRetryBytes_.erase(asset->first);
             incompleteAssetTextureKeys_.erase(asset->first);
+            incompleteAssetAllocationRetry_.erase(asset->first);
             asset = assets_.erase(asset);
             ++removed;
         }
@@ -1216,6 +1359,7 @@ std::size_t DiligentSceneryAssetCache::retain(
             staleSeasonalTextureKeys_.erase(texture->first);
             incompleteSeasonalTextureRetryBytes_.erase(texture->first);
             incompleteSeasonalTextureKeys_.erase(texture->first);
+            incompleteSeasonalAllocationRetry_.erase(texture->first);
             texture = seasonalTextures_.erase(texture);
             ++removed;
         }
@@ -1302,19 +1446,34 @@ bool DiligentSceneryAssetCache::hasIncompleteResources() const {
 
 bool DiligentSceneryAssetCache::hasRetryableResources() const {
     requireOwnerThread();
-    const auto retryable = [this](const auto& entry, const auto& textureKeys) {
+    const auto now = std::chrono::steady_clock::now();
+    const auto retryable = [this, now](const auto& entry, const auto& textureKeys,
+                                       const auto& allocationRetries) {
+        const auto allocation = allocationRetries.find(entry.first);
+        if (allocation != allocationRetries.end()) {
+            return allocation->second <= now;
+        }
         const auto keys = textureKeys.find(entry.first);
-        return residentTextureBytes_ < entry.second ||
-               (keys != textureKeys.end() && hasReadyTexture(keys->second));
+        if (keys != textureKeys.end() && hasReadyTexture(keys->second)) {
+            return true;
+        }
+        return residentTextureBytes_ < entry.second;
     };
     return std::any_of(incompleteAssetRetryBytes_.begin(), incompleteAssetRetryBytes_.end(),
                        [this, &retryable](const auto& entry) {
-                           return retryable(entry, incompleteAssetTextureKeys_);
+                           return !pending_.contains(entry.first) &&
+                                  !queuedKeys_.contains(entry.first) &&
+                                  (!stagedAsset_ || stagedAsset_->key != entry.first) &&
+                                  retryable(entry, incompleteAssetTextureKeys_,
+                                            incompleteAssetAllocationRetry_);
                        }) ||
            std::any_of(incompleteSeasonalTextureRetryBytes_.begin(),
                        incompleteSeasonalTextureRetryBytes_.end(),
                        [this, &retryable](const auto& entry) {
-                           return retryable(entry, incompleteSeasonalTextureKeys_);
+                           return !pendingSeasonalTextures_.contains(entry.first) &&
+                                  !queuedSeasonalTextureKeys_.contains(entry.first) &&
+                                  retryable(entry, incompleteSeasonalTextureKeys_,
+                                            incompleteSeasonalAllocationRetry_);
                        });
 }
 

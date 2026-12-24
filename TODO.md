@@ -1875,6 +1875,52 @@ support; see the [README map scope](README.md#map-runtime-scope) for details.
 The entries above describe current behavior and its test coverage. These are
 the outstanding implementation and validation tasks:
 
+- [~] Resolve false junction yields and roundabout entry conflicts without
+  weakening collision checks. A focused roundabout follower case now exercises
+  equivalent circular paths with different start points; rigid vehicles can
+  recognize the shared flow, while articulated vehicles retain conservative
+  conflict handling. A separate simultaneous-merge experiment with two 10 m
+  vehicles approaching a shared exit at 60 and 90 degrees previously reproduced
+  a collision-sweep deadlock near the exit. The runtime probes now exercise
+  simultaneous two- and three-vehicle merges, staggered arrivals, both actor
+  orders and physical clearance. A three-way crossing also verifies that the
+  reported priority blocker is the vehicle imposing the nearest stop, regardless
+  of actor order. A close parallel-path case checks for both physical clearance
+  and spurious junction-yield states; a concentric roundabout case also checks
+  adjacent curved lanes in both actor orders.
+  Route grouping now distinguishes trimmed copies of a spline with different
+  distance origins or segment boundaries, preventing a vehicle behind from
+  being mistaken for the leader. The driving probe checks both actor orders,
+  both spline directions, cached and uncached route metadata, and safe following.
+  A synthetic roundabout-entry case with a 10 m truck checks that circulating
+  traffic proceeds without being blocked and both vehicles retain clearance,
+  in both actor orders, and requires the truck to clear the entry. The case also
+  covers stopped, restarting and scheduled-stopping circulating vehicles. F2
+  direction-arrow candidates are now spaced per path rather than across the
+  entire overlay, so short paths are not skipped based on earlier geometry; the
+  direction probe checks path-local placement. Clipping and subpixel projection
+  can still suppress an individual arrow. Validate
+  roundabout entry, smooth turns, wheel directions and the path overlay in live
+  traffic on the affected map and another representative map. A heading-only
+  interpolation experiment at point-path seams failed an existing close-clearance
+  bus/car turn probe and was removed; smoothing needs a clearance-aware solution.
+  A synthetic entry-loop route also showed return-path interpolation affecting
+  the initial approach. Simply disabling it was rejected because offset
+  pedestrians can jump across obstacles at the seam. A seam-sweep experiment
+  was removed after review: its sampled chords could miss intermediate route
+  segments, reject valid overlap escapes, and fail on multiple wraps. Existing
+  pedestrian movement still checks only substep endpoints, so seam tunnelling
+  remains possible: an offset point-path loop can jump from approximately
+  `(0, 0.5)` to `(0.5, 0)` across an obstacle at `(0.25, 0.25)`.
+  A safe correction needs lap-aware state through simulation
+  and presentation and clearance checks along the actual traversed route,
+  including short segments, offsets, existing overlaps and multiple wraps.
+  The application now snapshots pedestrian obstacles before adding pedestrians
+  as road-traffic obstacles, so pedestrians no longer block themselves or each
+  other; validate this behavior in-game. Also investigate
+  seam segment selection: `lower_bound` selects the preceding segment when
+  the loop start exactly equals a segment end, which may misclassify the
+  outgoing segment or use the wrong interpolation window.
 - [~] Implement and validate the native global AI-list settings
   `[AIPriorityScheduled]` and `[useLowAIList]`. `global.cfg` parsing stores the
   presence-only low-list marker and a priority limit defaulting to 1, with
@@ -2759,6 +2805,17 @@ query mode remains.
 
 ### Broader performance and platform validation
 
+- [ ] Integrate and validate an optional persistent compiled-vehicle cache and
+  transform-palette batching. Preserve source files, dynamic part behavior,
+  transparent ordering and special passes; fingerprint complete dependencies,
+  bound memory and fall back safely to source loading. Verify real vehicles,
+  mirrors and multiple maps before enabling the path by default.
+- [~] The experimental vehicle O3D snapshot coordinator now shares its
+  in-flight count and logical source-byte reservations across coordinators;
+  focused probes cover simultaneous admission, duplicates, completion and
+  abandonment. This does not bound parser/codec allocations, direct cache
+  calls or directory work. Production integration still requires complete
+  aggregate limits, build identity and dependency closure.
 - [~] Reflection, async loading, texture scaling, and material batching are
   opt-in/performance-sensitive paths and need repeatable comparison runs.
 - [~] Compare the vehicle draw-list/material-selection reuse and static

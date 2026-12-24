@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <stop_token>
 #include <stdexcept>
 #include <vector>
 
@@ -39,11 +40,23 @@ Image downsampleTextureMip(const Image& source);
 
 struct PreparedRgbaMipChain {
     std::shared_ptr<const Image> source;
+    std::optional<Image> scaledBase;
+    double textureScale = 1.0;
     std::vector<Image> levels;
 };
 
 // CPU-only. The source must remain immutable for the lifetime of the returned chain.
-[[nodiscard]] PreparedRgbaMipChain prepareRgbaMipChain(std::shared_ptr<const Image> source);
+[[nodiscard]] PreparedRgbaMipChain prepareRgbaMipChain(std::shared_ptr<const Image> source,
+                                                       double textureScale = 1.0);
+class MipPreparationEnvironmentError final : public std::runtime_error {
+  public:
+    using std::runtime_error::runtime_error;
+};
+// Returns no chain when cancelled. Scaled work uses a temporary non-trapping
+// nearest-rounding environment and restores the worker's previous environment.
+[[nodiscard]] std::optional<PreparedRgbaMipChain>
+prepareRgbaMipChainOnWorker(std::shared_ptr<const Image> source, double textureScale,
+                            std::stop_token stop);
 } // namespace diligent_detail
 
 // Immutable Diligent 2D textures uploaded from decoded RGBA8 images or BC1-BC7
@@ -53,9 +66,12 @@ class DiligentTexture2D {
   public:
     DiligentTexture2D(Diligent::IRenderDevice& device, const Image& image,
                       bool generateMipmaps = false, double textureScale = 1.0);
-    // Uploads a CPU-prepared full-scale mip chain; allocation retries may use a lower scale.
+    // Uploads a CPU-prepared mip chain; allocation retries may use a lower scale.
     DiligentTexture2D(Diligent::IRenderDevice& device,
                       const diligent_detail::PreparedRgbaMipChain& prepared);
+    // Consumes prepared data so it can be released before a lower-scale allocation retry.
+    DiligentTexture2D(Diligent::IRenderDevice& device,
+                      diligent_detail::PreparedRgbaMipChain&& prepared);
     DiligentTexture2D(Diligent::IRenderDevice& device, const CompressedDds& image,
                       double textureScale = 1.0);
     DiligentTexture2D(Diligent::IRenderDevice& device, const gli::texture& image,

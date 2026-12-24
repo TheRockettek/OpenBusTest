@@ -73,7 +73,7 @@ void verifyPlayerTimetableController();
 void verifyPassengerServiceBehavior();
 void verifyIntegratedPassengerJourney();
 void verifyTrafficWaterClearance();
-void verifyDrivingBehavior();
+void verifyDrivingBehavior(bool simultaneousPointMerge = false, bool reverseMergeActors = false);
 void verifyTrafficRules();
 void benchmarkDrivingLookahead(std::size_t actorCount = 69, double spacingMeters = 100.0,
                                bool reducedSpeedLookahead = false,

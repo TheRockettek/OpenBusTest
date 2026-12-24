@@ -107,6 +107,14 @@ int main(int argc, char** argv) {
             verifyRearAxleTrafficPose();
             return 0;
         }
+        if (argc == 2 && std::string_view(argv[1]) == "--simultaneous-point-merge") {
+            verifyDrivingBehavior(true);
+            return 0;
+        }
+        if (argc == 2 && std::string_view(argv[1]) == "--simultaneous-point-merge-reversed") {
+            verifyDrivingBehavior(true, true);
+            return 0;
+        }
         using namespace openbus::map;
         verifyPlayerPassengerApproachSpeedLimit();
         verifyRearAxleTrafficPose();

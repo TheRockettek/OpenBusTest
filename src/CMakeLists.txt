@@ -60,6 +60,7 @@ openbus_add_module(openbus_core
         core/ActiveMetarStations.cpp
         core/AssetWorkerPool.cpp
         core/AtomicFile.cpp
+        core/RegularFileReader.cpp
         core/GraphicsPreferences.cpp
         core/Logger.cpp
         core/Metar.cpp

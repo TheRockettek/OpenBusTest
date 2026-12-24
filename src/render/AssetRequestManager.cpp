@@ -88,7 +88,10 @@ std::string AssetRequestManager::textureAliasKey(const std::filesystem::path& ro
 std::shared_future<std::shared_ptr<ParsedObj>>
 AssetRequestManager::requestObj(const std::filesystem::path& path, const std::string& bundleEntry) {
     TraceScope trace("asset_cache", "AssetRequestManager.requestObj");
-    const std::string key = normalizedPathKey(path) + "|" + lower(bundleEntry);
+    // Case and ".." can distinguish real files, and bundle entries are case-sensitive.
+    ObjCacheKey key{
+        openbus::pathToUtf8(path.is_absolute() ? path : std::filesystem::absolute(path)),
+        bundleEntry};
     std::lock_guard<std::mutex> lock(parsedObjMutex_);
     const auto cached = parsedObjCache_.find(key);
     if (cached != parsedObjCache_.end()) {
@@ -110,7 +113,7 @@ AssetRequestManager::requestObj(const std::filesystem::path& path, const std::st
         },
         openbus::AssetWorkerPool::WorkClass::AssetRequest);
     std::shared_future<std::shared_ptr<ParsedObj>> future = std::move(parseTask).share();
-    parsedObjCache_.emplace(key, future);
+    parsedObjCache_.emplace(std::move(key), future);
     return future;
 }
 

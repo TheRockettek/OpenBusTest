@@ -182,7 +182,7 @@ void verifyTrafficWaterClearance() {
             "traffic clearance does not swap north-east and north-west water corners");
 }
 
-void verifyDrivingBehavior() {
+void verifyDrivingBehavior(bool simultaneousPointMerge, bool reverseMergeActors) {
     using namespace openbus::map;
     const auto straight = [](int id, double x, double y, double heading, double length) {
         MapTrafficRouteSegment segment{{makeSpline(id, 0, 0, y), 0, 0}};
@@ -1205,6 +1205,79 @@ void verifyDrivingBehavior() {
     }
     require(follower.distanceMeters > 100.0 && follower.speedMetersPerSecond <= 6.5,
             "following traffic makes progress at the leader's speed");
+    enum class MetadataMode { Uncached, Cached, HashCollision };
+    for (const bool equalLengths : {false, true}) {
+        for (const bool reverseOrder : {false, true}) {
+            for (const auto metadataMode :
+                 {MetadataMode::Uncached, MetadataMode::Cached, MetadataMode::HashCollision}) {
+                for (const bool reversedSpline : {false, true}) {
+                    auto fullRoute = oneSegment(straight(2271, 0.0, 0.0, 0.0, 100.0));
+                    fullRoute.segments.front().reversed = reversedSpline;
+                    auto trimmedRoute = fullRoute;
+                    trimmedRoute.segments.front().splineDistanceAtRouteStartMeters =
+                        reversedSpline ? 80.0 : 20.0;
+                    trimmedRoute.cumulativeEndDistances = {80.0};
+                    trimmedRoute.totalLength = 80.0;
+                    if (equalLengths) {
+                        fullRoute.cumulativeEndDistances = {80.0};
+                        fullRoute.totalLength = 80.0;
+                    }
+                    auto front =
+                        makeMapTrafficActor(trimmedRoute, "trimmed-front.ovh", 8.0, 0.0, false);
+                    auto rear =
+                        makeMapTrafficActor(fullRoute, "untrimmed-rear.ovh", 0.0, 0.0, false);
+                    front.distanceMeters = 10.0;
+                    rear.distanceMeters = 20.0;
+                    const std::vector<MapTrafficActor*> actors =
+                        reverseOrder ? std::vector<MapTrafficActor*>{&rear, &front}
+                                     : std::vector<MapTrafficActor*>{&front, &rear};
+                    const auto makeMetadata = [&](const std::vector<MapTrafficActor*>& values) {
+                        std::vector<MapTrafficDrivingRouteMetadata> result;
+                        if (metadataMode != MetadataMode::Uncached) {
+                            for (const auto* actor : values) {
+                                auto entry = analyzeMapTrafficDrivingRoute(actor->route);
+                                if (metadataMode == MetadataMode::HashCollision) {
+                                    entry.routeHash = 0;
+                                }
+                                result.push_back(entry);
+                            }
+                        }
+                        return result;
+                    };
+                    auto metadata = makeMetadata(actors);
+                    for (int frame = 0; frame < 10; ++frame) {
+                        advanceMapTrafficDriving(actors, {}, 0.1, 0.0, metadata);
+                        require(mapTrafficHasClearance(footprint(front), {footprint(rear)}, 0.0),
+                                "vehicles on differently trimmed routes retain physical clearance");
+                        require(front.blockingActor != &rear && front.speedMetersPerSecond > 7.9,
+                                "a leader is not slowed by a vehicle behind it on a differently "
+                                "trimmed route");
+                    }
+                    auto stoppedFront =
+                        makeMapTrafficActor(trimmedRoute, "trimmed-stopped.ovh", 0.0, 0.0, false);
+                    auto movingRear =
+                        makeMapTrafficActor(fullRoute, "untrimmed-moving.ovh", 8.0, 0.0, false);
+                    stoppedFront.distanceMeters = movingRear.distanceMeters = 20.0;
+                    const std::vector<MapTrafficActor*> followingActors =
+                        reverseOrder ? std::vector<MapTrafficActor*>{&movingRear, &stoppedFront}
+                                     : std::vector<MapTrafficActor*>{&stoppedFront, &movingRear};
+                    metadata = makeMetadata(followingActors);
+                    bool followedFront = false;
+                    for (int frame = 0; frame < 80; ++frame) {
+                        advanceMapTrafficDriving(followingActors, {}, 0.1, 0.0, metadata);
+                        require(mapTrafficHasClearance(footprint(stoppedFront),
+                                                       {footprint(movingRear)}, 0.0),
+                                "differently trimmed route following retains physical clearance");
+                        followedFront = followedFront ||
+                                        (movingRear.blockReason == MapTrafficBlockReason::Leader &&
+                                         movingRear.blockingActor == &stoppedFront);
+                    }
+                    require(followedFront, "a vehicle follows the real leader despite different "
+                                           "route distance origins");
+                }
+            }
+        }
+    }
     const auto steadyFollowingGap = [&](double leaderSpeed) {
         auto speedLeader = makeMapTrafficActor(road, "speed-leader.ovh", leaderSpeed, 0.0, false);
         auto speedFollower = makeMapTrafficActor(road, "speed-follower.ovh", 12.0, 0.0, false);
@@ -1975,6 +2048,83 @@ void verifyDrivingBehavior() {
         route.totalLength = route.cumulativeEndDistances.back();
         return route;
     };
+    for (const bool reverseOrder : {false, true}) {
+        auto approaching = makeMapTrafficActor(
+            junctionRouteFromPose(1450, -6.0, 0.0, 90.0), "crossing-approach.ovh", 4.0, 0.0,
+            false);
+        auto occupying = makeMapTrafficActor(
+            junctionRouteFromPose(1460, 0.0, 0.0, 0.0), "crossing-occupant.ovh", 4.0, 0.0,
+            false);
+        approaching.distanceMeters = occupying.distanceMeters = 20.0;
+        approaching.speedMetersPerSecond = 2.0;
+        const std::vector<MapTrafficActor*> actors =
+            reverseOrder ? std::vector<MapTrafficActor*>{&occupying, &approaching}
+                         : std::vector<MapTrafficActor*>{&approaching, &occupying};
+        for (int frame = 0; frame < 300; ++frame) {
+            advanceMapTrafficDriving(actors, {}, 0.1);
+            require(mapTrafficHasClearance(footprint(approaching), {footprint(occupying)}, 0.0),
+                    "an occupied crossing retains clearance as its occupant moves away");
+        }
+        require(occupying.distanceMeters > 40.0 && approaching.distanceMeters > 40.0,
+                "a stopped crossing occupant clears before approaching traffic passes");
+    }
+    {
+        const auto pointRoute = [](const std::array<double, 3>& start,
+                                   const std::array<double, 3>& end) {
+            MapTrafficRouteSegment segment;
+            segment.points = {start, end};
+            MapTrafficRoute route;
+            route.segments = {segment};
+            route.cumulativeEndDistances = {100.0};
+            route.totalLength = 100.0;
+            return route;
+        };
+        auto occupant = makeMapTrafficActor(pointRoute({-20.0, 0.0, 0.0}, {80.0, 0.0, 0.0}),
+                                            "wide-crossing-occupant.ovh", 10.0, 0.0, false);
+        auto priority = makeMapTrafficActor(pointRoute({0.0, -24.95, 0.0}, {0.0, 75.05, 0.0}),
+                                           "wide-crossing-priority.ovh", 0.35, 0.0, false);
+        occupant.distanceMeters = priority.distanceMeters = 20.0;
+        occupant.speedMetersPerSecond = priority.speedMetersPerSecond = 0.0;
+        occupant.lengthMeters = 10.0;
+        occupant.widthMeters = 1.8;
+        priority.lengthMeters = 4.5;
+        priority.widthMeters = 5.0;
+        advanceMapTrafficDriving({&priority, &occupant}, {}, 0.05);
+        require(occupant.distanceMeters > 20.001 &&
+                    mapTrafficHasClearance(footprint(occupant), {footprint(priority)}, 0.0),
+                "a stopped vehicle clears a wide priority vehicle's occupied crossing");
+    }
+    {
+        const auto crossingRoute = [](const std::array<double, 3>& start,
+                                      const std::array<double, 3>& end) {
+            MapTrafficRouteSegment segment;
+            segment.points = {start, end};
+            MapTrafficRoute route;
+            route.segments = {segment};
+            route.totalLength = 100.0;
+            route.cumulativeEndDistances = {100.0};
+            return route;
+        };
+        for (const bool nearbyFirst : {false, true}) {
+            auto distant = makeMapTrafficActor(
+                crossingRoute({15.0, -15.0, 0.0}, {15.0, 85.0, 0.0}), "distant-crossing.ovh",
+                2.0, 0.0, false);
+            auto nearby = makeMapTrafficActor(
+                crossingRoute({10.0, -10.0, 0.0}, {10.0, 90.0, 0.0}), "nearby-crossing.ovh",
+                2.0, 0.0, false);
+            auto yielding = makeMapTrafficActor(
+                crossingRoute({0.0, 0.0, 0.0}, {100.0, 0.0, 0.0}), "yielding-crossings.ovh",
+                2.0, 0.0, false);
+            if (nearbyFirst) {
+                advanceMapTrafficDriving({&nearby, &distant, &yielding}, {}, 0.05);
+            } else {
+                advanceMapTrafficDriving({&distant, &nearby, &yielding}, {}, 0.05);
+            }
+            require(yielding.blockReason == MapTrafficBlockReason::JunctionTraffic &&
+                        yielding.blockingActor == &nearby,
+                    "the closest crossing is reported as the limiting priority vehicle");
+        }
+    }
     auto collisionBlockedEast = makeMapTrafficActor(junctionRouteFromPose(1362, 0.0, 0.0, 90.0),
                                                     "collision-blocked-east.ovh", 8.0, 0.0, false);
     auto collisionBlockedNorth =
@@ -2019,7 +2169,7 @@ void verifyDrivingBehavior() {
     };
     auto closeTurningLaneA = makeMapTrafficActor(parallelJunctionRoute(1365, 0.0),
                                                  "close-turning-a.ovh", 8.0, 0.0, false);
-    auto closeTurningLaneB = makeMapTrafficActor(parallelJunctionRoute(1366, 2.1),
+    auto closeTurningLaneB = makeMapTrafficActor(parallelJunctionRoute(1366, 1.95),
                                                  "close-turning-b.ovh", 8.0, 0.0, false);
     closeTurningLaneA.distanceMeters = 5.0;
     closeTurningLaneB.distanceMeters = 5.0;
@@ -2031,6 +2181,9 @@ void verifyDrivingBehavior() {
         require(closeTurningLaneA.blockReason != MapTrafficBlockReason::Collision &&
                     closeTurningLaneB.blockReason != MapTrafficBlockReason::Collision,
                 "vehicles with tight but physically clear turning paths are not collision-blocked");
+        require(closeTurningLaneA.blockReason != MapTrafficBlockReason::JunctionTraffic &&
+                    closeTurningLaneB.blockReason != MapTrafficBlockReason::JunctionTraffic,
+                "vehicles on parallel clear paths do not yield to each other");
     }
     require(closeTurningLaneA.distanceMeters > 10.0 && closeTurningLaneB.distanceMeters > 10.0,
             "vehicles with physically clear paths continue through the junction");
@@ -2060,13 +2213,18 @@ void verifyDrivingBehavior() {
     }
     require(shallowMergeFirst.distanceMeters > 60.0 && shallowMergeSecond.distanceMeters > 60.0,
             "vehicles continue through shared road flow without a spline-boundary deadlock");
-    const auto makeSharedExitRoute = [&](int approachId, double headingDegrees) {
+    const auto makeSharedExitRoute = [&](int approachId, double headingDegrees, bool pointPath) {
         constexpr double approachLength = 30.0;
         constexpr double exitLength = 70.0;
         const double headingRadians = headingDegrees * std::acos(-1.0) / 180.0;
         auto approach =
             straight(approachId, -std::sin(headingRadians) * approachLength,
                      -std::cos(headingRadians) * approachLength, headingDegrees, approachLength);
+        if (pointPath) {
+            approach.points = {{-std::sin(headingRadians) * approachLength,
+                                -std::cos(headingRadians) * approachLength, 0.0},
+                               {0.0, 0.0, 0.0}};
+        }
         auto exit = straight(1390, 0.0, 0.0, 90.0, exitLength);
         MapTrafficRoute route;
         route.segments = {approach, exit};
@@ -2074,19 +2232,74 @@ void verifyDrivingBehavior() {
         route.totalLength = route.cumulativeEndDistances.back();
         return route;
     };
-    auto diagonalMerge =
-        makeMapTrafficActor(makeSharedExitRoute(1391, 60.0), "diagonal-merge.ovh", 8.0, 0.0, false);
-    auto straightMerge =
-        makeMapTrafficActor(makeSharedExitRoute(1392, 90.0), "straight-merge.ovh", 8.0, 0.0, false);
-    diagonalMerge.speedMetersPerSecond = 8.0;
-    straightMerge.speedMetersPerSecond = 8.0;
-    for (int frame = 0; frame < 300; ++frame) {
-        advanceMapTrafficDriving({&diagonalMerge, &straightMerge}, {}, 0.1);
-        require(mapTrafficHasClearance(footprint(diagonalMerge), {footprint(straightMerge)}, 0.49),
-                "moving-block merge arbitration preserves clearance on a shared exit spline");
+    for (const bool pointPath : {false, true}) {
+        auto diagonalMerge = makeMapTrafficActor(makeSharedExitRoute(1391, 60.0, pointPath),
+                                                 "diagonal-merge.ovh", 8.0, 0.0, false);
+        auto straightMerge = makeMapTrafficActor(makeSharedExitRoute(1392, 90.0, pointPath),
+                                                 "straight-merge.ovh", 8.0, 0.0, false);
+        if (pointPath) {
+            diagonalMerge.lengthMeters = straightMerge.lengthMeters = 10.0;
+            diagonalMerge.distanceMeters = simultaneousPointMerge ? 0.0 : 12.0;
+        }
+        diagonalMerge.speedMetersPerSecond = 8.0;
+        straightMerge.speedMetersPerSecond = 8.0;
+        const std::vector<MapTrafficActor*> mergeActors =
+            reverseMergeActors ? std::vector<MapTrafficActor*>{&straightMerge, &diagonalMerge}
+                               : std::vector<MapTrafficActor*>{&diagonalMerge, &straightMerge};
+        for (int frame = 0; frame < 300; ++frame) {
+            advanceMapTrafficDriving(mergeActors, {}, 0.1);
+            if (!mapTrafficHasClearance(footprint(diagonalMerge), {footprint(straightMerge)},
+                                        pointPath ? 0.0 : 0.49)) {
+                throw std::runtime_error(
+                    "moving-block merge clearance: points=" + std::to_string(pointPath) +
+                    " frame=" + std::to_string(frame) +
+                    " first=" + std::to_string(diagonalMerge.distanceMeters) +
+                    " second=" + std::to_string(straightMerge.distanceMeters) +
+                    " physical=" + std::to_string(mapTrafficHasClearance(
+                        footprint(diagonalMerge), {footprint(straightMerge)}, 0.0)));
+            }
+        }
+        if (simultaneousPointMerge) {
+            auto first = makeMapTrafficActor(makeSharedExitRoute(1393, 60.0, true),
+                                             "three-way-first.ovh", 8.0, 0.0, false);
+            auto second = makeMapTrafficActor(makeSharedExitRoute(1394, 90.0, true),
+                                              "three-way-second.ovh", 8.0, 0.0, false);
+            auto third = makeMapTrafficActor(makeSharedExitRoute(1395, 120.0, true),
+                                             "three-way-third.ovh", 8.0, 0.0, false);
+            first.lengthMeters = second.lengthMeters = third.lengthMeters = 10.0;
+            first.speedMetersPerSecond = second.speedMetersPerSecond = third.speedMetersPerSecond = 8.0;
+            const std::vector<MapTrafficActor*> actors =
+                reverseMergeActors ? std::vector<MapTrafficActor*>{&third, &second, &first}
+                                   : std::vector<MapTrafficActor*>{&first, &second, &third};
+            for (int frame = 0; frame < 600; ++frame) {
+                advanceMapTrafficDriving(actors, {}, 0.1);
+                require(mapTrafficHasClearance(footprint(first),
+                                               {footprint(second), footprint(third)}, 0.0) &&
+                            mapTrafficHasClearance(footprint(second), {footprint(third)}, 0.0),
+                        "three-way merge preserves physical clearance");
+            }
+            if (first.distanceMeters <= 60.0 || second.distanceMeters <= 60.0 ||
+                third.distanceMeters <= 60.0) {
+                throw std::runtime_error(
+                    "three-way merge deadlock: first=" + std::to_string(first.distanceMeters) +
+                    " reason=" + mapTrafficBlockReasonName(first.blockReason) +
+                    " second=" + std::to_string(second.distanceMeters) +
+                    " reason=" + mapTrafficBlockReasonName(second.blockReason) +
+                    " third=" + std::to_string(third.distanceMeters) +
+                    " reason=" + mapTrafficBlockReasonName(third.blockReason));
+            }
+        }
+        if (diagonalMerge.distanceMeters <= 60.0 || straightMerge.distanceMeters <= 60.0) {
+            throw std::runtime_error(
+                "shared-exit merge deadlock: point_path=" + std::to_string(pointPath) +
+                " first=" + std::to_string(diagonalMerge.distanceMeters) +
+                " second=" + std::to_string(straightMerge.distanceMeters) +
+                " first_reason=" + std::string(mapTrafficBlockReasonName(diagonalMerge.blockReason)) +
+                " second_reason=" + std::string(mapTrafficBlockReasonName(straightMerge.blockReason)) +
+                " first_wait=" + std::to_string(diagonalMerge.junctionWaitSeconds) +
+                " second_wait=" + std::to_string(straightMerge.junctionWaitSeconds));
+        }
     }
-    require(diagonalMerge.distanceMeters > 60.0 && straightMerge.distanceMeters > 60.0,
-            "both streams progress through a shared-exit merge after yielding as needed");
     MapTrafficRoute seamRoute;
     MapTrafficRoute seamLeaderRoute;
     for (int piece = 0; piece < 30; ++piece) {

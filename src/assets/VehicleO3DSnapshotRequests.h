@@ -1,9 +1,10 @@
 #pragma once
 
 #include "assets/O3DLoader.h"
+#include "assets/VehicleO3DFloatingPointMode.h"
+#include "assets/VehicleO3DSourceCache.h"
 
 #include <algorithm>
-#include <cfenv>
 #include <cstddef>
 #include <cstdint>
 #include <future>
@@ -19,29 +20,21 @@
 void vehicleO3DSnapshotProbePoint();
 #endif
 
-#if defined(_WIN32) && defined(_MSC_VER)
-#include <float.h>
-#endif
-
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__SSE__) || defined(_M_X64))
-#include <xmmintrin.h>
-#define OPENBUS_VEHICLE_SNAPSHOT_HAS_MXCSR 1
-#endif
-
 namespace openbus::rendering {
 
-// Probe-only in-flight coordination, not a persistent cache or loader.
+// Probe-only in-flight coordination with optional persistent snapshot caching.
 // Callers provide a stable byte span during request(); it is copied before
 // returning. The worker parses only that owned snapshot, never a path. Each
 // caller remains responsible for taking and rechecking its own source snapshot,
 // resolving all dependencies, and falling back when this API rejects work.
 //
-// The limits cover this coordinator's logical retained source bytes plus one
-// same-sized parser input copy per entry. They do not bound vector capacity,
-// parser allocations, parsed results, external snapshots, directory work, or
-// other coordinator instances. It is not safe to integrate this into vehicle
-// loading until aggregate admission, build identity and dependency closure are
-// established. Results are immutable and kept only by returned futures.
+// The per-coordinator and process-wide limits cover logical retained source
+// bytes plus one same-sized parser input copy per entry. They do not bound
+// vector capacity, parser and encoding allocations, parsed results, external
+// snapshots, direct cache calls, or directory work. It is not safe to integrate
+// this into vehicle loading until complete aggregate admission, build identity
+// and dependency closure are established. Results are immutable and kept only
+// by returned futures.
 class VehicleO3DSnapshotRequests {
   public:
     static constexpr std::size_t maxInFlight = 4;
@@ -51,9 +44,21 @@ class VehicleO3DSnapshotRequests {
     struct Result {
         std::shared_ptr<const ParsedObj> mesh;
         std::string diagnostic;
+        bool cacheHit = false;
     };
 
   private:
+    struct Admission {
+        std::mutex mutex;
+        std::size_t entries = 0;
+        std::size_t reservedBytes = 0;
+    };
+
+    static std::shared_ptr<Admission> processAdmission() {
+        static const auto admission = std::make_shared<Admission>();
+        return admission;
+    }
+
     struct Entry {
         std::vector<std::uint8_t> snapshot;
         std::promise<Result> promise;
@@ -63,37 +68,25 @@ class VehicleO3DSnapshotRequests {
             : snapshot(bytes.begin(), bytes.end()), future(promise.get_future().share()) {}
     };
     struct State {
+        explicit State(std::optional<VehicleO3DSourceCacheSettings> settings)
+            : cacheSettings(std::move(settings)) {}
         std::mutex mutex;
         std::vector<std::shared_ptr<Entry>> entries;
         std::size_t reservedBytes = 0;
+        const std::shared_ptr<Admission> admission = processAdmission();
+        const std::optional<VehicleO3DSourceCacheSettings> cacheSettings;
     };
-
-    static bool supportedFloatingPointMode() {
-#if defined(__FAST_MATH__) || defined(_M_FP_FAST) || !defined(OPENBUS_VEHICLE_SNAPSHOT_HAS_MXCSR)
-        return false;
-#else
-        // Require default rounding/denormal modes and masked exceptions.
-        if (std::fegetround() != FE_TONEAREST || (_mm_getcsr() & 0xffc0U) != 0x1f80U) {
-            return false;
-        }
-#if defined(_WIN32) && defined(_MSC_VER)
-        unsigned int control = 0;
-        return _controlfp_s(&control, 0, 0) == 0 && (control & _MCW_EM) == _MCW_EM;
-#elif defined(__GLIBC__) && defined(__USE_GNU)
-        return ::fegetexcept() == 0;
-#else
-        return false;
-#endif
-#endif
-    }
 
     static void removeEntry(State& state, const std::shared_ptr<Entry>& entry) {
         const auto position = std::find(state.entries.begin(), state.entries.end(), entry);
         if (position != state.entries.end()) {
             const std::size_t reservation = entry->snapshot.size() * 2;
+            std::lock_guard admissionLock(state.admission->mutex);
             std::vector<std::uint8_t>().swap(entry->snapshot);
             state.entries.erase(position);
             state.reservedBytes -= reservation;
+            --state.admission->entries;
+            state.admission->reservedBytes -= reservation;
         }
     }
 
@@ -128,16 +121,20 @@ class VehicleO3DSnapshotRequests {
             auto entry = std::move(entry_);
             try {
                 Result result;
-                if (!supportedFloatingPointMode()) {
+                if (!detail::supportsVehicleO3DCacheFloatingPointMode()) {
                     result.diagnostic = "unsupported worker floating-point mode";
                 } else {
 #ifdef OPENBUS_VEHICLE_O3D_PROBE_HOOKS
                     vehicleO3DSnapshotProbePoint();
 #endif
-                    std::string diagnostic;
-                    auto parsed = O3DLoader::parseBytesForVehicleCache(entry->snapshot, diagnostic);
-                    result.mesh = std::move(parsed);
-                    result.diagnostic = std::move(diagnostic);
+                    const VehicleO3DSourceCacheSettings noCache{};
+                    const auto& settings = state->cacheSettings ? *state->cacheSettings : noCache;
+                    auto cached = loadVehicleO3DSnapshotCached(entry->snapshot, settings);
+                    result.mesh = std::move(cached.mesh);
+                    if (state->cacheSettings || !result.mesh) {
+                        result.diagnostic = std::move(cached.diagnostic);
+                    }
+                    result.cacheHit = cached.cacheHit;
                     if (!result.mesh && result.diagnostic.empty()) {
                         result.diagnostic = "snapshot could not be parsed";
                     }
@@ -180,7 +177,9 @@ class VehicleO3DSnapshotRequests {
         std::optional<Work> work;
     };
 
-    VehicleO3DSnapshotRequests() : state_(std::make_shared<State>()) {}
+    explicit VehicleO3DSnapshotRequests(
+        std::optional<VehicleO3DSourceCacheSettings> cacheSettings = std::nullopt)
+        : state_(std::make_shared<State>(std::move(cacheSettings))) {}
     VehicleO3DSnapshotRequests(const VehicleO3DSnapshotRequests&) = delete;
     VehicleO3DSnapshotRequests& operator=(const VehicleO3DSnapshotRequests&) = delete;
 
@@ -189,7 +188,7 @@ class VehicleO3DSnapshotRequests {
     // unsupported mode or exhausted limit is a rejection, not a source parse.
     std::optional<Request> request(std::span<const std::uint8_t> bytes, std::string& diagnostic) {
         diagnostic.clear();
-        if (!supportedFloatingPointMode()) {
+        if (!detail::supportsVehicleO3DCacheFloatingPointMode()) {
             diagnostic = "unsupported requester floating-point mode";
             return std::nullopt;
         }
@@ -210,9 +209,17 @@ class VehicleO3DSnapshotRequests {
             diagnostic = "snapshot admission limit";
             return std::nullopt;
         }
+        std::lock_guard admissionLock(state_->admission->mutex);
+        if (state_->admission->entries >= maxInFlight ||
+            reservation > maxReservedBytes - state_->admission->reservedBytes) {
+            diagnostic = "process-wide snapshot admission limit";
+            return std::nullopt;
+        }
         auto entry = std::make_shared<Entry>(bytes);
         state_->entries.push_back(entry);
         state_->reservedBytes += reservation;
+        ++state_->admission->entries;
+        state_->admission->reservedBytes += reservation;
         return Request{entry->future, Work(state_, std::move(entry))};
     }
 
@@ -221,7 +228,3 @@ class VehicleO3DSnapshotRequests {
 };
 
 } // namespace openbus::rendering
-
-#ifdef OPENBUS_VEHICLE_SNAPSHOT_HAS_MXCSR
-#undef OPENBUS_VEHICLE_SNAPSHOT_HAS_MXCSR
-#endif

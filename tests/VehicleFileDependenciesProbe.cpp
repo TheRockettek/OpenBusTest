@@ -1,22 +1,40 @@
 #include "ProbeTempDirectory.h"
 #include "app/vehicle/VehicleFileDependencies.h"
+#include "assets/ObjLoader.h"
+#include "assets/VehicleO3DSnapshotRequests.h"
+#include "assets/VehicleO3DSourceCache.h"
 #include "config/ModelConfigLoader.h"
 #include "config/VehicleMeshLookupProbe.h"
 #include "core/AssetPath.h"
+#include "core/RegularFileReader.h"
 #include "core/Variables.h"
 
 #include <algorithm>
+#include <array>
+#include <cerrno>
+#include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
 #ifndef _WIN32
 #include <sys/stat.h>
+#if defined(__linux__)
+#include <fcntl.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <sched.h>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#endif
 #endif
 
 namespace {
@@ -112,6 +130,68 @@ void testMissingAndResolution(const fs::path& root) {
             "relative candidate was accepted");
 }
 
+void testThreadLocalReader(const fs::path& root) {
+#if defined(__linux__) && defined(CLONE_FILES)
+    const auto source = root / "thread-reader.o3d";
+    write(source, "source");
+    int unshareError = 0;
+    bool matched = false;
+    std::thread worker([&] {
+        if (::unshare(CLONE_FILES) != 0) {
+            unshareError = errno;
+            return;
+        }
+        openbus::RegularFileReader input(source);
+        std::array<char, 6> buffer{};
+        std::size_t count = 0;
+        matched = input.valid() && input.read(buffer.data(), buffer.size(), count) &&
+                  count == buffer.size() && std::string_view(buffer.data(), count) == "source";
+    });
+    worker.join();
+    if (unshareError == EPERM || unshareError == ENOSYS) {
+        std::cerr << "Skipping unshared-descriptor probe: unshare is unavailable\n";
+        return;
+    }
+    require(unshareError == 0 && matched, "reader failed with an unshared descriptor table");
+#else
+    (void)root;
+#endif
+}
+
+void testReaderReopenBlocked(const fs::path& source) {
+#if defined(__linux__) && defined(O_PATH) && defined(SYS_openat) &&                                \
+    defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    int setupError = 0;
+    bool reopened = true;
+    std::thread worker([&] {
+        sock_filter filter[] = {
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+            BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat, 0, 3),
+            BPF_STMT(BPF_LD | BPF_W | BPF_ABS,
+                     offsetof(seccomp_data, args) + 2 * sizeof(std::uint64_t)),
+            BPF_JUMP(BPF_JMP | BPF_JSET | BPF_K, O_PATH, 1, 0),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+            BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+        };
+        sock_fprog program{static_cast<unsigned short>(std::size(filter)), filter};
+        if (::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 ||
+            ::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) != 0) {
+            setupError = errno;
+            return;
+        }
+        reopened = openbus::RegularFileReader(source).valid();
+    });
+    worker.join();
+    if (setupError != 0) {
+        std::cerr << "Skipping restricted-open probe: seccomp setup failed (" << setupError << ")\n";
+        return;
+    }
+    require(!reopened, "reader reopened a file when the operation was blocked");
+#else
+    (void)source;
+#endif
+}
+
 void testVehicleMeshFallback(const fs::path& root) {
     const auto directory = root / "vehicle";
     const auto model = directory / "model";
@@ -155,6 +235,67 @@ void testVehicleMeshFallback(const fs::path& root) {
     const auto reloaded = loadModelConfig(config, model, ModelConfigKind::Bus, reloadedVariables);
     require(reloaded.parts.size() == 1 && reloaded.parts[0].objPath == converted,
             "vehicle loader did not select the converted mesh");
+}
+
+void testPersistentObservedSnapshot(const fs::path& root) {
+#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__SSE__) || defined(_M_X64)) &&           \
+    !defined(__FAST_MATH__) && !defined(_M_FP_FAST) &&                                             \
+    ((defined(_WIN32) && defined(_MSC_VER)) || (defined(__GLIBC__) && defined(__USE_GNU)))
+    const auto model = root / "cached-vehicle" / "model";
+    const auto config = model / "model.cfg";
+    const auto native = model / "bus.o3d";
+    const auto converted = model / "bus.obj";
+    std::string bytes = {static_cast<char>(0x84), 0x19, 3, 0x17, 3, 0};
+    bytes.resize(bytes.size() + 3 * 32, '\0');
+    bytes.append({0x49, 1, 0, 0, 0, 1, 0, 2, 0, 0, 0});
+    write(config, "[mesh]\nbus.o3d\n");
+    write(native, bytes);
+    lookupTraces.clear();
+    Variables variables(ScriptObjectKind::Vehicle);
+    const auto loaded = loadModelConfig(config, model, ModelConfigKind::Bus, variables);
+    require(loaded.parts.size() == 1 && loaded.parts[0].objPath == native &&
+                lookupTraces.size() == 1,
+            "cached snapshot fixture did not select the native mesh");
+    std::string diagnostic;
+    const auto witness = VehicleFileDependencies::captureObserved(lookupTraces[0], diagnostic);
+    require(witness && witness->matches(diagnostic), "native mesh witness was not captured");
+    openbus::rendering::VehicleO3DSourceCacheSettings settings;
+    settings.enabled = true;
+    settings.directory = root / "observed-snapshot-cache";
+    openbus::rendering::VehicleO3DSnapshotRequests requests(settings);
+    auto coldRequest = requests.request(witness->selectedBytes(), diagnostic);
+    auto duplicate = requests.request(witness->selectedBytes(), diagnostic);
+    require(coldRequest && coldRequest->work && duplicate && !duplicate->work,
+            "observed snapshot requests were not deduplicated");
+    coldRequest->work->run();
+    const auto cold = coldRequest->future.get();
+    require(cold.mesh && !cold.cacheHit && cold.diagnostic == "miss; stored" &&
+                duplicate->future.get().mesh == cold.mesh && cold.mesh->positions.size() == 3 &&
+                witness->matches(diagnostic),
+            "observed mesh snapshot was not compiled");
+
+    write(converted, "v 0 0 0\n");
+    auto warmRequest = requests.request(witness->selectedBytes(), diagnostic);
+    require(warmRequest && warmRequest->work, "warm observed snapshot was not scheduled");
+    warmRequest->work->run();
+    const auto warm = warmRequest->future.get();
+    require(warm.mesh && warm.cacheHit && !witness->matches(diagnostic),
+            "a newly preferred mesh did not invalidate the cached witness");
+    fs::remove(converted);
+    require(witness->matches(diagnostic), "restored lookup did not match the witness");
+    bytes[8] = static_cast<char>(0x80);
+    bytes[9] = static_cast<char>(0x3f);
+    write(native, bytes);
+    auto oldRequest = requests.request(witness->selectedBytes(), diagnostic);
+    require(oldRequest && oldRequest->work, "old observed snapshot was not scheduled");
+    oldRequest->work->run();
+    const auto old = oldRequest->future.get();
+    require(old.mesh && old.cacheHit && old.mesh->positions[0].x == cold.mesh->positions[0].x &&
+                !witness->matches(diagnostic),
+            "changed mesh was accepted through the old snapshot witness");
+#else
+    (void)root;
+#endif
 }
 
 void testObservedBranches(const fs::path& root) {
@@ -221,8 +362,47 @@ void testBundlePredicates(const fs::path& root) {
                     lookupTraces[0].observations.back().matched,
                 "bundle existence predicate was not observed");
         std::string diagnostic;
-        require(!VehicleFileDependencies::captureObserved(lookupTraces[0], diagnostic),
-                "selected bundle was accepted");
+        auto witness = VehicleFileDependencies::captureObserved(lookupTraces[0], diagnostic);
+        if (directoryBundle) {
+            require(!witness, "bundle directory was accepted as a regular source");
+        } else {
+            require(witness && witness->selectedPath() == bundle &&
+                        witness->selectedBundleEntry() == loaded.parts[0].bundleEntry &&
+                        std::string(witness->selectedBytes().begin(),
+                                    witness->selectedBytes().end()) == "bundle" &&
+                        witness->matches(diagnostic),
+                    "selected bundle lookup was not captured");
+            const auto originalTime = fs::last_write_time(bundle);
+            write(bundle, "change");
+            fs::last_write_time(bundle, originalTime);
+            require(!witness->matches(diagnostic), "bundle byte mutation was ignored");
+            write(bundle, "bundle");
+            require(witness->matches(diagnostic), "restored bundle did not match");
+            write(model / "bus.obj", "converted");
+            require(!witness->matches(diagnostic), "higher-priority mesh was ignored");
+            fs::remove(model / "bus.obj");
+            require(witness->matches(diagnostic), "restored bundle selection did not match");
+
+            auto invalidTrace = lookupTraces[0];
+            invalidTrace.bundleEntry.clear();
+            require(!VehicleFileDependencies::captureObserved(invalidTrace, diagnostic),
+                    "bundle selection without an entry was accepted");
+            invalidTrace = lookupTraces[0];
+            invalidTrace.bundleEntry.assign(VehicleFileDependencies::maxPathUnits + 1, 'x');
+            require(!VehicleFileDependencies::captureObserved(invalidTrace, diagnostic),
+                    "oversized bundle entry was accepted");
+            invalidTrace = lookupTraces[0];
+            invalidTrace.bundleEntry.push_back('\0');
+            require(!VehicleFileDependencies::captureObserved(invalidTrace, diagnostic),
+                    "bundle entry containing a null was accepted");
+            auto alternateTrace = lookupTraces[0];
+            alternateTrace.bundleEntry = "different.obj";
+            const auto alternate =
+                VehicleFileDependencies::captureObserved(alternateTrace, diagnostic);
+            require(alternate && alternate->selectedBundleEntry() == "different.obj" &&
+                        alternate->selectedBytes().size() == witness->selectedBytes().size(),
+                    "distinct bundle entry identity was not retained");
+        }
     }
     for (const bool directoryBundle : {false, true}) {
         const auto model =
@@ -247,6 +427,34 @@ void testBundlePredicates(const fs::path& root) {
         require(!VehicleFileDependencies::captureObserved(lookupTraces[0], diagnostic),
                 "bundle created after observation was ignored");
     }
+}
+
+void testBundleSnapshotSelection(const fs::path& root) {
+    using openbus::rendering::ObjLoader;
+    const auto model = root / "bundle-snapshot" / "model";
+    const auto bundle = model / "openbus.obx";
+    const auto entries = root / "bundle-snapshot" / "entries";
+    const auto object = entries / "bus.obj";
+    const auto config = model / "model.cfg";
+    write(config, "[mesh]\nbus.o3d\n");
+    write(object, "v 0 0 0\nv 3 0 0\nv 0 1 0\nf 1 2 3\n");
+    require(ObjLoader::writeBundle(bundle, entries, {object}), "could not create fixture bundle");
+    lookupTraces.clear();
+    Variables variables(ScriptObjectKind::Vehicle);
+    const auto loaded = loadModelConfig(config, model, ModelConfigKind::Bus, variables);
+    require(loaded.parts.size() == 1 && lookupTraces.size() == 1 &&
+                loaded.parts[0].objPath == bundle && loaded.parts[0].bundleEntry == "bus.obj",
+            "fixture did not select bundled vehicle mesh");
+    std::string diagnostic;
+    auto witness = VehicleFileDependencies::captureObserved(lookupTraces[0], diagnostic);
+    require(witness && witness->matches(diagnostic), "bundle snapshot was not captured");
+    write(object, "v 0 0 0\nv 9 0 0\nv 0 1 0\nf 1 2 3\n");
+    require(ObjLoader::writeBundle(bundle, entries, {object}), "could not replace fixture bundle");
+    const auto parsed = ObjLoader::parseBundleSnapshotForVehicleCache(
+        witness->selectedBytes(), witness->selectedBundleEntry(), diagnostic);
+    require(parsed && parsed->positions.size() == 3 && parsed->positions[1].x == 3.0 &&
+                !witness->matches(diagnostic),
+            "bundle snapshot did not retain and detect replacement of the observed bytes");
 }
 
 void testBoundsAndRecheck(const fs::path& root) {
@@ -337,12 +545,26 @@ int main() {
     const auto root = openbus::probe::makeProbeDirectory("openbus-vehicle-dependencies", false);
     int result = 0;
     try {
-        testSelection(root);
-        testMissingAndResolution(root);
-        testVehicleMeshFallback(root);
-        testObservedBranches(root);
-        testBundlePredicates(root);
-        testBoundsAndRecheck(root);
+        const auto readerFixture = root / "reader-availability.o3d";
+        write(readerFixture, "source");
+        if (openbus::RegularFileReader(readerFixture).valid()) {
+            testSelection(root);
+            testMissingAndResolution(root);
+            testThreadLocalReader(root);
+            testReaderReopenBlocked(readerFixture);
+            testVehicleMeshFallback(root);
+            testPersistentObservedSnapshot(root);
+            testObservedBranches(root);
+            testBundlePredicates(root);
+            testBundleSnapshotSelection(root);
+            testBoundsAndRecheck(root);
+        } else {
+            const std::vector<fs::path> candidates{readerFixture};
+            std::string diagnostic;
+            require(!VehicleFileDependencies::capture(candidates, readerFixture, diagnostic) &&
+                        !diagnostic.empty(),
+                    "unsupported regular-file reader did not fail closed");
+        }
     } catch (const std::exception& error) {
         std::cerr << "Vehicle file dependencies probe failed: " << error.what() << '\n';
         result = 1;

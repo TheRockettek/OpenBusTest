@@ -3,6 +3,7 @@
 #include "assets/VehicleO3DCodec.h"
 #include "assets/VehicleO3DSnapshotRequests.h"
 #include "assets/VehicleO3DSourceCache.h"
+#include "core/RegularFileReader.h"
 #include "core/Utf8Path.h"
 
 #include <bit>
@@ -16,6 +17,7 @@
 #include <iostream>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <stdexcept>
@@ -39,6 +41,7 @@
 #else
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #endif
 
@@ -50,6 +53,8 @@ using openbus::core::PersistentArtifactCache;
 std::string changeAt;
 std::filesystem::path changePath;
 std::vector<std::uint8_t> replacement;
+bool replaceSourceWithDirectory = false;
+bool restoreSourceBeforeFallback = false;
 bool reenterBeforeFallback = false;
 std::filesystem::path reentrySource;
 VehicleO3DSourceCacheSettings reentrySettings;
@@ -166,6 +171,30 @@ void testFallbacks(const std::filesystem::path& root, const std::filesystem::pat
                 !std::filesystem::exists(settings.directory),
             "disabled cache did not bypass disk");
     equivalent(expected, result.mesh, "disabled");
+    const auto bytes = fixture(1.0F);
+    result = loadVehicleO3DSnapshotCached(bytes, settings);
+    require(!result.cacheHit && result.diagnostic.find("cache disabled") != std::string::npos &&
+                !std::filesystem::exists(settings.directory),
+            "disabled snapshot cache did not bypass disk");
+#ifdef OPENBUS_SNAPSHOT_PROBE_SUPPORTED
+    equivalent(O3DLoader::parseBytes(bytes), result.mesh, "disabled snapshot");
+    auto repeated = bytes;
+    repeated.insert(repeated.end(), {0x54, 0, 0});
+    const auto unsupported = loadVehicleO3DSnapshotCached(repeated, settings);
+    require(!unsupported.mesh &&
+                unsupported.diagnostic.find("repeated O3D section") != std::string::npos,
+            "snapshot fallback parsed beyond the supported cache limits");
+    const auto nonfinite =
+        loadVehicleO3DSnapshotCached(fixture(1.0F, std::numeric_limits<float>::quiet_NaN()),
+                                     settings);
+    require(!nonfinite.mesh &&
+                nonfinite.diagnostic.find("snapshot fallback rejected") != std::string::npos,
+            "snapshot fallback accepted codec-rejected values");
+#else
+    require(!result.mesh &&
+                result.diagnostic.find("floating-point mode") != std::string::npos,
+            "unsupported floating-point mode did not reject snapshot fallback");
+#endif
 
     settings.enabled = true;
     settings.budget = 0;
@@ -299,6 +328,77 @@ void testSnapshotConcurrencyAndLimits() {
             "oversized source was admitted");
 }
 
+void testSnapshotLimitsAcrossCoordinators() {
+    std::string diagnostic;
+    std::vector<std::unique_ptr<VehicleO3DSnapshotRequests>> coordinators;
+    std::vector<std::optional<VehicleO3DSnapshotRequests::Request>> held;
+    for (std::size_t index = 0; index < VehicleO3DSnapshotRequests::maxInFlight; ++index) {
+        coordinators.push_back(std::make_unique<VehicleO3DSnapshotRequests>());
+        held.push_back(coordinators.back()->request(fixture(static_cast<float>(index)), diagnostic));
+        require(held.back() && held.back()->work, "global snapshot limit rejected valid work");
+    }
+    VehicleO3DSnapshotRequests extra;
+    auto shared = coordinators.front()->request(fixture(0.0F), diagnostic);
+    require(shared && !shared->work, "global limit rejected an existing duplicate");
+    require(!extra.request(fixture(8.0F), diagnostic) &&
+                diagnostic == "process-wide snapshot admission limit",
+            "multiple coordinators exceeded the process-wide in-flight limit");
+    held.front()->work->run();
+    auto afterRun = extra.request(fixture(8.0F), diagnostic);
+    require(afterRun && afterRun->work, "finished work did not release process-wide admission");
+    held.clear();
+    afterRun.reset();
+
+    VehicleO3DSnapshotRequests first;
+    VehicleO3DSnapshotRequests second;
+    VehicleO3DSnapshotRequests third;
+    std::vector<std::uint8_t> large(VehicleO3DSnapshotRequests::maxSourceBytes, 0);
+    auto firstLarge = first.request(large, diagnostic);
+    auto secondLarge = second.request(large, diagnostic);
+    require(firstLarge && firstLarge->work && secondLarge && secondLarge->work,
+            "process-wide byte budget rejected its exact limit");
+    require(!third.request(fixture(9.0F), diagnostic) &&
+                diagnostic == "process-wide snapshot admission limit",
+            "multiple coordinators exceeded the process-wide byte budget");
+    firstLarge->work.reset();
+    auto afterAbandon = third.request(fixture(9.0F), diagnostic);
+    require(afterAbandon && afterAbandon->work,
+            "abandoned work did not release process-wide byte reservation");
+    secondLarge.reset();
+    afterAbandon.reset();
+
+    constexpr std::size_t callers = VehicleO3DSnapshotRequests::maxInFlight * 2;
+    std::vector<std::unique_ptr<VehicleO3DSnapshotRequests>> concurrentCoordinators;
+    std::vector<std::optional<VehicleO3DSnapshotRequests::Request>> results(callers);
+    std::vector<std::string> diagnostics(callers);
+    std::vector<std::thread> threads;
+    for (std::size_t index = 0; index < callers; ++index) {
+        concurrentCoordinators.push_back(std::make_unique<VehicleO3DSnapshotRequests>());
+    }
+    for (std::size_t index = 0; index < callers; ++index) {
+        threads.emplace_back([&, index] {
+            results[index] =
+                concurrentCoordinators[index]->request(fixture(static_cast<float>(index)),
+                                                        diagnostics[index]);
+        });
+    }
+    for (auto& thread : threads) {
+        thread.join();
+    }
+    std::size_t admitted = 0;
+    for (std::size_t index = 0; index < callers; ++index) {
+        if (results[index]) {
+            require(results[index]->work.has_value(), "new coordinator unexpectedly shared work");
+            ++admitted;
+        } else {
+            require(diagnostics[index] == "process-wide snapshot admission limit",
+                    "concurrent global admission reported an unexpected failure");
+        }
+    }
+    require(admitted == VehicleO3DSnapshotRequests::maxInFlight,
+            "concurrent coordinators did not enforce the process-wide in-flight limit");
+}
+
 #ifdef OPENBUS_VEHICLE_O3D_PROBE_HOOKS
 void testSnapshotRunningWork() {
     VehicleO3DSnapshotRequests requests;
@@ -384,6 +484,13 @@ void testSnapshotFailureAndLifetime() {
     require(badRetry && badRetry->work, "failed parse was retained");
     badRetry->work.reset();
 
+    const auto nonfinite = fixture(1.0F, std::numeric_limits<float>::quiet_NaN());
+    auto invalidMesh = requests.request(nonfinite, diagnostic);
+    require(invalidMesh && invalidMesh->work, "codec-invalid fixture was not admitted");
+    invalidMesh->work->run();
+    require(!invalidMesh->future.get().mesh && !invalidMesh->future.get().diagnostic.empty(),
+            "uncached snapshot returned a codec-invalid mesh");
+
     std::optional<VehicleO3DSnapshotRequests::Request> survivor;
     {
         VehicleO3DSnapshotRequests temporary;
@@ -431,6 +538,8 @@ void testBusy(const std::filesystem::path& root, const std::filesystem::path& so
     require(handle >= 0 && flock(handle, LOCK_EX | LOCK_NB) == 0, "cannot lock cache");
 #endif
     const auto result = loadVehicleO3DSourceCached(source, settings);
+    const auto snapshotBytes = fixture(3.0F);
+    const auto snapshotResult = loadVehicleO3DSnapshotCached(snapshotBytes, settings);
 #ifdef _WIN32
     UnlockFileEx(handle, 0, 1, 0, &overlap);
     CloseHandle(handle);
@@ -441,6 +550,10 @@ void testBusy(const std::filesystem::path& root, const std::filesystem::path& so
     require(!result.cacheHit && result.diagnostic.find("cache busy") != std::string::npos,
             "busy cache did not fall back");
     equivalent(O3DLoader::parse(source), result.mesh, "busy");
+    require(!snapshotResult.cacheHit &&
+                snapshotResult.diagnostic.find("cache busy") != std::string::npos,
+            "busy cache did not fall back to the snapshot");
+    equivalent(O3DLoader::parseBytes(snapshotBytes), snapshotResult.mesh, "busy snapshot");
 }
 
 void testCache(const std::filesystem::path& root, const std::filesystem::path& source) {
@@ -671,6 +784,128 @@ void testSharedBudget(const std::filesystem::path& root, const std::filesystem::
             "other cache entry was not evicted within the shared budget");
 }
 
+void testPersistentSnapshot(const std::filesystem::path& root,
+                            const std::filesystem::path& source) {
+    VehicleO3DSourceCacheSettings settings;
+    settings.enabled = true;
+    settings.directory = root / "persistent-snapshot";
+    const auto original = fixture(1.0F);
+    const auto changed = fixture(7.0F);
+    writeSource(source, original);
+    const auto expected = O3DLoader::parseBytes(original);
+    const auto cold = loadVehicleO3DSnapshotCached(original, settings);
+    require(!cold.cacheHit && cold.diagnostic == "miss; stored",
+            "snapshot cold load did not publish");
+    equivalent(expected, cold.mesh, "snapshot cold");
+    const auto pathHit = loadVehicleO3DSourceCached(source, settings);
+    require(pathHit.cacheHit, "path load did not share the snapshot cache entry");
+    equivalent(expected, pathHit.mesh, "snapshot path hit");
+    writeSource(source, changed);
+    const auto warm = loadVehicleO3DSnapshotCached(original, settings);
+    require(warm.cacheHit, "source mutation invalidated an owned snapshot");
+    equivalent(expected, warm.mesh, "snapshot warm after source mutation");
+    const auto updated = loadVehicleO3DSnapshotCached(changed, settings);
+    require(!updated.cacheHit && updated.diagnostic == "miss; stored",
+            "different snapshot reused stale cache entry");
+    equivalent(O3DLoader::parseBytes(changed), updated.mesh, "changed snapshot");
+
+    settings.directory = root / "corrupt-snapshot";
+    require(loadVehicleO3DSnapshotCached(original, settings).diagnostic == "miss; stored",
+            "snapshot corruption fixture was not stored");
+    corrupt(entryPath(settings.directory));
+    const auto damaged = loadVehicleO3DSnapshotCached(original, settings);
+    require(!damaged.cacheHit && damaged.diagnostic.find("cache lookup failed") != std::string::npos,
+            "corrupt snapshot cache did not fall back");
+    equivalent(expected, damaged.mesh, "corrupt snapshot fallback");
+
+    settings.directory = root / "oversized-snapshot";
+    const std::vector<std::uint8_t> oversized(O3DLoader::vehicleCacheMaxSourceBytes + 1);
+    const auto rejected = loadVehicleO3DSnapshotCached(oversized, settings);
+    require(!rejected.mesh && !rejected.cacheHit &&
+                rejected.diagnostic.find("exceeds") != std::string::npos &&
+                !std::filesystem::exists(settings.directory),
+            "oversized snapshot was not rejected before cache access");
+}
+
+#ifdef OPENBUS_SNAPSHOT_PROBE_SUPPORTED
+void testCoordinatedPersistentSnapshot(const std::filesystem::path& root) {
+    VehicleO3DSourceCacheSettings settings;
+    settings.enabled = true;
+    settings.directory = root / "coordinated-snapshot-cache";
+    VehicleO3DSnapshotRequests requests(settings);
+    const auto bytes = fixture(1.0F);
+    std::string diagnostic;
+    auto cold = requests.request(bytes, diagnostic);
+    auto duplicate = requests.request(bytes, diagnostic);
+    require(cold && cold->work && duplicate && !duplicate->work,
+            "persistent snapshot requests were not deduplicated");
+    cold->work->run();
+    const auto& coldResult = cold->future.get();
+    require(coldResult.mesh && !coldResult.cacheHit &&
+                coldResult.diagnostic == "miss; stored" &&
+                duplicate->future.get().mesh == coldResult.mesh,
+            "deduplicated snapshot did not share its cold cached result");
+    equivalentSnapshot(bytes, coldResult.mesh);
+    auto warm = requests.request(bytes, diagnostic);
+    require(warm && warm->work, "completed snapshot request was retained in flight");
+    warm->work->run();
+    const auto& warmResult = warm->future.get();
+    require(warmResult.mesh && warmResult.cacheHit && warmResult.diagnostic == "hit",
+            "new snapshot request did not use the persistent cache");
+    equivalentSnapshot(bytes, warmResult.mesh);
+
+    auto unsupported = bytes;
+    unsupported.insert(unsupported.end(), {0x54, 0, 0});
+    auto rejected = requests.request(unsupported, diagnostic);
+    require(rejected && rejected->work, "unsupported snapshot was not admitted for parsing");
+    rejected->work->run();
+    require(!rejected->future.get().mesh &&
+                rejected->future.get().diagnostic.find("repeated O3D section") != std::string::npos,
+            "persistent snapshot coordinator bypassed its parser limits");
+}
+#endif
+
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(__x86_64__) || defined(_M_X64))
+void testUnmaskedFloatingPointException(const std::filesystem::path& root,
+                                        const std::filesystem::path& source) {
+    VehicleO3DSourceCacheSettings settings;
+    settings.enabled = true;
+    settings.directory = root / "unmasked-exception";
+    writeSource(source, fixture(1.0F));
+    const auto expected = O3DLoader::parse(source);
+    const auto loadUnmasked = [&] {
+        const unsigned original = _mm_getcsr();
+        std::feclearexcept(FE_ALL_EXCEPT);
+        _mm_setcsr(_mm_getcsr() & ~_MM_MASK_DIV_ZERO);
+        VehicleO3DSourceCacheResult result;
+        VehicleO3DSourceCacheResult snapshotResult;
+        try {
+            result = loadVehicleO3DSourceCached(source, settings);
+            snapshotResult = loadVehicleO3DSnapshotCached(fixture(1.0F), settings);
+        } catch (...) {
+            _mm_setcsr(original);
+            throw;
+        }
+        _mm_setcsr(original);
+        require(!snapshotResult.mesh && !snapshotResult.cacheHit &&
+                    snapshotResult.diagnostic.find("floating-point mode") != std::string::npos,
+                "unmasked floating-point mode parsed a snapshot fallback");
+        return result;
+    };
+    auto result = loadUnmasked();
+    require(!result.cacheHit && result.diagnostic.find("floating-point mode") != std::string::npos &&
+                !std::filesystem::exists(settings.directory),
+            "unmasked floating-point exception did not bypass the cache");
+    equivalent(expected, result.mesh, "unmasked floating-point exception");
+    require(loadVehicleO3DSourceCached(source, settings).diagnostic == "miss; stored",
+            "could not prepare cached unmasked-exception fixture");
+    result = loadUnmasked();
+    require(!result.cacheHit && result.diagnostic.find("floating-point mode") != std::string::npos,
+            "unmasked floating-point exception reused a cached parse");
+    equivalent(expected, result.mesh, "unmasked floating-point exception on warm cache");
+}
+#endif
+
 void testSourceChangesDuringLoad(const std::filesystem::path& root,
                                  const std::filesystem::path& source) {
     VehicleO3DSourceCacheSettings settings;
@@ -714,6 +949,26 @@ void testSourceChangesDuringLoad(const std::filesystem::path& root,
     require(!result.cacheHit && result.diagnostic == "miss; stored",
             "old published snapshot matched changed source");
     equivalent(O3DLoader::parse(source), result.mesh, "after changed publication");
+
+    settings.directory = root / "changed-before-open";
+    writeSource(source, first);
+    changeAt = "before-source-open";
+    replaceSourceWithDirectory = true;
+    restoreSourceBeforeFallback = true;
+    result = loadVehicleO3DSourceCached(source, settings);
+    require(changeAt.empty() && !replaceSourceWithDirectory && !restoreSourceBeforeFallback &&
+                !result.cacheHit && result.mesh &&
+                result.diagnostic.find("not a regular file") != std::string::npos,
+            "non-regular replacement was accepted as an O3D source snapshot");
+    equivalent(O3DLoader::parse(source), result.mesh, "restored source fallback");
+
+#ifndef _WIN32
+    require(std::filesystem::remove(source), "could not remove restored source fixture");
+    require(::mkfifo(source.c_str(), 0600) == 0, "could not create source FIFO fixture");
+    require(!detail::vehicleO3DSourceMatches(source, first),
+            "source recheck accepted a replacement FIFO");
+    require(std::filesystem::remove(source), "could not remove source FIFO fixture");
+#endif
 }
 #endif
 } // namespace
@@ -733,13 +988,25 @@ void vehicleO3DSnapshotProbePoint() {
 }
 
 void vehicleO3DSourceCacheProbePoint(const char* stage) {
+    if (restoreSourceBeforeFallback && std::string_view(stage) == "before-fallback-parse") {
+        restoreSourceBeforeFallback = false;
+        require(std::filesystem::remove(changePath), "could not remove replacement directory");
+        writeSource(changePath, replacement);
+    }
     if (reenterBeforeFallback && std::string_view(stage) == "before-fallback-parse") {
         reenterBeforeFallback = false;
         reentryResult = loadVehicleO3DSourceCached(reentrySource, reentrySettings);
     }
     if (changeAt == stage) {
         changeAt.clear();
-        writeSource(changePath, replacement);
+        if (replaceSourceWithDirectory) {
+            replaceSourceWithDirectory = false;
+            require(std::filesystem::remove(changePath) &&
+                        std::filesystem::create_directory(changePath),
+                    "could not replace source with a directory");
+        } else {
+            writeSource(changePath, replacement);
+        }
     }
 }
 #endif
@@ -792,6 +1059,7 @@ int main(int argc, char** argv) {
 #ifdef OPENBUS_SNAPSHOT_PROBE_SUPPORTED
         testSnapshotRequests(root);
         testSnapshotConcurrencyAndLimits();
+        testSnapshotLimitsAcrossCoordinators();
 #ifdef OPENBUS_VEHICLE_O3D_PROBE_HOOKS
         testSnapshotRunningWork();
 #endif
@@ -804,11 +1072,25 @@ int main(int argc, char** argv) {
                 "unsupported snapshot platform was accepted");
 #endif
 #ifdef OPENBUS_VEHICLE_O3D_TEST_IDENTITY
-#if (defined(__x86_64__) || defined(_M_X64)) && (defined(__SSE__) || defined(_M_X64)) &&           \
-    !defined(__FAST_MATH__) && !defined(_M_FP_FAST)
-        testCache(root, source);
-        testSharedBudget(root, source);
-        testSourceChangesDuringLoad(root, source);
+#ifdef OPENBUS_SNAPSHOT_PROBE_SUPPORTED
+        if (openbus::RegularFileReader(source).valid()) {
+            testCache(root, source);
+            testSharedBudget(root, source);
+            testPersistentSnapshot(root, source);
+#if defined(_WIN32) && defined(_MSC_VER) && (defined(__x86_64__) || defined(_M_X64))
+            testUnmaskedFloatingPointException(root, source);
+#endif
+            testSourceChangesDuringLoad(root, source);
+        } else {
+            VehicleO3DSourceCacheSettings settings;
+            settings.enabled = true;
+            settings.directory = root / "unsupported-reader";
+            const auto loaded = loadVehicleO3DSourceCached(source, settings);
+            require(!loaded.cacheHit && loaded.mesh &&
+                        loaded.diagnostic.find("not a regular file") != std::string::npos,
+                    "unavailable regular-file reader did not fall back");
+        }
+        testCoordinatedPersistentSnapshot(root);
 #else
         VehicleO3DSourceCacheSettings settings;
         settings.enabled = true;
@@ -828,6 +1110,16 @@ int main(int argc, char** argv) {
                     !std::filesystem::exists(settings.directory),
                 "missing build identity did not disable cache");
         equivalent(O3DLoader::parse(source), loaded.mesh, "missing identity");
+        const auto snapshot = loadVehicleO3DSnapshotCached(fixture(1.0F), settings);
+        require(!snapshot.cacheHit &&
+                    snapshot.diagnostic.find("identity is unavailable") != std::string::npos &&
+                    !std::filesystem::exists(settings.directory),
+                "missing build identity did not disable snapshot caching");
+#ifdef OPENBUS_SNAPSHOT_PROBE_SUPPORTED
+        equivalent(O3DLoader::parseBytes(fixture(1.0F)), snapshot.mesh, "snapshot missing identity");
+#else
+        require(!snapshot.mesh, "unsupported floating-point mode accepted snapshot fallback");
+#endif
 #endif
     } catch (const std::exception& error) {
         std::cerr << "Vehicle O3D source cache probe failed: " << error.what() << '\n';

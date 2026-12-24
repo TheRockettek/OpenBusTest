@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <stop_token>
 #include <span>
 #include <vector>
 
@@ -43,6 +44,9 @@ class TextureLoader {
     static bool readImage(const std::filesystem::path& path, Image& image,
                           TextureFileFormat format);
     static bool scaleImage(const Image& image, double scale, Image& scaledImage);
+    // Returns false without modifying scaledImage when cancellation is requested.
+    static bool scaleImage(const Image& image, double scale, Image& scaledImage,
+                           std::stop_token stop);
     static bool isSafeCompressedDds(const std::filesystem::path& path);
     static bool isSafeCompressedDds(std::span<const char> bytes);
     static bool isDxt5Dds(const std::filesystem::path& path);

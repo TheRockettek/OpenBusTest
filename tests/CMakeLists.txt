@@ -54,12 +54,14 @@ openbus_add_probe(OpenBusVehicleGeometryCacheProbe VehicleGeometryCacheProbe.cpp
 # The loader is compiled separately so lookup hooks never enter openbus_config.
 # This lookup witness is not connected to production vehicle loading.
 openbus_add_probe(OpenBusVehicleFileDependenciesProbe VehicleFileDependenciesProbe.cpp
-    LIBS openbus_config openbus_osc openbus_core)
+    LIBS openbus_config openbus_assets openbus_osc openbus_core)
 target_sources(OpenBusVehicleFileDependenciesProbe PRIVATE
     "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleFileDependencies.cpp"
-    "${OPENBUS_SOURCE_ROOT}/config/ModelConfigLoader.cpp")
+    "${OPENBUS_SOURCE_ROOT}/config/ModelConfigLoader.cpp"
+    "${OPENBUS_SOURCE_ROOT}/assets/VehicleO3DSourceCache.cpp")
 target_compile_definitions(OpenBusVehicleFileDependenciesProbe PRIVATE
-    OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS OPENBUS_VEHICLE_MESH_LOOKUP_PROBE)
+    OPENBUS_VEHICLE_DEPENDENCIES_PROBE_HOOKS OPENBUS_VEHICLE_MESH_LOOKUP_PROBE
+    "OPENBUS_VEHICLE_O3D_BUILD_ID=\"probe-only-not-production\"")
 set_tests_properties(OpenBusVehicleFileDependenciesProbe PROPERTIES TIMEOUT 60)
 # Compile this unintegrated groundwork only into probes. The enabled variant's
 # synthetic identity is for testing and must never be used by production.
@@ -164,6 +166,16 @@ openbus_add_probe(OpenBusObjLoaderProbe ObjLoaderProbe.cpp LIBS openbus_assets)
 openbus_add_probe(OpenBusScreenshotWriterProbe ScreenshotWriterProbe.cpp
     LIBS openbus_assets)
 openbus_add_probe(OpenBusTextureLoaderProbe TextureLoaderProbe.cpp LIBS openbus_assets)
+# Compile the scaler separately so cancellation can be requested inside its active loop.
+openbus_add_probe(OpenBusTextureScalingCancellationProbe TextureScalingCancellationProbe.cpp
+    LIBS openbus_assets TIFF::TIFF)
+target_sources(OpenBusTextureScalingCancellationProbe PRIVATE
+    "${OPENBUS_SOURCE_ROOT}/assets/TextureLoader.cpp")
+target_compile_definitions(OpenBusTextureScalingCancellationProbe PRIVATE
+    OPENBUS_TEXTURE_SCALING_PROBE_HOOKS)
+if(WIN32)
+    target_compile_definitions(OpenBusTextureScalingCancellationProbe PRIVATE _CRT_SECURE_NO_WARNINGS)
+endif()
 openbus_add_probe(OpenBusVehicleTextureResolverProbe VehicleTextureResolverProbe.cpp
     LIBS openbus_assets Threads::Threads)
 openbus_add_probe(OpenBusPreparedMapTexturesProbe PreparedMapTexturesProbe.cpp LIBS openbus_assets)
@@ -343,6 +355,10 @@ add_test(NAME OpenBusMapTrafficOppositeLaneProbe
     COMMAND OpenBusMapTrafficRuntimeProbe --opposite-lanes)
 add_test(NAME OpenBusMapTrafficCloseFollowerProbe
     COMMAND OpenBusMapTrafficRuntimeProbe --close-follower)
+add_test(NAME OpenBusMapTrafficSimultaneousPointMergeProbe
+    COMMAND OpenBusMapTrafficRuntimeProbe --simultaneous-point-merge)
+add_test(NAME OpenBusMapTrafficSimultaneousPointMergeReversedProbe
+    COMMAND OpenBusMapTrafficRuntimeProbe --simultaneous-point-merge-reversed)
 add_test(NAME OpenBusMapTrafficLowSpeedStopProbe
     COMMAND OpenBusMapTrafficRuntimeProbe --low-speed-stop)
 add_test(NAME OpenBusMapPassengerServiceProbe
@@ -401,6 +417,12 @@ openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp
     LIBS openbus_camera openbus_human_geometry)
 openbus_add_probe(OpenBusPaniniProjectionProbe PaniniProjectionProbe.cpp LIBS openbus_camera)
 if(OPENBUS_BUILD_DILIGENT_RENDERER)
+    openbus_add_probe(OpenBusDiligentMipCancellationProbe DiligentMipCancellationProbe.cpp
+        LIBS openbus_diligent_render)
+    target_sources(OpenBusDiligentMipCancellationProbe PRIVATE
+        "${OPENBUS_SOURCE_ROOT}/render/diligent/DiligentTexture2D.cpp")
+    target_compile_definitions(OpenBusDiligentMipCancellationProbe PRIVATE
+        OPENBUS_MIP_CANCELLATION_PROBE_HOOKS)
     openbus_add_probe(OpenBusDiligentSceneLightingProbe DiligentSceneLightingProbe.cpp
         LIBS openbus_diligent_render openbus_render)
     target_include_directories(OpenBusDiligentSceneLightingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
@@ -463,6 +485,8 @@ openbus_add_probe(OpenBusVehicleDrawSortingProbe VehicleDrawSortingProbe.cpp
     LIBS openbus_render)
 openbus_add_probe(OpenBusVehiclePartLoadingProbe VehiclePartLoadingProbe.cpp
     LIBS openbus_render)
+openbus_add_probe(OpenBusVehicleOpaqueBatchMergeProbe VehicleOpaqueBatchMergeProbe.cpp
+    LIBS openbus_render openbus_audio openbus_scripting OpenBus::GLFW)
 openbus_add_probe(OpenBusVehiclePassengerRequestProbe VehiclePassengerRequestProbe.cpp
     LIBS openbus_core)
 openbus_add_probe(OpenBusVehicleMaterialSelectionProbe VehicleMaterialSelectionProbe.cpp

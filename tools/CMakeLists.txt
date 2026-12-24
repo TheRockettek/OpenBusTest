@@ -39,11 +39,19 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     add_executable(OpenBusDiligentFrameRendererProbe
         DiligentFrameRendererProbe.cpp
         DiligentVehicleSourceBridgeProbe.cpp
+        "${PROJECT_SOURCE_DIR}/src/render/diligent/DiligentSceneryAssetCache.cpp"
+        "${PROJECT_SOURCE_DIR}/src/render/diligent/DiligentTexture2D.cpp"
     )
     target_link_libraries(OpenBusDiligentFrameRendererProbe PRIVATE
         openbus_diligent_app
         OpenBus::GLFW
     )
+    target_include_directories(OpenBusDiligentFrameRendererProbe PRIVATE
+        "${PROJECT_SOURCE_DIR}/tests"
+        "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include")
+    target_compile_definitions(OpenBusDiligentFrameRendererProbe PRIVATE
+        NOMINMAX OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+        OPENBUS_SCENERY_ALLOCATION_RETRY_TEST_DELAY_MS=100)
     target_compile_features(OpenBusDiligentFrameRendererProbe PRIVATE cxx_std_23)
     add_test(NAME OpenBusDiligentFrameRendererProbe COMMAND OpenBusDiligentFrameRendererProbe)
     set_tests_properties(OpenBusDiligentFrameRendererProbe PROPERTIES SKIP_RETURN_CODE 77)
@@ -68,12 +76,15 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE)
         "${PROJECT_SOURCE_DIR}/tests/DiligentImGuiRendering.cpp"
         "${PROJECT_SOURCE_DIR}/tests/DiligentPrimitiveRendering.cpp"
         "${PROJECT_SOURCE_DIR}/tests/DiligentTexturedMeshRendering.cpp"
+        "${PROJECT_SOURCE_DIR}/src/render/diligent/DiligentTexture2D.cpp"
         "${PROJECT_SOURCE_DIR}/tests/DiligentMotionDataRendering.cpp")
     target_include_directories(OpenBusDiligentVulkanProbe PRIVATE
         "${diligentcore_SOURCE_DIR}"
         "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include"
         "${PROJECT_SOURCE_DIR}/tests")
-    target_compile_definitions(OpenBusDiligentVulkanProbe PRIVATE VK_USE_PLATFORM_WIN32_KHR=1)
+    target_compile_definitions(OpenBusDiligentVulkanProbe PRIVATE
+        VK_USE_PLATFORM_WIN32_KHR=1 OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
+        OPENBUS_MIP_CANCELLATION_PROBE_HOOKS)
     target_compile_features(OpenBusDiligentVulkanProbe PRIVATE cxx_std_23)
     add_test(NAME OpenBusDiligentVulkanProbe COMMAND OpenBusDiligentVulkanProbe
         "${PROJECT_SOURCE_DIR}/uno3d/SitzeU.o3d")

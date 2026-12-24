@@ -233,7 +233,7 @@ void drawTrafficSplineDebugVertices(
                      static_cast<int>(std::clamp(start.color[2], 0.0F, 1.0F) * 255.0F), 235);
         drawProjectedDebugOverlayLine(drawList, displaySize, projected->first, projected->second,
                                       color, 1.5F, panini);
-        if (drawDirectionArrows && (index / 2) % 8 == 0) {
+        if (drawDirectionArrows && start.directionArrow) {
             drawDebugOverlayArrow(
                 drawList, mapProjectedDebugOverlayPoint(projected->first, displaySize, panini),
                 mapProjectedDebugOverlayPoint(projected->second, displaySize, panini), color);
@@ -955,7 +955,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                                     start[2] += 0.08;
                                     end[2] += 0.08;
                                     openbus::app::appendTrafficSplineDebugLine(
-                                        trafficSplineDebugVertices_, start, end, color);
+                                        trafficSplineDebugVertices_, start, end, color, sample - 1);
                                 }
                                 if (sample == sampleCount / 2 && pose) {
                                     labelPosition = pose->position;
@@ -988,7 +988,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     start[2] += 0.08;
                     end[2] += 0.08;
                     openbus::app::appendTrafficSplineDebugLine(trafficSplineDebugVertices_, start,
-                                                               end, color);
+                                                               end, color, point - 1);
                 }
             }
             trafficSplineDebugTiles_ = activeTiles;

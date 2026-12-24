@@ -29,6 +29,229 @@ openbus::map::MapTrafficRoute makeOppositeLaneRoute(bool reverse, double x) {
 
 void verifyLeaderWithCloseFollower() {
     using namespace openbus::map;
+    const auto circularLane = [](double radius, double startAngle) {
+        MapTrafficRouteSegment segment;
+        segment.pathRules.roundabout = true;
+        for (int step = 0; step <= 128; ++step) {
+            const double angle = startAngle + 2.0 * std::numbers::pi * step / 128.0;
+            segment.points.push_back({radius * std::cos(angle), radius * std::sin(angle), 0.0});
+        }
+        double length = 0.0;
+        for (std::size_t index = 1; index < segment.points.size(); ++index) {
+            length += std::hypot(segment.points[index][0] - segment.points[index - 1][0],
+                                 segment.points[index][1] - segment.points[index - 1][1]);
+        }
+        MapTrafficRoute route;
+        route.segments = {segment};
+        route.cumulativeEndDistances = {length};
+        route.totalLength = length;
+        route.closed = true;
+        return route;
+    };
+    {
+        for (const bool reverseOrder : {false, true}) {
+            auto inner = makeMapTrafficActor(circularLane(20.0, 0.0), "inner-lane.ovh", 3.0, 0.0,
+                                             false);
+            auto outer = makeMapTrafficActor(circularLane(23.0, 0.0), "outer-lane.ovh", 3.45, 0.0,
+                                             false);
+            inner.distanceMeters = 4.0;
+            outer.distanceMeters = 4.6;
+            const std::vector<MapTrafficActor*> actors =
+                reverseOrder ? std::vector<MapTrafficActor*>{&outer, &inner}
+                             : std::vector<MapTrafficActor*>{&inner, &outer};
+            for (int step = 0; step < 100; ++step) {
+                advanceMapTrafficDriving(actors, {}, 0.05, step * 0.05);
+                const auto innerPose = sampleMapTrafficActorPose(inner, inner.distanceMeters);
+                const auto outerPose = sampleMapTrafficActorPose(outer, outer.distanceMeters);
+                require(innerPose && outerPose &&
+                            mapTrafficHasClearance(
+                                {*innerPose, inner.lengthMeters, inner.widthMeters},
+                                {{*outerPose, outer.lengthMeters, outer.widthMeters}}, 0.0),
+                        "parallel roundabout lanes retain physical clearance");
+                require(inner.blockReason != MapTrafficBlockReason::JunctionTraffic &&
+                            inner.blockReason != MapTrafficBlockReason::CrossingReservation &&
+                            outer.blockReason != MapTrafficBlockReason::JunctionTraffic &&
+                            outer.blockReason != MapTrafficBlockReason::CrossingReservation,
+                        "parallel roundabout traffic does not yield to the neighboring lane");
+            }
+            require(inner.distanceMeters > 15.0 && outer.distanceMeters > 17.0,
+                    "parallel roundabout traffic continues through the curve");
+        }
+    }
+    {
+        constexpr double radius = 6.0;
+        const auto roundaboutRoute = [&](double startAngle) {
+            return circularLane(radius, startAngle);
+        };
+        for (const bool reverseOrder : {false, true}) {
+            auto leader = makeMapTrafficActor(roundaboutRoute(0.0), "roundabout-leader.ovh",
+                                             3.0, 0.0, false);
+            auto follower =
+                makeMapTrafficActor(roundaboutRoute(-std::numbers::pi / 2.0),
+                                    "roundabout-follower.ovh", 3.0, 0.0, false);
+            leader.distanceMeters = 20.0;
+            follower.distanceMeters = 20.0 + follower.route.totalLength * 0.25 - 7.0;
+            leader.speedMetersPerSecond = follower.speedMetersPerSecond = 3.0;
+            const std::vector<MapTrafficActor*> actors =
+                reverseOrder ? std::vector<MapTrafficActor*>{&follower, &leader}
+                             : std::vector<MapTrafficActor*>{&leader, &follower};
+            for (int step = 0; step < 100; ++step) {
+                advanceMapTrafficDriving(actors, {}, 0.05, step * 0.05);
+                if (leader.blockingActor == &follower) {
+                    throw std::runtime_error(
+                        "roundabout leader yielded to its follower: step=" +
+                        std::to_string(step) + " reason=" +
+                        std::string(mapTrafficBlockReasonName(leader.blockReason)) +
+                        " leader=" + std::to_string(leader.distanceMeters) +
+                        " follower=" + std::to_string(follower.distanceMeters));
+                }
+                const auto leaderPose = sampleMapTrafficActorPose(leader, leader.distanceMeters);
+                const auto followerPose =
+                    sampleMapTrafficActorPose(follower, follower.distanceMeters);
+                require(leaderPose && followerPose &&
+                            mapTrafficHasClearance(
+                                {*leaderPose, leader.lengthMeters, leader.widthMeters},
+                                {{*followerPose, follower.lengthMeters, follower.widthMeters}}, 0.0),
+                        "roundabout leader and follower retain physical clearance");
+            }
+            require(leader.distanceMeters > 30.0,
+                    "a close follower cannot stop traffic already on a roundabout");
+        }
+        for (const bool reverseOrder : {false, true}) {
+            MapTrafficRouteSegment approach{{makeSpline(99150, 0, 0, 0.0), 0, 0}};
+            approach.spline.placement.localX = 22.0;
+            approach.spline.placement.elevation = 0.0;
+            approach.spline.placement.rotationDegrees = 270.0;
+            approach.spline.placement.length = 16.0;
+            MapTrafficRouteSegment entry;
+            entry.points = {{6.0, 0.0, 0.0}, {5.54, 2.30, 0.0}, {4.24, 4.24, 0.0}};
+            const double entryLength = std::hypot(0.46, 2.30) + std::hypot(1.30, 1.94);
+            MapTrafficRouteSegment exit;
+            exit.points = {{4.24, 4.24, 0.0}, {-8.49, 16.97, 0.0}};
+            const double exitLength = std::hypot(12.73, 12.73);
+            MapTrafficRoute enteringRoute;
+            enteringRoute.segments = {approach, entry, exit};
+            enteringRoute.cumulativeEndDistances = {16.0, 16.0 + entryLength,
+                                                     16.0 + entryLength + exitLength};
+            enteringRoute.totalLength = enteringRoute.cumulativeEndDistances.back();
+            auto circulating =
+                makeMapTrafficActor(roundaboutRoute(0.0), "circulating.ovh", 3.0, 0.0, false);
+            auto truck = makeMapTrafficActor(enteringRoute, "entering-truck.ovh", 4.0, 0.0, false);
+            truck.lengthMeters = 10.0;
+            truck.widthMeters = 2.2;
+            circulating.distanceMeters =
+                circulating.route.totalLength - radius * std::numbers::pi / 3.0;
+            circulating.speedMetersPerSecond = 3.0;
+            truck.speedMetersPerSecond = 4.0;
+            const std::vector<MapTrafficActor*> actors =
+                reverseOrder ? std::vector<MapTrafficActor*>{&truck, &circulating}
+                             : std::vector<MapTrafficActor*>{&circulating, &truck};
+            bool truckYielded = false;
+            bool circulatingPassedEntry = false;
+            for (int step = 0; step < 400; ++step) {
+                const double previousDistance = circulating.distanceMeters;
+                advanceMapTrafficDriving(actors, {}, 0.05, step * 0.05);
+                circulatingPassedEntry =
+                    circulatingPassedEntry || circulating.distanceMeters < previousDistance;
+                const auto ringPose =
+                    sampleMapTrafficActorPose(circulating, circulating.distanceMeters);
+                const auto truckPose = sampleMapTrafficActorPose(truck, truck.distanceMeters);
+                require(ringPose && truckPose &&
+                            mapTrafficHasClearance(
+                                {*ringPose, circulating.lengthMeters, circulating.widthMeters},
+                                {{*truckPose, truck.lengthMeters, truck.widthMeters}}, 0.0),
+                        "entering truck and circulating vehicle retain physical clearance");
+                truckYielded = truckYielded || truck.blockingActor == &circulating;
+                require(circulating.blockingActor != &truck,
+                        "an entering truck cannot block circulating roundabout traffic");
+            }
+            if (!truckYielded || !circulatingPassedEntry ||
+                truck.distanceMeters <= 16.0 + entryLength) {
+                throw std::runtime_error(
+                    "roundabout entry: yielded=" + std::to_string(truckYielded) +
+                    " circulating=" + std::to_string(circulating.distanceMeters) +
+                    " truck=" + std::to_string(truck.distanceMeters) + " reason=" +
+                    std::string(mapTrafficBlockReasonName(truck.blockReason)));
+            }
+
+            auto stoppedRing =
+                makeMapTrafficActor(roundaboutRoute(0.0), "stopped-roundabout.ovh", 0.0, 0.0, false);
+            auto waitingTruck =
+                makeMapTrafficActor(enteringRoute, "waiting-truck.ovh", 4.0, 0.0, false);
+            waitingTruck.lengthMeters = 10.0;
+            waitingTruck.widthMeters = 2.2;
+            waitingTruck.speedMetersPerSecond = 4.0;
+            const std::vector<MapTrafficActor*> stoppedActors =
+                reverseOrder ? std::vector<MapTrafficActor*>{&waitingTruck, &stoppedRing}
+                             : std::vector<MapTrafficActor*>{&stoppedRing, &waitingTruck};
+            for (int step = 0; step < 100; ++step) {
+                advanceMapTrafficDriving(stoppedActors, {}, 0.05, step * 0.05);
+                const auto ringPose = sampleMapTrafficActorPose(stoppedRing, stoppedRing.distanceMeters);
+                const auto truckPose =
+                    sampleMapTrafficActorPose(waitingTruck, waitingTruck.distanceMeters);
+                require(ringPose && truckPose &&
+                            mapTrafficHasClearance(
+                                {*ringPose, stoppedRing.lengthMeters, stoppedRing.widthMeters},
+                                {{*truckPose, waitingTruck.lengthMeters, waitingTruck.widthMeters}},
+                                0.0),
+                        "entry maintains physical clearance from stopped circulating traffic");
+            }
+            require(waitingTruck.distanceMeters < 16.0 && waitingTruck.speedMetersPerSecond < 0.3,
+                    "a truck waits before an occupied roundabout entry");
+            stoppedRing.cruiseSpeedMetersPerSecond = 3.0;
+            for (int step = 0; step < 400; ++step) {
+                advanceMapTrafficDriving(stoppedActors, {}, 0.05, 5.0 + step * 0.05);
+                const auto ringPose =
+                    sampleMapTrafficActorPose(stoppedRing, stoppedRing.distanceMeters);
+                const auto truckPose =
+                    sampleMapTrafficActorPose(waitingTruck, waitingTruck.distanceMeters);
+                require(ringPose && truckPose &&
+                            mapTrafficHasClearance(
+                                {*ringPose, stoppedRing.lengthMeters, stoppedRing.widthMeters},
+                                {{*truckPose, waitingTruck.lengthMeters, waitingTruck.widthMeters}},
+                                0.0),
+                        "entry maintains physical clearance when circulating traffic restarts");
+                require(stoppedRing.blockingActor != &waitingTruck,
+                        "waiting truck does not block restarting roundabout traffic");
+            }
+            require(waitingTruck.distanceMeters > 16.0 + entryLength,
+                    "waiting truck clears the entry after circulating traffic restarts");
+
+            auto stoppingRing =
+                makeMapTrafficActor(roundaboutRoute(0.0), "stopping-roundabout.ovh", 3.0, 0.0, false);
+            stoppingRing.distanceMeters = 8.7;
+            stoppingRing.speedMetersPerSecond = 3.0;
+            stoppingRing.scheduledStopDistanceMeters = 10.7;
+            auto stopApproachTruck =
+                makeMapTrafficActor(enteringRoute, "stop-approach-truck.ovh", 4.0, 0.0, false);
+            stopApproachTruck.lengthMeters = 10.0;
+            stopApproachTruck.widthMeters = 2.2;
+            stopApproachTruck.distanceMeters = 8.0;
+            stopApproachTruck.speedMetersPerSecond = 4.0;
+            const std::vector<MapTrafficActor*> stoppingActors =
+                reverseOrder ? std::vector<MapTrafficActor*>{&stopApproachTruck, &stoppingRing}
+                             : std::vector<MapTrafficActor*>{&stoppingRing, &stopApproachTruck};
+            for (int step = 0; step < 200; ++step) {
+                advanceMapTrafficDriving(stoppingActors, {}, 0.05, step * 0.05);
+                const auto ringPose =
+                    sampleMapTrafficActorPose(stoppingRing, stoppingRing.distanceMeters);
+                const auto truckPose =
+                    sampleMapTrafficActorPose(stopApproachTruck, stopApproachTruck.distanceMeters);
+                require(ringPose && truckPose &&
+                            mapTrafficHasClearance(
+                                {*ringPose, stoppingRing.lengthMeters, stoppingRing.widthMeters},
+                                {{*truckPose, stopApproachTruck.lengthMeters,
+                                  stopApproachTruck.widthMeters}},
+                                0.0),
+                        "entry maintains physical clearance from scheduled stopping traffic");
+                require(stoppingRing.blockingActor != &stopApproachTruck,
+                        "entry does not block a circulating vehicle approaching its stop");
+            }
+            require(stoppingRing.speedMetersPerSecond < 0.3 &&
+                        stopApproachTruck.distanceMeters < 16.0,
+                    "a truck waits for circulating traffic stopped at the entry");
+        }
+    }
     for (const bool differentRoutes : {false, true}) {
         for (const bool reverseOrder : {false, true}) {
             for (const double initialSpeed : {0.0, 4.0}) {
