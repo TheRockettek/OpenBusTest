@@ -118,7 +118,11 @@ target_include_directories(openbus_json_headers SYSTEM INTERFACE
     "${openbus_nlohmann_json_src_SOURCE_DIR}/single_include")
 
 find_package(ODE CONFIG QUIET)
-find_package(glfw3 CONFIG QUIET)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    find_package(glfw3 3.4 CONFIG QUIET)
+else()
+    find_package(glfw3 CONFIG QUIET)
+endif()
 find_package(OpenAL CONFIG REQUIRED)
 
 if(TARGET glfw3::glfw AND NOT TARGET glfw)
@@ -173,9 +177,9 @@ if(OPENBUS_BUILD_VULKAN_PROBE)
 endif()
 
 if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
-    if(NOT WIN32)
+    if(NOT WIN32 AND NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
         message(FATAL_ERROR
-            "The experimental Diligent Vulkan build currently supports Windows only.")
+            "The Diligent Vulkan build supports Windows and Linux (X11) only.")
     endif()
 
     set(DILIGENT_BUILD_TESTS OFF CACHE BOOL "" FORCE)
@@ -201,6 +205,10 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     FetchContent_MakeAvailable(diligentcore)
     set(CMAKE_POLICY_VERSION_MINIMUM "${OPENBUS_PREVIOUS_POLICY_VERSION_MINIMUM}")
     unset(OPENBUS_PREVIOUS_POLICY_VERSION_MINIMUM)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU" AND
+       TARGET SPIRV)
+        target_compile_options(SPIRV PRIVATE -include cstdint)
+    endif()
     if(TARGET Diligent-GraphicsEngineVk-shared)
         set_property(TARGET Diligent-GraphicsEngineVk-shared PROPERTY EXCLUDE_FROM_ALL TRUE)
     endif()

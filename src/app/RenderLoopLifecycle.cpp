@@ -295,6 +295,9 @@ RenderLoop::RenderLoop(int width, int height, const char* title,
     }
     gameLog.Log("Scenery-object frame scripts limited to " + std::to_string(sceneryScriptRateHz_) +
                 " Hz");
+#if defined(__linux__)
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#endif
     if (!glfwInit()) {
         gameLog.Error("Failed to initialize GLFW");
         throw std::runtime_error("Failed to initialize GLFW");

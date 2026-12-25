@@ -2,9 +2,20 @@
 #include "render/diligent/DiligentMapTileSet.h"
 
 #define GLFW_INCLUDE_NONE
+#if defined(_WIN32)
 #define GLFW_EXPOSE_NATIVE_WIN32
+#elif defined(__linux__)
+#define GLFW_EXPOSE_NATIVE_X11
+#endif
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
+#if defined(__linux__)
+#undef Bool
+#undef False
+#undef None
+#undef Status
+#undef True
+#endif
 #include <vulkan/vulkan.h>
 
 #include <Common/interface/RefCntAutoPtr.hpp>
@@ -46,6 +57,8 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+
+#include "app/DiligentWindowBridge.h"
 
 namespace {
 
@@ -290,13 +303,11 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool ma
     require(factory != nullptr, "Diligent Vulkan engine factory is unavailable.");
     factory->SetMessageCallback(reportDiligentMessage);
 
-    NativeWindow nativeWindow;
-    nativeWindow.hWnd = glfwGetWin32Window(window);
-    SwapChainDesc swapChainDesc;
-    swapChainDesc.Width = 320;
-    swapChainDesc.Height = 240;
-    swapChainDesc.ColorBufferFormat = TEX_FORMAT_RGBA8_UNORM;
-    openbus::rendering::DiligentVulkanFrame frame(nativeWindow, swapChainDesc);
+    const auto windowConfiguration =
+        openbus::app::makeDiligentWindowConfiguration(*window, 320, 240);
+    const auto& swapChainDesc = windowConfiguration.swapChainDesc;
+    openbus::rendering::DiligentVulkanFrame frame(windowConfiguration.nativeWindow,
+                                                  swapChainDesc);
     openbus::rendering::RendererFramePresenter& presenter = frame;
     IRenderDevice& device = frame.device();
     IDeviceContext& context = frame.immediateContext();
@@ -512,6 +523,9 @@ int main(int argc, char** argv) {
     }
     const std::filesystem::path meshPath = hasMeshFixture ? std::filesystem::path(argv[1])
                                                           : std::filesystem::path{};
+#if defined(__linux__)
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#endif
     if (glfwInit() != GLFW_TRUE || glfwVulkanSupported() != GLFW_TRUE) {
         std::cerr << "GLFW could not initialize Vulkan for the Diligent probe.\n";
         glfwTerminate();

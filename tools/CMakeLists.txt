@@ -83,8 +83,10 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE)
         "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include"
         "${PROJECT_SOURCE_DIR}/tests")
     target_compile_definitions(OpenBusDiligentVulkanProbe PRIVATE
-        VK_USE_PLATFORM_WIN32_KHR=1 OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS
-        OPENBUS_MIP_CANCELLATION_PROBE_HOOKS)
+        OPENBUS_TEXTURE_ALLOCATION_PROBE_HOOKS OPENBUS_MIP_CANCELLATION_PROBE_HOOKS)
+    if(WIN32)
+        target_compile_definitions(OpenBusDiligentVulkanProbe PRIVATE VK_USE_PLATFORM_WIN32_KHR=1)
+    endif()
     target_compile_features(OpenBusDiligentVulkanProbe PRIVATE cxx_std_23)
     add_test(NAME OpenBusDiligentVulkanProbe COMMAND OpenBusDiligentVulkanProbe
         "${PROJECT_SOURCE_DIR}/uno3d/SitzeU.o3d")

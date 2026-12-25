@@ -3,12 +3,21 @@
 #ifndef GLFW_INCLUDE_NONE
 #define GLFW_INCLUDE_NONE
 #endif
-#ifndef GLFW_EXPOSE_NATIVE_WIN32
+#if defined(_WIN32) && !defined(GLFW_EXPOSE_NATIVE_WIN32)
 #define GLFW_EXPOSE_NATIVE_WIN32
+#elif defined(__linux__) && !defined(GLFW_EXPOSE_NATIVE_X11)
+#define GLFW_EXPOSE_NATIVE_X11
 #endif
 
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
+#if defined(__linux__)
+#undef Bool
+#undef False
+#undef None
+#undef Status
+#undef True
+#endif
 #include <Graphics/GraphicsEngine/interface/SwapChain.h>
 #include <Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h>
 
@@ -42,10 +51,22 @@ makeDiligentWindowConfiguration(GLFWwindow& window, Diligent::Uint32 drawableWid
     }
 
     DiligentWindowConfiguration configuration;
+#if defined(_WIN32)
     configuration.nativeWindow.hWnd = glfwGetWin32Window(&window);
     if (configuration.nativeWindow.hWnd == nullptr) {
         throw std::runtime_error("GLFW did not provide a Win32 handle for the Diligent window");
     }
+#elif defined(__linux__)
+    if (glfwGetPlatform() != GLFW_PLATFORM_X11) {
+        throw std::runtime_error("Diligent Vulkan currently requires GLFW's X11 platform on Linux");
+    }
+    configuration.nativeWindow.pDisplay = glfwGetX11Display();
+    configuration.nativeWindow.WindowId = static_cast<Diligent::Uint32>(glfwGetX11Window(&window));
+    if (configuration.nativeWindow.pDisplay == nullptr ||
+        configuration.nativeWindow.WindowId == 0) {
+        throw std::runtime_error("GLFW did not provide X11 handles for the Diligent window");
+    }
+#endif
     configuration.swapChainDesc.Width = drawableWidth;
     configuration.swapChainDesc.Height = drawableHeight;
     configuration.swapChainDesc.ColorBufferFormat = Diligent::TEX_FORMAT_RGBA8_UNORM;

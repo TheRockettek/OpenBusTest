@@ -25,10 +25,14 @@
 #include <stdexcept>
 #include <utility>
 
+#if defined(_WIN32)
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <Windows.h>
+#elif defined(__linux__)
+#include <dlfcn.h>
+#endif
 
 namespace openbus::rendering {
 namespace {
@@ -51,6 +55,7 @@ std::optional<std::uint64_t> queryVulkanDeviceLocalMemory(Diligent::IRenderDevic
         return std::nullopt;
     }
 
+#if defined(_WIN32)
     struct VulkanLoader {
         HMODULE module = LoadLibraryW(L"vulkan-1.dll");
         ~VulkanLoader() {
@@ -64,6 +69,23 @@ std::optional<std::uint64_t> queryVulkanDeviceLocalMemory(Diligent::IRenderDevic
     }
     const auto getInstanceProcAddr = reinterpret_cast<PFN_vkGetInstanceProcAddr>(
         GetProcAddress(loader.module, "vkGetInstanceProcAddr"));
+#elif defined(__linux__)
+    struct VulkanLoader {
+        void* module = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        ~VulkanLoader() {
+            if (module != nullptr) {
+                dlclose(module);
+            }
+        }
+    } loader;
+    if (loader.module == nullptr) {
+        return std::nullopt;
+    }
+    const auto getInstanceProcAddr =
+        reinterpret_cast<PFN_vkGetInstanceProcAddr>(dlsym(loader.module, "vkGetInstanceProcAddr"));
+#else
+    return std::nullopt;
+#endif
     if (getInstanceProcAddr == nullptr) {
         return std::nullopt;
     }

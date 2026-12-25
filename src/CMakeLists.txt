@@ -407,9 +407,15 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         "${diligentcore_SOURCE_DIR}/Graphics/GraphicsEngine/interface"
         "${diligentcore_SOURCE_DIR}/Platforms/interface"
         "${diligentcore_SOURCE_DIR}/Platforms/Basic/interface"
-        "${diligentcore_SOURCE_DIR}/Platforms/Win32/interface"
         "${diligentcore_SOURCE_DIR}/Primitives/interface"
     )
+    if(WIN32)
+        target_include_directories(openbus_diligent_render SYSTEM PUBLIC
+            "${diligentcore_SOURCE_DIR}/Platforms/Win32/interface")
+    elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        target_include_directories(openbus_diligent_render SYSTEM PUBLIC
+            "${diligentcore_SOURCE_DIR}/Platforms/Linux/interface")
+    endif()
     target_include_directories(openbus_diligent_render SYSTEM PRIVATE
         "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include"
     )
@@ -426,6 +432,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         openbus_map
         openbus_motion_data
         openbus_scenery_preparation
+        ${CMAKE_DL_LIBS}
     )
     openbus_apply_project_settings(openbus_diligent_render)
 
@@ -448,7 +455,9 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     target_link_libraries(openbus_diligent_vulkan PUBLIC
         Diligent-GraphicsEngineVk-static
     )
-    target_compile_definitions(openbus_diligent_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
+    if(WIN32)
+        target_compile_definitions(openbus_diligent_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
+    endif()
     openbus_apply_project_settings(openbus_diligent_vulkan)
 
     add_library(openbus_diligent_app STATIC

@@ -273,9 +273,9 @@ struct DiligentFrameRenderer::Impl {
           multisamplingSelection(
               selectDiligentMultisampling(frame.device(), includeLinearDepth, multisampling)),
           scene(frame.device(), swapChainDesc.Width, swapChainDesc.Height,
-                swapChainDesc.ColorBufferFormat, includeLinearDepth,
+                frame.swapChain().GetDesc().ColorBufferFormat, includeLinearDepth,
                 multisamplingSelection.multisampling),
-          gui(window, frame.device(), swapChainDesc.ColorBufferFormat),
+          gui(window, frame.device(), frame.swapChain().GetDesc().ColorBufferFormat),
           sceneryAssets(frame.device(), generateTextureMipmaps),
           generateMipmaps(generateTextureMipmaps) {
         skybox = std::make_unique<DiligentSkybox>(frame.device());
@@ -479,11 +479,13 @@ struct DiligentFrameRenderer::Impl {
             throw std::runtime_error("Diligent screenshot source texture is unavailable");
         }
         const TextureDesc& sourceDesc = source->GetDesc();
-        if (sourceDesc.Format != TEX_FORMAT_RGBA8_UNORM || sourceDesc.SampleCount != 1 ||
-            sourceDesc.Width == 0 || sourceDesc.Height == 0 ||
+        const bool bgraSource = sourceDesc.Format == TEX_FORMAT_BGRA8_UNORM;
+        if ((!bgraSource && sourceDesc.Format != TEX_FORMAT_RGBA8_UNORM) ||
+            sourceDesc.SampleCount != 1 || sourceDesc.Width == 0 || sourceDesc.Height == 0 ||
             sourceDesc.Width > static_cast<Uint32>(std::numeric_limits<int>::max()) ||
             sourceDesc.Height > static_cast<Uint32>(std::numeric_limits<int>::max())) {
-            throw std::runtime_error("Diligent screenshot requires an RGBA8 single-sample target");
+            throw std::runtime_error(
+                "Diligent screenshot requires an RGBA8 or BGRA8 single-sample target");
         }
         if (!captureStaging || captureStagingWidth != sourceDesc.Width ||
             captureStagingHeight != sourceDesc.Height) {
@@ -537,8 +539,14 @@ struct DiligentFrameRenderer::Impl {
         std::vector<std::uint8_t> pixels(rowBytes * sourceDesc.Height);
         const auto* sourcePixels = static_cast<const std::uint8_t*>(mapped.pData);
         for (Uint32 row = 0; row < sourceDesc.Height; ++row) {
-            std::memcpy(pixels.data() + static_cast<std::size_t>(row) * rowBytes,
-                        sourcePixels + static_cast<std::size_t>(row) * mapped.Stride, rowBytes);
+            auto* outputPixels = pixels.data() + static_cast<std::size_t>(row) * rowBytes;
+            std::memcpy(outputPixels, sourcePixels + static_cast<std::size_t>(row) * mapped.Stride,
+                        rowBytes);
+            if (bgraSource) {
+                for (std::size_t pixel = 0; pixel < rowBytes; pixel += 4) {
+                    std::swap(outputPixels[pixel], outputPixels[pixel + 2]);
+                }
+            }
         }
         if (!saveRgbaPng(path, static_cast<int>(sourceDesc.Width),
                          static_cast<int>(sourceDesc.Height), pixels, rowBytes)) {

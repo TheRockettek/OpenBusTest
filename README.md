@@ -582,11 +582,13 @@ select specific installations.
 On Debian or Ubuntu, install the native development packages:
 
 ```bash
-sudo apt install build-essential cmake libode-dev libglfw3-dev libglu1-mesa-dev libopenal-dev liblua5.1-0-dev libcurl4-openssl-dev zlib1g-dev libtiff-dev
+sudo apt install build-essential cmake libode-dev libglfw3-dev libglu1-mesa-dev libopenal-dev liblua5.1-0-dev libcurl4-openssl-dev zlib1g-dev libtiff-dev libvulkan-dev libx11-dev
 ```
 
-The Linux build uses the system GLFW/ODE packages when available and falls back
-to downloading GLFW during CMake configuration when GLFW is not found.
+The Linux build uses the system GLFW 3.4+/ODE packages when available and falls
+back to downloading GLFW 3.4 during CMake configuration when GLFW is not found.
+The Diligent Vulkan renderer uses GLFW's X11 platform on Linux (including
+through XWayland); a Wayland-native GLFW window is not supported yet.
 
 If `glfw3` is not available through `CMAKE_PREFIX_PATH`, the build now falls
 back to downloading GLFW 3.4 during CMake configure. This still requires

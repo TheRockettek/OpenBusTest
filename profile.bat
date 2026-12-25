@@ -50,6 +50,7 @@ set "OPENBUS_TRACE_FILE=openbus_trace.json"
 set "OPENBUS_TRACE_MAX_EVENTS=10000000"
 set "OPENBUS_TRACE_MIN_US=10"
 set "OPENBUS_TRACE_SAMPLE_EVERY_N_FRAMES=1"
+
 cmake --preset windows-clang-benchmark
 if errorlevel 1 goto :failed
 cmake --build --preset windows-clang-benchmark --target OpenBus

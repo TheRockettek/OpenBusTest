@@ -6,9 +6,20 @@
 #define NOMINMAX
 #endif
 #define GLFW_INCLUDE_NONE
+#if defined(_WIN32)
 #define GLFW_EXPOSE_NATIVE_WIN32
+#elif defined(__linux__)
+#define GLFW_EXPOSE_NATIVE_X11
+#endif
 #include <GLFW/glfw3.h>
 #include <GLFW/glfw3native.h>
+#if defined(__linux__)
+#undef Bool
+#undef False
+#undef None
+#undef Status
+#undef True
+#endif
 #include <imgui.h>
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/DeviceContext.h>
@@ -751,8 +762,13 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
 
     const auto windowConfiguration =
         openbus::app::makeDiligentWindowConfiguration(window, 320, 240);
-    require(windowConfiguration.nativeWindow.hWnd != nullptr &&
-                windowConfiguration.swapChainDesc.Width == 320 &&
+#if defined(_WIN32)
+    const bool hasNativeWindow = windowConfiguration.nativeWindow.hWnd != nullptr;
+#elif defined(__linux__)
+    const bool hasNativeWindow = windowConfiguration.nativeWindow.pDisplay != nullptr &&
+                                 windowConfiguration.nativeWindow.WindowId != 0;
+#endif
+    require(hasNativeWindow && windowConfiguration.swapChainDesc.Width == 320 &&
                 windowConfiguration.swapChainDesc.Height == 240 &&
                 windowConfiguration.swapChainDesc.ColorBufferFormat == TEX_FORMAT_RGBA8_UNORM,
             "Diligent window bridge did not preserve the drawable handle and dimensions");
@@ -3758,6 +3774,9 @@ int main() {
         return 1;
     }
 
+#if defined(__linux__)
+    glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#endif
     if (glfwInit() != GLFW_TRUE || glfwVulkanSupported() != GLFW_TRUE) {
         std::cerr << "GLFW could not initialize Vulkan for the Diligent frame-host probe.\n";
         glfwTerminate();
