@@ -56,6 +56,7 @@ struct GraphicsPreferencesFile {
 
 [[nodiscard]] std::filesystem::path graphicsPreferencesPath();
 [[nodiscard]] double parseGraphicsFpsCapOverride(std::string_view value);
+[[nodiscard]] int parseSceneryLightLimitOverride(std::string_view value);
 [[nodiscard]] GraphicsPreferencesFile loadGraphicsPreferences(const std::filesystem::path& path);
 [[nodiscard]] GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline,
                                                            const GraphicsPreferences& edited,

@@ -173,7 +173,8 @@ Existing environment variables override the corresponding INI setting:
 `OPENBUS_FRUSTUM_CULLING`, and `OPENBUS_MAP_LIGHT_LIMIT`. An overridden control is disabled and
 identifies the variable in the menu; its INI value remains unchanged. Remove the environment
 variable and restart to use the INI value. For compatibility, `OPENBUS_MAP_LIGHT_LIMIT=0`
-disables all scenery lights; in the INI, `scenery_light_limit = 0` means unlimited.
+disables all scenery lights; positive values from `1` to `16384` cap the selected lights. Invalid
+values are ignored with a warning. In the INI, `scenery_light_limit = 0` means unlimited.
 
 Script update rates are independent runtime controls, not graphics INI overrides.
 `OPENBUS_SCRIPT_HZ` controls player scripts (`0` follows the render rate).
@@ -212,7 +213,8 @@ lighting-quality/performance trade-off, not a lossless optimization. It is espec
 night scenes with thousands of scenery lights. The default and High preset remain unlimited to
 preserve existing lighting. Low and Medium use caps of 128 and 512, respectively. It does not cap
 vehicle spotlights or perform per-light view-frustum culling. An `OPENBUS_MAP_LIGHT_LIMIT`
-environment override takes precedence.
+environment override takes precedence; its value `0` disables all scenery lights, unlike the INI
+value `0` (unlimited).
 
 Anisotropic filtering applies to static vehicle and map material textures. When enabled on a
 Diligent device that supports the requested sampler level, mipmaps are generated for eligible decoded

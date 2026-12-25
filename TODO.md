@@ -2816,6 +2816,56 @@ query mode remains.
 
 ### Broader performance and platform validation
 
+- [~] Dense night-scene map lighting already has a user-selectable
+  `lighting.scenery_light_limit`; the documented `OPENBUS_MAP_LIGHT_LIMIT`
+  override now applies at runtime, with `0` disabling map lights while INI
+  value `0` remains unlimited. A preliminary BRT Berlin midnight benchmark on
+  an AMD Phoenix1 integrated GPU, 1280x720, VSync off, and 50% render scale
+  measured baseline-phase GPU p50 at 49.1 ms unlimited, 36.6-37.0 ms with a
+  128-light cap, and 21.9-22.0 ms with a 64-light cap (60 samples per run,
+  one unlimited and two runs at each cap). CPU-frame p50 was 48.6 ms,
+  32.3-34.4 ms, and 19.0-19.3 ms, respectively. A runtime override run with
+  `OPENBUS_MAP_LIGHT_LIMIT=64` while the INI remained at 128 measured 21.2 ms
+  GPU p50. However, 64-light GPU p95 remained 57.9-59.1 ms and frame p95
+  78-81 ms; this improves typical throughput but does not establish a
+  tail-latency fix. Keep unlimited defaults and existing presets unchanged
+  until broader visual and performance validation is complete. For immediate
+  tuning, try the existing 64-light UI option and compare in the affected map.
+- [ ] Repeat paired, randomized night-scene runs at 64, 128, 512, and unlimited
+  across representative dense and ordinary maps and at 720p/1080p. Record
+  asynchronous GPU time and CPU frame p50/p95/p99, use equal warmup and
+  steady-state sample counts, compare VSync on/off, and retain image captures
+  to quantify which lights disappear. Do not compare traced timings directly
+  with uninstrumented frame baselines.
+- [ ] Instrument GPU work by pass (main opaque scenery, transparent scenery,
+  reflections, and composition) using nonblocking duration queries; separately
+  retain CPU preparation/submission and `present` wait measurements. The
+  supplied profile's roughly 124 ms average `endFrame.present` versus 10 ms
+  main composition does not by itself distinguish swapchain pacing from GPU
+  queue backpressure. Confirm the largest cost before changing render paths.
+- [ ] Investigate high p95/p99 frame spikes independently from median lighting
+  cost. Correlate GPU queries with map/scenery texture uploads, streaming,
+  simulation/scripts, reflections, and swapchain waits; compare cold-load and
+  settled scenes. The 64-light benchmark reduced median time but retained
+  large tail spikes.
+- [ ] If the fixed cap is still too costly, prototype tiled/clustered forward
+  light lists before replacing the renderer. The current pixel shader evaluates
+  selected point lights per fragment, while selection is nearest-per-view;
+  test conservative screen-tile/range culling and brightness/projected-impact
+  prioritization for opaque, transparent, main, and reflection views. Preserve
+  stable light selection to avoid flicker, and compare GPU time, memory, and
+  visual output against the fixed-cap fallback.
+- [ ] Evaluate a deferred-lighting prototype only if tiled forward lighting
+  fails the target. The current scene targets are color, motion/validity, depth,
+  and optional linear depth, not a material G-buffer. Measure the additional
+  G-buffer bandwidth and memory cost on integrated/UMA GPUs, plus MSAA and
+  transparent-material handling, before considering a production deferred
+  path.
+- [ ] Consider an opt-in adaptive scenery-light budget only after reliable
+  per-pass GPU timing exists. Use a user-selected quality ceiling, measured
+  frame-time target, and hysteresis for cap changes; preserve fixed limits and
+  unlimited lighting as deterministic choices and keep adaptive behavior off
+  by default until visual stability and recovery are validated.
 - [ ] Integrate and validate an optional persistent compiled-vehicle cache and
   transform-palette batching. Preserve source files, dynamic part behavior,
   transparent ordering and special passes; fingerprint complete dependencies,

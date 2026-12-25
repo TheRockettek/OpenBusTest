@@ -304,8 +304,7 @@ void RenderLoop::drawPauseMenuUi() {
                 {"High", 1024, 1, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 0, true,
                  openbus::core::DirectionalShadowQuality::High},
             }};
-            const bool sceneryLightLimitOverridden =
-                openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") != nullptr;
+            const bool sceneryLightLimitOverridden = sceneryLightLimitOverride_.has_value();
             const auto matchesPreset = [&preferences,
                                         sceneryLightLimitOverridden](const QualityPreset& preset) {
                 return preferences.reflectionSize == preset.reflectionSize &&
@@ -348,7 +347,7 @@ void RenderLoop::drawPauseMenuUi() {
                         if (openbus::getEnvironment("OPENBUS_TEXTURE_SCALE") == nullptr)
                             preferences.vehicleTextureScale = preset.vehicleTextureScale;
                         preferences.mapTextureScale = preset.mapTextureScale;
-                        if (openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") == nullptr)
+                        if (!sceneryLightLimitOverridden)
                             preferences.sceneryLightLimit = preset.sceneryLightLimit;
                         preferences.directionalShadows = preset.directionalShadows;
                         preferences.directionalShadowQuality = preset.directionalShadowQuality;
@@ -691,19 +690,25 @@ void RenderLoop::drawPauseMenuUi() {
                 "Cascaded shadows from the current sun direction affect map "
                 "geometry and scenery while the sun is above the horizon. Higher "
                 "quality uses sharper maps, a longer range, and smoother filtering.");
-            overridden = beginOverride("OPENBUS_MAP_LIGHT_LIMIT");
+            overridden = beginValidatedOverride(sceneryLightLimitOverridden);
             constexpr std::array<const char*, 8> sceneryLightLimitOptions = {
                 "Unlimited", "64", "128", "256", "512", "1024", "2048", "4096"};
             constexpr std::array<int, 8> sceneryLightLimits = {0,   64,   128,  256,
                                                                512, 1024, 2048, 4096};
+            const int effectiveSceneryLightLimit =
+                sceneryLightLimitOverride_.value_or(preferences.sceneryLightLimit);
             std::string sceneryLightLimitLabel =
-                preferences.sceneryLightLimit == 0 ? "Unlimited"
-                                                   : std::to_string(preferences.sceneryLightLimit);
+                sceneryLightLimitOverride_ == 0
+                    ? "Disabled (environment)"
+                    : effectiveSceneryLightLimit == 0
+                          ? "Unlimited"
+                          : std::to_string(effectiveSceneryLightLimit);
             if (ImGui::BeginCombo("Scenery lights per view", sceneryLightLimitLabel.c_str())) {
                 for (std::size_t index = 0; index < sceneryLightLimits.size(); ++index) {
                     if (ImGui::Selectable(sceneryLightLimitOptions[index],
-                                          preferences.sceneryLightLimit ==
-                                              sceneryLightLimits[index])) {
+                                          effectiveSceneryLightLimit ==
+                                              sceneryLightLimits[index] &&
+                                              sceneryLightLimitOverride_ != 0)) {
                         preferences.sceneryLightLimit = sceneryLightLimits[index];
                     }
                 }
@@ -714,8 +719,9 @@ void RenderLoop::drawPauseMenuUi() {
             ImGui::TextDisabled("Live on save");
             ImGui::TextWrapped("Limits map lights evaluated in each view, prioritizing the "
                                "nearest sources. Lower limits can remove distant lights but "
-                               "substantially reduce GPU work in dense night scenes; 0 is "
-                               "unlimited. The selection is limited to lights affecting the "
+                               "substantially reduce GPU work in dense night scenes. INI value 0 "
+                               "is unlimited; OPENBUS_MAP_LIGHT_LIMIT=0 disables all scenery "
+                               "lights. The selection is limited to lights affecting the "
                                "currently active map tiles.");
 
             ImGui::Separator();
@@ -843,7 +849,7 @@ void RenderLoop::drawPauseMenuUi() {
                     if (openbus::getEnvironment("OPENBUS_FRUSTUM_CULLING") != nullptr)
                         edited.vehicleFrustumCulling =
                             graphicsPreferencesBaseline_.vehicleFrustumCulling;
-                    if (openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT") != nullptr)
+                    if (sceneryLightLimitOverridden)
                         edited.sceneryLightLimit = graphicsPreferencesBaseline_.sceneryLightLimit;
                     diskPreferences.values = openbus::core::mergeGraphicsPreferences(
                         graphicsPreferencesBaseline_, edited, diskPreferences.values);

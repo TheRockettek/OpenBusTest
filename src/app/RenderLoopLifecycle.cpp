@@ -117,6 +117,21 @@ RenderLoop::RenderLoop(int width, int height, const char* title,
         gameLog.Warning("Graphics preferences were not loaded: " + graphicsPreferencesError_);
         activeGraphicsPreferences_ = graphicsPreferences_.values;
     }
+    if (const char* sceneryLightLimit = openbus::getEnvironment("OPENBUS_MAP_LIGHT_LIMIT");
+        sceneryLightLimit != nullptr) {
+        try {
+            sceneryLightLimitOverride_ =
+                openbus::core::parseSceneryLightLimitOverride(sceneryLightLimit);
+            if (*sceneryLightLimitOverride_ == 0) {
+                gameLog.Log("OPENBUS_MAP_LIGHT_LIMIT disables all scenery lights");
+            } else {
+                gameLog.Log("OPENBUS_MAP_LIGHT_LIMIT set to " +
+                            std::to_string(*sceneryLightLimitOverride_));
+            }
+        } catch (const std::exception&) {
+            gameLog.Warning("Invalid OPENBUS_MAP_LIGHT_LIMIT; ignoring the setting");
+        }
+    }
     const char* odometerMode = openbus::getEnvironment("OPENBUS_ODOMETER_MODE");
     vehicleOdometerMode_ = odometerMode ? openbus::app::parseVehicleOdometerMode(odometerMode)
                                         : openbus::app::parseVehicleOdometerMode();

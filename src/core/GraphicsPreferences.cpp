@@ -332,6 +332,19 @@ double parseGraphicsFpsCapOverride(std::string_view value) {
     return rate == 0.0 ? 0.0 : std::clamp(rate, 0.01, 1000.0);
 }
 
+int parseSceneryLightLimitOverride(std::string_view value) {
+    if (value.empty()) {
+        throw std::invalid_argument("Scenery light limit must be an integer from 0 to 16384");
+    }
+    int limit = 0;
+    const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), limit);
+    if (error != std::errc{} || end != value.data() + value.size() || limit < 0 ||
+        limit > 16384) {
+        throw std::invalid_argument("Scenery light limit must be an integer from 0 to 16384");
+    }
+    return limit;
+}
+
 std::filesystem::path graphicsPreferencesPath() {
 #ifdef _WIN32
     std::vector<wchar_t> buffer(512);

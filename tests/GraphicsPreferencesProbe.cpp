@@ -45,6 +45,20 @@ int main() {
             invalidOverride = true;
         }
         require(invalidOverride, "negative FPS override must be rejected");
+        require(parseSceneryLightLimitOverride("0") == 0 &&
+                    parseSceneryLightLimitOverride("64") == 64 &&
+                    parseSceneryLightLimitOverride("16384") == 16384,
+                "scenery-light environment override parsing is incorrect");
+        for (const std::string invalidLimit : {"", "-1", "1.5", "16385", "unlimited"}) {
+            bool invalidSceneryLightLimit = false;
+            try {
+                static_cast<void>(parseSceneryLightLimitOverride(invalidLimit));
+            } catch (const std::invalid_argument&) {
+                invalidSceneryLightLimit = true;
+            }
+            require(invalidSceneryLightLimit,
+                    "invalid scenery-light environment override must be rejected");
+        }
         const auto path = root / "graphics.ini";
         const auto empty = loadGraphicsPreferences(path);
         require(empty.values == GraphicsPreferences{}, "missing INI must use defaults");

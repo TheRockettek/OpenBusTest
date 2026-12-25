@@ -477,6 +477,7 @@ class RenderLoop {
     openbus::core::GraphicsPreferencesFile graphicsPreferences_;
     openbus::core::GraphicsPreferences graphicsPreferencesBaseline_;
     openbus::core::GraphicsPreferences activeGraphicsPreferences_;
+    std::optional<int> sceneryLightLimitOverride_;
     openbus::core::GraphicsPreferences displayPreviewPreviousPreferences_;
     bool displayPreviewPending_ = false;
     double displayPreviewDeadline_ = 0.0;

@@ -476,6 +476,14 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         "map", "RenderLoop::drawDiligentScene.updateMapSceneryResources");
     const auto& sharedVariables = simulationState_.sharedVariables();
     const auto weatherBrightness = sharedVariables.environmentBrightness();
+    const bool disableSceneryLights =
+        sceneryLightLimitOverride_.has_value() && *sceneryLightLimitOverride_ == 0;
+    const std::optional<double> mapLightBrightness =
+        disableSceneryLights ? std::nullopt : weatherBrightness;
+    const std::size_t sceneryLightLimit =
+        sceneryLightLimitOverride_.has_value() && *sceneryLightLimitOverride_ > 0
+            ? static_cast<std::size_t>(*sceneryLightLimitOverride_)
+            : static_cast<std::size_t>(graphicsPreferences_.values.sceneryLightLimit);
     const int dayOfWeek = static_cast<int>(sharedVariables.get("dayofweek"));
     const auto& roadWeather = sharedVariables.roadWeather();
     const openbus::rendering::DiligentMapWeather mapWeather{
@@ -826,8 +834,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 cameraPosition[2] - groundHeight, simulation.simulationTime()));
             if (mapRenderer_ != nullptr) {
                 openbus::app::uploadDiligentMapLightsForEnvironment(
-                    renderer, *mapRenderer_, view, cameraPosition, weatherBrightness,
-                    static_cast<std::size_t>(graphicsPreferences_.values.sceneryLightLimit));
+                    renderer, *mapRenderer_, view, cameraPosition, mapLightBrightness,
+                    sceneryLightLimit);
             }
             std::vector<LightDebugSource> lightDebugSources;
             if (lightSourceDebugOverlay_ && mapRenderer_ != nullptr) {
@@ -2210,9 +2218,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         openbus::app::uploadDiligentMapLightsInViewForEnvironment(
                                             reflectionMeshes, reflectionContext, *mapRenderer_,
                                             reflectionView, reflectionCameraPosition,
-                                            weatherBrightness,
-                                            static_cast<std::size_t>(
-                                                graphicsPreferences_.values.sceneryLightLimit)));
+                                            mapLightBrightness, sceneryLightLimit));
                                 }
                                 const Matrix4 reflectionViewProjection =
                                     openbus::rendering::multiplyMatrix4(reflectionProjection,
