@@ -2,7 +2,7 @@
 
 #include "core/ThreadAffinity.h"
 #include "map/MapCoordinates.h"
-#include "map/MapRoadGeometry.h"
+#include "map/geometry/MapRoadGeometry.h"
 #include "map/MapTileWindow.h"
 #include "render/diligent/DiligentMapTileAsset.h"
 

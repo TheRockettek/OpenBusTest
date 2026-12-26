@@ -1,5 +1,5 @@
 #include "map/MapConfigLoader.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 #include "ProbeTempDirectory.h"
 
 #include <algorithm>

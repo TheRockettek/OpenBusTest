@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/CameraMath.h"
+#include "render/camera/CameraMath.h"
 
 #include <array>
 #include <filesystem>

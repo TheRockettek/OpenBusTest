@@ -1,5 +1,5 @@
-#include "map/MapBakeManifest.h"
-#include "map/MapBakeArchive.h"
+#include "map/baking/MapBakeManifest.h"
+#include "map/baking/MapBakeArchive.h"
 #include "ProbeTempDirectory.h"
 
 #include <algorithm>

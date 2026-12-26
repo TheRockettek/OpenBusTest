@@ -2,7 +2,7 @@
 
 #include "assets/XLoader.h"
 #include "render/diligent/DiligentRenderUtils.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/Buffer.h>

@@ -1,9 +1,9 @@
 #include "DiligentTextureDetailLodBiasRendering.h"
 #include "DiligentColorPresent.h"
 
-#include "app/DiligentCameraBridge.h"
-#include "app/DiligentFrameRenderer.h"
-#include "app/DiligentWindowBridge.h"
+#include "app/camera/DiligentCameraBridge.h"
+#include "app/render/DiligentFrameRenderer.h"
+#include "app/window/DiligentWindowBridge.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentVulkanFrame.h"
 

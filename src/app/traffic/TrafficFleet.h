@@ -2,7 +2,7 @@
 
 #include "app/traffic/ScheduledBusState.h"
 #include "app/traffic/TrafficPresentation.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 
 #include <array>
 #include <cstddef>

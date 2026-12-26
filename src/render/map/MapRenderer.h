@@ -3,12 +3,12 @@
 #include "assets/TextureLoader.h"
 #include "config/TextureAddressMode.h"
 #include "map/MapConfigLoader.h"
-#include "map/MapSplineProfile.h"
-#include "map/MapTrafficRuntime.h"
-#include "render/HumanMeshGeometry.h"
-#include "render/HumanSkinning.h"
+#include "map/geometry/MapSplineProfile.h"
+#include "map/traffic/MapTrafficRuntime.h"
+#include "render/human/HumanMeshGeometry.h"
+#include "render/human/HumanSkinning.h"
 #include "render/MapLighting.h"
-#include "render/MotionData.h"
+#include "render/motion/MotionData.h"
 
 #include <array>
 #include <cstddef>

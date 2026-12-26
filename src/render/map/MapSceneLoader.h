@@ -8,8 +8,8 @@
 #include "render/map/SharedMapTextureImages.h"
 #include "render/AssetRequestManager.h"
 #include "config/SceneryObjectConfigLoader.h"
-#include "map/MapRoadGeometry.h"
-#include "map/MapSceneryGeometry.h"
+#include "map/geometry/MapRoadGeometry.h"
+#include "map/geometry/MapSceneryGeometry.h"
 
 #include <atomic>
 #include <exception>

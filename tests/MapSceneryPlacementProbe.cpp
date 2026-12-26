@@ -1,4 +1,4 @@
-#include "map/MapSceneryPlacement.h"
+#include "map/geometry/MapSceneryPlacement.h"
 
 #include <algorithm>
 #include <cmath>

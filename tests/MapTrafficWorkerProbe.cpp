@@ -1,4 +1,4 @@
-#include "app/MapTrafficWorker.h"
+#include "app/traffic/MapTrafficWorker.h"
 #include "app/traffic/TrafficFleet.h"
 #include "map/MapTileWindow.h"
 

@@ -1,6 +1,6 @@
 #include "render/diligent/DiligentMapLighting.h"
 
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,7 +1,7 @@
 #pragma once
 
-#include "map/MapTrafficRuntime.h"
-#include "map/MapSplineGeometry.h"
+#include "map/traffic/MapTrafficRuntime.h"
+#include "map/geometry/MapSplineGeometry.h"
 #include "app/traffic/ScheduledBusState.h"
 #include "app/traffic/PlayerTripPolicy.h"
 #include "app/traffic/PassengerNetwork.h"
@@ -11,7 +11,7 @@
 #include "app/traffic/PlayerTimetableController.h"
 #include "app/vehicle/PassengerState.h"
 #include "app/vehicle/PassengerRequestVariables.h"
-#include "app/PassengerCoinGeometry.h"
+#include "app/traffic/PassengerCoinGeometry.h"
 
 #include <algorithm>
 #include <array>

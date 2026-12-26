@@ -1,6 +1,6 @@
-#include "render/DirectionalShadowCamera.h"
+#include "render/camera/DirectionalShadowCamera.h"
 
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <algorithm>
 #include <array>

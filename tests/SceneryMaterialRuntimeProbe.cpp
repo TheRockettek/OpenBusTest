@@ -1,5 +1,5 @@
 #include "core/Variables.h"
-#include "map/SceneryMaterialRuntime.h"
+#include "map/materials/SceneryMaterialRuntime.h"
 
 #include <iostream>
 #include <memory>

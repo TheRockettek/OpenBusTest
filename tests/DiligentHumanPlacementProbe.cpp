@@ -1,7 +1,7 @@
 #include "app/traffic/PassengerApproach.h"
-#include "app/DiligentFrameRenderer.h"
-#include "app/DiligentHumanBridge.h"
-#include "app/DiligentWindowBridge.h"
+#include "app/render/DiligentFrameRenderer.h"
+#include "app/human/DiligentHumanBridge.h"
+#include "app/window/DiligentWindowBridge.h"
 
 #include <GLFW/glfw3.h>
 

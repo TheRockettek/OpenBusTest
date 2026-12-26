@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/TemporalUpscaling.h"
+#include "render/motion/TemporalUpscaling.h"
 
 #include <Graphics/GraphicsEngine/interface/GraphicsTypes.h>
 

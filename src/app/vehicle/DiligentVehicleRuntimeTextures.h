@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app/DiligentScriptTexture.h"
+#include "app/scripting/DiligentScriptTexture.h"
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 
 #include <map>

@@ -1,4 +1,4 @@
-#include "app/DiligentMapBridge.h"
+#include "app/map/DiligentMapBridge.h"
 #include "render/diligent/DiligentHiZOcclusion.h"
 
 #include <array>

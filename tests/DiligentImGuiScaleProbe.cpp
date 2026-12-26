@@ -1,5 +1,5 @@
-#include "app/DiligentImGuiLayer.h"
-#include "app/DiligentWindowBridge.h"
+#include "app/render/DiligentImGuiLayer.h"
+#include "app/window/DiligentWindowBridge.h"
 #include "app/ImGuiScale.h"
 #include "core/UiScale.h"
 #include "render/diligent/DiligentVulkanFrame.h"

@@ -1,5 +1,5 @@
-#include "map/MapRoadRenderGeometry.h"
-#include "map/MapSurfaceGeometry.h"
+#include "map/geometry/MapRoadRenderGeometry.h"
+#include "map/geometry/MapSurfaceGeometry.h"
 
 #include <cmath>
 #include <iostream>

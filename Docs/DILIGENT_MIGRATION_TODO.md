@@ -174,7 +174,7 @@ neighboring files.
 
 - [x] Create the production game window without an OpenGL context and initialize the
   `DiligentFrameRenderer` against its native window unconditionally
-  (`src/app/RenderLoop.h`, `src/app/RenderLoop.cpp`).
+  (`src/app/runtime/RenderLoop.h`, `src/app/runtime/RenderLoop.cpp`).
 - [x] Route drawable resize, zero-size suspension/restoration, VSync, idle waits, and shutdown
   through the shared presenter and Diligent host; invalidate motion history after discontinuities.
 - [x] Route production scene submission exclusively through the transactional Diligent frame,

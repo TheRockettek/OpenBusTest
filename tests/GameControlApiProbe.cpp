@@ -1,4 +1,4 @@
-#include "app/GameControlApi.h"
+#include "app/control/GameControlApi.h"
 
 #include <httplib.h>
 #include <nlohmann/json.hpp>

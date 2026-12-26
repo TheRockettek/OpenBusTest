@@ -1,6 +1,6 @@
 #pragma once
 
-#include "map/SceneryMaterialRuntime.h"
+#include "map/materials/SceneryMaterialRuntime.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/map/PreparedMapScenery.h"
 

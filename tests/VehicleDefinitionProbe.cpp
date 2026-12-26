@@ -1,7 +1,7 @@
 #include "app/vehicle/VehicleDefinition.h"
 #include "core/Logger.h"
-#include "map/MapTrafficRuntime.h"
-#include "render/MatrixMath.h"
+#include "map/traffic/MapTrafficRuntime.h"
+#include "render/math/MatrixMath.h"
 #include "ProbeTempDirectory.h"
 
 #include <cmath>

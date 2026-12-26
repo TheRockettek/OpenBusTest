@@ -2,7 +2,7 @@
 
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
-#include "map/MapSceneryPlacement.h"
+#include "map/geometry/MapSceneryPlacement.h"
 #include "render/diligent/DiligentTexture2D.h"
 
 #include <algorithm>

@@ -1,8 +1,8 @@
 #pragma once
 
 #include "assets/TextureLoader.h"
-#include "map/MapRoadRenderGeometry.h"
-#include "map/MapSurfaceGeometry.h"
+#include "map/geometry/MapRoadRenderGeometry.h"
+#include "map/geometry/MapSurfaceGeometry.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/map/TreeSeason.h"
 

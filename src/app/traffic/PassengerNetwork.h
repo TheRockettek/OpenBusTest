@@ -2,7 +2,7 @@
 
 #include "app/traffic/PassengerStops.h"
 #include "map/MapConfigLoader.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 
 #include <array>
 #include <cstddef>

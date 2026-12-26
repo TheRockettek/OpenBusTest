@@ -1,7 +1,7 @@
 #pragma once
 
-#include "map/MapAssetValidation.h"
-#include "map/MapBakeManifest.h"
+#include "map/validation/MapAssetValidation.h"
+#include "map/baking/MapBakeManifest.h"
 #include "map/MapCarparkList.h"
 #include "map/MapConfigLoader.h"
 #include "assets/ObjLoader.h"

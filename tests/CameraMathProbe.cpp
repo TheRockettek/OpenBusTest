@@ -1,6 +1,6 @@
-#include "app/DiligentCameraBridge.h"
-#include "render/CameraMath.h"
-#include "render/MatrixMath.h"
+#include "app/camera/DiligentCameraBridge.h"
+#include "render/camera/CameraMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <algorithm>
 #include <array>

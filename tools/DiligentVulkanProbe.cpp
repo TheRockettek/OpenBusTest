@@ -30,7 +30,7 @@
 #include <Graphics/GraphicsEngineVulkan/interface/TextureVk.h>
 #include <imgui.h>
 
-#include "app/DiligentImGuiLayer.h"
+#include "app/render/DiligentImGuiLayer.h"
 #include "render/diligent/DiligentVulkanFrame.h"
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/diligent/DiligentMapTileAsset.h"
@@ -58,7 +58,7 @@
 #include <string_view>
 #include <thread>
 
-#include "app/DiligentWindowBridge.h"
+#include "app/window/DiligentWindowBridge.h"
 
 namespace {
 

@@ -3,7 +3,7 @@
 #include "core/PerfTrace.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/MapLighting.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "render/map/SharedMapTextureImages.h"
 
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>

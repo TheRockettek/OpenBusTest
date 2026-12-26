@@ -877,7 +877,11 @@ std::string busOverrideCameraId(const VehicleCamera& camera, std::size_t cameraI
             ++ordinal;
         }
     }
-    return std::string(kind == nullptr ? "camera" : kind) + ":" + std::to_string(ordinal);
+    std::string id;
+    id.append(kind == nullptr ? "camera" : kind);
+    id.push_back(':');
+    id.append(std::to_string(ordinal));
+    return id;
 }
 
 std::string busOverrideLightId(std::string_view kind, std::size_t index) {

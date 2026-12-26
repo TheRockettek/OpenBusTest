@@ -1,5 +1,5 @@
-#include "render/HumanGait.h"
-#include "render/HumanRig.h"
+#include "render/human/HumanGait.h"
+#include "render/human/HumanRig.h"
 
 #include <array>
 #include <cassert>

@@ -47,7 +47,7 @@ add_executable(OpenBusRenderBenchmarkStatsProbe RenderBenchmarkStatsProbe.cpp)
 target_include_directories(OpenBusRenderBenchmarkStatsProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 add_test(NAME OpenBusRenderBenchmarkStatsProbe COMMAND OpenBusRenderBenchmarkStatsProbe)
 openbus_add_probe(OpenBusFrameTimingProbe FrameTimingProbe.cpp LIBS openbus_core)
-target_sources(OpenBusFrameTimingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/FrameTiming.cpp")
+target_sources(OpenBusFrameTimingProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/runtime/FrameTiming.cpp")
 openbus_add_probe(OpenBusAtomicFileProbe AtomicFileProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusVehicleGeometryCacheProbe VehicleGeometryCacheProbe.cpp
     LIBS openbus_assets openbus_core)
@@ -262,11 +262,11 @@ openbus_add_probe(OpenBusMapCollisionBuilderProbe MapCollisionBuilderProbe.cpp L
 openbus_add_probe(OpenBusMapRoadCollisionSourceIndexProbe MapRoadCollisionSourceIndexProbe.cpp
     LIBS openbus_map)
 target_sources(OpenBusMapRoadCollisionSourceIndexProbe PRIVATE
-    "${OPENBUS_SOURCE_ROOT}/map/MapRoadCollisionSourceIndex.cpp")
+    "${OPENBUS_SOURCE_ROOT}/map/collision/MapRoadCollisionSourceIndex.cpp")
 openbus_add_probe(OpenBusMapCollisionStreamerProbe MapCollisionStreamerProbe.cpp
     LIBS openbus_map)
 target_sources(OpenBusMapCollisionStreamerProbe PRIVATE
-    "${OPENBUS_SOURCE_ROOT}/map/MapCollisionStreamer.cpp")
+    "${OPENBUS_SOURCE_ROOT}/map/collision/MapCollisionStreamer.cpp")
 target_compile_definitions(OpenBusMapCollisionStreamerProbe PRIVATE
     OPENBUS_COLLISION_STREAMER_PROBE_HOOKS)
 set_tests_properties(OpenBusMapCollisionStreamerProbe PROPERTIES TIMEOUT 30)
@@ -323,18 +323,18 @@ openbus_add_probe(OpenBusArticulatedTrafficPlacementProbe ArticulatedTrafficPlac
 openbus_add_probe(OpenBusArticulatedTrafficFootprintProbe ArticulatedTrafficFootprintProbe.cpp
     LIBS openbus_map)
 add_executable(OpenBusMapTrafficWorkerProbe MapTrafficWorkerProbe.cpp
-    "${OPENBUS_SOURCE_ROOT}/app/MapTrafficWorker.cpp")
+    "${OPENBUS_SOURCE_ROOT}/app/traffic/MapTrafficWorker.cpp")
 target_include_directories(OpenBusMapTrafficWorkerProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 target_link_libraries(OpenBusMapTrafficWorkerProbe PRIVATE openbus_map)
 add_test(NAME OpenBusMapTrafficWorkerProbe COMMAND OpenBusMapTrafficWorkerProbe)
 add_executable(OpenBusMapTrafficWorkerReplayProbe MapTrafficWorkerReplayProbe.cpp
-    "${OPENBUS_SOURCE_ROOT}/app/MapTrafficWorker.cpp")
+    "${OPENBUS_SOURCE_ROOT}/app/traffic/MapTrafficWorker.cpp")
 target_include_directories(OpenBusMapTrafficWorkerReplayProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 target_link_libraries(OpenBusMapTrafficWorkerReplayProbe PRIVATE openbus_map)
 add_test(NAME OpenBusMapTrafficWorkerReplayProbe COMMAND OpenBusMapTrafficWorkerReplayProbe)
 set_tests_properties(OpenBusMapTrafficWorkerReplayProbe PROPERTIES TIMEOUT 10)
 add_executable(OpenBusMapTrafficWorkerLifecycleProbe MapTrafficWorkerLifecycleProbe.cpp
-    "${OPENBUS_SOURCE_ROOT}/app/MapTrafficWorker.cpp")
+    "${OPENBUS_SOURCE_ROOT}/app/traffic/MapTrafficWorker.cpp")
 target_include_directories(OpenBusMapTrafficWorkerLifecycleProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 target_link_libraries(OpenBusMapTrafficWorkerLifecycleProbe PRIVATE openbus_map)
 add_test(NAME OpenBusMapTrafficWorkerLifecycleProbe
@@ -407,14 +407,14 @@ target_link_libraries(OpenBusMapPlacementLabelProbe PRIVATE openbus_map)
 # Render (header-only probes need only the include root)
 openbus_add_probe(OpenBusCustomWeatherUiProbe CustomWeatherUiProbe.cpp
     LIBS openbus_imgui_core openbus_core)
-target_sources(OpenBusCustomWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/CustomWeatherUi.cpp")
+target_sources(OpenBusCustomWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/weather/CustomWeatherUi.cpp")
 target_include_directories(OpenBusCustomWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusSurfaceWeatherUiProbe SurfaceWeatherUiProbe.cpp
     LIBS openbus_imgui_core openbus_core openbus_physics)
-target_sources(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/CustomWeatherUi.cpp")
+target_sources(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/weather/CustomWeatherUi.cpp")
 target_include_directories(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbus_core openbus_imgui_core)
-target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/MetarStationUi.cpp")
+target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/weather/MetarStationUi.cpp")
 target_include_directories(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp
     LIBS openbus_camera openbus_human_geometry)

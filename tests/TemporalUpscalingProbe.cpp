@@ -1,4 +1,4 @@
-#include "render/TemporalUpscaling.h"
+#include "render/motion/TemporalUpscaling.h"
 
 #include <cmath>
 #include <iostream>

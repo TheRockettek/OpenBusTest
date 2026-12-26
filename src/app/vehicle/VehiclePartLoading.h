@@ -2,7 +2,7 @@
 
 #include "assets/ObjLoader.h"
 #include "config/ModelConfigTypes.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <array>
 

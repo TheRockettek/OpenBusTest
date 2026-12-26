@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/MotionData.h"
+#include "render/motion/MotionData.h"
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentMultisampling.h"

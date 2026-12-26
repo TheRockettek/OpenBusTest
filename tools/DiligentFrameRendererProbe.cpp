@@ -27,14 +27,14 @@
 #include <Graphics/GraphicsEngine/interface/Texture.h>
 #include <Graphics/GraphicsEngine/interface/TextureView.h>
 
-#include "app/DiligentFrameRenderer.h"
-#include "app/DiligentCameraBridge.h"
-#include "app/DiligentGraphicsPreferences.h"
-#include "app/DiligentHumanBridge.h"
-#include "app/DiligentMapBridge.h"
-#include "app/PassengerCoinGeometry.h"
-#include "app/DiligentSceneEnvironmentBridge.h"
-#include "app/DiligentWindowBridge.h"
+#include "app/render/DiligentFrameRenderer.h"
+#include "app/camera/DiligentCameraBridge.h"
+#include "app/window/DiligentGraphicsPreferences.h"
+#include "app/human/DiligentHumanBridge.h"
+#include "app/map/DiligentMapBridge.h"
+#include "app/traffic/PassengerCoinGeometry.h"
+#include "app/weather/DiligentSceneEnvironmentBridge.h"
+#include "app/window/DiligentWindowBridge.h"
 #include "app/traffic/PassengerMotionKeys.h"
 #include "app/vehicle/DiligentVehicleBridge.h"
 #include "app/vehicle/DiligentVehicleSceneBridge.h"
@@ -43,9 +43,9 @@
 #include "core/Variables.h"
 #include "core/Viewpoint.h"
 #include "map/MapConfigLoader.h"
-#include "map/MapRoadGeometry.h"
+#include "map/geometry/MapRoadGeometry.h"
 #include "render/AssetRequestManager.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "render/map/MapRenderer.h"
 #include "render/diligent/DiligentHumanAsset.h"
 #include "render/diligent/DiligentMapLighting.h"
@@ -57,7 +57,7 @@
 #include "render/diligent/DiligentTexture2DArray.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentVehicleAsset.h"
-#include "render/SpotlightShadowCamera.h"
+#include "render/camera/SpotlightShadowCamera.h"
 #include "scripting/ScriptRuntime.h"
 
 #include <algorithm>

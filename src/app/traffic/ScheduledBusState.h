@@ -1,7 +1,7 @@
 #pragma once
 
 #include "map/MapConfigLoader.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 #include "app/traffic/PassengerStops.h"
 
 #include <algorithm>

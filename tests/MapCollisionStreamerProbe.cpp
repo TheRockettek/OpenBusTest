@@ -1,6 +1,6 @@
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
-#include "map/MapCollisionStreamer.h"
+#include "map/collision/MapCollisionStreamer.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "ProbeTempDirectory.h"

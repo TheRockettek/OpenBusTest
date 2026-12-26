@@ -3,6 +3,7 @@
 #include "map/MapConfigLoader.h"
 
 #include <cstddef>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -28,37 +29,16 @@ int checkedIndexToInt(std::size_t index, std::string_view description);
 bool parseReal(const std::string& value, double& result);
 std::uint32_t readU32(const std::vector<unsigned char>& bytes, std::size_t offset);
 std::string lowerAscii(std::string value);
-std::string canonicalAiRoadGroupName(std::string name);
-bool isLegacySupportedRoadAiGroup(std::string_view name);
-bool isSupportedRoadAiGroup(std::string_view name);
-bool isSectionHeaderLine(const std::string& value);
-bool isIgnoredAiListLine(const std::string& value);
-bool hasExtension(const std::string& assetPath, std::string_view extension);
-
-struct TimetableSource {
-    std::filesystem::path directory;
-    std::vector<std::string> deactivatedLines;
-};
-
-std::optional<std::string> parseAiVehicleAssetPath(const std::string& sourceLine,
-                                                   bool allowOvh = true);
-std::optional<std::string> parseAiTrainAssetPath(const std::string& sourceLine);
-std::optional<int> parseAiBusTypeSection(const std::string& section);
-MapAiVehicleGroup parseAiVehicleGroupSection(const std::vector<std::string>& lines,
-                                             std::size_t& cursor,
-                                             std::vector<std::string>* trainAssetPaths = nullptr);
-void parseAiListFile(const std::filesystem::path& path, MapAiTrafficData& aiTraffic);
-void parseUnscheduledVehicleGroups(const std::filesystem::path& path, MapAiTrafficData& aiTraffic);
-void parseUnscheduledTrafficDensities(const std::filesystem::path& path,
-                                      MapAiTrafficData& aiTraffic,
-                                      ConfigurationDiagnostics& diagnostics);
-void parseMapAiTrafficHolidays(const std::filesystem::path& path, MapAiTrafficData& aiTraffic,
-                               ConfigurationDiagnostics& diagnostics);
-void parseAiTimetableRoutes(const std::vector<TimetableSource>& sources,
-                            MapAiTrafficData& aiTraffic, ConfigurationDiagnostics& diagnostics);
 MapHumanModelList parseHumanModelListFile(const std::filesystem::path& path);
-void parseDriverListFile(const std::filesystem::path& path, MapAiTrafficData& aiTraffic);
-void parseHumanListFile(const std::filesystem::path& path, MapAiTrafficData& aiTraffic);
+std::chrono::year_month_day parseChronoDate(std::string_view value,
+                                            const std::filesystem::path& configPath);
+void recordMapEnvironmentStartDate(MapDefinition& definition, const std::string& value,
+                                   const std::filesystem::path& configPath, std::size_t line);
+void loadMapEnvironmentConfigFile(MapDefinition& definition,
+                                  const std::filesystem::path& configPath);
+MapGroundTextureSidecarsByTile discoverGroundTextureSidecars(
+    const std::filesystem::path& mapDirectory, std::error_code* discoveryError = nullptr,
+    std::vector<MapGroundTextureSidecarIssue>* nonRegularSidecars = nullptr);
 
 } // namespace openbus::map::detail
 

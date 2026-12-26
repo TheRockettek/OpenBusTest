@@ -1,7 +1,7 @@
 #include "app/traffic/RenderLoopRailTrafficInternal.h"
 #include "config/VehicleConfigLoader.h"
 #include "map/MapConfigLoader.h"
-#include "map/MapRailConsistRuntime.h"
+#include "map/traffic/MapRailConsistRuntime.h"
 #include "ProbeTempDirectory.h"
 
 #include <array>

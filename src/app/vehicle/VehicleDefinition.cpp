@@ -4,7 +4,7 @@
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
 #include "core/Variables.h"
-#include "render/CameraMath.h"
+#include "render/camera/CameraMath.h"
 
 #include <algorithm>
 #include <cctype>

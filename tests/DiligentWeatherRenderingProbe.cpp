@@ -1,5 +1,5 @@
-#include "app/DiligentWindowBridge.h"
-#include "render/CameraMath.h"
+#include "app/window/DiligentWindowBridge.h"
+#include "render/camera/CameraMath.h"
 #include "render/diligent/DiligentVulkanFrame.h"
 #include "render/diligent/DiligentWeatherClouds.h"
 #include "render/diligent/DiligentWeatherPrecipitation.h"

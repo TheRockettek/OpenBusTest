@@ -76,7 +76,7 @@ These are compatibility limitations, not renderer safety defects.
 
 ### P1. High: Collision preparation is asynchronous, but ODE publication remains synchronous
 
-**Locations:** `src/map/MapCollisionStreamer.cpp:51–89`; `src/map/MapCollisionBuilder.cpp`
+**Locations:** `src/map/collision/MapCollisionStreamer.cpp:51–89`; `src/map/collision/MapCollisionBuilder.cpp`
 (`buildMapRoadCollisionImpl`, `readSceneryCollisionMeshes`); `src/app/main.cpp`
 (streamer updates between physics and drawing in both loops).
 
@@ -208,7 +208,7 @@ cost.
 
 ### P5. Medium: Rendered scenery and collision use different placement semantics
 
-**Locations:** `src/map/MapCollisionBuilder.cpp` (`tile.sceneryObjects` loop,
+**Locations:** `src/map/collision/MapCollisionBuilder.cpp` (`tile.sceneryObjects` loop,
 `transformSceneryVertex`); `src/render/map/MapSceneTiles.cpp`
 (`resolveMapSceneryPlacement`, `applyTerrainAlignment`, attached-object and spline-attachment
 loops).
@@ -231,7 +231,7 @@ and collision world vertices, plus contact tests where support is promised.
 
 ### M1. Medium: Runtime orchestration still lacks isolated scene seams
 
-**Locations:** `src/app/RenderLoop*.cpp`, `src/app/vehicle/Vehicle*.cpp`,
+**Locations:** `src/app/runtime/RenderLoop*.cpp`, `src/app/vehicle/Vehicle*.cpp`,
 `src/render/map/MapRenderer*.cpp`, and `src/render/map/MapScene*.cpp`.
 
 The former monolithic translation units have been split across render-loop, vehicle, and map
@@ -266,14 +266,14 @@ review did not modify or validate those changes.
 
 ### R1. High: Application entry point still owns too many startup and runtime workflows
 
-**Location:** `src/app/main.cpp:770` (`main`), through the rest of the file.
+**Location:** `src/app/main.cpp:133` (`main`), through the rest of the file.
 
-The translation unit is 3,323 lines, with `main` beginning at line 770 and spanning most of
-the file. It handles option/environment parsing, asset and map startup, renderer setup,
-simulation creation, benchmark/capture modes, the main loop, and shutdown/error paths. The
+The translation unit is about 2,750 lines, with `main` beginning at line 133 and spanning most of
+the file. It handles option/environment parsing, asset and map startup, renderer setup, simulation
+creation, benchmark/capture modes, the main loop, and shutdown/error paths. The
 size makes it difficult to reason about lifecycle ordering and to test individual flows without
 starting the full application. Several helper functions near the top of the file also describe
-reusable configuration parsing rather than entry-point policy.
+reusable placement and benchmark formatting rather than entry-point policy.
 
 **Recommendation:** Extract small value types and pure parsing functions for startup options,
 then move setup and mode-specific workflows behind named functions or an application/bootstrap
@@ -283,7 +283,7 @@ avoid moving the whole function in one pass.
 
 ### R2. High: Scene update and drawing remain bundled across unrelated responsibilities
 
-**Location:** `src/app/RenderLoopScene.cpp:104` and `:244`.
+**Location:** `src/app/runtime/RenderLoopScene.cpp:104` and `:244`.
 
 The file is 2,611 lines. `drawDiligentScene` spans scene asset preparation, frame timing,
 lighting and shadow scheduling, mouse interaction, map scenery updates, vehicle/human/passenger
@@ -299,39 +299,42 @@ explicit; do not split solely by line count.
 
 ### R3. Medium: Map traffic runtime files aggregate multiple domain stages
 
-**Locations:** `src/map/MapTrafficDrivingRuntime.cpp` (3,857 lines),
-`src/map/MapTrafficRouteRuntime.cpp` (3,151 lines), and
-`src/map/MapTrafficRuntime.h`.
+**Locations:** `src/map/traffic/driving/MapTrafficDrivingRuntime.cpp` (about 3,000 lines),
+`src/map/traffic/MapTrafficRouteRuntime.cpp` (about 300 lines), and
+`src/map/traffic/MapTrafficRuntime.h`.
 
 The traffic implementation has already been divided from the original map runtime, but the
-remaining files still cover several stages. Route runtime includes route construction and
-sampling, lane-network indexing, timetable matching, passenger journeys, and spawn-lane
-selection. Driving runtime includes actor placement, footprint/collision checks, braking and
-speed decisions, crossing/junction reservation, and step updates. The public header also
-exposes a large set of actor, route, lane, and passenger types together. That breadth increases
-compile coupling and makes it harder to identify which invariants each stage owns.
+remaining files still cover several stages. Articulated footprints, clearance, and route sample
+checks and route sampling now live under `src/map/traffic/geometry/`, signal approach/control
+logic lives under `src/map/traffic/signals/`, passenger journeys and placement live under
+`src/map/traffic/passengers/`, path rules live under `src/map/traffic/rules/`, and timetable
+matching and schedule allocation live under `src/map/traffic/timetable/`. Route and lane network
+indexing now live under `src/map/traffic/network/`; lane timetable lookup and spawn selection have
+moved into their own folders, and the route runtime is down to about 300 lines. Obstacle movement,
+entry policy, and speed policy have also moved under `src/map/traffic/driving/`. The central
+driving update still coordinates braking, following, crossing/junction reservation, and movement. The public
+header also exposes a large set of actor, route, lane, and passenger types together. That breadth
+increases compile coupling and makes it harder to identify which invariants each stage owns.
 
-**Recommendation:** Group code by stable domain boundary: route geometry and sampling, lane
-network/timetable resolution, spawn selection, and driving/reservation simulation. Keep shared
-records in the public header only when callers need them; put stage-specific state and helpers in
-private headers or implementation types. Add explicit ownership of route/lane invariants before
-moving code so behavior and probe coverage remain easy to compare.
+**Recommendation:** Continue separating the driving update’s internal stages where they can take
+narrow inputs and return explicit decisions. Keep shared records in the public header only when
+callers need them; put stage-specific state and helpers in private headers or implementation types.
 
 ### R4. Medium: Asset validation still centralizes unrelated validation pipelines
 
-**Location:** `src/map/MapAssetValidation.cpp` (3,010 lines), alongside the existing
+**Location:** `src/map/validation/MapAssetValidation.cpp` (about 1,020 lines), alongside the existing
 `MapAssetValidation*` translation units.
 
-Validation for vehicles, models, scenery, tile sidecars, timetable/chrono data, and directory
-classification still converges in a large implementation file. The function inventory shows
-separate workflows with different source graphs and diagnostic rules. This makes local changes
-to one asset category harder to review and encourages shared helper growth in the central file.
+Model/material/mesh validation is under `validation/models/`; scenery, human, vehicle, train,
+spline, timetable, tile-placement, tile-sidecar, and inventory validators now have separate source
+files in the matching `validation/` subfolders. Shared diagnostic helpers live in the validation support
+translation unit. The remaining main file coordinates base tile placement and Chrono scenario discovery, where
+caches, cancellation, and placement state are shared across stages. Chrono tile and combination
+checks now live in `validation/chrono/MapAssetValidationChrono.cpp`; the base map and scenario
+discovery orchestration remain in the main file.
 
-**Recommendation:** Split orchestration from category validators. Give each category a small
-validator that accepts a shared report/context and returns diagnostics or references to files it
-consumed. Keep deduplication, cancellation, and report finalization in one coordinating layer.
-Add or retain fixture probes per category and preserve stable diagnostic ordering where users
-or scripts rely on it.
+**Recommendation:** Continue reducing the coordinator through explicit context objects for shared
+caches and cancellation. Preserve stable diagnostic ordering where users or scripts rely on it.
 
 ### R5. Medium: Embedded shader and pipeline definitions make renderer edits costly to navigate
 
@@ -365,6 +368,38 @@ a probe deliberately compiles a production source with test hooks or different d
 Where feasible, prefer linking the production module and injecting behavior through narrow test
 interfaces over recompiling individual implementation files.
 
+### R7. Medium: The general map loader still owns separate map configuration domains
+
+**Location:** `src/map/MapConfigLoader.cpp` (about 1,000 lines).
+
+The general map loader still parses global map metadata, human and train lists, and map tiles. Chrono
+configuration and application now live in `src/map/chrono/MapChronoConfigLoader.cpp`; ticket-pack and
+currency definitions live in `src/map/tickets/MapTicketCurrencyLoader.cpp`.
+Environment parsing lives in `src/map/environment/MapEnvironmentConfig.cpp`; ground texture tiling and
+sidecar discovery live in `src/map/ground/MapGroundTextureConfig.cpp`; traffic density interpolation
+and population scaling live in `src/map/traffic/config/MapTrafficDensity.cpp`. The remaining parsers
+share text and diagnostic helpers and still warrant further boundary work.
+
+**Recommendation:** Move cohesive configuration readers behind domain-owned source files and a
+small shared parsing interface. Keep the shared text decoding and primitive parsing helpers in an
+internal module, and preserve diagnostics and section ordering during extraction.
+
+### R8. Medium: Collision preparation still spans scenery, road, and spline responsibilities
+
+**Locations:** `src/map/collision/MapCollisionBuilder.cpp` (about 600 lines) and
+`src/map/collision/scenery/MapSceneryCollisionIndex.cpp` (about 1,440 lines).
+
+Scenery asset parsing, placement projection, collision indexing, and clipping now live in
+`map/collision/scenery/MapSceneryCollisionIndex.cpp`. Road-profile and spline-strip tile mesh
+construction remains in `MapCollisionBuilder.cpp`, with pole collision fitting in
+`map/collision/poles/MapPoleCollisionBuilder.cpp` and road connection metadata loading in
+`map/collision/road/MapRoadConnectionIndex.cpp`. The road builder consumes the scenery index through
+a private tile-assembly interface.
+
+**Recommendation:** Continue narrowing the tile-assembly interface and move remaining surface-map
+resolution helpers into the road collision domain. Keep the vertex budget and surface material
+propagation owned by road mesh construction.
+
 ### Cross-cutting improvement: Make ownership and cache lifetime contracts discoverable
 
 Several modules combine worker futures, shared cached assets, renderer-owned GPU resources, and
@@ -373,4 +408,7 @@ boundaries and name cache lifetime/invalidation policy in the owning type. This 
 existing cache and streaming recommendations above and helps prevent future refactors from
 moving publication or destruction onto the wrong thread.
 
-This follow-up review was read-only with respect to source code. No tests or builds were run.
+This follow-up moved map environment, ground, traffic-density, Chrono, ticket, and currency code; split tile and
+Chrono validation; and moved script scheduling and passenger runtime into app domains. Pole collision,
+road connection loading, and scenery collision indexing now have their own map collision sources. No
+tests or builds were run.

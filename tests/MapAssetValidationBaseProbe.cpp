@@ -1,5 +1,5 @@
 #include "MapAssetValidationProbeSupport.h"
-#include "map/MapCollisionBuilder.h"
+#include "map/collision/MapCollisionBuilder.h"
 
 #include <string_view>
 

@@ -8,7 +8,7 @@
 // animations, scripts and sound. Internal to the app module; implementations
 // are split across app/vehicle/Vehicle*.cpp by concern.
 
-#include "app/RenderLoop.h"
+#include "app/runtime/RenderLoop.h"
 #include "app/vehicle/PassengerState.h"
 #include "app/vehicle/VehicleMaterialSelection.h"
 #include "app/vehicle/VehicleDefinition.h"
@@ -33,9 +33,9 @@
 #include "physics/RoadFeatures.h"
 #include "render/AssetRequestManager.h"
 #include "render/BusModelLoader.h"
-#include "render/CameraMath.h"
+#include "render/camera/CameraMath.h"
 #include "render/InteriorLighting.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "render/ModelVertex.h"
 #include "render/ReflectionSettings.h"
 #include "render/ReflectionTextureIndex.h"

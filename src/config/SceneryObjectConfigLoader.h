@@ -2,7 +2,7 @@
 
 #include "config/ModelConfigTypes.h"
 #include "config/VehicleConfigLoader.h"
-#include "map/MapTrafficSignal.h"
+#include "map/traffic/signals/MapTrafficSignal.h"
 
 #include <array>
 #include <cstddef>

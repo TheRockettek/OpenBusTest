@@ -1,5 +1,5 @@
 #include "config/ModelConfigLoader.h"
-#include "map/SceneryMaterialBinding.h"
+#include "map/materials/SceneryMaterialBinding.h"
 #include "render/InteriorLighting.h"
 #include "config/SceneryObjectConfigLoader.h"
 #include "core/Variables.h"

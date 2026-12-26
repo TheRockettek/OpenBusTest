@@ -1,5 +1,5 @@
-#include "render/SpotlightShadowCamera.h"
-#include "render/MatrixMath.h"
+#include "render/camera/SpotlightShadowCamera.h"
+#include "render/math/MatrixMath.h"
 
 #include <algorithm>
 #include <array>

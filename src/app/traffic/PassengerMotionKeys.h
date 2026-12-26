@@ -1,6 +1,6 @@
 #pragma once
 
-#include "render/MotionData.h"
+#include "render/motion/MotionData.h"
 
 #include <cstddef>
 #include <cstdint>

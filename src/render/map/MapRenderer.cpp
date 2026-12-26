@@ -4,8 +4,8 @@
 #include "render/map/MapRendererInternal.h"
 #include "render/map/MapSceneLoader.h"
 #include "render/AssetRequestManager.h"
-#include "render/HumanMeshGeometry.h"
-#include "render/HumanRig.h"
+#include "render/human/HumanMeshGeometry.h"
+#include "render/human/HumanRig.h"
 #include "config/HumanConfigLoader.h"
 #include "core/Utf8Path.h"
 

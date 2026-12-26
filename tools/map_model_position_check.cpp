@@ -4,7 +4,7 @@
 #include "core/Environment.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
-#include "map/MapCollisionBuilder.h"
+#include "map/collision/MapCollisionBuilder.h"
 #include "map/MapConfigLoader.h"
 
 #include <algorithm>

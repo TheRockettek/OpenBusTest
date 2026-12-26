@@ -3,7 +3,7 @@
 #include "app/vehicle/VehicleVisibility.h"
 #include "config/ScriptTextureLimits.h"
 #include "render/InteriorLighting.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "render/ReflectionTextureIndex.h"
 
 #include <cmath>

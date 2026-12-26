@@ -1,8 +1,8 @@
 #pragma once
 
-#include "render/CameraMath.h"
+#include "render/camera/CameraMath.h"
 #include "render/MapLighting.h"
-#include "render/SpotlightShadowCamera.h"
+#include "render/camera/SpotlightShadowCamera.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 
 #include <array>

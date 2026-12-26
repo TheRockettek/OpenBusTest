@@ -1,7 +1,7 @@
 #include "core/Environment.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
-#include "map/MapAssetValidation.h"
+#include "map/validation/MapAssetValidation.h"
 
 #include <cstdlib>
 #include <cstddef>

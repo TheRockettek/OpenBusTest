@@ -1,8 +1,8 @@
 #include "app/vehicle/DiligentVehicleSceneBridge.h"
 
-#include "app/DiligentFrameRenderer.h"
+#include "app/render/DiligentFrameRenderer.h"
 #include "app/vehicle/DiligentVehicleBridge.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <algorithm>
 #include <cmath>

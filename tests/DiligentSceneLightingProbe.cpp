@@ -1,9 +1,9 @@
-#include "app/DiligentGraphicsPreferences.h"
+#include "app/window/DiligentGraphicsPreferences.h"
 #include "render/diligent/DiligentMapLighting.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentMapTileAsset.h"
 #include "render/diligent/DiligentRenderUtils.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "render/MapLighting.h"
 
 #include <array>

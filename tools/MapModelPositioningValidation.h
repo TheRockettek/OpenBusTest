@@ -1,8 +1,8 @@
 #pragma once
 
 #include "assets/ObjLoader.h"
-#include "map/MapCollisionBuilder.h"
-#include "map/MapSceneryPlacement.h"
+#include "map/collision/MapCollisionBuilder.h"
+#include "map/geometry/MapSceneryPlacement.h"
 
 #include <cstddef>
 #include <cstdint>

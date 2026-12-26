@@ -4,7 +4,7 @@
 #include "config/ModelConfigTypes.h"
 #include "config/SceneryObjectConfigLoader.h"
 #include "core/Variables.h"
-#include "map/MapSceneryBatch.h"
+#include "map/geometry/MapSceneryBatch.h"
 #include "render/ModelVertex.h"
 #include "render/map/SharedMapTextureImages.h"
 

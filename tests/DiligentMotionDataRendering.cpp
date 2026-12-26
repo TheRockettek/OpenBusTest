@@ -1,7 +1,7 @@
 #include "DiligentMotionDataRendering.h"
 
 #include "assets/TextureLoader.h"
-#include "render/HumanMeshGeometry.h"
+#include "render/human/HumanMeshGeometry.h"
 #include "render/diligent/DiligentMotionRenderTargets.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentTexture2D.h"

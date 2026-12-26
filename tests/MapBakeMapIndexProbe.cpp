@@ -1,5 +1,5 @@
-#include "map/MapBakeArchive.h"
-#include "map/MapBakeMapIndex.h"
+#include "map/baking/MapBakeArchive.h"
+#include "map/baking/MapBakeMapIndex.h"
 
 #include <algorithm>
 #include <cstddef>

@@ -1,5 +1,5 @@
 #include "map/MapConfigLoader.h"
-#include "map/MapSceneryPlacement.h"
+#include "map/geometry/MapSceneryPlacement.h"
 #include "config/TextureSurfaceConfigLoader.h"
 #include "core/Logger.h"
 #include "ProbeTempDirectory.h"

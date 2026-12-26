@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/WeatherState.h"
-#include "render/CameraMath.h"
+#include "render/camera/CameraMath.h"
 #include "render/diligent/DiligentMultisampling.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentTexturedMesh.h"

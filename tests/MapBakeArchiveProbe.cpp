@@ -1,4 +1,4 @@
-#include "map/MapBakeArchive.h"
+#include "map/baking/MapBakeArchive.h"
 
 #include <chrono>
 #include <cstddef>

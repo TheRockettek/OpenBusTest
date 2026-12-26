@@ -1,6 +1,6 @@
-#include "render/HumanRig.h"
-#include "render/HumanMeshGeometry.h"
-#include "render/MatrixMath.h"
+#include "render/human/HumanRig.h"
+#include "render/human/HumanMeshGeometry.h"
+#include "render/math/MatrixMath.h"
 
 #include <cmath>
 #include <iostream>

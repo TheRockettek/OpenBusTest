@@ -1,6 +1,6 @@
 #pragma once
 
-#include "app/DiligentFrameRenderer.h"
+#include "app/render/DiligentFrameRenderer.h"
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
 #include "render/diligent/DiligentVehicleAsset.h"
 

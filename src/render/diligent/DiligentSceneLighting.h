@@ -1,8 +1,8 @@
 #pragma once
 
 #include "core/WeatherState.h"
-#include "render/CameraMath.h"
-#include "render/DirectionalShadowCamera.h"
+#include "render/camera/CameraMath.h"
+#include "render/camera/DirectionalShadowCamera.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 
 #include <array>

@@ -1,7 +1,7 @@
-#include "map/MapCollisionBuilder.h"
-#include "map/MapRoadGeometry.h"
-#include "map/MapSceneryPlacement.h"
-#include "map/MapSplineProfile.h"
+#include "map/collision/MapCollisionBuilder.h"
+#include "map/geometry/MapRoadGeometry.h"
+#include "map/geometry/MapSceneryPlacement.h"
+#include "map/geometry/MapSplineProfile.h"
 #include "physics/World.h"
 #include "ProbeTempDirectory.h"
 

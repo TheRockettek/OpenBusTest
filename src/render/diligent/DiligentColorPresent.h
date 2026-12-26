@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Graphics/GraphicsEngine/interface/GraphicsTypes.h>
-#include "render/PaniniProjection.h"
+#include "render/camera/PaniniProjection.h"
 
 #include <memory>
 

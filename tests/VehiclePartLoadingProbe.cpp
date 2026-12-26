@@ -4,7 +4,7 @@
 #include "core/Variables.h"
 #include "ProbeTempDirectory.h"
 #include "render/BusModelLoader.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 
 #include <cmath>
 #include <filesystem>

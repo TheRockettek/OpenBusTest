@@ -2,7 +2,7 @@
 
 #include "core/PassengerVariables.h"
 #include "core/Variables.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 
 #include <array>
 #include <cstddef>

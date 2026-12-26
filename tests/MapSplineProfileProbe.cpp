@@ -1,5 +1,5 @@
-#include "map/MapSplineProfile.h"
-#include "map/MapRoadRenderGeometry.h"
+#include "map/geometry/MapSplineProfile.h"
+#include "map/geometry/MapRoadRenderGeometry.h"
 #include "core/Logger.h"
 #include "ProbeTempDirectory.h"
 

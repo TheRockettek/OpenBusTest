@@ -1,4 +1,4 @@
-#include "map/MapCollisionStreamer.h"
+#include "map/collision/MapCollisionStreamer.h"
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
 #include "ProbeTempDirectory.h"

@@ -5,7 +5,7 @@
 #include "core/Variables.h"
 #include "ProbeTempDirectory.h"
 
-#include "map/MapSplineGeometry.h"
+#include "map/geometry/MapSplineGeometry.h"
 
 #include <algorithm>
 #include <cmath>

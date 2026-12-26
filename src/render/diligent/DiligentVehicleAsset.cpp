@@ -5,7 +5,7 @@
 #include "render/diligent/DiligentRuntimeTexture2D.h"
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/diligent/DiligentVehiclePaletteFallback.h"
-#include "render/MatrixMath.h"
+#include "render/math/MatrixMath.h"
 #include "config/ModelConfigTypes.h"
 #include "core/Environment.h"
 #include "core/Logger.h"

@@ -2,7 +2,7 @@
 
 #include "app/vehicle/VehicleDefinition.h"
 #include "core/PassengerVariables.h"
-#include "map/MapTrafficRuntime.h"
+#include "map/traffic/MapTrafficRuntime.h"
 
 #include <cstddef>
 #include <memory>

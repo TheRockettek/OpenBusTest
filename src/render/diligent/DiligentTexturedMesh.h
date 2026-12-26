@@ -1,11 +1,11 @@
 #pragma once
 
-#include "render/CameraMath.h"
-#include "render/DirectionalShadowCamera.h"
+#include "render/camera/CameraMath.h"
+#include "render/camera/DirectionalShadowCamera.h"
 #include "config/TextureAddressMode.h"
 #include "render/ModelVertex.h"
-#include "render/HumanSkinTypes.h"
-#include "render/MotionData.h"
+#include "render/human/HumanSkinTypes.h"
+#include "render/motion/MotionData.h"
 #include "render/diligent/DiligentMultisampling.h"
 
 #include <Graphics/GraphicsEngine/interface/GraphicsTypes.h>

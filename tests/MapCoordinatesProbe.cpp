@@ -1,7 +1,7 @@
-#include "map/MapCollisionBuilder.h"
+#include "map/collision/MapCollisionBuilder.h"
 #include "map/MapTileWindow.h"
-#include "map/MapTrafficRuntime.h"
-#include "map/MapWaterGeometry.h"
+#include "map/traffic/MapTrafficRuntime.h"
+#include "map/geometry/MapWaterGeometry.h"
 #include "ProbeTempDirectory.h"
 
 #include <cmath>

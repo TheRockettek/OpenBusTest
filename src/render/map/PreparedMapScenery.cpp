@@ -8,8 +8,8 @@
 #include "core/AssetPath.h"
 #include "core/Logger.h"
 #include "core/Utf8Path.h"
-#include "map/MapSceneryGeometry.h"
-#include "map/SceneryMaterialBinding.h"
+#include "map/geometry/MapSceneryGeometry.h"
+#include "map/materials/SceneryMaterialBinding.h"
 #include "render/MaterialConstants.h"
 
 #include <algorithm>

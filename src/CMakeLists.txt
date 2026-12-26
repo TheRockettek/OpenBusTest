@@ -9,15 +9,41 @@
 #   config     OMSI configuration parsers (.bus/.cfg/.sco/...)
 #   assets     mesh/texture decoders and screenshot encoding
 #   physics    ODE bus simulation and collision configuration
-#   map        map configuration, geometry generation and collision streaming
+#   map        map configuration, geometry generation, and collision streaming
+#     baking    reusable map bake archive and manifest formats
+#     geometry  roads, splines, scenery, surfaces, and water geometry
+#     materials scenery material binding and runtime state
+#     validation map-asset compatibility and inventory checks
+#     environment map-local sky, cloud, and calendar configuration
+#     ground    ground-texture tiling and tile sidecar discovery
+#     collision scenery indexing, pole collision, road connections, and tile mesh building
+#     traffic   AI road/rail traffic routes, schedules, runtime, and density configuration
+#       signals traffic light schedules and actor stop decisions
+#       geometry articulated vehicle footprints, clearance, and traffic route sampling checks
+#       passengers passenger journey search and passenger-service runtime
+#       timetable route and timetable path matching
 #   scripting  vehicle/scenery script runtime (native OSC + Lua backends)
 #   audio      OpenAL sound engine and vehicle sound banks
 #   input      keyboard/mouse binding helpers
-#   camera     backend-neutral camera matrices and pose helpers
-#   motion_data backend-neutral camera/object frame history
-#   human_geometry backend-neutral human mesh preparation, skinning, and matrix math
+#   render_math render/math: shared affine matrix operations
+#   camera     render/camera: backend-neutral camera matrices and pose helpers
+#   motion_data render/motion: backend-neutral camera/object frame history
+#   human_geometry render/human: backend-neutral human mesh preparation and skinning
 #   render     shared renderer services and map streaming
 #   app        window/frame orchestration and the OpenBus executable
+#     runtime  frame loop, timing, and application runtime helpers
+#     control  game-control HTTP API
+#     startup  startup configuration and scheduled bus route discovery
+#     traffic  app-side traffic workers, passenger service, and timetable runtime
+#     scripting script scheduling and player/AI/map script update orchestration
+#     vehicle  player/AI vehicle state, loading, preferences, and interaction
+#     weather  custom weather and METAR user interfaces
+#     window   GLFW native-window bridge to the Diligent renderer
+#     map      map streaming, scenery, tile drawing, and map-light bridges
+#     render   Diligent frame renderer and ImGui integration
+#     human    human asset preparation and renderer bridge
+#     camera   camera data bridge to the Diligent renderer
+#     scripting script texture bridge to the Diligent renderer
 
 # Library defaults shared by every first-party module.
 set(OPENBUS_METAR_STATION_CSV "${OPENBUS_SOURCE_ROOT}/metar/metar_station_details.csv")
@@ -98,7 +124,7 @@ target_compile_definitions(openbus_core PUBLIC
 
 openbus_add_module(openbus_control
     SOURCES
-        app/GameControlApi.cpp
+        app/control/GameControlApi.cpp
     DEPENDS
         openbus_core
         Threads::Threads
@@ -196,37 +222,75 @@ openbus_add_module(openbus_physics
 
 openbus_add_module(openbus_map
     SOURCES
-        map/MapAssetValidation.cpp
-        map/MapAssetValidationCarUse.cpp
-        map/MapAssetValidationCompanions.cpp
-        map/MapAssetValidationDescriptions.cpp
-        map/MapAssetValidationReferences.cpp
-        map/MapAssetValidationTextures.cpp
-        map/MapBakeArchive.cpp
-        map/MapBakeMapIndex.cpp
-        map/MapBakeManifest.cpp
-        map/MapCollisionBuilder.cpp
-        map/MapCollisionStreamer.cpp
-        map/MapAiTrafficData.cpp
-        map/MapAiTrafficHolidayLoader.cpp
-        map/MapAiTrafficLoader.cpp
+        map/validation/MapAssetValidation.cpp
+        map/validation/chrono/MapAssetValidationChrono.cpp
+        map/validation/tiles/MapAssetValidationTiles.cpp
+        map/validation/tiles/MapAssetValidationTileSidecars.cpp
+        map/validation/models/MapAssetValidationModels.cpp
+        map/validation/MapAssetValidationSupport.cpp
+        map/validation/scripts/MapAssetValidationScripts.cpp
+        map/validation/scenery/MapAssetValidationScenery.cpp
+        map/validation/humans/MapAssetValidationHuman.cpp
+        map/validation/splines/MapAssetValidationSplines.cpp
+        map/validation/vehicles/MapAssetValidationVehicles.cpp
+        map/validation/timetable/MapAssetValidationTimetable.cpp
+        map/validation/trains/MapAssetValidationTrains.cpp
+        map/validation/inventory/MapAssetValidationInventory.cpp
+        map/validation/MapAssetValidationCarUse.cpp
+        map/validation/MapAssetValidationCompanions.cpp
+        map/validation/MapAssetValidationDescriptions.cpp
+        map/validation/MapAssetValidationReferences.cpp
+        map/validation/MapAssetValidationTextures.cpp
+        map/baking/MapBakeArchive.cpp
+        map/baking/MapBakeMapIndex.cpp
+        map/baking/MapBakeManifest.cpp
+        map/collision/MapCollisionBuilder.cpp
+        map/collision/poles/MapPoleCollisionBuilder.cpp
+        map/collision/scenery/MapSceneryCollisionIndex.cpp
+        map/collision/road/MapRoadConnectionIndex.cpp
+        map/collision/MapCollisionStreamer.cpp
+        map/traffic/config/MapTrafficDensity.cpp
+        map/traffic/MapAiTrafficData.cpp
+        map/traffic/MapAiTrafficHolidayLoader.cpp
+        map/traffic/MapAiTrafficLoader.cpp
         map/MapConfigLoader.cpp
+        map/chrono/MapChronoConfigLoader.cpp
+        map/tickets/MapTicketCurrencyLoader.cpp
+        map/ground/MapGroundTextureConfig.cpp
+        map/environment/MapEnvironmentConfig.cpp
         map/MapTileLoader.cpp
-        map/MapRoadGeometry.cpp
-        map/MapRoadRenderGeometry.cpp
-        map/MapSceneryGeometry.cpp
-        map/MapSurfaceGeometry.cpp
-        map/MapSceneryPlacement.cpp
-        map/MapSplineGeometry.cpp
-        map/MapSplineProfile.cpp
-        map/MapTrafficDrivingRuntime.cpp
-        map/MapTrafficPassengerRuntime.cpp
-        map/MapRailConsistRuntime.cpp
-        map/MapRailVehicleRuntime.cpp
-        map/MapTrafficRouteRuntime.cpp
-        map/MapTrafficRuntime.cpp
-        map/MapWaterGeometry.cpp
-        map/SceneryMaterialRuntime.cpp
+        map/geometry/MapRoadGeometry.cpp
+        map/geometry/MapRoadRenderGeometry.cpp
+        map/geometry/MapSceneryGeometry.cpp
+        map/geometry/MapSurfaceGeometry.cpp
+        map/geometry/MapSceneryPlacement.cpp
+        map/geometry/MapSplineGeometry.cpp
+        map/geometry/MapSplineProfile.cpp
+        map/traffic/driving/MapTrafficDrivingRuntime.cpp
+        map/traffic/driving/MapTrafficObstacleMovement.cpp
+        map/traffic/driving/MapTrafficEntryPolicy.cpp
+        map/traffic/driving/MapTrafficSpeedPolicy.cpp
+        map/traffic/passengers/MapTrafficPassengerRuntime.cpp
+        map/traffic/passengers/MapTrafficPassengerJourneys.cpp
+        map/traffic/MapRailConsistRuntime.cpp
+        map/traffic/MapRailVehicleRuntime.cpp
+        map/traffic/MapTrafficRouteRuntime.cpp
+        map/traffic/actors/MapTrafficActorRuntime.cpp
+        map/traffic/rules/MapTrafficPathRules.cpp
+        map/traffic/spawning/MapTrafficRouteSpawnCandidates.cpp
+        map/traffic/timetable/MapTrafficRoutePosition.cpp
+        map/traffic/network/MapTrafficRouteNetwork.cpp
+        map/traffic/network/MapTrafficLaneNetwork.cpp
+        map/traffic/spawning/MapTrafficLaneSpawnSelection.cpp
+        map/traffic/timetable/MapTrafficLaneTimetable.cpp
+        map/traffic/passengers/MapTrafficPassengerPlacement.cpp
+        map/traffic/timetable/MapTrafficSchedule.cpp
+        map/traffic/geometry/MapTrafficFootprints.cpp
+        map/traffic/geometry/MapTrafficRouteSampling.cpp
+        map/traffic/timetable/MapTrafficRouteMatching.cpp
+        map/traffic/signals/MapTrafficSignals.cpp
+        map/geometry/MapWaterGeometry.cpp
+        map/materials/SceneryMaterialRuntime.cpp
     DEPENDS
         openbus_config
         openbus_assets
@@ -287,41 +351,52 @@ openbus_add_module(openbus_input
         OpenBus::GLFW
 )
 
-openbus_add_module(openbus_motion_data
+openbus_add_module(openbus_render_math
     SOURCES
-        render/MotionData.cpp
-        render/TemporalUpscaling.cpp
+        render/math/MatrixMath.cpp
 )
 
 openbus_add_module(openbus_camera
     SOURCES
-        render/CameraMath.cpp
+        render/camera/CameraMath.cpp
     DEPENDS
         openbus_core
+        openbus_render_math
+)
+
+openbus_add_module(openbus_motion_data
+    SOURCES
+        render/motion/MotionData.cpp
+        render/motion/TemporalUpscaling.cpp
+    DEPENDS
+        openbus_camera
 )
 
 openbus_add_module(openbus_human_geometry
     SOURCES
-        render/HumanMeshGeometry.cpp
-        render/HumanSkinning.cpp
-        render/MatrixMath.cpp
+        render/human/HumanMeshGeometry.cpp
+        render/human/HumanSkinning.cpp
     DEPENDS
         openbus_assets
         openbus_config
+        openbus_render_math
 )
 
 openbus_add_module(openbus_render
     SOURCES
         render/AssetRequestManager.cpp
         render/BusModelLoader.cpp
-        render/DirectionalShadowCamera.cpp
+        render/camera/DirectionalShadowCamera.cpp
         render/LightSelectionSettings.cpp
         render/ReflectionSettings.cpp
-        render/SpotlightShadowCamera.cpp
+        render/camera/SpotlightShadowCamera.cpp
         render/SkyTextureStages.cpp
         render/map/MapRenderer.cpp
         render/map/MapRendererHelpers.cpp
         render/map/MapSceneLoader.cpp
+        render/map/MapSceneStreaming.cpp
+        render/map/MapSceneIndex.cpp
+        render/map/MapSceneTerrain.cpp
         render/map/MapSceneTiles.cpp
         render/map/MapSceneryAssets.cpp
     DEPENDS
@@ -443,7 +518,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_apply_project_settings(openbus_diligent_render)
 
     add_library(openbus_diligent_ui STATIC
-        app/DiligentImGuiLayer.cpp
+        app/render/DiligentImGuiLayer.cpp
         render/diligent/DiligentImGuiRenderer.cpp
     )
     target_include_directories(openbus_diligent_ui PUBLIC "${OPENBUS_SOURCE_ROOT}")
@@ -495,13 +570,20 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_apply_project_settings(openbus_diligent_upscalers)
 
     add_library(openbus_diligent_app STATIC
-        app/DiligentWindowBridge.cpp
-        app/DiligentMapBridge.cpp
-        app/DiligentMapMousePicking.cpp
-        app/DiligentHumanBridge.cpp
-        app/DiligentHumanPreparationBridge.cpp
-        app/DiligentFrameRenderer.cpp
-        app/DiligentScriptTexture.cpp
+        app/window/DiligentWindowBridge.cpp
+        app/map/DiligentMapBridge.cpp
+        app/map/DiligentMapMousePicking.cpp
+        app/human/DiligentHumanBridge.cpp
+        app/human/DiligentHumanPreparationBridge.cpp
+        app/render/DiligentFrameRenderer.cpp
+        app/render/DiligentFrameRendererFrame.cpp
+        app/render/DiligentFrameRendererGraphics.cpp
+        app/render/DiligentFrameRendererHuman.cpp
+        app/render/DiligentFrameRendererLighting.cpp
+        app/render/DiligentFrameRendererMap.cpp
+        app/render/DiligentFrameRendererVehicle.cpp
+        app/render/DiligentFrameRendererWeather.cpp
+        app/scripting/DiligentScriptTexture.cpp
         app/vehicle/DiligentVehicleSourceBridge.cpp
         app/vehicle/DiligentVehicleSceneBridge.cpp
         app/vehicle/DiligentVehicleRuntimeTextures.cpp
@@ -528,25 +610,35 @@ endif()
 
 add_executable(OpenBus
     app/CrashHandler.cpp
-    app/CustomWeatherUi.cpp
-    app/FrameTiming.cpp
-    app/MetarStationUi.cpp
-    app/MapTrafficWorker.cpp
-    app/RenderLoop.cpp
-    app/RenderLoopCamera.cpp
-    app/RenderLoopCapture.cpp
-    app/RenderLoopDraw.cpp
-    app/RenderLoopInput.cpp
-    app/RenderLoopLifecycle.cpp
-    app/RenderLoopMenuUi.cpp
-    app/RenderLoopOnFootUi.cpp
-    app/RenderLoopPlayerTimetableUi.cpp
-    app/RenderLoopScene.cpp
-    app/RenderLoopSimulation.cpp
-    app/RenderLoopSetup.cpp
-    app/RenderLoopStartupMenu.cpp
-    app/RenderLoopTraffic.cpp
+    app/weather/CustomWeatherUi.cpp
+    app/runtime/FrameTiming.cpp
+    app/weather/MetarStationUi.cpp
+    app/traffic/MapTrafficWorker.cpp
+    app/traffic/PassengerServiceRuntime.cpp
+    app/traffic/PassengerPresentationRuntime.cpp
+    app/traffic/RenderLoopTrafficAnimations.cpp
+    app/runtime/RenderLoop.cpp
+    app/runtime/RenderLoopCamera.cpp
+    app/runtime/RenderLoopCapture.cpp
+    app/runtime/RenderLoopDraw.cpp
+    app/runtime/RenderLoopInput.cpp
+    app/runtime/RenderLoopLifecycle.cpp
+    app/runtime/RenderLoopMenuUi.cpp
+    app/window/RenderLoopGraphicsSettingsUi.cpp
+    app/weather/RenderLoopWeatherUi.cpp
+    app/vehicle/RenderLoopBusOverridesUi.cpp
+    app/runtime/RenderLoopOnFootUi.cpp
+    app/runtime/RenderLoopPlayerTimetableUi.cpp
+    app/runtime/RenderLoopScene.cpp
+    app/human/DiligentHumanAssetPreparation.cpp
+    app/runtime/RenderLoopSimulation.cpp
+    app/scripting/RenderLoopScriptUpdate.cpp
+    app/runtime/RenderLoopSetup.cpp
+    app/runtime/RenderLoopStartupMenu.cpp
+    app/traffic/RenderLoopMapTraffic.cpp
     app/SteamPresence.cpp
+    app/startup/BusRouteSearch.cpp
+    app/startup/EnvironmentOptions.cpp
     app/traffic/PassengerNetwork.cpp
     app/traffic/PassengerStepSoundRuntime.cpp
     app/traffic/PlayerTimetable.cpp
@@ -558,6 +650,7 @@ add_executable(OpenBus
     app/traffic/RenderLoopRailTrafficMotion.cpp
     app/traffic/ScheduledBusTiming.cpp
     app/traffic/RenderLoopTraffic.cpp
+    app/traffic/RenderLoopTrafficLoading.cpp
     app/main.cpp
     app/vehicle/Vehicle.cpp
     app/vehicle/VehicleWindshieldRain.cpp
