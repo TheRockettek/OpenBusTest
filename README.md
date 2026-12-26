@@ -660,9 +660,13 @@ chmod +x run.sh profile.sh screenshot.sh convert.sh
 ./run.sh
 ```
 
-The helpers use `build-linux` by default. Set `BUILD_DIR` to choose another
-build directory. Set `OPENBUS_BUS_CONFIG` to the OMSI-relative bus configuration
-path to select a vehicle.
+`run.sh` uses `build-linux` and `profile.sh` uses `build-linux-profile-clang` by
+default, so running a profile build does not change the regular run build's
+configuration. The profiling helper uses `clang` and `clang++`; install Clang
+or set `OPENBUS_CLANG` and `OPENBUS_CLANGXX` to their executable paths. Set
+`BUILD_DIR` to choose another build directory and `OPENBUS_BUILD_JOBS` to
+control profile build parallelism (default: 8). Set `OPENBUS_BUS_CONFIG` to the
+OMSI-relative bus configuration path to select a vehicle.
 
 ### Steam presence on Windows and Linux
 
@@ -953,6 +957,13 @@ script for your platform:
 
 ```bash
 ./format.sh
+```
+
+For the usual Linux workflow, format first and then launch the instrumented
+build:
+
+```bash
+./format.sh && ./profile.sh
 ```
 
 Run the prototype:

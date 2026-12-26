@@ -2,8 +2,17 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build-linux}"
+BUILD_DIR="${BUILD_DIR:-${ROOT_DIR}/build-linux-profile-clang}"
+BUILD_JOBS="${OPENBUS_BUILD_JOBS:-8}"
+CLANG_C_COMPILER="${OPENBUS_CLANG:-clang}"
+CLANG_CXX_COMPILER="${OPENBUS_CLANGXX:-clang++}"
 MEMORY_TRACE_FILE="${OPENBUS_MEMORY_TRACE_FILE:-${ROOT_DIR}/openbus-memory.heaptrack}"
+
+if [[ ! "$BUILD_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'OPENBUS_BUILD_JOBS must be a positive integer (got: %s).\n' \
+        "$BUILD_JOBS" >&2
+    exit 2
+fi
 
 memory_profiling=0
 memory_only=0
@@ -24,6 +33,8 @@ for argument in "$@"; do
             printf '  --memory       Capture memory allocations with Heaptrack.\n'
             printf '  --memory-only  Capture memory without automatic CPU trace recording.\n'
             printf '  --raw          Record raw Heaptrack data for later interpretation.\n'
+            printf 'Environment: BUILD_DIR, OPENBUS_BUILD_JOBS, OPENBUS_CLANG, OPENBUS_CLANGXX,\n'
+            printf '             OPENBUS_MEMORY_TRACE_FILE\n'
             exit 0
             ;;
         *)
@@ -34,14 +45,28 @@ for argument in "$@"; do
 done
 
 cd "$ROOT_DIR"
+if ! command -v "$CLANG_C_COMPILER" >/dev/null 2>&1; then
+    printf 'Clang C compiler not found: %s. Install Clang or set OPENBUS_CLANG.\n' \
+        "$CLANG_C_COMPILER" >&2
+    exit 1
+fi
+if ! command -v "$CLANG_CXX_COMPILER" >/dev/null 2>&1; then
+    printf 'Clang C++ compiler not found: %s. Install Clang or set OPENBUS_CLANGXX.\n' \
+        "$CLANG_CXX_COMPILER" >&2
+    exit 1
+fi
 if (( memory_profiling )) && ! command -v heaptrack >/dev/null 2>&1; then
     printf 'Heaptrack is required for memory profiling. Install heaptrack, then rerun %s.\n' \
         "${BASH_SOURCE[0]}" >&2
     exit 1
 fi
 
-cmake -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=RelWithDebInfo -DOPENBUS_ENABLE_PERF_TRACE=ON
-cmake --build "$BUILD_DIR" --target OpenBus --parallel 8
+cmake -S . -B "$BUILD_DIR" \
+    -DCMAKE_C_COMPILER="$CLANG_C_COMPILER" \
+    -DCMAKE_CXX_COMPILER="$CLANG_CXX_COMPILER" \
+    -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DOPENBUS_ENABLE_PERF_TRACE=ON
+cmake --build "$BUILD_DIR" --target OpenBus --parallel "$BUILD_JOBS"
 
 export OPENBUS_OMSI_ROOT="/home/rock/.local/share/Steam/steamapps/common/OMSI 2"
 

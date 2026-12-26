@@ -11,6 +11,10 @@ openbus_trace*.json
 uno3d_trace*.json
 
 build*
+CMakeCache.txt
+CMakeFiles/
+cmake_install.cmake
+Makefile
 render-benchmark-results
 screenshots
 
