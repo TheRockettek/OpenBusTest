@@ -450,6 +450,8 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)
+openbus_add_probe(OpenBusTemporalUpscalingProbe TemporalUpscalingProbe.cpp
+    LIBS openbus_motion_data openbus_camera)
 openbus_add_probe(OpenBusHumanGaitProbe HumanGaitProbe.cpp LIBS openbus_human_geometry)
 openbus_add_probe(OpenBusAssetRequestManagerProbe AssetRequestManagerProbe.cpp
     LIBS openbus_render)

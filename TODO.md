@@ -2861,6 +2861,33 @@ query mode remains.
   G-buffer bandwidth and memory cost on integrated/UMA GPUs, plus MSAA and
   transparent-material handling, before considering a production deferred
   path.
+- [~] Temporal upscaling: FSR 2.2.1 and DLSS Super Resolution providers are
+  integrated in the Diligent Vulkan renderer, with automatic cross-provider
+  fallback, jittered projection, and menu/preference controls. FSR 2 is
+  validated on AMD Phoenix1 (RADV). On the BRT Berlin benchmark at 1280x720,
+  FSR Quality (853x480 internal) reported a frame p50 of 13.1 ms against
+  12.8 ms for the non-upscaled path at 92% scale. The FSR dispatch costs
+  about 0.8 ms on this iGPU, and the scene is largely CPU/present-bound at
+  this resolution. Higher output resolutions are expected to benefit more.
+  Remaining work:
+  - [ ] Verify DLSS on an NVIDIA RTX GPU on both Linux and Windows,
+    including the jitter sign, motion-vector scale, and the driver-update
+    reason path.
+  - [ ] Add DLSS Frame Generation / FSR 3 frame interpolation. This needs
+    swap-chain/present integration, HUD-less color, a UI composition path,
+    and latency (Reflex/anti-lag) handling. Expose it only on verified
+    combinations.
+  - [ ] Generate reactive and transparency/composition masks for
+    transparent, alpha-tested, and particle passes to reduce ghosting on
+    glass, foliage, and rain.
+  - [ ] Write sky and far-plane motion vectors from camera rotation so the
+    upscaler can reproject distant pixels.
+  - [ ] Supply real exposure/pre-exposure once the renderer has an
+    auto-exposure stage, and evaluate per-provider sharpening defaults.
+  - [ ] Profile the FSR dispatch cost on integrated GPUs with per-pass GPU
+    timestamps, and evaluate an RCAS-only or spatial (FSR 1) fallback for very
+    low-end devices.
+  - [ ] Consider XeSS as a third provider.
 - [ ] Consider an opt-in adaptive scenery-light budget only after reliable
   per-pass GPU timing exists. Use a user-selected quality ceiling, measured
   frame-time target, and hysteresis for cap changes; preserve fixed limits and

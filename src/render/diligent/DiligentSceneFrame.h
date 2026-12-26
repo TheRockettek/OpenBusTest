@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 
 namespace Diligent {
@@ -17,6 +18,11 @@ struct ITextureView;
 } // namespace Diligent
 
 namespace openbus::rendering {
+
+// Replaces the resolved scene color before composition, for example with a temporally upscaled
+// image. Returning nullptr composes the render-resolution color instead.
+using DiligentSceneColorUpscale = std::function<Diligent::ITextureView*(
+    Diligent::IDeviceContext&, DiligentMotionRenderTargets&, const MotionDataFrame&)>;
 
 // Coordinates one Diligent scene pass from metadata target binding through color composition.
 // The caller owns window presentation, UI composition, scene submission, and MotionHistory.
@@ -40,7 +46,8 @@ class DiligentSceneFrame final {
     void finishScene(Diligent::IDeviceContext& context, Diligent::ITextureView& destination,
                      DiligentColorFilter filter = DiligentColorFilter::None,
                      DiligentDebugView debugView = DiligentDebugView::None,
-                     const PaniniProjection* panini = nullptr);
+                     const PaniniProjection* panini = nullptr,
+                     const DiligentSceneColorUpscale* upscale = nullptr);
     // Call after composition and any UI/presentation work for this frame has completed.
     void completeFrame();
     // Discard a failed submission and make the next frame's temporal history invalid.

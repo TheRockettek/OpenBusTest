@@ -2,6 +2,7 @@
 
 #include "core/GraphicsPreferences.h"
 #include "render/diligent/DiligentColorPresent.h"
+#include "render/TemporalUpscaling.h"
 #include "render/diligent/DiligentMultisampling.h"
 
 #include <cstdint>
@@ -59,6 +60,11 @@ struct DiligentGraphicsOptions {
     bool paniniProjection = false;
     double paniniStrength = 1.0;
     bool verticalSync = true;
+    openbus::rendering::TemporalUpscalerProvider upscaler =
+        openbus::rendering::TemporalUpscalerProvider::Off;
+    openbus::rendering::TemporalUpscalerQuality upscalerQuality =
+        openbus::rendering::TemporalUpscalerQuality::Quality;
+    bool frameGeneration = false;
 };
 
 [[nodiscard]] inline DiligentGraphicsOptions
@@ -95,6 +101,11 @@ makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preference
     options.paniniProjection = preferences.paniniProjection;
     options.paniniStrength = preferences.paniniStrength;
     options.verticalSync = preferences.vsync;
+    options.upscaler =
+        openbus::rendering::parseTemporalUpscalerProvider(preferences.upscalingProvider);
+    options.upscalerQuality =
+        openbus::rendering::parseTemporalUpscalerQuality(preferences.upscalingQuality);
+    options.frameGeneration = preferences.frameGeneration;
 
     if (preferences.antiAliasingMode == "off") {
         options.colorFilter = openbus::rendering::DiligentColorFilter::None;

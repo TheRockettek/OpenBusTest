@@ -285,6 +285,7 @@ openbus_add_module(openbus_input
 openbus_add_module(openbus_motion_data
     SOURCES
         render/MotionData.cpp
+        render/TemporalUpscaling.cpp
 )
 
 openbus_add_module(openbus_camera
@@ -454,11 +455,39 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
     )
     target_link_libraries(openbus_diligent_vulkan PUBLIC
         Diligent-GraphicsEngineVk-static
+        openbus_diligent_upscalers
     )
     if(WIN32)
         target_compile_definitions(openbus_diligent_vulkan PUBLIC VK_USE_PLATFORM_WIN32_KHR=1)
     endif()
     openbus_apply_project_settings(openbus_diligent_vulkan)
+
+    add_library(openbus_diligent_upscalers STATIC
+        render/diligent/DiligentFsr2Upscaler.cpp
+        render/diligent/DiligentDlssUpscaler.cpp
+        "${OPENBUS_FSR2_EMBEDDED}"
+    )
+    target_include_directories(openbus_diligent_upscalers PUBLIC
+        "${OPENBUS_SOURCE_ROOT}"
+        "${diligentcore_SOURCE_DIR}"
+    )
+    target_include_directories(openbus_diligent_upscalers SYSTEM PRIVATE
+        "${diligentcore_SOURCE_DIR}/ThirdParty/Vulkan-Headers/include"
+    )
+    target_link_libraries(openbus_diligent_upscalers
+        PUBLIC openbus_diligent_render
+        PRIVATE
+            openbus_core
+            openbus_motion_data
+            Diligent-GraphicsEngineVk-static
+            Diligent-GraphicsTools
+            Diligent-GraphicsAccessories
+            openbus_fsr2_core
+    )
+    if(TARGET openbus_nvidia_ngx)
+        target_link_libraries(openbus_diligent_upscalers PRIVATE openbus_nvidia_ngx)
+    endif()
+    openbus_apply_project_settings(openbus_diligent_upscalers)
 
     add_library(openbus_diligent_app STATIC
         app/DiligentWindowBridge.cpp
@@ -480,6 +509,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
         openbus_diligent_render
         openbus_diligent_ui
         openbus_diligent_vulkan
+        openbus_diligent_upscalers
         openbus_camera
         openbus_input
         openbus_render
@@ -555,6 +585,9 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     target_compile_definitions(OpenBus PRIVATE OPENBUS_DILIGENT_RENDERER_AVAILABLE=1)
 endif()
 openbus_copy_lua_runtime(OpenBus)
+if(OPENBUS_BUILD_DILIGENT_RENDERER AND COMMAND openbus_copy_dlss_runtime)
+    openbus_copy_dlss_runtime(OpenBus)
+endif()
 
 set(OPENBUS_STEAM_RUNTIME_ROOT "${PROJECT_SOURCE_DIR}/third_party/steamworks/redistributable_bin")
 string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" OPENBUS_STEAM_PROCESSOR)

@@ -94,7 +94,9 @@ int main() {
                     "[streaming]\nmap_chunk_radius = 3\n"
                     "[visibility]\nscenery_complexity_limit = 2\nshow_help_arrows = true\n"
                     "[advanced]\nvehicle_frustum_culling = false\n"
-                    "[debug]\ntemporal_view = motion_magnitude\n");
+                    "[debug]\ntemporal_view = motion_magnitude\n"
+                    "[upscaling]\nprovider = dlss\nquality = performance\n"
+                    "frame_generation = true\n");
         auto file = loadGraphicsPreferences(path);
         require(
             file.values.windowMode == "exclusive" && file.values.width == 2560 &&
@@ -108,7 +110,9 @@ int main() {
                 file.values.paniniStrength == 0.4 && file.values.mapChunkRadius == 3 &&
                 file.values.showHelpArrows && !file.values.vehicleFrustumCulling &&
                 file.values.sceneryComplexityLimit == std::optional<int>(2) && !file.values.vsync &&
-                file.values.fpsCap == 60.0 && file.values.temporalDebugView == "motion_magnitude",
+                file.values.fpsCap == 60.0 && file.values.temporalDebugView == "motion_magnitude" &&
+                file.values.upscalingProvider == "dlss" &&
+                file.values.upscalingQuality == "performance" && file.values.frameGeneration,
             "known settings were not loaded");
         auto allComplexity = file;
         allComplexity.values.sceneryComplexityLimit.reset();
@@ -183,6 +187,8 @@ int main() {
         editedValues.showHelpArrows = false;
         editedValues.directionalShadows = true;
         editedValues.directionalShadowQuality = DirectionalShadowQuality::Medium;
+        externalValues.upscalingQuality = "balanced";
+        editedValues.upscalingProvider = "fsr";
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -195,7 +201,8 @@ int main() {
                     merged.sceneryComplexityLimit == std::optional<int>(4) &&
                     !merged.showHelpArrows && merged.directionalShadows &&
                     merged.directionalShadowQuality == DirectionalShadowQuality::Medium &&
-                    merged.temporalDebugView == "motion_vectors",
+                    merged.temporalDebugView == "motion_vectors" &&
+                    merged.upscalingProvider == "fsr" && merged.upscalingQuality == "balanced",
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;
         changedValues.generateTextureMipmaps = false;
@@ -246,6 +253,9 @@ int main() {
                                           "[reflections]\nsize = 400\n",
                                           "[reflections]\nadaptive_quality = maybe\n",
                                           "[debug]\ntemporal_view = unknown\n",
+                                          "[upscaling]\nprovider = taa\n",
+                                          "[upscaling]\nquality = ultra\n",
+                                          "[upscaling]\nframe_generation = maybe\n",
                                           "[streaming]\nmap_chunk_radius = -1\n",
                                           "[streaming]\nmap_chunk_radius = 2.5\n",
                                           "[streaming]\nmap_chunk_radius = 6\n",

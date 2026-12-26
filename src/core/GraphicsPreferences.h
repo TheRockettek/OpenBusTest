@@ -45,6 +45,9 @@ struct GraphicsPreferences {
     std::optional<int> sceneryComplexityLimit;
     bool showHelpArrows = false;
     std::string temporalDebugView = "off";
+    std::string upscalingProvider = "off";
+    std::string upscalingQuality = "quality";
+    bool frameGeneration = false;
 
     bool operator==(const GraphicsPreferences&) const = default;
 };

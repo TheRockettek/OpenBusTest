@@ -255,3 +255,122 @@ available wait. This does not include a Linux build, sanitizer run, loading/rend
 or memory profile. The focused GPU probes do not validate full application/map-streaming
 behavior, live in-game contact/render parity, driver-specific DXT5 fallback behavior, or
 acceptable frame latency.
+
+## Follow-up maintainability review
+
+**Review date:** 2026-12-26
+**Scope:** Additional project-wide refactoring opportunities in the current working-tree
+snapshot. These are structural observations and recommendations, not confirmed runtime defects.
+The worktree contains uncommitted temporal-upscaling and graphics-preference changes; this
+review did not modify or validate those changes.
+
+### R1. High: Application entry point still owns too many startup and runtime workflows
+
+**Location:** `src/app/main.cpp:770` (`main`), through the rest of the file.
+
+The translation unit is 3,323 lines, with `main` beginning at line 770 and spanning most of
+the file. It handles option/environment parsing, asset and map startup, renderer setup,
+simulation creation, benchmark/capture modes, the main loop, and shutdown/error paths. The
+size makes it difficult to reason about lifecycle ordering and to test individual flows without
+starting the full application. Several helper functions near the top of the file also describe
+reusable configuration parsing rather than entry-point policy.
+
+**Recommendation:** Extract small value types and pure parsing functions for startup options,
+then move setup and mode-specific workflows behind named functions or an application/bootstrap
+object. Keep `main` responsible for choosing the mode and translating top-level failures into
+exit status. Introduce seams incrementally around resource ownership and shutdown ordering;
+avoid moving the whole function in one pass.
+
+### R2. High: Scene update and drawing remain bundled across unrelated responsibilities
+
+**Location:** `src/app/RenderLoopScene.cpp:104` and `:244`.
+
+The file is 2,611 lines. `drawDiligentScene` spans scene asset preparation, frame timing,
+lighting and shadow scheduling, mouse interaction, map scenery updates, vehicle/human/passenger
+presentation, and final pass submission. These concerns have different inputs and update
+cadences, so changes to one feature require navigating a large method and its shared
+`RenderLoop` state.
+
+**Recommendation:** First extract frame-local data preparation into explicit input/output
+structures (vehicle draw state, human draw state, lighting/shadow work, and interaction state).
+Then move independent schedulers/presentation builders behind focused helpers with narrow
+interfaces. Preserve the renderer/context owner on the calling thread and make phase ordering
+explicit; do not split solely by line count.
+
+### R3. Medium: Map traffic runtime files aggregate multiple domain stages
+
+**Locations:** `src/map/MapTrafficDrivingRuntime.cpp` (3,857 lines),
+`src/map/MapTrafficRouteRuntime.cpp` (3,151 lines), and
+`src/map/MapTrafficRuntime.h`.
+
+The traffic implementation has already been divided from the original map runtime, but the
+remaining files still cover several stages. Route runtime includes route construction and
+sampling, lane-network indexing, timetable matching, passenger journeys, and spawn-lane
+selection. Driving runtime includes actor placement, footprint/collision checks, braking and
+speed decisions, crossing/junction reservation, and step updates. The public header also
+exposes a large set of actor, route, lane, and passenger types together. That breadth increases
+compile coupling and makes it harder to identify which invariants each stage owns.
+
+**Recommendation:** Group code by stable domain boundary: route geometry and sampling, lane
+network/timetable resolution, spawn selection, and driving/reservation simulation. Keep shared
+records in the public header only when callers need them; put stage-specific state and helpers in
+private headers or implementation types. Add explicit ownership of route/lane invariants before
+moving code so behavior and probe coverage remain easy to compare.
+
+### R4. Medium: Asset validation still centralizes unrelated validation pipelines
+
+**Location:** `src/map/MapAssetValidation.cpp` (3,010 lines), alongside the existing
+`MapAssetValidation*` translation units.
+
+Validation for vehicles, models, scenery, tile sidecars, timetable/chrono data, and directory
+classification still converges in a large implementation file. The function inventory shows
+separate workflows with different source graphs and diagnostic rules. This makes local changes
+to one asset category harder to review and encourages shared helper growth in the central file.
+
+**Recommendation:** Split orchestration from category validators. Give each category a small
+validator that accepts a shared report/context and returns diagnostics or references to files it
+consumed. Keep deduplication, cancellation, and report finalization in one coordinating layer.
+Add or retain fixture probes per category and preserve stable diagnostic ordering where users
+or scripts rely on it.
+
+### R5. Medium: Embedded shader and pipeline definitions make renderer edits costly to navigate
+
+**Location:** `src/render/diligent/DiligentTexturedMesh.cpp` (3,336 lines).
+
+The file contains multiple vertex/pixel shader declarations as well as C++ pipeline setup and
+draw support for textured meshes, vehicle palettes, skinning, and scenery instancing. Shader
+source is necessarily verbose, but keeping all shader families and their binding/setup logic in
+one translation unit obscures which resources and layouts belong to each pipeline and increases
+the cost of isolated shader changes.
+
+**Recommendation:** Separate shader-family declarations from pipeline construction, or group
+each pipeline family into its own implementation file with a small shared resource/layout layer.
+Keep shader inputs and constant-buffer layouts adjacent or generated from one source of truth;
+add focused compile/render probes when changing resource bindings.
+
+### R6. Low: Build and probe registration can be easier to navigate by subsystem
+
+**Locations:** `src/CMakeLists.txt` (641 lines), `tests/CMakeLists.txt` (515 lines), and the
+root `CMakeLists.txt`.
+
+Module and probe registration is explicit, which helps reveal dependencies, but the two long
+CMake files mix dependency discovery, module source inventories, platform conditions, generated
+inputs, and probe-specific compile variants. As the project grows, it becomes harder to see the
+build graph for one subsystem and easier for test-only source overrides to diverge from the
+production target they intend to exercise.
+
+**Recommendation:** Move subsystem module registration and probe registration into small
+included CMake files while keeping shared target helpers centralized. Document exceptions where
+a probe deliberately compiles a production source with test hooks or different definitions.
+Where feasible, prefer linking the production module and injecting behavior through narrow test
+interfaces over recompiling individual implementation files.
+
+### Cross-cutting improvement: Make ownership and cache lifetime contracts discoverable
+
+Several modules combine worker futures, shared cached assets, renderer-owned GPU resources, and
+simulation-thread state. Continue adding short ownership/thread-affinity notes at component
+boundaries and name cache lifetime/invalidation policy in the owning type. This complements the
+existing cache and streaming recommendations above and helps prevent future refactors from
+moving publication or destruction onto the wrong thread.
+
+This follow-up review was read-only with respect to source code. No tests or builds were run.

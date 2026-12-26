@@ -85,6 +85,22 @@ struct DiligentSceneryTreeBatch;
 enum class DiligentMapRoadPass : std::uint8_t;
 enum class DiligentSceneryPass : std::uint8_t;
 
+// Snapshot of the temporal upscaler configuration for settings UI and diagnostics.
+struct DiligentTemporalUpscalerStatus {
+    TemporalUpscalerProvider requested = TemporalUpscalerProvider::Off;
+    TemporalUpscalerProvider effective = TemporalUpscalerProvider::Off;
+    TemporalUpscalerQuality quality = TemporalUpscalerQuality::Quality;
+    // Why the effective provider differs from the requested one; empty when it does not.
+    std::string fallbackReason;
+    bool frameGenerationRequested = false;
+    bool frameGenerationActive = false;
+    std::string frameGenerationReason;
+    Diligent::Uint32 renderWidth = 0;
+    Diligent::Uint32 renderHeight = 0;
+    Diligent::Uint32 outputWidth = 0;
+    Diligent::Uint32 outputHeight = 0;
+};
+
 class DiligentFrameRenderer final : public RendererFramePresenter {
   public:
     using ReflectionDrawCallback =
@@ -399,6 +415,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void setMultisampling(DiligentMultisampling multisampling);
     // Updates the next frame's composition filter.
     void setDefaultColorFilter(DiligentColorFilter filter, bool multisamplingRequested);
+    [[nodiscard]] DiligentTemporalUpscalerStatus temporalUpscalerStatus() const;
     [[nodiscard]] const MotionDataFrame& frameData() const;
     // Returns the primary view environment supplied at frame start; auxiliary views should
     // build and pass their own lighting to their draw adapters.
@@ -486,6 +503,9 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
   private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
+    // Resolves the requested upscaler against device support and applies its render scale,
+    // multisampling, and composition-filter requirements.
+    void configureTemporalUpscaling();
     void resizeSceneTargetsForDisplay(int width, int height,
                                       const PaniniProjection* panini = nullptr);
 };

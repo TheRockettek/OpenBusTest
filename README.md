@@ -553,6 +553,16 @@ units:
 Vendored code lives in `third_party/` (Lua 5.1, sol2) and is built separately
 from engine modules.
 
+Temporal upscaler SDKs are fetched at configure time by
+[`cmake/OpenBusUpscalers.cmake`](cmake/OpenBusUpscalers.cmake):
+AMD FidelityFX FSR 2.2.1 (MIT license) and the NVIDIA DLSS SDK 310.9.16
+(SHA-256 pinned; set `OPENBUS_DLSS_URL_BASE` to a `file://` mirror for
+offline builds). The DLSS
+runtime is redistributed under the NVIDIA DLSS license, and
+`NVIDIA_DLSS_LICENSE.txt` is copied next to the executable. See
+[Docs/GRAPHICS_SETTINGS.md](Docs/GRAPHICS_SETTINGS.md) for the `[upscaling]`
+settings.
+
 ## Prerequisites
 
 - CMake 3.21 or newer (required for the configure-preset schema)

@@ -277,7 +277,7 @@ World render scaling allocates the main-view color, motion, validity, and depth 
 selected fraction of the display dimensions, then resolves color to the native-resolution
 interface. It applies to the main world view; reflection views remain at their existing
 resolutions. Motion and depth resources remain at render resolution, and a scale or display-size
-change invalidates temporal history. The `rendering.scale` value is clamped by validation to
+change invalidates temporal history. The user-selected `rendering.scale` value is clamped by validation to
 `0.5`–`2.0`; `1.0` is native resolution. At 50%, the MRT target pixel count and associated target
 memory are approximately one quarter of native; at 200%, they are approximately four times
 native. These estimates exclude the full-resolution output target. One historical synthetic OpenGL probe run
@@ -303,25 +303,40 @@ color-space selection. A higher-precision render target alone would not make the
 HDR. A real option requires an HDR-capable presentation path and end-to-end validation with Windows
 HDR and an HDR display; until then the setting remains intentionally absent.
 
-SSAA, DLAA, DLSS, temporal FSR, and XeSS are not presented as available options. SSAA requires
-rendering above native resolution and resampling temporal metadata, which would add significant
-GPU cost. The production renderer uses Diligent Vulkan, but no vendor SDK integration for DLSS/DLAA,
-temporal FSR, or XeSS is wired into the game. An opt-in Vulkan swapchain probe
-now validates Vulkan device creation and presentation, but it does not render the game scene or
-integrate any upscaler SDK. A separate opt-in Diligent Engine 2.5.6 Vulkan interop probe renders a
-a synthetic triangle into an offscreen target and submits a CPU-prepared map-terrain mesh through
-`DiligentMapTileAsset` and `DiligentSceneFrame`. It coordinates temporal history, SMAA/FXAA
-composition, Diligent ImGui, and swap-chain presentation across consecutive and resized frames. It
-also checks native Vulkan device, queue, command-buffer, and image access plus a tracked image-layout
-handoff. It uses Diligent's pinned Vulkan-Headers and Volk submodules, so a Vulkan SDK installation
-is not required on Windows; a working Vulkan runtime/driver is still required. Both probes are
-diagnostics only: neither renders the game scene or integrates an upscaler SDK. These modes remain
-unavailable until the renderer and SDK integrations are ported and validated. To run the original
-Vulkan probe, configure with
-`-DOPENBUS_BUILD_VULKAN_PROBE=ON`, build `OpenBusVulkanBackendProbe`, and run its CTest. To run the
-Diligent POC, configure with `-DOPENBUS_BUILD_DILIGENT_VULKAN_PROBE=ON`, build
-`OpenBusDiligentVulkanProbe`, and run its CTest. The normal OpenBus executable uses the Diligent
-Vulkan renderer.
+### Temporal upscaling (FSR 2 / DLSS)
+
+The `[upscaling]` section selects a temporal upscaler for the main world view:
+
+| Key | Values | Default |
+|---|---|---|
+| `provider` | `off`, `fsr`, `dlss` | `off` |
+| `quality` | `native_aa`, `quality`, `balanced`, `performance`, `ultra_performance` | `quality` |
+| `frame_generation` | `true`, `false` | `false` |
+
+Quality modes render at 100%, 67%, 59%, 50%, and 33% of the output resolution. While an upscaler
+is active, it overrides `rendering.scale`, disables MSAA and the FXAA/SMAA color filter, and
+jitters the projection with a Halton sequence. It then consumes the existing render-resolution
+color, reversed depth, and jittered motion vectors. Debug temporal views bypass the upscaler. The
+user's own scale, MSAA, and filter values are kept and restored when the upscaler is turned off.
+
+- **AMD FidelityFX Super Resolution 2** (FSR 2.2.1, MIT) is built from source. Its HLSL shaders
+  are embedded into the executable and compiled by Diligent at runtime. FSR 2 requires the Vulkan
+  backend and runs on any vendor's GPU.
+- **NVIDIA DLSS Super Resolution** uses the NVIDIA DLSS SDK (NGX). The DLSS runtime library
+  (`nvidia-ngx-dlss` / `nvngx_dlss.dll`) and `NVIDIA_DLSS_LICENSE.txt` are copied next to the
+  executable. DLSS requires an NVIDIA RTX GPU and a recent driver. The NGX Vulkan
+  instance/device extensions are requested only when an NVIDIA adapter is present.
+- If the selected provider is unavailable (non-NVIDIA GPU, outdated driver, missing runtime, or a
+  runtime error), OpenBus automatically falls back to the other provider. If neither is available,
+  it falls back to the standard scaler. The reason is logged and shown in the graphics menu.
+- **Frame generation** can be requested, but it is not enabled yet. FSR 2 has no frame
+  generation, and DLSS Frame Generation will only be exposed once it is verified on supported
+  hardware. The upscaler keeps working either way, and the menu explains the current status.
+
+Verification status: FSR 2 has been validated on an AMD Radeon 780M (Phoenix1, Mesa RADV) at
+1280x720 → Quality (853x480). The DLSS code path, including its jitter sign convention, has not
+yet been verified on NVIDIA hardware. SSAA and XeSS are not available. SSAA requires rendering
+above native resolution and resampling temporal metadata, which would add significant GPU cost.
 
 ### Diligent renderer migration
 

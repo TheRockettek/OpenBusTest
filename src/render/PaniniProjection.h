@@ -75,7 +75,7 @@ makePaniniProjection(double width, double height, double verticalFovDegrees, dou
 // Quantized increments avoid reallocating scene targets for every small FOV change.
 [[nodiscard]] inline double paniniRenderScale(double baseScale,
                                               const PaniniProjection& projection) {
-    if (!std::isfinite(baseScale) || baseScale < 0.5 || baseScale > 2.0 ||
+    if (!std::isfinite(baseScale) || baseScale < 0.25 || baseScale > 2.0 ||
         !std::isfinite(projection.strength) || projection.strength < 0.0 ||
         projection.strength > 1.0 || !std::isfinite(projection.crop) || projection.crop <= 0.0 ||
         projection.crop > 1.0) {

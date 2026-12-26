@@ -1,12 +1,17 @@
 #include "render/diligent/DiligentVulkanFrame.h"
 
+#include "render/diligent/DiligentTemporalUpscaler.h"
+
 #include <Common/interface/RefCntAutoPtr.hpp>
 #include <Graphics/GraphicsEngine/interface/DeviceContext.h>
 #include <Graphics/GraphicsEngine/interface/RenderDevice.h>
 #include <Graphics/GraphicsEngine/interface/TextureView.h>
 #include <Graphics/GraphicsEngineVulkan/interface/EngineFactoryVk.h>
 
+#include <algorithm>
 #include <stdexcept>
+#include <string>
+#include <vector>
 
 namespace openbus::rendering {
 namespace {
@@ -15,6 +20,18 @@ void require(bool condition, const char* message) {
     if (!condition) {
         throw std::runtime_error(message);
     }
+}
+
+bool anyNvidiaAdapter(Diligent::IEngineFactoryVk& factory) {
+    constexpr Diligent::Uint32 nvidiaVendorId = 0x10DE;
+    Diligent::Uint32 adapterCount = 0;
+    factory.EnumerateAdapters(Diligent::Version{1, 0}, adapterCount, nullptr);
+    std::vector<Diligent::GraphicsAdapterInfo> adapters(adapterCount);
+    if (adapterCount > 0) {
+        factory.EnumerateAdapters(Diligent::Version{1, 0}, adapterCount, adapters.data());
+    }
+    return std::any_of(adapters.begin(), adapters.end(),
+                       [](const auto& adapter) { return adapter.VendorId == nvidiaVendorId; });
 }
 
 } // namespace
@@ -45,6 +62,30 @@ struct DiligentVulkanFrame::Impl {
         engineInfo.NumImmediateContexts = 1;
         // Scenery and ImGui dynamic buffers share this heap across in-flight frames.
         engineInfo.DynamicHeapSize = 256U << 20;
+        // FSR2's luminance pyramid uses quad subgroup operations when the device offers them.
+        engineInfo.Features.WaveOp = DEVICE_FEATURE_STATE_OPTIONAL;
+
+        // NGX needs extra extensions enabled at creation; only request them where DLSS can run.
+        DlssVulkanExtensions dlssExtensions;
+        std::vector<const char*> instanceExtensions;
+        std::vector<const char*> deviceExtensions;
+        if (anyNvidiaAdapter(*factory)) {
+            dlssExtensions = dlssRequiredVulkanExtensions();
+            for (const auto& name : dlssExtensions.instance) {
+                instanceExtensions.push_back(name.c_str());
+            }
+            for (const auto& name : dlssExtensions.device) {
+                deviceExtensions.push_back(name.c_str());
+            }
+        }
+        if (!instanceExtensions.empty()) {
+            engineInfo.InstanceExtensionCount = static_cast<Uint32>(instanceExtensions.size());
+            engineInfo.ppInstanceExtensionNames = instanceExtensions.data();
+        }
+        if (!deviceExtensions.empty()) {
+            engineInfo.DeviceExtensionCount = static_cast<Uint32>(deviceExtensions.size());
+            engineInfo.ppDeviceExtensionNames = deviceExtensions.data();
+        }
 
         IRenderDevice* rawDevice = nullptr;
         IDeviceContext* rawContexts[] = {nullptr};

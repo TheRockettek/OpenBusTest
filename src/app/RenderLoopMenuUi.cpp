@@ -572,6 +572,88 @@ void RenderLoop::drawPauseMenuUi() {
                 "native-resolution interface. Below 100%% it is upscaled; above "
                 "100%% it is downsampled. Higher values increase GPU and memory use.");
 
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+            ImGui::Separator();
+            ImGui::TextUnformatted("Temporal upscaling");
+            {
+                using openbus::rendering::TemporalUpscalerProvider;
+                using openbus::rendering::TemporalUpscalerQuality;
+                const auto selectedProvider = openbus::rendering::parseTemporalUpscalerProvider(
+                    preferences.upscalingProvider);
+                if (ImGui::BeginCombo("Upscaler",
+                                      std::string(openbus::rendering::temporalUpscalerProviderLabel(
+                                                      selectedProvider))
+                                          .c_str())) {
+                    for (const auto provider :
+                         {TemporalUpscalerProvider::Off, TemporalUpscalerProvider::Fsr,
+                          TemporalUpscalerProvider::Dlss}) {
+                        const std::string label(
+                            openbus::rendering::temporalUpscalerProviderLabel(provider));
+                        if (ImGui::Selectable(label.c_str(), provider == selectedProvider)) {
+                            preferences.upscalingProvider =
+                                openbus::rendering::temporalUpscalerProviderName(provider);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::SameLine();
+                ImGui::TextDisabled("Live on save");
+                const auto selectedQuality =
+                    openbus::rendering::parseTemporalUpscalerQuality(preferences.upscalingQuality);
+                if (ImGui::BeginCombo("Upscaler quality",
+                                      std::string(openbus::rendering::temporalUpscalerQualityLabel(
+                                                      selectedQuality))
+                                          .c_str())) {
+                    for (const auto quality :
+                         {TemporalUpscalerQuality::NativeAa, TemporalUpscalerQuality::Quality,
+                          TemporalUpscalerQuality::Balanced, TemporalUpscalerQuality::Performance,
+                          TemporalUpscalerQuality::UltraPerformance}) {
+                        const std::string label =
+                            std::string(openbus::rendering::temporalUpscalerQualityLabel(quality)) +
+                            " (" +
+                            std::to_string(static_cast<int>(std::lround(
+                                openbus::rendering::temporalUpscalerRenderScale(quality) *
+                                100.0))) +
+                            "%)";
+                        if (ImGui::Selectable(label.c_str(), quality == selectedQuality)) {
+                            preferences.upscalingQuality =
+                                openbus::rendering::temporalUpscalerQualityName(quality);
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::Checkbox("Frame generation", &preferences.frameGeneration);
+                if (auto* diligentRenderer =
+                        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(
+                            framePresenter_.get())) {
+                    const auto status = diligentRenderer->temporalUpscalerStatus();
+                    const std::string effective(
+                        openbus::rendering::temporalUpscalerProviderLabel(status.effective));
+                    if (status.effective == TemporalUpscalerProvider::Off) {
+                        ImGui::Text("Effective: %s", effective.c_str());
+                    } else {
+                        ImGui::Text("Effective: %s, %ux%u -> %ux%u", effective.c_str(),
+                                    status.renderWidth, status.renderHeight, status.outputWidth,
+                                    status.outputHeight);
+                    }
+                    if (!status.fallbackReason.empty()) {
+                        ImGui::TextWrapped("Fallback: %s", status.fallbackReason.c_str());
+                    }
+                    if (status.frameGenerationRequested) {
+                        ImGui::TextWrapped("Frame generation: %s%s%s",
+                                           status.frameGenerationActive ? "On" : "Off",
+                                           status.frameGenerationReason.empty() ? "" : " - ",
+                                           status.frameGenerationReason.c_str());
+                    }
+                }
+                ImGui::TextWrapped(
+                    "FidelityFX Super Resolution 2 runs on any Vulkan GPU; NVIDIA DLSS needs an "
+                    "RTX GPU. If the selected upscaler is unavailable the other one is used. "
+                    "While an upscaler is active it sets the world render scale from the quality "
+                    "preset and replaces MSAA, FXAA, and SMAA.");
+            }
+#endif
+
             ImGui::Separator();
             ImGui::TextUnformatted("Main-view projection");
             ImGui::Checkbox("Panini projection", &preferences.paniniProjection);
@@ -698,16 +780,13 @@ void RenderLoop::drawPauseMenuUi() {
             const int effectiveSceneryLightLimit =
                 sceneryLightLimitOverride_.value_or(preferences.sceneryLightLimit);
             std::string sceneryLightLimitLabel =
-                sceneryLightLimitOverride_ == 0
-                    ? "Disabled (environment)"
-                    : effectiveSceneryLightLimit == 0
-                          ? "Unlimited"
-                          : std::to_string(effectiveSceneryLightLimit);
+                sceneryLightLimitOverride_ == 0   ? "Disabled (environment)"
+                : effectiveSceneryLightLimit == 0 ? "Unlimited"
+                                                  : std::to_string(effectiveSceneryLightLimit);
             if (ImGui::BeginCombo("Scenery lights per view", sceneryLightLimitLabel.c_str())) {
                 for (std::size_t index = 0; index < sceneryLightLimits.size(); ++index) {
                     if (ImGui::Selectable(sceneryLightLimitOptions[index],
-                                          effectiveSceneryLightLimit ==
-                                              sceneryLightLimits[index] &&
+                                          effectiveSceneryLightLimit == sceneryLightLimits[index] &&
                                               sceneryLightLimitOverride_ != 0)) {
                         preferences.sceneryLightLimit = sceneryLightLimits[index];
                     }

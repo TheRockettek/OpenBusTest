@@ -19,6 +19,7 @@
 #include "render/DirectionalShadowCamera.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
 #include "render/diligent/DiligentSkybox.h"
+#include "render/diligent/DiligentTemporalUpscaler.h"
 #include "render/diligent/DiligentTexture2D.h"
 #include "render/diligent/DiligentTexturedMesh.h"
 #include "render/diligent/DiligentWeatherClouds.h"
@@ -84,8 +85,12 @@ void validateTextureScale(double scale, const char* setting) {
     }
 }
 
+// Temporal upscaler presets render below the 50% floor offered for plain render scaling.
+constexpr double minimumInternalRenderScale = 0.25;
+
 Diligent::Uint32 scaledRenderDimension(Diligent::Uint32 displayDimension, double scale) {
-    if (displayDimension == 0 || !std::isfinite(scale) || scale < 0.5 || scale > 2.0) {
+    if (displayDimension == 0 || !std::isfinite(scale) || scale < minimumInternalRenderScale ||
+        scale > 2.0) {
         throw std::invalid_argument("Diligent render scale or display dimension is invalid");
     }
     const double scaled = std::round(static_cast<double>(displayDimension) * scale);
@@ -265,6 +270,154 @@ struct DiligentFrameRenderer::Impl {
     bool includeLinearDepth = true;
     bool mapTileQualityRefreshPending = false;
     std::unique_ptr<DiligentMapTileSet> pendingMapTiles;
+
+    struct TemporalUpscaling {
+        TemporalUpscalerProvider requested = TemporalUpscalerProvider::Off;
+        TemporalUpscalerQuality quality = TemporalUpscalerQuality::Quality;
+        bool frameGenerationRequested = false;
+        TemporalUpscalerResolution resolution;
+        // Set once a provider fails at runtime so the next frame falls back to the other one.
+        std::optional<std::string> fsrRuntimeFailure;
+        std::optional<std::string> dlssRuntimeFailure;
+        std::optional<std::optional<std::string>> dlssProbe;
+        std::unique_ptr<DiligentTemporalUpscaler> instance;
+        DiligentTemporalUpscalerCreateInfo instanceInfo;
+        Diligent::RefCntAutoPtr<Diligent::ITexture> output;
+        std::array<float, 2> jitter{};
+        std::uint64_t jitterIndex = 0;
+        bool reconfigurePending = false;
+        bool resetPending = true;
+        double userRenderScale = 1.0;
+        DiligentMultisampling userMultisampling;
+        DiligentColorFilter userColorFilter = DiligentColorFilter::None;
+        bool userMultisamplingRequested = false;
+        std::string loggedState;
+    } upscaling;
+
+    [[nodiscard]] bool temporalUpscalerActive() const noexcept {
+        return upscaling.resolution.effective != TemporalUpscalerProvider::Off;
+    }
+
+    std::optional<std::string> fsrUnavailableReason() const {
+        if (upscaling.fsrRuntimeFailure) {
+            return upscaling.fsrRuntimeFailure;
+        }
+        if (frame.device().GetDeviceInfo().Type != Diligent::RENDER_DEVICE_TYPE_VULKAN) {
+            return std::string("FidelityFX Super Resolution requires the Vulkan renderer");
+        }
+        return std::nullopt;
+    }
+
+    std::optional<std::string> dlssUnavailableReason() {
+        if (upscaling.dlssRuntimeFailure) {
+            return upscaling.dlssRuntimeFailure;
+        }
+        if (!upscaling.dlssProbe) {
+            upscaling.dlssProbe = diligentDlssUnavailableReason(frame.device());
+        }
+        return *upscaling.dlssProbe;
+    }
+
+    // Output extent of the upscaler for a scene target extent at the active preset.
+    [[nodiscard]] Diligent::Uint32 upscaledDimension(Diligent::Uint32 renderDimension) const {
+        const double scale = temporalUpscalerRenderScale(upscaling.quality);
+        const double output = std::round(static_cast<double>(renderDimension) / scale);
+        return (std::max)(renderDimension, static_cast<Diligent::Uint32>(output));
+    }
+
+    void failTemporalUpscaler(TemporalUpscalerProvider provider, const std::string& reason) {
+        Logger log("TemporalUpscaling");
+        log.Warning(std::string(temporalUpscalerProviderLabel(provider)) + " stopped: " + reason);
+        if (provider == TemporalUpscalerProvider::Fsr) {
+            upscaling.fsrRuntimeFailure = reason;
+        } else if (provider == TemporalUpscalerProvider::Dlss) {
+            upscaling.dlssRuntimeFailure = reason;
+        }
+        upscaling.instance.reset();
+        upscaling.output.Release();
+        upscaling.reconfigurePending = true;
+    }
+
+    Diligent::ITextureView* runTemporalUpscaler(Diligent::IDeviceContext& context,
+                                                DiligentMotionRenderTargets& targets,
+                                                const MotionDataFrame& data) {
+        using namespace Diligent;
+        auto& state = upscaling;
+        const TemporalUpscalerProvider provider = state.resolution.effective;
+        if (provider == TemporalUpscalerProvider::Off || state.reconfigurePending) {
+            return nullptr;
+        }
+        DiligentTemporalUpscalerCreateInfo info;
+        info.maxRenderWidth = targets.width();
+        info.maxRenderHeight = targets.height();
+        info.displayWidth = upscaledDimension(targets.width());
+        info.displayHeight = upscaledDimension(targets.height());
+        info.quality = state.quality;
+        if (state.instance == nullptr || state.instance->provider() != provider ||
+            state.instanceInfo.maxRenderWidth != info.maxRenderWidth ||
+            state.instanceInfo.maxRenderHeight != info.maxRenderHeight ||
+            state.instanceInfo.displayWidth != info.displayWidth ||
+            state.instanceInfo.displayHeight != info.displayHeight ||
+            state.instanceInfo.quality != info.quality) {
+            state.instance.reset();
+            state.output.Release();
+            TextureDesc desc;
+            desc.Name = "OpenBus temporal upscaler output";
+            desc.Type = RESOURCE_DIM_TEX_2D;
+            desc.Width = info.displayWidth;
+            desc.Height = info.displayHeight;
+            desc.Format = TEX_FORMAT_RGBA8_UNORM;
+            desc.BindFlags = BIND_SHADER_RESOURCE | BIND_UNORDERED_ACCESS;
+            desc.Usage = USAGE_DEFAULT;
+            frame.device().CreateTexture(desc, nullptr, &state.output);
+            if (!state.output) {
+                failTemporalUpscaler(provider, "could not allocate the output texture");
+                return nullptr;
+            }
+            std::string reason;
+            state.instance =
+                provider == TemporalUpscalerProvider::Dlss
+                    ? createDiligentDlssUpscaler(frame.device(), context, info, reason)
+                    : createDiligentFsr2Upscaler(frame.device(), context, info, reason);
+            if (state.instance == nullptr) {
+                failTemporalUpscaler(provider, reason.empty() ? "creation failed" : reason);
+                return nullptr;
+            }
+            state.instanceInfo = info;
+            state.resetPending = true;
+            Logger("TemporalUpscaling")
+                .Info(std::string(temporalUpscalerProviderLabel(provider)) + " " +
+                      std::string(temporalUpscalerQualityLabel(state.quality)) + ": " +
+                      std::to_string(info.maxRenderWidth) + "x" +
+                      std::to_string(info.maxRenderHeight) + " -> " +
+                      std::to_string(info.displayWidth) + "x" + std::to_string(info.displayHeight));
+        }
+
+        DiligentTemporalUpscalerInputs inputs;
+        inputs.color = &targets.colorTexture();
+        inputs.depth = &targets.depthTexture();
+        inputs.motionVectors = &targets.motionVectorTexture();
+        inputs.output = state.output->GetDefaultView(TEXTURE_VIEW_UNORDERED_ACCESS);
+        inputs.renderWidth = targets.width();
+        inputs.renderHeight = targets.height();
+        inputs.jitter = state.jitter;
+        inputs.reset = state.resetPending || !data.historyValid;
+        inputs.deltaSeconds = static_cast<float>(data.deltaSeconds);
+        if (const auto camera = describeReversedDepthPerspective(data.currentProjection)) {
+            inputs.nearPlane = static_cast<float>(camera->nearPlane);
+            inputs.farPlane = static_cast<float>(camera->farPlane);
+            inputs.verticalFovRadians = static_cast<float>(camera->verticalFieldOfViewRadians);
+        }
+        // Light RCAS sharpening offsets FSR 2's temporal softening of 8-bit scene color.
+        inputs.sharpness = provider == TemporalUpscalerProvider::Fsr ? 0.25F : 0.0F;
+        std::string error;
+        if (!state.instance->dispatch(context, inputs, error)) {
+            failTemporalUpscaler(provider, error.empty() ? "dispatch failed" : error);
+            return nullptr;
+        }
+        state.resetPending = false;
+        return state.output->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    }
 
     Impl(GLFWwindow& window, const Diligent::NativeWindow& nativeWindow,
          const Diligent::SwapChainDesc& swapChainDesc, bool includeLinearDepth,
@@ -2476,8 +2629,20 @@ void DiligentFrameRenderer::applyGraphicsOptions(
         throw std::invalid_argument("Diligent render scale must be between 0.5 and 2.0");
     }
 
-    setRenderingScale(options.renderScale);
-    setMultisampling(options.multisampling);
+    auto& upscaling = impl_->upscaling;
+    upscaling.userRenderScale = options.renderScale;
+    upscaling.userMultisampling = options.multisampling;
+    upscaling.userColorFilter = options.colorFilter;
+    upscaling.userMultisamplingRequested = options.multisampling.samples > 1;
+    if (upscaling.requested != options.upscaler) {
+        // A new explicit choice gets a fresh attempt at providers that failed earlier.
+        upscaling.fsrRuntimeFailure.reset();
+        upscaling.dlssRuntimeFailure.reset();
+    }
+    upscaling.requested = options.upscaler;
+    upscaling.quality = options.upscalerQuality;
+    upscaling.frameGenerationRequested = options.frameGeneration;
+    configureTemporalUpscaling();
     setTextureQuality(options.generateTextureMipmaps, options.mapTextureScale);
     impl_->directionalShadowsEnabled = options.directionalShadows;
     if (!options.directionalShadows) {
@@ -2485,15 +2650,99 @@ void DiligentFrameRenderer::applyGraphicsOptions(
     }
     impl_->defaultAnisotropy = (std::min)(options.anisotropy, maximumAnisotropy());
     setVerticalSync(options.verticalSync);
-    setDefaultColorFilter(options.colorFilter, options.multisampling.samples > 1);
+}
+
+void DiligentFrameRenderer::configureTemporalUpscaling() {
+    auto& upscaling = impl_->upscaling;
+    upscaling.reconfigurePending = false;
+    const TemporalUpscalerProvider previous = upscaling.resolution.effective;
+    if (upscaling.requested == TemporalUpscalerProvider::Off) {
+        upscaling.resolution = {};
+    } else {
+        TemporalUpscalerAvailability availability;
+        availability.fsrUnavailableReason = impl_->fsrUnavailableReason();
+        // Probing DLSS initializes NGX, so only do it when DLSS could actually be selected.
+        if (upscaling.requested == TemporalUpscalerProvider::Dlss ||
+            availability.fsrUnavailableReason) {
+            availability.dlssUnavailableReason = impl_->dlssUnavailableReason();
+        }
+        upscaling.resolution = resolveTemporalUpscaler(upscaling.requested, availability);
+    }
+    const bool active = impl_->temporalUpscalerActive();
+    if (!active || upscaling.resolution.effective != previous) {
+        upscaling.instance.reset();
+        upscaling.output.Release();
+        upscaling.resetPending = true;
+    }
+    upscaling.jitter = {};
+
+    // Temporal upscalers replace MSAA and post-process anti-aliasing and own the render scale.
+    setRenderingScale(active ? temporalUpscalerRenderScale(upscaling.quality)
+                             : upscaling.userRenderScale);
+    setMultisampling(active ? DiligentMultisampling{} : upscaling.userMultisampling);
+    setDefaultColorFilter(upscaling.userColorFilter, upscaling.userMultisamplingRequested);
+
+    const DiligentTemporalUpscalerStatus status = temporalUpscalerStatus();
+    std::string description =
+        "requested " + std::string(temporalUpscalerProviderLabel(status.requested)) + ", using " +
+        std::string(temporalUpscalerProviderLabel(status.effective));
+    if (status.effective != TemporalUpscalerProvider::Off) {
+        description += " (" + std::string(temporalUpscalerQualityLabel(status.quality)) + ")";
+    }
+    if (!status.fallbackReason.empty()) {
+        description += "; " + status.fallbackReason;
+    }
+    if (status.frameGenerationRequested) {
+        description += "; frame generation " +
+                       std::string(status.frameGenerationActive ? "on" : "off") +
+                       (status.frameGenerationReason.empty() ? std::string()
+                                                             : ": " + status.frameGenerationReason);
+    }
+    if (description != upscaling.loggedState) {
+        Logger("TemporalUpscaling").Info(description);
+        upscaling.loggedState = description;
+    }
+}
+
+DiligentTemporalUpscalerStatus DiligentFrameRenderer::temporalUpscalerStatus() const {
+    const auto& upscaling = impl_->upscaling;
+    DiligentTemporalUpscalerStatus status;
+    status.requested = upscaling.requested;
+    status.effective = upscaling.resolution.effective;
+    status.quality = upscaling.quality;
+    status.fallbackReason = upscaling.resolution.fallbackReason;
+    status.frameGenerationRequested = upscaling.frameGenerationRequested;
+    status.renderWidth = impl_->scene.targets().width();
+    status.renderHeight = impl_->scene.targets().height();
+    if (status.effective != TemporalUpscalerProvider::Off) {
+        status.outputWidth = impl_->upscaledDimension(status.renderWidth);
+        status.outputHeight = impl_->upscaledDimension(status.renderHeight);
+    }
+    if (upscaling.frameGenerationRequested) {
+        // Frame generation stays off until a provider path is verified on real hardware;
+        // super resolution keeps running either way.
+        switch (status.effective) {
+        case TemporalUpscalerProvider::Off:
+            status.frameGenerationReason = "requires an active temporal upscaler";
+            break;
+        case TemporalUpscalerProvider::Dlss:
+            status.frameGenerationReason = "DLSS Frame Generation is not yet verified with OpenBus";
+            break;
+        case TemporalUpscalerProvider::Fsr:
+            status.frameGenerationReason =
+                "FidelityFX Super Resolution 2 does not include frame generation";
+            break;
+        }
+    }
+    return status;
 }
 
 void DiligentFrameRenderer::setRenderingScale(double scale) {
     if (impl_->sceneActive) {
         throw std::logic_error("Cannot change Diligent render scale during scene drawing");
     }
-    if (!std::isfinite(scale) || scale < 0.5 || scale > 2.0) {
-        throw std::invalid_argument("Diligent render scale must be between 0.5 and 2.0");
+    if (!std::isfinite(scale) || scale < minimumInternalRenderScale || scale > 2.0) {
+        throw std::invalid_argument("Diligent render scale must be between 0.25 and 2.0");
     }
     if (scale == impl_->renderScale) {
         return;
@@ -2569,6 +2818,12 @@ void DiligentFrameRenderer::setDefaultColorFilter(DiligentColorFilter filter,
         break;
     default:
         throw std::invalid_argument("Invalid Diligent default color filter");
+    }
+    impl_->upscaling.userColorFilter = filter;
+    impl_->upscaling.userMultisamplingRequested = multisamplingRequested;
+    if (impl_->temporalUpscalerActive()) {
+        impl_->defaultColorFilter = DiligentColorFilter::None;
+        return;
     }
     const bool multisamplingUnavailable =
         multisamplingRequested && impl_->scene.targets().samples() == 1;
@@ -2695,6 +2950,9 @@ void DiligentFrameRenderer::resizeSceneTargetsForDisplay(int width, int height,
     if (impl_->frame.isSuspended()) {
         return;
     }
+    if (impl_->upscaling.reconfigurePending) {
+        configureTemporalUpscaling();
+    }
     const double scale =
         panini != nullptr ? paniniRenderScale(impl_->renderScale, *panini) : impl_->renderScale;
     const Diligent::Uint32 renderWidth =
@@ -2762,8 +3020,21 @@ bool DiligentFrameRenderer::beginFrame(MotionHistory& history, std::uint64_t fra
     if (impl_->invalidateMotionHistoryOnNextFrame) {
         history.invalidate();
     }
-    history.beginFrame(frameId, timestampSeconds, width, height, view, projection, displayWidth,
-                       displayHeight);
+    Matrix4 renderProjection = projection;
+    auto& upscaling = impl_->upscaling;
+    if (impl_->temporalUpscalerActive() && width > 0 && height > 0) {
+        // Sub-pixel jitter lets the upscaler accumulate detail between render pixels.
+        const int outputWidth =
+            static_cast<int>(impl_->upscaledDimension(static_cast<Diligent::Uint32>(width)));
+        const int phases = temporalJitterPhaseCount(width, outputWidth);
+        const auto offset = temporalJitterOffset(upscaling.jitterIndex++, phases);
+        renderProjection = applyProjectionJitter(projection, offset, width, height);
+        upscaling.jitter = {static_cast<float>(offset[0]), static_cast<float>(offset[1])};
+    } else {
+        upscaling.jitter = {};
+    }
+    history.beginFrame(frameId, timestampSeconds, width, height, view, renderProjection,
+                       displayWidth, displayHeight);
     try {
         if (!beginFrame(history.frame(), clearColor)) {
             history.invalidate();
@@ -2910,8 +3181,18 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
         Diligent::IDeviceContext& context = impl_->frame.immediateContext();
         openbus::rendering::TraceScope composeTrace("render",
                                                     "DiligentFrameRenderer::endFrame.composeScene");
+        DiligentSceneColorUpscale upscale;
+        if (impl_->temporalUpscalerActive()) {
+            upscale = [this](Diligent::IDeviceContext& upscaleContext,
+                             DiligentMotionRenderTargets& targets, const MotionDataFrame& data) {
+                openbus::rendering::TraceScope upscaleTrace(
+                    "render", "DiligentFrameRenderer::endFrame.temporalUpscale");
+                return impl_->runTemporalUpscaler(upscaleContext, targets, data);
+            };
+        }
         impl_->scene.finishScene(context, impl_->frame.backBufferRenderTarget(), filter, debugView,
-                                 panini.has_value() ? &*panini : nullptr);
+                                 panini.has_value() ? &*panini : nullptr,
+                                 upscale ? &upscale : nullptr);
         composeTrace.finish();
         if (impl_->uiActive) {
             openbus::rendering::TraceScope uiTrace("render",

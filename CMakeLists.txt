@@ -231,6 +231,7 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE OR OPENBUS_BUILD_DILIGENT_RENDERER)
                 -Wno-padded)
         endif()
     endif()
+    include("${PROJECT_SOURCE_DIR}/cmake/OpenBusUpscalers.cmake")
 endif()
 
 FetchContent_Declare(gli

@@ -28,7 +28,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 29> keys = {"display.mode",
+constexpr std::array<std::string_view, 32> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -56,7 +56,10 @@ constexpr std::array<std::string_view, 29> keys = {"display.mode",
                                                    "lighting.directional_shadow_quality",
                                                    "rendering.panini",
                                                    "rendering.panini_strength",
-                                                   "reflections.adaptive_quality"};
+                                                   "reflections.adaptive_quality",
+                                                   "upscaling.provider",
+                                                   "upscaling.quality",
+                                                   "upscaling.frame_generation"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -97,13 +100,14 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
         return;
     }
     if (key == keys[5] || key == keys[16] || key == keys[17] || key == keys[23] ||
-        key == keys[24] || key == keys[26] || key == keys[28]) {
+        key == keys[24] || key == keys[26] || key == keys[28] || key == keys[31]) {
         bool* setting = key == keys[5]    ? &preferences.vsync
                         : key == keys[16] ? &preferences.vehicleFrustumCulling
                         : key == keys[17] ? &preferences.generateTextureMipmaps
                         : key == keys[23] ? &preferences.showHelpArrows
                         : key == keys[24] ? &preferences.directionalShadows
                         : key == keys[26] ? &preferences.paniniProjection
+                        : key == keys[31] ? &preferences.frameGeneration
                                           : &preferences.adaptiveReflectionQuality;
         if (value == "true" || value == "1") {
             *setting = true;
@@ -119,6 +123,22 @@ void assign(GraphicsPreferences& preferences, std::string_view key, std::string_
             throw std::invalid_argument("mode must be off, fxaa, msaa or smaa");
         }
         preferences.antiAliasingMode = std::string(value);
+        return;
+    }
+    if (key == keys[29]) {
+        if (value != "off" && value != "fsr" && value != "dlss") {
+            throw std::invalid_argument("upscaler must be off, fsr or dlss");
+        }
+        preferences.upscalingProvider = std::string(value);
+        return;
+    }
+    if (key == keys[30]) {
+        if (value != "native_aa" && value != "quality" && value != "balanced" &&
+            value != "performance" && value != "ultra_performance") {
+            throw std::invalid_argument("upscaler quality must be native_aa, quality, balanced, "
+                                        "performance or ultra_performance");
+        }
+        preferences.upscalingQuality = std::string(value);
         return;
     }
     if (key == keys[20]) {
@@ -288,6 +308,12 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         else
             stream << "all";
     }
+    if (key == keys[29])
+        stream << preferences.upscalingProvider;
+    if (key == keys[30])
+        stream << preferences.upscalingQuality;
+    if (key == keys[31])
+        stream << (preferences.frameGeneration ? "true" : "false");
     if (key == keys[23])
         stream << (preferences.showHelpArrows ? "true" : "false");
     if (key == keys[24])
@@ -338,8 +364,7 @@ int parseSceneryLightLimitOverride(std::string_view value) {
     }
     int limit = 0;
     const auto [end, error] = std::from_chars(value.data(), value.data() + value.size(), limit);
-    if (error != std::errc{} || end != value.data() + value.size() || limit < 0 ||
-        limit > 16384) {
+    if (error != std::errc{} || end != value.data() + value.size() || limit < 0 || limit > 16384) {
         throw std::invalid_argument("Scenery light limit must be an integer from 0 to 16384");
     }
     return limit;
@@ -496,6 +521,12 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.directionalShadows = edited.directionalShadows;
     if (edited.directionalShadowQuality != baseline.directionalShadowQuality)
         disk.directionalShadowQuality = edited.directionalShadowQuality;
+    if (edited.upscalingProvider != baseline.upscalingProvider)
+        disk.upscalingProvider = edited.upscalingProvider;
+    if (edited.upscalingQuality != baseline.upscalingQuality)
+        disk.upscalingQuality = edited.upscalingQuality;
+    if (edited.frameGeneration != baseline.frameGeneration)
+        disk.frameGeneration = edited.frameGeneration;
     return disk;
 }
 
