@@ -16,10 +16,29 @@ struct MetarStation {
     std::string code;
     std::string name;
     std::string country;
+    std::optional<double> latitude;
+    std::optional<double> longitude;
+};
+
+struct GeoCoordinate {
+    double latitude = 0.0;
+    double longitude = 0.0;
 };
 
 std::vector<MetarStation> parseMetarStations(std::string_view csv);
 std::vector<MetarStation> metarStations();
+
+// Haversine distance on a 6371 km sphere; throws for out-of-range coordinates.
+double greatCircleDistanceKilometres(const GeoCoordinate& a, const GeoCoordinate& b);
+
+struct NearestMetarStation {
+    std::size_t index = 0;
+    double distanceKilometres = 0.0;
+};
+
+// Nearest station with known coordinates; exact distance ties resolve to the lower ICAO code.
+std::optional<NearestMetarStation> nearestMetarStation(const std::vector<MetarStation>& stations,
+                                                       const GeoCoordinate& location);
 
 class WeatherSelection {
   public:

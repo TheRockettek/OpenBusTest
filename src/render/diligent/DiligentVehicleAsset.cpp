@@ -202,7 +202,10 @@ void DiligentVehicleSubmesh::draw(
     }
     DiligentMaterialState selectedMaterial =
         materialOverride == nullptr ? material : *materialOverride;
-    bindAuxiliaryTextures(selectedMaterial, auxiliaryTextures);
+    // Projected materials do not share the mesh UVs that the authored auxiliary maps use.
+    if (!selectedMaterial.surfaceProjectionEnabled) {
+        bindAuxiliaryTextures(selectedMaterial, auxiliaryTextures);
+    }
     Diligent::ITextureView* selectedNormalMap =
         normalMap != nullptr          ? normalMap
         : auxiliaryTextures.normalMap ? &auxiliaryTextures.normalMap->shaderResourceView()

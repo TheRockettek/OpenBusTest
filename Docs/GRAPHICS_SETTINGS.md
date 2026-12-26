@@ -51,12 +51,16 @@ mode = off
 scale = 1.0
 panini = false
 panini_strength = 1.0
+weather_quality = medium
 
 [streaming]
 map_chunk_radius = 2
 
 [advanced]
 vehicle_frustum_culling = true
+
+[ui]
+scale = auto
 ```
 
 | Setting | Meaning | Application |
@@ -86,6 +90,8 @@ vehicle_frustum_culling = true
 | `rendering.scale` | World render resolution scale, `0.5`–`2.0` | Live after saving |
 | `rendering.panini` | `true` enables Panini projection for the main player view; `false` keeps rectilinear projection | Live after saving |
 | `rendering.panini_strength` | Panini distance strength, `0`–`1`; `0` is rectilinear and `1` is standard Panini. The value is retained while the effect is disabled. | Live after saving |
+| `rendering.weather_quality` | `low`, `medium` (default) or `high`. Low draws a flat procedural cloud plane and line/disc precipitation. Medium ray-marches a volumetric cloud slab (12 steps) with cirrus, visibility-derived horizon haze and a sun forward-scattering fog lobe, and draws motion-aware rain/snow streaks. High uses 24 cloud steps and two light-path samples. Mirror reflections use at most Medium. | Live after saving |
+| `ui.scale` | Interface (ImGui) scale: `auto` (default) or a factor from `0.5` to `3.0`; percentages such as `150%` are also accepted. Auto uses the desktop scaling factor when it is above 100%, otherwise it grows in 25% steps with the window height relative to 1080 logical pixels (1440p is 125%, 4K is 200%). Fonts are re-rasterized at the new size, so text stays sharp at fractional scales. Graphics presets do not change it. | Live after saving |
 | `advanced.vehicle_frustum_culling` | Reject vehicle parts outside the camera frustum | Live after saving |
 
 Panini affects the main player-controlled view (interior, exterior, and free camera), but not
@@ -170,7 +176,8 @@ Existing environment variables override the corresponding INI setting:
 `OPENBUS_REFLECTION_INTERVAL`, `OPENBUS_REFLECTION_MAX_FPS`,
 `OPENBUS_MIN_OBJECT_SIZE_MAIN_VIEW_PERCENT`, and
 `OPENBUS_MIN_OBJECT_SIZE_MIRRORS_PERCENT`, `OPENBUS_TEXTURE_SCALE`,
-`OPENBUS_FRUSTUM_CULLING`, and `OPENBUS_MAP_LIGHT_LIMIT`. An overridden control is disabled and
+`OPENBUS_FRUSTUM_CULLING`, `OPENBUS_MAP_LIGHT_LIMIT`, and `OPENBUS_UI_SCALE` (`auto` or a
+`ui.scale` value). An overridden control is disabled and
 identifies the variable in the menu; its INI value remains unchanged. Remove the environment
 variable and restart to use the INI value. For compatibility, `OPENBUS_MAP_LIGHT_LIMIT=0`
 disables all scenery lights; positive values from `1` to `16384` cap the selected lights. Invalid
@@ -195,11 +202,11 @@ used.
 The quality preset selector in either menu applies a starting point to implemented world render,
 reflection, visibility, texture-resolution, and scenery-light controls:
 
-| Preset | World render scale | Map texture scale | Vehicle texture scale | Scenery-light cap | Directional shadows | Reflection target | Update interval | Reflection cap | Main/mirror culling threshold |
-| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| Low | 50% | 50% | 50% | 128 | Off | 256 | 3 frames | 30 FPS | 0.25% / 0.5% |
-| Medium | 75% | 75% | 75% | 512 | On | 512 | 2 frames | 45 FPS | 0.1% / 0.2% |
-| High | 100% | 100% | 100% | Unlimited | On | 1024 | Every frame | Unlimited | Disabled |
+| Preset | World render scale | Map texture scale | Vehicle texture scale | Scenery-light cap | Directional shadows | Reflection target | Update interval | Reflection cap | Main/mirror culling threshold | Weather effects |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| Low | 50% | 50% | 50% | 128 | Off | 256 | 3 frames | 30 FPS | 0.25% / 0.5% | Low |
+| Medium | 75% | 75% | 75% | 512 | On | 512 | 2 frames | 45 FPS | 0.1% / 0.2% | Medium |
+| High | 100% | 100% | 100% | Unlimited | On | 1024 | Every frame | Unlimited | Disabled | High |
 
 Presets do not change display settings, VSync, the main frame-rate cap, anti-aliasing, anisotropic
 filtering, mipmap generation, or advanced vehicle frustum culling. They skip values controlled by

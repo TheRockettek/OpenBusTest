@@ -86,6 +86,55 @@ int main() {
         const Matrix4 secondView = makeLookDirectionMatrix(eye, {1.0, 0.0, 0.0}, up);
         const DiligentSceneEnvironment environment = buildDiligentSceneEnvironment(
             firstView, sun, 1.0, false, 0.0, std::nullopt, std::nullopt);
+        {
+            openbus::core::GraphicsPreferences weatherPreferences;
+            require(openbus::app::makeDiligentGraphicsOptions(weatherPreferences).weatherQuality ==
+                        DiligentWeatherQuality::Medium,
+                    "weather effects must default to medium quality");
+            weatherPreferences.weatherEffectsQuality = openbus::core::WeatherEffectsQuality::Low;
+            require(openbus::app::makeDiligentGraphicsOptions(weatherPreferences).weatherQuality ==
+                        DiligentWeatherQuality::Low,
+                    "low weather effects preference must select the flat renderer");
+            weatherPreferences.weatherEffectsQuality = openbus::core::WeatherEffectsQuality::High;
+            require(openbus::app::makeDiligentGraphicsOptions(weatherPreferences).weatherQuality ==
+                        DiligentWeatherQuality::High,
+                    "high weather effects preference must select the high renderer");
+
+            // The weather atmosphere replaces the fixed fog tint with a physical haze colour and
+            // only adds the sun's forward-scattering lobe when requested.
+            auto hazy = buildDiligentSceneEnvironment(firstView, sun, 1.0, false, 2.0, 4000.0,
+                                                      std::nullopt);
+            applyDiligentWeatherAtmosphere(hazy, firstView, sun, 1.0, 4000.0, std::nullopt,
+                                           openbus::WeatherCloudType::Cumulus1, true);
+            const auto lobe = hazy.fog.sunInscatterView;
+            const double lobeLength = std::hypot(lobe[0], lobe[1], lobe[2]);
+            std::array<double, 3> expectedSun{};
+            for (std::size_t row = 0; row < 3; ++row) {
+                expectedSun[row] = firstView[row] * sun[0] + firstView[row + 4] * sun[1] +
+                                   firstView[row + 8] * sun[2];
+            }
+            const double expectedLength =
+                std::hypot(expectedSun[0], expectedSun[1], expectedSun[2]);
+            require(lobeLength > 0.0 &&
+                        std::abs((lobe[0] * expectedSun[0] + lobe[1] * expectedSun[1] +
+                                  lobe[2] * expectedSun[2]) /
+                                     (lobeLength * expectedLength) -
+                                 1.0) < 1.0e-4,
+                    "fog sun lobe must point at the view-space sun");
+            require(hazy.fog.color[2] > hazy.fog.color[0] &&
+                        hazy.lighting.weatherFog.color == hazy.fog.color &&
+                        hazy.clearColor[0] == hazy.fog.color[0],
+                    "daylight haze must be bluish and shared by lighting and the clear colour");
+            require(hazy.atmosphere.sunColor[0] > hazy.atmosphere.sunColor[2] &&
+                        hazy.atmosphere.ambientColor[2] > hazy.atmosphere.ambientColor[0],
+                    "hazy sunlight must be reddened and skylight bluish");
+            applyDiligentWeatherAtmosphere(hazy, firstView, sun, 1.0, 4000.0, std::nullopt,
+                                           openbus::WeatherCloudType::Cumulus1, false);
+            require(hazy.fog.sunInscatterView == std::array<float, 3>{0.0F, 0.0F, 0.0F} &&
+                        hazy.lighting.weatherFog.sunInscatterView == hazy.fog.sunInscatterView,
+                    "low weather quality must disable the fog sun lobe");
+        }
+
         const DiligentLightingParameters first =
             buildDiligentSceneLighting(firstView, sun, 1.0, false);
         const DiligentLightingParameters second =

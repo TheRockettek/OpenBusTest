@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/ImGuiScale.h"
 #include "app/CustomWeatherUi.h"
 #include "app/ScopedSwapInterval.h"
 #include "app/SteamPresence.h"
@@ -236,7 +237,7 @@ void RenderLoop::showStartupStatus(const std::string& status) {
     const auto [windowWidth, windowHeight] = windowSize();
     clearUiOnlyFrame(framebufferWidth, framebufferHeight);
     beginUiFrame();
-    ImGui::SetNextWindowSize(ImVec2(520.0F, 145.0F), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(openbus::ui::windowSize(520.0F, 145.0F), ImGuiCond_Always);
     ImGui::SetNextWindowPos(
         ImVec2(static_cast<float>(windowWidth) * 0.5F, static_cast<float>(windowHeight) * 0.5F),
         ImGuiCond_Always, ImVec2(0.5F, 0.5F));

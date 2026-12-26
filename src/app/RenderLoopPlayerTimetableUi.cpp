@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/ImGuiScale.h"
 #include "app/CustomWeatherUi.h"
 #include "app/ScopedSwapInterval.h"
 #include "app/SteamPresence.h"
@@ -292,7 +293,7 @@ void RenderLoop::drawPlayerTimetableUi() {
         drawTripSelectionPopup();
         return;
     }
-    ImGui::SetNextWindowPos(ImVec2(20.0F, 20.0F), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(openbus::ui::px(20.0F, 20.0F), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.82F);
     ImGui::Begin("Player timetable", nullptr,
                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse |

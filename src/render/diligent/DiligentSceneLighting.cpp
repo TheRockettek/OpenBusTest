@@ -1,5 +1,7 @@
 #include "render/diligent/DiligentSceneLighting.h"
 
+#include "core/WeatherOptics.h"
+
 #include "render/MatrixMath.h"
 
 #include <algorithm>
@@ -176,6 +178,36 @@ DiligentSceneEnvironment buildDiligentSceneEnvironment(
     environment.sunAltitudeDegrees = std::asin(std::clamp(environment.sunDirection[2], -1.0, 1.0)) *
                                      (180.0 / 3.14159265358979323846);
     return environment;
+}
+
+void applyDiligentWeatherAtmosphere(DiligentSceneEnvironment& environment, const Matrix4& view,
+                                    std::optional<std::array<double, 3>> sunDirection,
+                                    std::optional<double> weatherBrightness,
+                                    std::optional<double> visibilityMeters,
+                                    std::optional<double> fogTopAboveGroundMeters,
+                                    std::optional<WeatherCloudType> cloudType, bool sunScattering) {
+    const auto lighting = buildWeatherAtmosphereLighting(
+        sunDirection, weatherBrightness, visibilityMeters, cloudType, fogTopAboveGroundMeters);
+    const auto toFloat = [](const std::array<double, 3>& value) {
+        return std::array<float, 3>{static_cast<float>(value[0]), static_cast<float>(value[1]),
+                                    static_cast<float>(value[2])};
+    };
+    environment.fog.color = toFloat(lighting.fogColor);
+    environment.fog.sunInscatterView = {0.0F, 0.0F, 0.0F};
+    if (sunScattering && lighting.fogSunInscatter > 0.0) {
+        const auto& sun = environment.sunDirection;
+        for (std::size_t row = 0; row < 3; ++row) {
+            environment.fog.sunInscatterView[row] = static_cast<float>(
+                (view[row] * sun[0] + view[row + 4] * sun[1] + view[row + 8] * sun[2]) *
+                lighting.fogSunInscatter);
+        }
+    }
+    environment.lighting.weatherFog = environment.fog;
+    environment.clearColor = {environment.fog.color[0], environment.fog.color[1],
+                              environment.fog.color[2], 1.0F};
+    environment.atmosphere.sunColor = toFloat(lighting.sunColor);
+    environment.atmosphere.ambientColor = toFloat(lighting.ambientColor);
+    environment.atmosphere.visibilityMeters = visibilityMeters;
 }
 
 } // namespace openbus::rendering

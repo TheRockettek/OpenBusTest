@@ -1,6 +1,7 @@
 // Model animation evaluation and per-part transforms.
 
 #include "app/vehicle/Vehicle.h"
+#include "app/vehicle/VehicleWindshieldRain.h"
 
 #include <cmath>
 
@@ -77,6 +78,30 @@ void Vehicle::updateAnimationStates() {
                     (targetBrightness - lightBatch.currentBrightness) * change;
             }
         }
+    }
+    if (windshieldRainStepPending) {
+        windshieldRainStepPending = false;
+        stepWindshieldRain(timeStep);
+    }
+}
+
+void Vehicle::stepWindshieldRain(double timeStep) {
+    if (!loggedAllObjectsLoaded || displayLists.empty()) {
+        return;
+    }
+    if (!windshieldRainAnalysed || windshieldRainAnalysedParts != displayLists.size()) {
+        TraceScope trace("render", "Vehicle::analyseWindshieldRain");
+        openbus::app::vehicle::WindshieldRainAnalysisOptions options;
+        options.seed = motionObjectId == 0 ? 1 : motionObjectId;
+        options.asynchronous = true;
+        windshieldRain =
+            openbus::app::vehicle::VehicleWindshieldRain::analyse(displayLists, options);
+        windshieldRainAnalysed = true;
+        windshieldRainAnalysedParts = displayLists.size();
+    }
+    if (windshieldRain) {
+        TraceScope trace("render", "Vehicle::stepWindshieldRain");
+        windshieldRain->update(variables, displayLists, timeStep);
     }
 }
 

@@ -3,6 +3,7 @@
 // Shared includes and tuning constants for the RenderLoop implementation files.
 
 #include "app/RenderLoop.h"
+#include "app/BenchmarkGpuPass.h"
 #include "app/ScriptTickScheduler.h"
 #include "app/traffic/PassengerApproach.h"
 #include "app/traffic/PassengerCabinPath.h"
@@ -21,6 +22,34 @@
 #include <vector>
 
 namespace openbus::app {
+
+class BenchmarkGpuPassTimingScope {
+  public:
+    BenchmarkGpuPassTimingScope(RenderLoop& renderLoop, BenchmarkGpuPass pass)
+        : renderLoop_(renderLoop),
+          active_(renderLoop_.tryBeginBenchmarkGpuPassTiming(static_cast<std::size_t>(pass))) {}
+
+    BenchmarkGpuPassTimingScope(const BenchmarkGpuPassTimingScope&) = delete;
+    BenchmarkGpuPassTimingScope& operator=(const BenchmarkGpuPassTimingScope&) = delete;
+
+    ~BenchmarkGpuPassTimingScope() noexcept {
+        if (active_) {
+            static_cast<void>(renderLoop_.cancelBenchmarkGpuPassTiming());
+        }
+    }
+
+    void finish() {
+        if (!active_) {
+            return;
+        }
+        renderLoop_.endBenchmarkGpuPassTiming();
+        active_ = false;
+    }
+
+  private:
+    RenderLoop& renderLoop_;
+    bool active_ = false;
+};
 
 inline constexpr double DEFAULT_FIELD_OF_VIEW = 60.0;
 inline constexpr double MIN_FIELD_OF_VIEW = 20.0;

@@ -15,6 +15,14 @@ enum class DirectionalShadowQuality : std::uint8_t {
     High,
 };
 
+// Low keeps single-sample 2D clouds and line rain; higher tiers ray-march cloud slabs and draw
+// motion-stretched precipitation.
+enum class WeatherEffectsQuality : std::uint8_t {
+    Low,
+    Medium,
+    High,
+};
+
 struct GraphicsPreferences {
     std::string windowMode = "windowed";
     int width = 1920;
@@ -39,6 +47,7 @@ struct GraphicsPreferences {
     bool adaptiveReflectionQuality = true;
     bool directionalShadows = true;
     DirectionalShadowQuality directionalShadowQuality = DirectionalShadowQuality::Medium;
+    WeatherEffectsQuality weatherEffectsQuality = WeatherEffectsQuality::Medium;
     double minimumObjectSizeMainPercent = 2.0;
     double minimumObjectSizeMirrorsPercent = 0.0;
     int mapChunkRadius = 2;
@@ -48,6 +57,8 @@ struct GraphicsPreferences {
     std::string upscalingProvider = "off";
     std::string upscalingQuality = "quality";
     bool frameGeneration = false;
+    // Interface scale; empty selects the automatic DPI/window-height scale.
+    std::optional<double> uiScale;
 
     bool operator==(const GraphicsPreferences&) const = default;
 };

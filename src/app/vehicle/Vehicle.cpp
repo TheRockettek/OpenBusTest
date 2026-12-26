@@ -4,6 +4,7 @@
 #include "app/vehicle/BusOverrides.h"
 #include "app/vehicle/PassengerRequestVariables.h"
 #include "app/vehicle/VehicleMaterialSelection.h"
+#include "app/vehicle/VehicleWindshieldRain.h"
 
 #include <numbers>
 
@@ -13,6 +14,11 @@ void Vehicle::updateFrameVariables(bool isAiVehicle, double timeStep) {
     variables.updateFrame();
     variables.set("ai", isAiVehicle ? 1.0 : 0.0);
     animationTimeStep = timeStep;
+    windshieldRainStepPending = !isAiVehicle;
+    if (isAiVehicle && windshieldRainAnalysed) {
+        windshieldRain.reset();
+        windshieldRainAnalysed = false;
+    }
 }
 
 void Vehicle::attachPassengerServiceSection(Vehicle& section) {

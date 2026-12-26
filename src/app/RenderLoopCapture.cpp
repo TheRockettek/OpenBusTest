@@ -164,6 +164,79 @@ double RenderLoop::consumeBenchmarkGpuFrameTimeMilliseconds() {
 #endif
 }
 
+void RenderLoop::setBenchmarkGpuPassTimingEnabled(bool enabled) {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU pass benchmark timing requires the Diligent frame renderer");
+    }
+    diligentRenderer->setAsyncGpuPassTimingEnabled(enabled);
+    benchmarkGpuPassTimingEnabled_ = enabled;
+#else
+    (void)enabled;
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+bool RenderLoop::tryBeginBenchmarkGpuPassTiming(std::size_t tag) {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    if (!benchmarkGpuPassTimingEnabled_) {
+        return false;
+    }
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU pass benchmark timing requires the Diligent frame renderer");
+    }
+    if (diligentRenderer->isSuspended()) {
+        return false;
+    }
+    return diligentRenderer->tryBeginAsyncGpuPassTiming(tag);
+#else
+    (void)tag;
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+void RenderLoop::endBenchmarkGpuPassTiming() {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU pass benchmark timing requires the Diligent frame renderer");
+    }
+    diligentRenderer->endAsyncGpuPassTiming();
+#else
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
+bool RenderLoop::cancelBenchmarkGpuPassTiming() noexcept {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    auto* diligentRenderer =
+        dynamic_cast<openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    return diligentRenderer != nullptr && diligentRenderer->cancelAsyncGpuPassTiming();
+#else
+    return false;
+#endif
+}
+
+openbus::app::BenchmarkGpuPassTimingCounts
+RenderLoop::benchmarkGpuPassTimingCounts(openbus::app::BenchmarkGpuPass pass) const {
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+    const auto* diligentRenderer =
+        dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(framePresenter_.get());
+    if (diligentRenderer == nullptr) {
+        throw std::logic_error("GPU pass benchmark timing requires the Diligent frame renderer");
+    }
+    return diligentRenderer->asyncGpuPassTimingCounts(pass);
+#else
+    (void)pass;
+    throw std::logic_error("Diligent GPU benchmark timing is not available in this build");
+#endif
+}
+
 bool RenderLoop::tryBeginAsyncBenchmarkGpuFrameTiming(std::size_t tag) {
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     auto* diligentRenderer =

@@ -1,4 +1,5 @@
 #include "app/DiligentFrameRenderer.h"
+#include "app/BenchmarkGpuPass.h"
 
 #include "app/DiligentCameraBridge.h"
 #include "app/DiligentImGuiLayer.h"
@@ -6,6 +7,7 @@
 #include "app/vehicle/DiligentVehicleBridge.h"
 #include "app/vehicle/DiligentVehicleRuntimeTextures.h"
 #include "app/vehicle/DiligentVehicleSourceBridge.h"
+#include "app/vehicle/VehicleWindshieldRain.h"
 #include "assets/ScreenshotWriter.h"
 #include "core/AssetPath.h"
 #include "core/Environment.h"
@@ -18,6 +20,7 @@
 #include "render/diligent/DiligentSceneLighting.h"
 #include "render/DirectionalShadowCamera.h"
 #include "render/diligent/DiligentSceneryAssetCache.h"
+#include "render/diligent/DiligentRuntimeTexture2D.h"
 #include "render/diligent/DiligentSkybox.h"
 #include "render/diligent/DiligentTemporalUpscaler.h"
 #include "render/diligent/DiligentTexture2D.h"
@@ -125,6 +128,7 @@ struct DiligentFrameRenderer::Impl {
     struct VehicleAssetRecord {
         std::unique_ptr<DiligentVehicleAsset> asset;
         std::unique_ptr<openbus::app::vehicle::DiligentVehicleRuntimeTextures> runtimeTextures;
+        std::vector<std::unique_ptr<DiligentRuntimeTexture2D>> windshieldRainTextures;
         std::uint64_t assetGeneration = 0;
         std::uint64_t auxiliaryTextureGeneration = 0;
         std::uint64_t materialSelectionGeneration = 0;
@@ -203,9 +207,12 @@ struct DiligentFrameRenderer::Impl {
         bool pending = false;
         bool discard = false;
     };
-    std::array<AsyncDurationSlot, 64> asyncDurationSlots;
+    std::array<AsyncDurationSlot, 256> asyncDurationSlots;
     std::optional<std::size_t> activeAsyncDurationSlot;
     bool endAsyncDurationBeforePresent = false;
+    bool asyncGpuPassTimingEnabled = false;
+    std::array<std::size_t, openbus::app::benchmarkGpuPassCount> asyncGpuPassAttempts{};
+    std::array<std::size_t, openbus::app::benchmarkGpuPassCount> asyncGpuPassDropped{};
     bool lastAsyncDurationCancelled = false;
     std::size_t nextAsyncDurationSlot = 0;
     DiligentMultisamplingSelection multisamplingSelection;
@@ -217,6 +224,7 @@ struct DiligentFrameRenderer::Impl {
     std::unique_ptr<DiligentWeatherClouds> weatherClouds;
     std::unique_ptr<DiligentWeatherClouds> reflectionWeatherClouds;
     std::unique_ptr<DiligentWeatherPrecipitation> weatherPrecipitation;
+    DiligentWeatherQuality weatherQuality = DiligentWeatherQuality::Medium;
     std::unique_ptr<DiligentSkybox> skybox;
     std::unique_ptr<DiligentTexture2D> mapSkyBackgroundTexture;
     std::array<std::unique_ptr<DiligentTexture2D>, 3> omsiSkyStageTextures;
@@ -618,6 +626,11 @@ struct DiligentFrameRenderer::Impl {
                      hasSkyTexture);
     }
 
+    // Redraws OMSI rain batches with the vehicle's simulated windshield water texture.
+    void applyWindshieldRainOverrides(
+        const Vehicle& vehicle, VehicleAssetRecord& record,
+        openbus::app::vehicle::DiligentVehicleMaterialOverrideSet& overrides);
+
     void requireActiveScene(const char* operation) const {
         if (!sceneActive) {
             throw std::logic_error(std::string(operation) + " requires an active Diligent frame");
@@ -747,6 +760,50 @@ Diligent::IDeviceContext& DiligentFrameRenderer::immediateContext() const noexce
 bool DiligentFrameRenderer::supportsGpuFrameTiming() const noexcept {
     return device().GetDeviceInfo().Features.DurationQueries ==
            Diligent::DEVICE_FEATURE_STATE_ENABLED;
+}
+
+void DiligentFrameRenderer::setAsyncGpuPassTimingEnabled(bool enabled) {
+    if (impl_->activeAsyncDurationSlot) {
+        throw std::logic_error("Cannot change GPU pass timing while a query is active");
+    }
+    impl_->asyncGpuPassTimingEnabled = enabled;
+    if (enabled) {
+        impl_->asyncGpuPassAttempts.fill(0);
+        impl_->asyncGpuPassDropped.fill(0);
+    }
+}
+
+bool DiligentFrameRenderer::tryBeginAsyncGpuPassTiming(std::size_t tag) {
+    if (tag >= openbus::app::benchmarkGpuPassCount) {
+        throw std::out_of_range("Diligent GPU pass timing tag is invalid");
+    }
+    if (!impl_->asyncGpuPassTimingEnabled || !supportsGpuFrameTiming()) {
+        return false;
+    }
+    ++impl_->asyncGpuPassAttempts[tag];
+    const bool started = tryBeginAsyncGpuFrameTiming(tag, false);
+    impl_->asyncGpuPassDropped[tag] += started ? 0 : 1;
+    return started;
+}
+
+void DiligentFrameRenderer::endAsyncGpuPassTiming() {
+    endAsyncGpuFrameTiming();
+}
+
+bool DiligentFrameRenderer::cancelAsyncGpuPassTiming() noexcept {
+    return cancelAsyncGpuFrameTiming();
+}
+
+openbus::app::BenchmarkGpuPassTimingCounts
+DiligentFrameRenderer::asyncGpuPassTimingCounts(openbus::app::BenchmarkGpuPass pass) const {
+    const std::size_t tag = static_cast<std::size_t>(pass);
+    if (tag >= openbus::app::benchmarkGpuPassCount) {
+        throw std::out_of_range("Diligent GPU pass timing tag is invalid");
+    }
+    const std::size_t pending = static_cast<std::size_t>(
+        std::count_if(impl_->asyncDurationSlots.begin(), impl_->asyncDurationSlots.end(),
+                      [tag](const auto& slot) { return slot.pending && slot.tag == tag; }));
+    return {impl_->asyncGpuPassAttempts[tag], impl_->asyncGpuPassDropped[tag], pending};
 }
 
 void DiligentFrameRenderer::beginGpuFrameTiming() {
@@ -1243,14 +1300,16 @@ bool DiligentFrameRenderer::drawWeatherClouds(std::optional<WeatherCloudType> ty
         throw std::logic_error("Diligent weather clouds require an active scene environment");
     }
     const MotionDataFrame& frame = impl_->scene.frameData();
+    const auto& environment = *impl_->activeEnvironment;
     return impl_->weatherClouds->draw(
         impl_->frame.immediateContext(), frame.currentView, frame.currentProjection,
-        impl_->activeEnvironment->fog, type, baseAboveGroundMeters, windDirectionDegrees,
-        windSpeedMetersPerSecond, brightness, groundHeightMeters, simulationSeconds);
+        environment.fog, environment.atmosphere, environment.sunDirection, impl_->weatherQuality,
+        type, baseAboveGroundMeters, windDirectionDegrees, windSpeedMetersPerSecond, brightness,
+        groundHeightMeters, simulationSeconds);
 }
 
 bool DiligentFrameRenderer::drawWeatherCloudsInReflection(
-    const Matrix4& view, const Matrix4& projection, const DiligentWeatherFog& fog,
+    const Matrix4& view, const Matrix4& projection, const DiligentSceneEnvironment& environment,
     std::optional<WeatherCloudType> type, std::optional<double> baseAboveGroundMeters,
     std::optional<double> windDirectionDegrees, std::optional<double> windSpeedMetersPerSecond,
     std::optional<double> brightness, double groundHeightMeters, double simulationSeconds) {
@@ -1258,10 +1317,13 @@ bool DiligentFrameRenderer::drawWeatherCloudsInReflection(
     if (!impl_->reflectionPassActive) {
         throw std::logic_error("Reflection weather clouds require an active reflection target");
     }
-    return impl_->reflectionWeatherClouds->draw(impl_->frame.immediateContext(), view, projection,
-                                                fog, type, baseAboveGroundMeters,
-                                                windDirectionDegrees, windSpeedMetersPerSecond,
-                                                brightness, groundHeightMeters, simulationSeconds);
+    // Reflections are small and blurred; High's extra samples are not visible there.
+    const DiligentWeatherQuality quality =
+        std::min(impl_->weatherQuality, DiligentWeatherQuality::Medium);
+    return impl_->reflectionWeatherClouds->draw(
+        impl_->frame.immediateContext(), view, projection, environment.fog, environment.atmosphere,
+        environment.sunDirection, quality, type, baseAboveGroundMeters, windDirectionDegrees,
+        windSpeedMetersPerSecond, brightness, groundHeightMeters, simulationSeconds);
 }
 
 bool DiligentFrameRenderer::drawWeatherPrecipitation(int type, double rate,
@@ -1277,8 +1339,8 @@ bool DiligentFrameRenderer::drawWeatherPrecipitation(int type, double rate,
     return impl_->weatherPrecipitation->draw(
         impl_->frame.immediateContext(), frame.currentView, frame.currentProjection,
         static_cast<Diligent::Uint32>(frame.width), static_cast<Diligent::Uint32>(frame.height),
-        impl_->activeEnvironment->fog, type, rate, simulationSeconds, windDirectionDegrees,
-        windSpeedMetersPerSecond, brightness);
+        impl_->activeEnvironment->fog, impl_->activeEnvironment->atmosphere, impl_->weatherQuality,
+        type, rate, simulationSeconds, windDirectionDegrees, windSpeedMetersPerSecond, brightness);
 }
 
 DiligentHumanPoseHistory& DiligentFrameRenderer::humanPoseHistory() {
@@ -2374,7 +2436,92 @@ bool DiligentFrameRenderer::buildVehicleMaterialOverrides(
 
     overrides = openbus::app::vehicle::buildDiligentVehicleMaterialOverrides(
         vehicle, vehicleRootModelView, runtimeOverrides);
+    impl_->applyWindshieldRainOverrides(vehicle, record, overrides);
     return true;
+}
+
+void DiligentFrameRenderer::Impl::applyWindshieldRainOverrides(
+    const Vehicle& vehicle, VehicleAssetRecord& record,
+    openbus::app::vehicle::DiligentVehicleMaterialOverrideSet& overrides) {
+    if (!vehicle.windshieldRain) {
+        record.windshieldRainTextures.clear();
+        return;
+    }
+    const auto channels = vehicle.windshieldRain->channels();
+    if (record.windshieldRainTextures.size() != channels.size()) {
+        record.windshieldRainTextures.clear();
+        for (std::size_t index = 0; index < channels.size(); ++index) {
+            record.windshieldRainTextures.push_back(
+                std::make_unique<DiligentRuntimeTexture2D>(frame.device()));
+        }
+    }
+    for (std::size_t index = 0; index < channels.size(); ++index) {
+        const auto& channel = channels[index];
+        if (!channel.rendered) {
+            continue;
+        }
+        const auto& surface = channel.water->surface();
+        record.windshieldRainTextures[index]->synchronize(
+            frame.immediateContext(), surface.textureWidth, surface.textureHeight, channel.pixels,
+            true, channel.pixelRevision);
+    }
+
+    std::vector<std::size_t> partOffsets(vehicle.displayLists.size() + 1, 0);
+    for (std::size_t part = 0; part < vehicle.displayLists.size(); ++part) {
+        partOffsets[part + 1] = partOffsets[part] + vehicle.displayLists[part].batches.size();
+    }
+    if (overrides.overrides.size() != partOffsets.back()) {
+        return;
+    }
+    for (const auto& reference : vehicle.windshieldRain->batches()) {
+        if (reference.displayPartIndex >= vehicle.displayLists.size() ||
+            reference.batchIndex >=
+                vehicle.displayLists[reference.displayPartIndex].batches.size() ||
+            reference.channelIndex >= channels.size()) {
+            continue;
+        }
+        const DiligentRuntimeTexture2D& texture =
+            *record.windshieldRainTextures[reference.channelIndex];
+        if (!texture.initialized()) {
+            continue;
+        }
+        const std::size_t flatIndex =
+            partOffsets[reference.displayPartIndex] + reference.batchIndex;
+        auto& override = overrides.overrides[flatIndex];
+        if (flatIndex >= overrides.materials.size() ||
+            override.material != &overrides.materials[flatIndex] ||
+            override.freeMapTexture != nullptr || override.textMapTexture != nullptr ||
+            override.transMapTexture != nullptr) {
+            continue;
+        }
+        DiligentMaterialState& material = overrides.materials[flatIndex];
+        const auto& projection = channels[reference.channelIndex].projection;
+        material.alphaMode = DiligentAlphaMode::Blend;
+        material.blendEnabled = true;
+        material.depthWrite = false;
+        material.baseColor = {1.0F, 1.0F, 1.0F, 1.0F};
+        material.textureScale = {1.0F, 1.0F};
+        material.textureOffset = {0.0F, 0.0F};
+        material.flipTextureY = false;
+        material.textureAlphaOnly = false;
+        material.addressU = TextureAddressMode::Clamp;
+        material.addressV = TextureAddressMode::Clamp;
+        material.lightMap = nullptr;
+        material.nightMap = nullptr;
+        material.transMap = nullptr;
+        material.detailMap = nullptr;
+        material.freeMap = nullptr;
+        material.textMap = nullptr;
+        material.environmentMap = nullptr;
+        material.environmentMaskMap = nullptr;
+        material.environmentStrength = 0.0F;
+        material.emissionColor = {};
+        material.snowCoverage = 0.0F;
+        material.surfaceProjectionEnabled = true;
+        material.surfaceProjectionObject = projection;
+        override.baseTexture = nullptr;
+        override.runtimeTexture = &texture;
+    }
 }
 
 void DiligentFrameRenderer::drawVehicle(
@@ -2617,6 +2764,10 @@ DiligentColorFilter DiligentFrameRenderer::defaultColorFilter() const noexcept {
     return impl_->defaultColorFilter;
 }
 
+double DiligentFrameRenderer::uiScale() const noexcept {
+    return impl_->gui.uiScale();
+}
+
 void DiligentFrameRenderer::applyGraphicsOptions(
     const openbus::app::DiligentGraphicsOptions& options) {
     if (options.anisotropy != 1 && options.anisotropy != 2 && options.anisotropy != 4 &&
@@ -2629,7 +2780,9 @@ void DiligentFrameRenderer::applyGraphicsOptions(
         throw std::invalid_argument("Diligent render scale must be between 0.5 and 2.0");
     }
 
+    impl_->gui.setUiScale(options.uiScale);
     auto& upscaling = impl_->upscaling;
+    impl_->weatherQuality = options.weatherQuality;
     upscaling.userRenderScale = options.renderScale;
     upscaling.userMultisampling = options.multisampling;
     upscaling.userColorFilter = options.colorFilter;
@@ -3179,6 +3332,8 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
     std::optional<std::size_t> completedAsyncSlot;
     try {
         Diligent::IDeviceContext& context = impl_->frame.immediateContext();
+        const bool compositionGpuTiming = tryBeginAsyncGpuPassTiming(
+            static_cast<std::size_t>(openbus::app::BenchmarkGpuPass::Composition));
         openbus::rendering::TraceScope composeTrace("render",
                                                     "DiligentFrameRenderer::endFrame.composeScene");
         DiligentSceneColorUpscale upscale;
@@ -3199,6 +3354,9 @@ void DiligentFrameRenderer::endFrame(DiligentColorFilter filter, DiligentDebugVi
                                                    "DiligentFrameRenderer::endFrame.renderUi");
             impl_->gui.render(context, impl_->frame.backBufferRenderTarget());
             uiTrace.finish();
+        }
+        if (compositionGpuTiming) {
+            endAsyncGpuPassTiming();
         }
         if (impl_->capturePath.has_value()) {
             openbus::rendering::TraceScope captureTrace(

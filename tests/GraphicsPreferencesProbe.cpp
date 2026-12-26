@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -70,6 +71,8 @@ int main() {
                 "adaptive reflection quality must be enabled by default");
         require(empty.values.directionalShadowQuality == DirectionalShadowQuality::Medium,
                 "directional shadows must default to medium quality");
+        require(empty.values.weatherEffectsQuality == WeatherEffectsQuality::Medium,
+                "weather effects must default to medium quality");
         require(empty.values.mapChunkRadius == 2,
                 "map streaming must default to a two-tile radius");
         require(!empty.values.showHelpArrows, "help arrows must be hidden by default");
@@ -150,6 +153,36 @@ int main() {
                                         shadowQualityNames[index]) != std::string::npos,
                     "directional shadow quality presets must serialize and round-trip");
         }
+        constexpr std::array weatherQualities = {WeatherEffectsQuality::Low,
+                                                 WeatherEffectsQuality::Medium,
+                                                 WeatherEffectsQuality::High};
+        for (std::size_t index = 0; index < weatherQualities.size(); ++index) {
+            GraphicsPreferences weatherPreferences;
+            weatherPreferences.weatherEffectsQuality = weatherQualities[index];
+            saveGraphicsPreferences(shadowQualityPath, {weatherPreferences, {}});
+            const auto serialized = read(shadowQualityPath);
+            require(loadGraphicsPreferences(shadowQualityPath).values == weatherPreferences &&
+                        serialized.find(std::string("[rendering]")) != std::string::npos &&
+                        serialized.find(std::string("weather_quality = ") +
+                                        shadowQualityNames[index]) != std::string::npos,
+                    "weather effects quality must serialize and round-trip");
+        }
+        require(!GraphicsPreferences{}.uiScale.has_value(), "UI scale must default to auto");
+        for (const std::optional<double> uiScale :
+             {std::optional<double>{}, std::optional<double>{1.5}, std::optional<double>{0.75}}) {
+            GraphicsPreferences uiPreferences;
+            uiPreferences.uiScale = uiScale;
+            saveGraphicsPreferences(shadowQualityPath, {uiPreferences, {}});
+            const auto serialized = read(shadowQualityPath);
+            require(loadGraphicsPreferences(shadowQualityPath).values == uiPreferences &&
+                        serialized.find("[ui]\nscale = " +
+                                        std::string(uiScale ? (*uiScale == 1.5 ? "1.5" : "0.75")
+                                                            : "auto")) != std::string::npos,
+                    "UI scale must serialize and round-trip");
+        }
+        write(path, "[ui]\nscale = 125%\n");
+        require(loadGraphicsPreferences(path).values.uiScale == std::optional<double>(1.25),
+                "UI scale must accept percentages");
         for (const std::string mode : {"off", "fxaa", "msaa", "smaa"}) {
             write(path, "[antialiasing]\nmode = " + mode + "\n");
             require(loadGraphicsPreferences(path).values.antiAliasingMode == mode,
@@ -189,6 +222,7 @@ int main() {
         editedValues.directionalShadowQuality = DirectionalShadowQuality::Medium;
         externalValues.upscalingQuality = "balanced";
         editedValues.upscalingProvider = "fsr";
+        editedValues.uiScale = 2.0;
         const auto merged = mergeGraphicsPreferences(file.values, editedValues, externalValues);
         require(merged.reflectionSize == 256 && merged.windowMode == "borderless" &&
                     merged.anisotropicFiltering == 4 && !merged.generateTextureMipmaps &&
@@ -202,7 +236,8 @@ int main() {
                     !merged.showHelpArrows && merged.directionalShadows &&
                     merged.directionalShadowQuality == DirectionalShadowQuality::Medium &&
                     merged.temporalDebugView == "motion_vectors" &&
-                    merged.upscalingProvider == "fsr" && merged.upscalingQuality == "balanced",
+                    merged.upscalingProvider == "fsr" && merged.upscalingQuality == "balanced" &&
+                    merged.uiScale == std::optional<double>(2.0),
                 "saving an edit must retain unrelated external changes");
         auto changedValues = file.values;
         changedValues.generateTextureMipmaps = false;
@@ -231,6 +266,9 @@ int main() {
         for (const std::string invalid : {"[display]\nvsync = maybe\n",
                                           "[display]\nfps_cap = -1\n",
                                           "[display]\nmode = fake\n",
+                                          "[ui]\nscale = 0.25\n",
+                                          "[ui]\nscale = 4\n",
+                                          "[ui]\nscale = big\n",
                                           "[display]\nwidth = 320\n",
                                           "[display]\nrefresh_rate = 60.5\n",
                                           "[display]\nmonitor = -1\n",
@@ -247,6 +285,7 @@ int main() {
                                           "[antialiasing]\nmode = dlss\n",
                                           "[rendering]\nscale = 2.01\n",
                                           "[rendering]\npanini = maybe\n",
+                                          "[rendering]\nweather_quality = ultra\n",
                                           "[rendering]\npanini_strength = -0.01\n",
                                           "[rendering]\npanini_strength = 1.01\n",
                                           "[display]\nvsync = true\nvsync = false\n",

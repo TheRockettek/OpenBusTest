@@ -97,6 +97,38 @@ int main() {
     edit(2, "abcde");
     check(std::string(picker.code.data()) == "ABCDE",
           "overlong station input was silently truncated to a different ICAO code");
+    check(picker.manual, "user station edits did not switch the picker to manual");
+
+    openbus::MetarStationPicker autoPicker;
+    std::vector<openbus::MetarStation> located = {
+        {"EDDB", "Berlin Brandenburg", "Germany", 52.380, 13.523},
+        {"EDDH", "Hamburg", "Germany", 53.630, 9.988},
+        {"EGLL", "Heathrow", "United Kingdom", 51.478, -0.461},
+        {"ZZZZ", "Unknown", "", std::nullopt, std::nullopt},
+    };
+    check(!openbus::applyMetarAutoDefault(autoPicker, located) && !autoPicker.selected,
+          "Auto selected a station without a map location");
+    autoPicker.autoLocation = openbus::GeoCoordinate{52.52, 13.40};
+    check(openbus::applyMetarAutoDefault(autoPicker, located) && autoPicker.selected == 0 &&
+              std::string(autoPicker.code.data()) == "EDDB" &&
+              autoPicker.autoDistanceKilometres && *autoPicker.autoDistanceKilometres < 25.0,
+          "Auto did not preselect the nearest station");
+    check(!openbus::applyMetarAutoDefault(autoPicker, located),
+          "Auto reported a change when the nearest station was already selected");
+    autoPicker.manual = true;
+    autoPicker.selected = 2;
+    autoPicker.code = {'E', 'G', 'L', 'L'};
+    check(!openbus::applyMetarAutoDefault(autoPicker, located) && autoPicker.selected == 2 &&
+              std::string(autoPicker.code.data()) == "EGLL",
+          "Auto overrode a manual station choice");
+    autoPicker.manual = false;
+    check(openbus::applyMetarAutoDefault(autoPicker, located) &&
+              std::string(autoPicker.code.data()) == "EDDB",
+          "resetting to Auto did not restore the nearest station");
+    const std::vector<openbus::MetarStation> activeSubset = {located[1], located[2]};
+    openbus::applyMetarAutoDefault(autoPicker, activeSubset);
+    check(std::string(autoPicker.code.data()) == "EDDH",
+          "Auto did not follow the displayed active station list");
     ImGui::DestroyContext();
     return passed ? 0 : 1;
 }

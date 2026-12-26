@@ -4,8 +4,10 @@
 #include "render/diligent/DiligentColorPresent.h"
 #include "render/TemporalUpscaling.h"
 #include "render/diligent/DiligentMultisampling.h"
+#include "render/diligent/DiligentWeatherClouds.h"
 
 #include <cstdint>
+#include <optional>
 #include <cmath>
 #include <stdexcept>
 #include <string_view>
@@ -65,6 +67,10 @@ struct DiligentGraphicsOptions {
     openbus::rendering::TemporalUpscalerQuality upscalerQuality =
         openbus::rendering::TemporalUpscalerQuality::Quality;
     bool frameGeneration = false;
+    openbus::rendering::DiligentWeatherQuality weatherQuality =
+        openbus::rendering::DiligentWeatherQuality::Medium;
+    // Empty selects the automatic interface scale.
+    std::optional<double> uiScale;
 };
 
 [[nodiscard]] inline DiligentGraphicsOptions
@@ -106,6 +112,18 @@ makeDiligentGraphicsOptions(const openbus::core::GraphicsPreferences& preference
     options.upscalerQuality =
         openbus::rendering::parseTemporalUpscalerQuality(preferences.upscalingQuality);
     options.frameGeneration = preferences.frameGeneration;
+    options.uiScale = preferences.uiScale;
+    switch (preferences.weatherEffectsQuality) {
+    case openbus::core::WeatherEffectsQuality::Low:
+        options.weatherQuality = openbus::rendering::DiligentWeatherQuality::Low;
+        break;
+    case openbus::core::WeatherEffectsQuality::Medium:
+        options.weatherQuality = openbus::rendering::DiligentWeatherQuality::Medium;
+        break;
+    case openbus::core::WeatherEffectsQuality::High:
+        options.weatherQuality = openbus::rendering::DiligentWeatherQuality::High;
+        break;
+    }
 
     if (preferences.antiAliasingMode == "off") {
         options.colorFilter = openbus::rendering::DiligentColorFilter::None;

@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/ImGuiScale.h"
 
 #include "app/DebugOverlayProjection.h"
 #include "app/DiligentFrameRenderer.h"
@@ -129,6 +130,7 @@ void drawProjectedDebugOverlayLine(ImDrawList& drawList, const ImVec2& displaySi
                                    const ImVec2& start, const ImVec2& end, ImU32 color,
                                    float thickness,
                                    const openbus::rendering::PaniniProjection* panini) {
+    thickness = openbus::ui::px(thickness);
     if (panini == nullptr || displaySize.x <= 0.0F || displaySize.y <= 0.0F) {
         drawList.AddLine(start, end, color, thickness);
         return;
@@ -251,12 +253,14 @@ void drawDebugOverlayArrow(ImDrawList& drawList, const ImVec2& start, const ImVe
     }
     const float directionX = dx / length;
     const float directionY = dy / length;
-    constexpr float arrowLength = 6.0F;
-    constexpr float arrowHalfWidth = 3.0F;
+    const float arrowLength = openbus::ui::px(6.0F);
+    const float arrowHalfWidth = openbus::ui::px(3.0F);
     const ImVec2 base(end.x - directionX * arrowLength, end.y - directionY * arrowLength);
     const ImVec2 perpendicular(-directionY * arrowHalfWidth, directionX * arrowHalfWidth);
-    drawList.AddLine(end, ImVec2(base.x + perpendicular.x, base.y + perpendicular.y), color, 1.5F);
-    drawList.AddLine(end, ImVec2(base.x - perpendicular.x, base.y - perpendicular.y), color, 1.5F);
+    drawList.AddLine(end, ImVec2(base.x + perpendicular.x, base.y + perpendicular.y), color,
+                     openbus::ui::px(1.5F));
+    drawList.AddLine(end, ImVec2(base.x - perpendicular.x, base.y - perpendicular.y), color,
+                     openbus::ui::px(1.5F));
 }
 
 std::array<float, 3> trafficPriorityDebugColor(double priority) {
@@ -385,7 +389,7 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
                                      IM_COL32(70, 90, 135, 190)};
     const ImU32 centerColor = IM_COL32(255, 255, 255, 235);
     ImDrawList* drawList = ImGui::GetBackgroundDrawList();
-    drawList->AddCircleFilled(*center, 5.0F, centerColor);
+    drawList->AddCircleFilled(*center, openbus::ui::px(5.0F), centerColor);
 
     const auto distanceToSegment = [](const ImVec2& point, const ImVec2& start, const ImVec2& end) {
         const float dx = end.x - start.x;
@@ -402,7 +406,7 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
     const bool mouseOverUi =
         ImGui::IsAnyItemHovered() || ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow);
     int hoveredAxis = -1;
-    float hoveredDistance = 11.0F;
+    float hoveredDistance = openbus::ui::px(11.0F);
     std::array<ImVec2, 3> projectedEndpoints = {};
     std::array<float, 3> projectedAxisLengths = {};
     if (mode == 0) {
@@ -419,10 +423,11 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
             projectedAxisLengths[axis] =
                 std::hypot(projectedEndpoint->x - center->x, projectedEndpoint->y - center->y);
             const ImU32 color = editable ? axisColors[axis] : mutedAxisColors[axis];
-            drawList->AddLine(*center, *projectedEndpoint, color, 3.0F);
+            drawList->AddLine(*center, *projectedEndpoint, color, openbus::ui::px(3.0F));
             drawDebugOverlayArrow(*drawList, *center, *projectedEndpoint, color);
-            drawList->AddCircleFilled(*projectedEndpoint, 6.0F, color);
-            drawList->AddText(ImVec2(projectedEndpoint->x + 8.0F, projectedEndpoint->y - 7.0F),
+            drawList->AddCircleFilled(*projectedEndpoint, openbus::ui::px(6.0F), color);
+            drawList->AddText(ImVec2(projectedEndpoint->x + openbus::ui::px(8.0F),
+                                     projectedEndpoint->y - openbus::ui::px(7.0F)),
                               color,
                               axis == 0   ? "X"
                               : axis == 1 ? "Y"
@@ -460,7 +465,8 @@ RenderLoop::BusOverrideWorldGizmoDelta RenderLoop::drawBusOverrideWorldGizmo(
                     projectPaniniOverlayPoint(viewProjection, point, displaySize, panini);
                 if (previous && projected) {
                     drawList->AddLine(*previous, *projected,
-                                      editable ? axisColors[axis] : mutedAxisColors[axis], 2.0F);
+                                      editable ? axisColors[axis] : mutedAxisColors[axis],
+                                      openbus::ui::px(2.0F));
                     const float distance = distanceToSegment(io.MousePos, *previous, *projected);
                     if (distance < hoveredDistance) {
                         hoveredDistance = distance;
@@ -607,9 +613,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             ImDrawList& drawList = *ImGui::GetForegroundDrawList();
             drawList.AddRectFilled(ImVec2(0.0F, 0.0F), displaySize, IM_COL32(0, 0, 0, 210));
 
-            constexpr float horizontalPadding = 24.0F;
-            constexpr float verticalPadding = 20.0F;
-            constexpr float lineSpacing = 10.0F;
+            const float horizontalPadding = openbus::ui::px(24.0F);
+            const float verticalPadding = openbus::ui::px(20.0F);
+            const float lineSpacing = openbus::ui::px(10.0F);
             constexpr char title[] = "Preparing your session";
             constexpr char status[] = "Loading initial scenery objects...";
             const ImVec2 titleSize = ImGui::CalcTextSize(title);
@@ -620,8 +626,10 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             const ImVec2 panelMin(std::max(0.0F, (displaySize.x - panelWidth) * 0.5F),
                                   std::max(0.0F, (displaySize.y - panelHeight) * 0.5F));
             const ImVec2 panelMax(panelMin.x + panelWidth, panelMin.y + panelHeight);
-            drawList.AddRectFilled(panelMin, panelMax, IM_COL32(20, 28, 38, 245), 6.0F);
-            drawList.AddRect(panelMin, panelMax, IM_COL32(96, 140, 175, 255), 6.0F);
+            drawList.AddRectFilled(panelMin, panelMax, IM_COL32(20, 28, 38, 245),
+                                   openbus::ui::px(6.0F));
+            drawList.AddRect(panelMin, panelMax, IM_COL32(96, 140, 175, 255),
+                             openbus::ui::px(6.0F));
             drawList.AddText(ImVec2(panelMin.x + horizontalPadding, panelMin.y + verticalPadding),
                              IM_COL32(255, 255, 255, 255), title);
             drawList.AddText(ImVec2(panelMin.x + horizontalPadding,
@@ -633,16 +641,17 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 "Loading scenery: " + std::to_string(remainingResources) + " remaining";
             const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
             const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-            constexpr float horizontalPadding = 10.0F;
-            constexpr float verticalPadding = 6.0F;
-            constexpr float margin = 16.0F;
+            const float horizontalPadding = openbus::ui::px(10.0F);
+            const float verticalPadding = openbus::ui::px(6.0F);
+            const float margin = openbus::ui::px(16.0F);
             const ImVec2 topLeft(
                 std::max(0.0F, displaySize.x - textSize.x - horizontalPadding * 2.0F - margin),
                 std::max(0.0F, displaySize.y - textSize.y - verticalPadding * 2.0F - margin));
             const ImVec2 bottomRight(topLeft.x + textSize.x + horizontalPadding * 2.0F,
                                      topLeft.y + textSize.y + verticalPadding * 2.0F);
             ImDrawList& drawList = *ImGui::GetForegroundDrawList();
-            drawList.AddRectFilled(topLeft, bottomRight, IM_COL32(0, 0, 0, 180), 4.0F);
+            drawList.AddRectFilled(topLeft, bottomRight, IM_COL32(0, 0, 0, 180),
+                                   openbus::ui::px(4.0F));
             drawList.AddText(ImVec2(topLeft.x + horizontalPadding, topLeft.y + verticalPadding),
                              IM_COL32(255, 255, 255, 255), label.c_str());
         }
@@ -667,7 +676,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
 
     ImDrawList& drawList = *ImGui::GetForegroundDrawList();
     const ImVec2 displaySize = ImGui::GetIO().DisplaySize;
-    const ImVec2 overlayLabelPosition(12.0F, 36.0F);
+    const ImVec2 overlayLabelPosition = openbus::ui::px(12.0F, 36.0F);
     float overlayLabelOffset = 0.0F;
     const auto addOverlayLabel = [&](const char* label, ImU32 color) {
         drawList.AddText(
@@ -1012,13 +1021,14 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 return;
             }
             const ImVec2 textSize = ImGui::CalcTextSize(label.c_str());
-            const ImVec2 topLeft(screenPosition->x - textSize.x * 0.5F - 4.0F,
-                                 screenPosition->y - textSize.y - 4.0F);
-            const ImVec2 bottomRight(screenPosition->x + textSize.x * 0.5F + 4.0F,
-                                     screenPosition->y + 2.0F);
-            drawList.AddRectFilled(topLeft, bottomRight, backgroundColor, 3.0F);
+            const float padding = openbus::ui::px(4.0F);
+            const ImVec2 topLeft(screenPosition->x - textSize.x * 0.5F - padding,
+                                 screenPosition->y - textSize.y - padding);
+            const ImVec2 bottomRight(screenPosition->x + textSize.x * 0.5F + padding,
+                                     screenPosition->y + padding * 0.5F);
+            drawList.AddRectFilled(topLeft, bottomRight, backgroundColor, openbus::ui::px(3.0F));
             drawList.AddText(ImVec2(screenPosition->x - textSize.x * 0.5F,
-                                    screenPosition->y - textSize.y - 2.0F),
+                                    screenPosition->y - textSize.y - padding * 0.5F),
                              textColor, label.c_str());
         };
         for (const TrafficSplineDebugLabel& label : trafficSplineDebugLabels_) {
@@ -1111,7 +1121,13 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         TrafficVehicleState* heldHotBlock = nullptr;
         int hottestRank = 0;
         const double debugDeltaSeconds = std::clamp(frameTimeStep_, 0.0, 0.25);
-        for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+        trafficDebugActorPoses_.resize(trafficFleet_.vehicles.size());
+        trafficDebugActorOnJunction_.resize(trafficFleet_.vehicles.size());
+        for (std::size_t stateIndex = 0; stateIndex < trafficFleet_.vehicles.size(); ++stateIndex) {
+            TrafficVehicleState& state = trafficFleet_.vehicles[stateIndex];
+            auto& debugPose = trafficDebugActorPoses_[stateIndex];
+            debugPose.reset();
+            trafficDebugActorOnJunction_[stateIndex] = 0;
             if (!state.populationEnabled || state.vehicle == nullptr ||
                 !state.vehicle->mapTrafficTileActive) {
                 state.debugDisplayedBlockReason = openbus::map::MapTrafficBlockReason::None;
@@ -1120,6 +1136,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 state.debugBlockReasonHoldSeconds = 0.0;
                 continue;
             }
+            debugPose =
+                openbus::map::sampleMapTrafficActorPose(state.actor, state.actor.distanceMeters);
             const auto currentReason = state.actor.blockReason;
             if (currentReason == state.debugDisplayedBlockReason) {
                 state.debugCandidateBlockReason = openbus::map::MapTrafficBlockReason::None;
@@ -1171,10 +1189,10 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 ++blockedCount;
                 break;
             }
-            junctionCount +=
-                openbus::map::mapTrafficActorOnJunctionPath(state.actor, state.actor.distanceMeters)
-                    ? 1U
-                    : 0U;
+            const bool onJunction = openbus::map::mapTrafficActorOnJunctionPath(
+                state.actor, state.actor.distanceMeters);
+            trafficDebugActorOnJunction_[stateIndex] = onJunction ? 1 : 0;
+            junctionCount += onJunction ? 1U : 0U;
             claimCount += state.actor.junctionClaimEndMeters.has_value() ? 1U : 0U;
             deadlockedCount += state.deadlocked ? 1U : 0U;
             const bool stoppedWithoutConstraint = state.actor.speedMetersPerSecond <= 0.1 &&
@@ -1195,6 +1213,17 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                 hottestRank = diagnosticRank;
             }
         }
+        const auto debugPoseForTrafficState = [this](std::size_t stateIndex) {
+            if (stateIndex >= trafficFleet_.vehicles.size()) {
+                return std::optional<openbus::map::MapTrafficPose>{};
+            }
+            const auto& cachedPose = trafficDebugActorPoses_[stateIndex];
+            if (cachedPose) {
+                return cachedPose;
+            }
+            const TrafficVehicleState& state = trafficFleet_.vehicles[stateIndex];
+            return openbus::map::sampleMapTrafficActorPose(state.actor, state.actor.distanceMeters);
+        };
         if (heldHotBlock != nullptr && trafficDebugHotHoldSeconds_ > 0.0) {
             hottestBlock = heldHotBlock;
             trafficDebugHotHoldSeconds_ =
@@ -1208,8 +1237,9 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         }
         std::string hotStatus = "HOT=NONE";
         if (hottestBlock != nullptr) {
-            const auto pose = openbus::map::sampleMapTrafficActorPose(
-                hottestBlock->actor, hottestBlock->actor.distanceMeters);
+            const auto hottestIndex =
+                static_cast<std::size_t>(hottestBlock - trafficFleet_.vehicles.data());
+            const auto& pose = trafficDebugActorPoses_[hottestIndex];
             const char* reason = hottestBlock->deadlocked ? "DEAD" : "HOLD";
             if (!hottestBlock->deadlocked) {
                 switch (hottestBlock->debugDisplayedBlockReason) {
@@ -1241,13 +1271,13 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             hotStatus = hotText.str();
         }
 
-        for (TrafficVehicleState& state : trafficFleet_.vehicles) {
+        for (std::size_t stateIndex = 0; stateIndex < trafficFleet_.vehicles.size(); ++stateIndex) {
+            TrafficVehicleState& state = trafficFleet_.vehicles[stateIndex];
             if (!state.populationEnabled || state.vehicle == nullptr ||
                 !state.vehicle->mapTrafficTileActive) {
                 continue;
             }
-            const auto pose =
-                openbus::map::sampleMapTrafficActorPose(state.actor, state.actor.distanceMeters);
+            const auto& pose = trafficDebugActorPoses_[stateIndex];
             if (!pose) {
                 continue;
             }
@@ -1294,8 +1324,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                         trafficFleet_.vehicles[*state.blockingActorStateIndex];
                     if (blocker.workerGeneration == *state.blockingActorGeneration &&
                         blocker.vehicle != nullptr) {
-                        const auto blockerPose = openbus::map::sampleMapTrafficActorPose(
-                            blocker.actor, blocker.actor.distanceMeters);
+                        const auto blockerPose =
+                            debugPoseForTrafficState(*state.blockingActorStateIndex);
                         if (blockerPose) {
                             vehicleLabel << " BY S" << blockerPose->splineId;
                             blockerPoseWritten = true;
@@ -1312,8 +1342,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             if (isHot) {
                 vehicleLabel << " HOT";
             }
-            const bool onJunction = openbus::map::mapTrafficActorOnJunctionPath(
-                state.actor, state.actor.distanceMeters);
+            const bool onJunction = trafficDebugActorOnJunction_[stateIndex] != 0;
             ImU32 vehicleColor = state.deadlocked ? IM_COL32(255, 13, 13, 235)
                                  : onJunction     ? IM_COL32(45, 115, 255, 235)
                                                   : IM_COL32(65, 245, 90, 235);
@@ -1436,8 +1465,8 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
                     trafficFleet_.vehicles[*state.blockingActorStateIndex];
                 if (blocker.workerGeneration == *state.blockingActorGeneration &&
                     blocker.vehicle != nullptr) {
-                    const auto blockerPose = openbus::map::sampleMapTrafficActorPose(
-                        blocker.actor, blocker.actor.distanceMeters);
+                    const auto blockerPose =
+                        debugPoseForTrafficState(*state.blockingActorStateIndex);
                     if (blockerPose) {
                         drawDebugOverlayLine(drawList, viewProjection, displaySize, pose->position,
                                              blockerPose->position, IM_COL32(40, 220, 235, 220),
@@ -1447,7 +1476,7 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             }
         }
 
-        ImGui::SetNextWindowPos(ImVec2(12.0F, 12.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(openbus::ui::px(12.0F, 12.0F), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.72F);
         constexpr ImGuiWindowFlags trafficStatusFlags =
             ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
@@ -1483,9 +1512,10 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         ImGui::End();
 
         const auto signalStats = mapRenderer_->trafficSignalDebugStats();
-        ImGui::SetNextWindowPos(ImVec2(displaySize.x - 12.0F, 12.0F), ImGuiCond_Always,
-                                ImVec2(1.0F, 0.0F));
-        ImGui::SetNextWindowSize(ImVec2(440.0F, 360.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(
+            ImVec2(displaySize.x - openbus::ui::px(12.0F), openbus::ui::px(12.0F)),
+            ImGuiCond_Always, ImVec2(1.0F, 0.0F));
+        ImGui::SetNextWindowSize(openbus::ui::windowSize(440.0F, 360.0F), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.82F);
         constexpr ImGuiWindowFlags signalWindowFlags =
             ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoCollapse |
@@ -1631,10 +1661,11 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
             const auto projected =
                 projectPaniniOverlayPoint(viewProjection, source.position, displaySize, panini);
             if (projected) {
-                drawList.AddCircleFilled(*projected, 4.0F, color);
+                drawList.AddCircleFilled(*projected, openbus::ui::px(4.0F), color);
                 if (!source.label.empty() && source.kind != LightDebugSource::Kind::Scenery) {
-                    drawList.AddText(ImVec2(projected->x + 5.0F, projected->y - 7.0F), color,
-                                     source.label.c_str());
+                    drawList.AddText(ImVec2(projected->x + openbus::ui::px(5.0F),
+                                            projected->y - openbus::ui::px(7.0F)),
+                                     color, source.label.c_str());
                 }
             }
 
@@ -1726,12 +1757,15 @@ void RenderLoop::drawDiligentDebugOverlays(const BusSimulation& simulation, cons
         } else {
             sunScreenDirection = {0.0, sunInView[2] <= 0.0 ? -1.0 : 1.0};
         }
-        const ImVec2 sunAnchor(displaySize.x - 56.0F, 54.0F);
-        const ImVec2 sunTip(sunAnchor.x + static_cast<float>(sunScreenDirection[0] * 24.0),
-                            sunAnchor.y + static_cast<float>(sunScreenDirection[1] * 24.0));
+        const ImVec2 sunAnchor(displaySize.x - openbus::ui::px(56.0F), openbus::ui::px(54.0F));
+        const float sunArrowLength = openbus::ui::px(24.0F);
+        const ImVec2 sunTip(
+            sunAnchor.x + static_cast<float>(sunScreenDirection[0]) * sunArrowLength,
+            sunAnchor.y + static_cast<float>(sunScreenDirection[1]) * sunArrowLength);
         drawDebugOverlayArrow(drawList, sunAnchor, sunTip, IM_COL32(255, 225, 90, 235));
-        drawList.AddText(ImVec2(sunAnchor.x - 23.0F, sunAnchor.y + 27.0F),
-                         IM_COL32(255, 225, 90, 235), "Sun");
+        drawList.AddText(
+            ImVec2(sunAnchor.x - openbus::ui::px(23.0F), sunAnchor.y + openbus::ui::px(27.0F)),
+            IM_COL32(255, 225, 90, 235), "Sun");
 
         addOverlayLabel("S=spotlight cone, E=enhanced, I=interior, M=scenery",
                         IM_COL32(220, 220, 220, 235));

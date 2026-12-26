@@ -66,6 +66,8 @@ cbuffer ModelDrawParameters
     float4 FogWorldUp;
     float4 ArrayReflectionLayerMask0;
     float4 ArrayReflectionLayerMask1;
+    float4 SurfaceProjectionU;
+    float4 SurfaceProjectionV;
     uint4 PointLightParameters;
     uint4 SpotLightParameters;
     uint4 InteriorLightParameters;
@@ -539,6 +541,8 @@ cbuffer ModelDrawParameters
     float4 FogWorldUp;
     float4 ArrayReflectionLayerMask0;
     float4 ArrayReflectionLayerMask1;
+    float4 SurfaceProjectionU;
+    float4 SurfaceProjectionV;
     uint4 PointLightParameters;
     uint4 SpotLightParameters;
     uint4 InteriorLightParameters;
@@ -705,6 +709,11 @@ float4 shade(PixelInput input)
     }
     materialUv += TextureTransform.zw;
     float2 uv = materialUv * TextureTransform.xy;
+    if (LightmapParameters.z > 0.5)
+    {
+        float4 viewPosition = float4(input.ViewPosition, 1.0);
+        uv = float2(dot(SurfaceProjectionU, viewPosition), dot(SurfaceProjectionV, viewPosition));
+    }
     bool useFreeTexture = DynamicTextureParameters.x > 0.5;
     bool useTextTexture = DynamicTextureParameters.y > 0.5;
     float4 sampled = float4(1.0, 1.0, 1.0, 1.0);
@@ -1027,7 +1036,16 @@ float4 shade(PixelInput input)
         }
         float transmission =
             exp(-FogColorDensity.w * length(input.ViewPosition) * fraction);
-        surface.rgb = lerp(FogColorDensity.rgb, surface.rgb, transmission);
+        float3 fogColor = FogColorDensity.rgb;
+        float sunLobe = length(FogWorldUp.yzw);
+        if (sunLobe > 1.0e-5)
+        {
+            // Henyey-Greenstein (g = 0.75) forward scattering, normalised to 1 for isotropy.
+            float cosine = dot(normalize(input.ViewPosition), FogWorldUp.yzw / sunLobe);
+            float phase = 0.4375 / pow(max(1.5625 - 1.5 * cosine, 1.0e-4), 1.5);
+            fogColor *= 1.0 + float3(1.0, 0.86, 0.68) * (sunLobe * phase);
+        }
+        surface.rgb = lerp(fogColor, surface.rgb, transmission);
     }
     surface.a *= saturate(AlphaParameters.y);
     return surface;
@@ -1276,7 +1294,7 @@ template <typename Element> class DiligentDynamicStructuredBuffer {
 };
 
 struct alignas(16) DiligentMaterialParameters {
-    std::array<float, 84> material = {};
+    std::array<float, 92> material = {};
     std::array<std::uint32_t, 4> pointLights = {};
     std::array<std::uint32_t, 4> spotLights = {};
     std::array<std::uint32_t, 4> interiorLights = {};
@@ -1287,7 +1305,7 @@ struct alignas(16) DiligentMaterialParameters {
     std::array<float, 4> directionalShadowParameters = {};
     std::array<float, 4> directionalShadowQualityParameters = {};
 };
-static_assert(sizeof(DiligentMaterialParameters) == 188 * sizeof(float));
+static_assert(sizeof(DiligentMaterialParameters) == 196 * sizeof(float));
 
 // Keep this field order aligned with the ModelTransform HLSL constant buffer.
 struct alignas(16) DiligentModelTransform {
@@ -2840,7 +2858,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
         !isFinite(lighting.weatherFog.density) || !isFinite(lighting.weatherFog.layerHeight) ||
         !isFinite(lighting.weatherFog.cameraHeight) ||
         !std::all_of(lighting.weatherFog.worldUpView.begin(), lighting.weatherFog.worldUpView.end(),
-                     isFinite)) {
+                     isFinite) ||
+        !std::all_of(lighting.weatherFog.sunInscatterView.begin(),
+                     lighting.weatherFog.sunInscatterView.end(), isFinite)) {
         throw std::invalid_argument(
             "Diligent material contains non-finite color, UV, lighting, weather, or fade data");
     }
@@ -2945,6 +2965,29 @@ void DiligentTexturedMeshRenderer::drawImpl(
                 "Diligent directional lighting parameters are out of range or non-finite");
         }
     }
+    // Rebase the object-space surface projection onto the pixel shader's view-space position.
+    std::optional<std::array<std::array<float, 4>, 2>> surfaceProjection;
+    if (material.surfaceProjectionEnabled && instances.empty() && skin == nullptr) {
+        Matrix4 viewToObject{};
+        if (invertAffineMatrix(lighting.objectToView, viewToObject)) {
+            std::array<std::array<float, 4>, 2> rows{};
+            bool finite = true;
+            for (std::size_t row = 0; row < 2; ++row) {
+                for (std::size_t column = 0; column < 4; ++column) {
+                    double value = 0.0;
+                    for (std::size_t k = 0; k < 4; ++k) {
+                        value += static_cast<double>(material.surfaceProjectionObject[row][k]) *
+                                 viewToObject[column * 4 + k];
+                    }
+                    finite = finite && std::isfinite(value);
+                    rows[row][column] = static_cast<float>(value);
+                }
+            }
+            if (finite) {
+                surfaceProjection = rows;
+            }
+        }
+    }
     auto& materialParameters = drawParameters.material;
     materialParameters.material = {
         material.baseColor[0],
@@ -2988,7 +3031,7 @@ void DiligentTexturedMeshRenderer::drawImpl(
         material.textureAlphaOnly ? 1.0F : 0.0F,
         material.lightMap != nullptr ? 1.0F : 0.0F,
         material.lightMapStrength,
-        0.0F,
+        surfaceProjection.has_value() ? 1.0F : 0.0F,
         0.0F,
         material.nightMap != nullptr ? 1.0F : 0.0F,
         material.nightMapStrength,
@@ -3023,9 +3066,9 @@ void DiligentTexturedMeshRenderer::drawImpl(
         lighting.weatherFog.worldUpView[0],
         lighting.weatherFog.worldUpView[1],
         lighting.weatherFog.worldUpView[2],
-        0.0F,
-        0.0F,
-        0.0F,
+        lighting.weatherFog.sunInscatterView[0],
+        lighting.weatherFog.sunInscatterView[1],
+        lighting.weatherFog.sunInscatterView[2],
         material.arrayReflectionTextures[0] != nullptr ? 1.0F : 0.0F,
         material.arrayReflectionTextures[1] != nullptr ? 1.0F : 0.0F,
         material.arrayReflectionTextures[2] != nullptr ? 1.0F : 0.0F,
@@ -3034,6 +3077,14 @@ void DiligentTexturedMeshRenderer::drawImpl(
         material.arrayReflectionTextures[5] != nullptr ? 1.0F : 0.0F,
         material.arrayReflectionTextures[6] != nullptr ? 1.0F : 0.0F,
         material.arrayReflectionTextures[7] != nullptr ? 1.0F : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[0][0] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[0][1] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[0][2] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[0][3] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[1][0] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[1][1] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[1][2] : 0.0F,
+        surfaceProjection ? (*surfaceProjection)[1][3] : 0.0F,
     };
     materialParameters.pointLights[0] = impl_->pointLightCount;
     materialParameters.pointLights[1] = lighting.directionalEnabled ? 1U : 0U;

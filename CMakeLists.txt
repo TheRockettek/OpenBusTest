@@ -275,12 +275,36 @@ if(NOT imgui_POPULATED)
     cmake_policy(POP)
 endif()
 
+# Roboto Medium (Apache License 2.0, shipped in imgui/misc/fonts) is embedded so the interface
+# scale can rasterize sharp glyphs at any size instead of stretching the 13 px bitmap font.
+set(OPENBUS_IMGUI_FONT_SOURCE "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf")
+set(OPENBUS_IMGUI_FONT_EMBEDDED "${CMAKE_BINARY_DIR}/generated/OpenBusImGuiFont.cpp")
+if(NOT EXISTS "${OPENBUS_IMGUI_FONT_EMBEDDED}" OR
+   "${OPENBUS_IMGUI_FONT_SOURCE}" IS_NEWER_THAN "${OPENBUS_IMGUI_FONT_EMBEDDED}")
+    file(READ "${OPENBUS_IMGUI_FONT_SOURCE}" fontHex HEX)
+    string(LENGTH "${fontHex}" fontHexLength)
+    math(EXPR fontByteCount "${fontHexLength} / 2")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," fontBytes "${fontHex}")
+    string(REGEX REPLACE "((0x[0-9a-f][0-9a-f],){32})" "\\1\n" fontBytes "${fontBytes}")
+    file(WRITE "${OPENBUS_IMGUI_FONT_EMBEDDED}"
+        "// Generated from imgui/misc/fonts/Roboto-Medium.ttf; do not edit.\n"
+        "#include <cstddef>\n\nnamespace openbus::ui {\nnamespace {\n"
+        "alignas(4) constexpr unsigned char robotoMedium[] = {\n${fontBytes}\n};\n"
+        "} // namespace\n\n"
+        "const unsigned char* embeddedUiFontData() noexcept {\n    return robotoMedium;\n}\n\n"
+        "std::size_t embeddedUiFontSize() noexcept {\n    return ${fontByteCount};\n}\n\n"
+        "} // namespace openbus::ui\n")
+    unset(fontHex)
+    unset(fontBytes)
+endif()
+
 add_library(openbus_imgui_core STATIC
     ${imgui_SOURCE_DIR}/imgui.cpp
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
+    ${OPENBUS_IMGUI_FONT_EMBEDDED}
 )
 target_include_directories(openbus_imgui_core PUBLIC
     ${imgui_SOURCE_DIR}

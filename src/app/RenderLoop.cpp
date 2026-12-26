@@ -384,6 +384,13 @@ void RenderLoop::ConfigureDayNight(double latitudeDegrees) {
     simulationState_.sharedVariables().configureDayNight(latitudeDegrees);
 }
 
+void RenderLoop::SetMapGeoAnchor(const std::optional<openbus::MapGeoAnchor>& anchor) {
+    weatherStationPicker_.autoLocation =
+        anchor ? std::optional<openbus::GeoCoordinate>(anchor->coordinate) : std::nullopt;
+    weatherStationPicker_.autoLocationSource = anchor ? anchor->source : std::string{};
+    weatherStationPicker_.autoDistanceKilometres.reset();
+}
+
 void RenderLoop::SetPlayerVehicle(Vehicle* model) {
     const bool changedVehicle = model != playerVehicle_;
     if (changedVehicle) {

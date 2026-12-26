@@ -434,14 +434,18 @@ bool ScriptRuntime::copyTextTextureIfChanged(int index, std::uint64_t knownRevis
 }
 
 void ScriptRuntime::update(bool isAiVehicle) {
-    if (impl_ && impl_->configuration.scripts.empty() &&
-        impl_->localState.objectKind() == ScriptObjectKind::Vehicle) {
+    if (impl_ && impl_->localState.objectKind() == ScriptObjectKind::Vehicle) {
         const auto& sharedVariables = impl_->sharedState.sharedVariables();
-        openbus::scripting::updateScriptlessVehicleCabinTemperature(
-            impl_->localState, sharedVariables.get("weather_temperature"),
-            sharedVariables.get("timegap"));
-        openbus::scripting::updateScriptlessVehicleWeather(impl_->localState,
-                                                           sharedVariables.get("timegap"));
+        const bool scriptless = impl_->configuration.scripts.empty();
+        // Scripted vehicles see the climate derived from their previous-frame authored cabin air.
+        openbus::scripting::updateVehicleCabinClimate(impl_->localState,
+                                                      {sharedVariables.get("weather_temperature"),
+                                                       sharedVariables.get("weather_abshum"),
+                                                       sharedVariables.get("timegap")},
+                                                      !scriptless);
+        if (scriptless)
+            openbus::scripting::updateScriptlessVehicleWeather(impl_->localState,
+                                                               sharedVariables.get("timegap"));
     }
     if (impl_ && (impl_->nativeBackend || impl_->state)) {
         impl_->floatStack.clear();

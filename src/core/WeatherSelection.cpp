@@ -4,6 +4,8 @@
 #include "MetarStations.h"
 
 #include <algorithm>
+#include <cmath>
+#include <cstdlib>
 #include <chrono>
 #include <stdexcept>
 #include <unordered_set>
@@ -82,6 +84,23 @@ std::vector<MetarStation> parseMetarStations(std::string_view csv) {
     const auto code = column("code");
     const auto name = column("name");
     const auto country = column("country");
+    const auto optionalColumn = [&](std::string_view name) -> std::optional<std::size_t> {
+        const auto found = std::find(header.begin(), header.end(), name);
+        if (found == header.end())
+            return std::nullopt;
+        return static_cast<std::size_t>(found - header.begin());
+    };
+    const auto latitude = optionalColumn("latitude");
+    const auto longitude = optionalColumn("longitude");
+    const auto coordinate = [](const std::string& text, double limit) -> std::optional<double> {
+        if (text.empty())
+            return std::nullopt;
+        char* end = nullptr;
+        const double value = std::strtod(text.c_str(), &end);
+        if (end == text.c_str() || *end != '\0' || !std::isfinite(value) || std::abs(value) > limit)
+            return std::nullopt;
+        return value;
+    };
     std::unordered_set<std::string> seen;
     std::vector<MetarStation> stations;
     for (std::size_t i = 1; i < rows.size(); ++i) {
@@ -96,7 +115,16 @@ std::vector<MetarStation> parseMetarStations(std::string_view csv) {
         if (!seen.insert(station).second) {
             throw std::invalid_argument("METAR station CSV has a duplicate " + station);
         }
-        stations.push_back({station, row[name], row[country]});
+        MetarStation entry{station, row[name], row[country], std::nullopt, std::nullopt};
+        if (latitude && longitude) {
+            entry.latitude = coordinate(row[*latitude], 90.0);
+            entry.longitude = coordinate(row[*longitude], 180.0);
+            if (!entry.latitude || !entry.longitude) {
+                entry.latitude.reset();
+                entry.longitude.reset();
+            }
+        }
+        stations.push_back(std::move(entry));
     }
     std::sort(stations.begin(), stations.end(),
               [](const auto& a, const auto& b) { return a.code < b.code; });
@@ -111,6 +139,40 @@ std::vector<MetarStation> metarStations() {
     if (stations.empty())
         throw std::runtime_error("No METAR stations are available");
     return stations;
+}
+
+double greatCircleDistanceKilometres(const GeoCoordinate& a, const GeoCoordinate& b) {
+    const auto valid = [](const GeoCoordinate& c) {
+        return std::isfinite(c.latitude) && std::isfinite(c.longitude) &&
+               std::abs(c.latitude) <= 90.0 && std::abs(c.longitude) <= 180.0;
+    };
+    if (!valid(a) || !valid(b))
+        throw std::invalid_argument("Geographic coordinates are out of range");
+    constexpr double radians = 3.14159265358979323846 / 180.0;
+    const double phi1 = a.latitude * radians;
+    const double phi2 = b.latitude * radians;
+    const double dPhi = (b.latitude - a.latitude) * radians;
+    const double dLambda = (b.longitude - a.longitude) * radians;
+    const double h = std::sin(dPhi * 0.5) * std::sin(dPhi * 0.5) + std::cos(phi1) * std::cos(phi2) *
+                                                                       std::sin(dLambda * 0.5) *
+                                                                       std::sin(dLambda * 0.5);
+    return 2.0 * 6371.0 * std::asin(std::sqrt(std::clamp(h, 0.0, 1.0)));
+}
+
+std::optional<NearestMetarStation> nearestMetarStation(const std::vector<MetarStation>& stations,
+                                                       const GeoCoordinate& location) {
+    std::optional<NearestMetarStation> best;
+    for (std::size_t i = 0; i < stations.size(); ++i) {
+        const auto& station = stations[i];
+        if (!station.latitude || !station.longitude)
+            continue;
+        const double distance =
+            greatCircleDistanceKilometres(location, {*station.latitude, *station.longitude});
+        if (!best || distance < best->distanceKilometres ||
+            (distance == best->distanceKilometres && station.code < stations[best->index].code))
+            best = NearestMetarStation{i, distance};
+    }
+    return best;
 }
 
 WeatherSelection::WeatherSelection(Fetch fetch, Now now)

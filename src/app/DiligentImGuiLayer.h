@@ -4,6 +4,7 @@
 #include <imgui.h>
 
 #include <memory>
+#include <optional>
 
 struct GLFWwindow;
 namespace Diligent {
@@ -29,6 +30,14 @@ class DiligentImGuiLayer final {
     [[nodiscard]] ImTextureID registerTexture(Diligent::ITextureView& view);
     void unregisterTexture(ImTextureID id);
     void rebuildFontTexture();
+
+    // Requests an interface scale (empty = automatic from DPI and window height). The font atlas
+    // and style are rebuilt at the start of the next frame. OPENBUS_UI_SCALE overrides requests.
+    void setUiScale(std::optional<double> scale);
+    [[nodiscard]] std::optional<double> requestedUiScale() const noexcept;
+    // Scale applied to the current or most recent frame.
+    [[nodiscard]] double uiScale() const noexcept;
+    [[nodiscard]] static bool uiScaleOverridden() noexcept;
 
   private:
     struct Impl;

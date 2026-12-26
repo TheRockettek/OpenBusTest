@@ -28,7 +28,7 @@ the [opt-in game control HTTP API](Docs/GAME_CONTROL_HTTP_API.md).
 | Map, terrain, scenery, and roads | Partial: map-wide traffic, lane, and attachment indexes are still built at startup. Terrain, scenery, water, and road assets load on demand as tiles enter the active window; inactive tile-local render resources are evicted after the replacement window is ready. Startup parses tile text for global indexes and retains up to eight parsed records nearest the spawn for initial-window reuse; other active or revisited tiles are parsed on demand. Collision mesh preparation runs in a CPU worker and ODE publication stays on the simulation thread, limited to one tile per update. The setup menu prepares its initial window asynchronously; direct-spawn startup waits synchronously for its initial window and collision neighborhood. Static text/binary/MSZIP `.x` meshes and distance-selected scenery LODs now have runtime paths; full OMSI attachment/profile semantics and end-to-end visual/contact validation remain incomplete. | [`MapConfigLoader.cpp`](src/map/MapConfigLoader.cpp), [`MapTileLoader.cpp`](src/map/MapTileLoader.cpp), [`MapSplineGeometry.cpp`](src/map/MapSplineGeometry.cpp), [`MapRoadGeometry.cpp`](src/map/MapRoadGeometry.cpp), [`MapCollisionBuilder.cpp`](src/map/MapCollisionBuilder.cpp), [`MapCollisionStreamer.cpp`](src/map/MapCollisionStreamer.cpp), [`MapRenderer.cpp`](src/render/map/MapRenderer.cpp), [`SceneryObjectConfigLoader.cpp`](src/config/SceneryObjectConfigLoader.cpp) | [`MapConfigLoaderProbe.cpp`](tests/MapConfigLoaderProbe.cpp), [`MapCollisionBuilderProbe.cpp`](tests/MapCollisionBuilderProbe.cpp), [`MapCollisionStreamerProbe.cpp`](tests/MapCollisionStreamerProbe.cpp), [`MapSplineGeometryProbe.cpp`](tests/MapSplineGeometryProbe.cpp), [`MapRoadGeometryProbe.cpp`](tests/MapRoadGeometryProbe.cpp); in-context visual validation remains |
 | Scenery and building night lighting | Partial: `NightMapMode` modes 2–4 fade across 30-minute schedule boundaries with deterministic per-placement variation of up to ±60 minutes. School mode is inactive on weekends; a holiday input is available, but no country/region school-calendar provider is connected. Mode 0 follows ambient/weather brightness. In-game visual parity remains unverified. | [`SceneryMaterialRuntime.cpp`](src/map/SceneryMaterialRuntime.cpp), [`DiligentMapBridge.h`](src/app/DiligentMapBridge.h) | [`SceneryMaterialRuntimeProbe.cpp`](tests/SceneryMaterialRuntimeProbe.cpp), [`VariablesProbe.cpp`](tests/VariablesProbe.cpp) |
 | Scripts and dynamic displays | Vehicle script/text textures and scenery per-placement script/text texture surfaces, `init`/`frame`, and `[visible]` control are active; full OMSI behavior remains partial. | [`ScriptRuntime.cpp`](src/scripting/ScriptRuntime.cpp), [`MapRenderer.cpp`](src/render/map/MapRenderer.cpp) | [`ScriptTextureRuntimeProbe.cpp`](tests/ScriptTextureRuntimeProbe.cpp) |
-| Weather | Partial support: weather presets and METAR update shared variables, approximate distance fog, lighting, procedural clouds, GPU precipitation, terrain snow, and classified spline-road traction and shading with water and snow accumulation. Map weather schedules and independent windshield effects are not implemented. | [`WeatherPresetLoader.cpp`](src/config/WeatherPresetLoader.cpp), [`CoreRenderer.cpp`](src/render/CoreRenderer.cpp), [`RoadWeather.cpp`](src/physics/RoadWeather.cpp) | [`WeatherPresetProbe.cpp`](tests/WeatherPresetProbe.cpp), [`BusSimulationContactProbe.cpp`](tests/BusSimulationContactProbe.cpp), [`MapSceneryTexcoordRenderingProbe.cpp`](tests/MapSceneryTexcoordRenderingProbe.cpp), [`CloudRenderingProbe.cpp`](tests/CloudRenderingProbe.cpp), [`PrecipitationRenderingProbe.cpp`](tests/PrecipitationRenderingProbe.cpp) |
+| Weather | Partial support: weather presets and METAR update shared variables, distance fog with a sun scattering lobe, visibility-derived haze and sun/ambient tint, volumetric or flat procedural clouds (`rendering.weather_quality`), GPU rain/snow streaks, terrain snow, classified spline-road traction and shading with water and snow accumulation, a physical windshield droplet/wiper model, cabin HVAC/humidity/condensation, and nearest-METAR-station preselection from explicit map coordinates. Map weather schedules are not implemented. | [`WeatherPresetLoader.cpp`](src/config/WeatherPresetLoader.cpp), [`CoreRenderer.cpp`](src/render/CoreRenderer.cpp), [`RoadWeather.cpp`](src/physics/RoadWeather.cpp) | [`WeatherPresetProbe.cpp`](tests/WeatherPresetProbe.cpp), [`BusSimulationContactProbe.cpp`](tests/BusSimulationContactProbe.cpp), [`MapSceneryTexcoordRenderingProbe.cpp`](tests/MapSceneryTexcoordRenderingProbe.cpp), [`CloudRenderingProbe.cpp`](tests/CloudRenderingProbe.cpp), [`PrecipitationRenderingProbe.cpp`](tests/PrecipitationRenderingProbe.cpp), [`DiligentWeatherRenderingProbe.cpp`](tests/DiligentWeatherRenderingProbe.cpp), [`WindshieldWaterProbe.cpp`](tests/WindshieldWaterProbe.cpp), [`CabinClimateProbe.cpp`](tests/CabinClimateProbe.cpp) |
 | Sound | Player sound runtime is active; AI vehicles select `[sound_ai]` when configured and otherwise fall back to `[sound]`. Full OMSI sound and AI event coverage remain incomplete. | [`VehicleSoundBank.cpp`](src/audio/VehicleSoundBank.cpp), [`VehicleConfigLoader.cpp`](src/config/VehicleConfigLoader.cpp) | [`SoundEngineProbe.cpp`](tests/SoundEngineProbe.cpp), [`VehicleConfigProbe.cpp`](tests/VehicleConfigProbe.cpp) |
 | AI traffic, pedestrians, and routes | Partial runtime: asynchronous `.ovh` vehicle construction and model/script loading, asynchronous pedestrian `.hum`/model CFG and mesh loading, scheduled map buses, group-scoped path traffic rules (including `no_unsched_traffic`) for unscheduled road vehicles, provisional right-before-left precedence at equal-priority straight crossings, route-end retirement, sidewalk pedestrians, fixed-cycle plus request-aware SCO signal timing, route-based AI turn indicators, and `unsched_trafficdens.txt` group/day curves for group-specific active targets are active. Pedestrian populations use passenger-density schedules on human paths; vehicle `[rule]` restrictions target unscheduled groups and do not apply to scheduled buses or pedestrians. Group quotas change over time with safe off-screen admission/retirement; the maximum reserved pool is fixed at startup, and unfilled reservations are retried as connected road lanes stream in. AI driver models, lane changing/overtaking, and full OMSI parity remain incomplete. | [traffic runtime](src/map/MapTrafficRuntime.cpp), [driving](src/map/MapTrafficDrivingRuntime.cpp), [routes](src/map/MapTrafficRouteRuntime.cpp), [passengers](src/map/MapTrafficPassengerRuntime.cpp), [map configuration](src/map/MapConfigLoader.cpp), [render-loop traffic](src/app/RenderLoopTraffic.cpp) | [MapTrafficRuntimeProbe.cpp](tests/MapTrafficRuntimeProbe.cpp), [MapConfigLoaderProbe.cpp](tests/MapConfigLoaderProbe.cpp), [AssetRequestManagerProbe.cpp](tests/AssetRequestManagerProbe.cpp); see the [completion TODO](TODO.md) |
 
@@ -59,6 +59,11 @@ reports the failure on standard error and continues writing entries to the
 console. Periodic map progress summaries remain at `DEBUG`; detailed tile
 messages include the current file and counts. These logs do not require
 performance tracing.
+
+The ImGui interface scales with the display: by default it follows the desktop scaling factor
+or grows with the window height on 1440p/4K screens, and **Graphics settings > Interface scale**
+(`ui.scale` in [Docs/GRAPHICS_SETTINGS.md](Docs/GRAPHICS_SETTINGS.md), or `OPENBUS_UI_SCALE`)
+selects a fixed 75%–300% scale. Text uses an embedded Roboto font rasterized at the scaled size.
 
 Interactive startup opens an ImGui setup screen. It lists maps with a
 `global.cfg` under the configured OMSI root and `.bus` vehicles under
@@ -562,6 +567,9 @@ runtime is redistributed under the NVIDIA DLSS license, and
 `NVIDIA_DLSS_LICENSE.txt` is copied next to the executable. See
 [Docs/GRAPHICS_SETTINGS.md](Docs/GRAPHICS_SETTINGS.md) for the `[upscaling]`
 settings.
+
+Dear ImGui 1.91.9b is fetched at configure time, and its bundled Roboto Medium font
+(Apache License 2.0) is embedded into the executable as the interface font.
 
 ## Prerequisites
 
@@ -1073,12 +1081,49 @@ are rendered as depth-tested GPU particles in exterior and free-camera views;
 the bounded periodic field is an approximation, not an OMSI effect. Wind,
 brightness and visibility affect the particles. They are not rendered in
 interior or mirror views, and shelter is limited to scene depth occlusion.
+The `rendering.weather_quality` graphics setting (`low`, `medium`, `high`; see
+[Docs/GRAPHICS_SETTINGS.md](Docs/GRAPHICS_SETTINGS.md)) selects the weather
+renderer. Medium and High ray-march a volumetric cloud layer lit by the sun
+with Beer-Lambert extinction and forward/back-scattering phase lobes, add
+cirrus and visibility-derived horizon haze, and render rain and snow as
+streaks whose length follows fall speed, wind, camera motion and exposure
+time. A shared optics model (`WeatherOptics`) derives haze color, reddened
+direct sunlight and a bluish ambient from visibility and humidity, and scene
+fog brightens toward the sun. Low keeps the previous flat cloud plane and
+line/disc particles. These are physically motivated approximations, not OMSI
+cloud or precipitation assets.
 Vehicles without authored scripts use a separate approximate window-weather
 fallback: shared precipitation accumulates front, normal and wiped wetness,
 while the wiper modes animate and clear only the wiped layer. `W` raises the
 wiper mode and `Shift+W` lowers it; configured washer bindings also work. This
 fallback is not applied when vehicle scripts are authored, and its precipitation
 type, shelter, wind and vehicle-motion behavior is not validated against OMSI.
+Independently of the script wetness variables, every vehicle also runs a
+physical windshield water model ([`WindshieldWater.cpp`](src/core/WindshieldWater.cpp)):
+raindrops strike the glass at a rate set by precipitation and driving speed,
+grow and coalesce, stay pinned until gravity and airflow overcome surface
+tension, then run off; they also evaporate, take on washer spray and melting
+snow, and are swept by the animated wiper arcs, which leave a thin residual
+film. The droplet field is shaded on window materials with refraction and
+highlights. The rear window shares the windscreen field and the side windows
+share one field.
+
+Vehicles also simulate cabin climate ([`CabinClimate.cpp`](src/core/CabinClimate.cpp)):
+a lumped air/interior/glass heat and moisture balance with envelope losses,
+speed-dependent infiltration, buoyancy-driven exchange through open doors,
+open windows, passenger heat and moisture (more in rain from wet clothing), and
+an automatic climate unit with heating, dehumidifying cooling, fresh air and
+windscreen defrost. Script variables `openbus_hvac_mode` (0 off, nonzero auto),
+`openbus_hvac_setpoint` (C), `openbus_hvac_defrost` (0–1) and
+`openbus_cabin_window_open` (0–1) control it; outputs include
+`openbus_hvac_heat_w`, `openbus_hvac_cool_w`, `openbus_cabin_dewpoint`,
+`openbus_windscreen_temp` and `openbus_windscreen_fog`. When the windscreen
+falls below the cabin dew point, a condensation film forms and the glass is
+rendered misted until defrost or ventilation clears it. When authored scripts
+already control cabin temperature, OpenBus keeps their temperature and only
+derives humidity and condensation, so heat is never applied twice. Rates are
+engineering estimates for a 12 m city bus, not OMSI measurements; solar gain
+is not modelled.
 The raw preset fog-height, additional precipitation, ground-wetness and snow
 fields are retained in the weather snapshot. The first ground-wetness value and
 the snow-on-road flag contribute to the approximate wheel grip described below;
@@ -1143,6 +1188,13 @@ Names and countries come from [`metar_station_details.csv`](src/metar/metar_stat
 embedded at build time; NOAA stations absent from that file appear by code.
 Direct ICAO entry also works for stations not currently listed as active. METAR changes do not
 infer cloud style or brightness. Runtime choices replace the startup weather snapshot.
+When the map has explicit geographic coordinates, the station dropdown preselects the
+nearest listed station and reports its distance. Coordinates come from
+`OPENBUS_MAP_LATITUDE` and `OPENBUS_MAP_LONGITUDE`, or from an `openbus_geo.cfg` file in
+the map folder containing `latitude = 52.52` and `longitude = 13.40` lines; tile data is
+never used to guess a location. Choosing or typing a station manually overrides the
+default until **Use nearest station** is pressed. Preselection never fetches weather;
+press **Fetch and apply METAR** as usual.
 
 Validated station reports are cached by ICAO after their weather observations
 have passed the normal parser, freshness, and supported-weather checks. If NOAA
@@ -1954,6 +2006,17 @@ queries during the measured scene draws. Per-phase log markers report attempted,
 collected, dropped and still-pending samples; incomplete samples can bias
 percentiles. Queries cover scene drawing, not presentation; elapsed GPU time can
 include stalls and is not pure GPU busy time. Queries add measurement overhead.
+Set `OPENBUS_BENCHMARK_GPU_PASS_TIMING=1` to measure reflections, main opaque,
+main transparent, and composition passes with separate nonblocking duration
+queries. This mode emits one aggregate p50/p95/p99, attempted, collected,
+dropped, and pending count per pass across the measured phases; it disables
+asynchronous whole-frame GPU samples.
+The two main passes include map tiles, scenery, vehicle, and human draws.
+Composition ends before presentation, whose CPU wait remains available in the
+frame trace. Check pass sample counts and pending counts before comparing
+timings. The `benchmark_rendering.py --gpu-pass-timing` option enables this
+mode and writes the per-run values to `render_benchmark_gpu_passes.csv`; pass
+queries add measurement overhead.
 The separate `OPENBUS_BENCHMARK_GPU_TIMING=1` diagnostic waits for
 GPU idle and must not be used to infer normal frame throughput.
 Set `OPENBUS_BENCHMARK_COMMAND_COUNTS=1` to log per-phase Diligent draw calls,

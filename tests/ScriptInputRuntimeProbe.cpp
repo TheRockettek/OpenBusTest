@@ -628,6 +628,7 @@ bool checkScriptlessWeatherFallback() {
     openbus::scripting::Vehicle vehicle;
     ScriptRuntime runtime(configuration, vehicle, simulation);
     auto& system = simulation.sharedVariables();
+    vehicle.set("openbus_hvac_mode", 0.0F);
 
     system.setWeather(1, 0.5, 5.0, 6.0);
     system.updateFrame(1.0F, 0.0F, 0.0F, 0.0F);
@@ -746,6 +747,7 @@ bool checkScriptlessWeatherFallback() {
     openbus::scripting::Vehicle thermalVehicle;
     ScriptRuntime thermalRuntime(thermalConfiguration, thermalVehicle, thermalSimulation);
     auto& thermalSystem = thermalSimulation.sharedVariables();
+    thermalVehicle.set("openbus_hvac_mode", 0.0F);
     thermalSystem.setWeather(0, 0.0, 5.0, 6.0);
     thermalSystem.updateFrame(1.0F, 0.0F, 0.0F, 0.0F);
     thermalVehicle.updateEnvironment(thermalSystem);
@@ -754,7 +756,8 @@ bool checkScriptlessWeatherFallback() {
     thermalSystem.updateFrame(900.0F, 900.0F, 0.0F, 0.0F);
     thermalVehicle.updateEnvironment(thermalSystem);
     thermalRuntime.update(false);
-    if (thermalVehicle.get("cabinair_temp") != 15.0F) {
+    const float warmedTemperature = thermalVehicle.get("cabinair_temp");
+    if (!(warmedTemperature > 6.0F && warmedTemperature < 25.0F)) {
         std::cerr << "scriptless cabin did not exchange heat with ambient weather\n";
         return false;
     }
@@ -762,6 +765,7 @@ bool checkScriptlessWeatherFallback() {
     openbus::scripting::Vehicle secondThermalVehicle;
     ScriptRuntime secondThermalRuntime(thermalConfiguration, secondThermalVehicle,
                                        thermalSimulation);
+    secondThermalVehicle.set("openbus_hvac_mode", 0.0F);
     thermalSystem.setWeather(0, 0.0, 25.0, 6.0);
     thermalSystem.updateFrame(0.0F, 900.0F, 0.0F, 0.0F);
     secondThermalVehicle.updateEnvironment(thermalSystem);
@@ -777,8 +781,10 @@ bool checkScriptlessWeatherFallback() {
     secondThermalVehicle.updateEnvironment(thermalSystem);
     thermalRuntime.update(false);
     secondThermalRuntime.update(false);
-    if (thermalVehicle.get("cabinair_temp") != 30.0F ||
-        secondThermalVehicle.get("cabinair_temp") != 35.0F) {
+    if (!(thermalVehicle.get("cabinair_temp") > warmedTemperature) ||
+        !(secondThermalVehicle.get("cabinair_temp") > 25.0F) ||
+        !(thermalVehicle.get("cabinair_temp") < secondThermalVehicle.get("cabinair_temp")) ||
+        !(secondThermalVehicle.get("cabinair_temp") < 45.0F)) {
         std::cerr << "scriptless cabin thermal state was not isolated per vehicle\n";
         return false;
     }

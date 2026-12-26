@@ -28,326 +28,45 @@ remains the source of truth for feature completion.
 
 ## Lighting and weather development plan
 
-The current weather path initializes precipitation, temperature, humidity and
-an approximate, clock-driven sun altitude. Rain/snow use a bounded, depth-tested
-GPU field in exterior/free-camera views; map/vehicle nightmaps and interior lights
-have partial support. The following stages are incomplete and do not imply
-verified OMSI parity:
+Only outstanding validation, known model limitations, and OMSI parity work is
+listed here; completed feature work has been removed from this checklist.
 
-- [~] Directional shadows now share depth conversion between cascade projection
-  and receiver sampling for both supported NDC depth ranges, blend smoothly
-  across cascade boundaries, cull casters per cascade, and reuse submission
-  state during incremental refresh. Low/Medium/High presets select 1024/2048/
-  4096 texels per cascade; refresh work is bounded per frame. Camera,
-  preference, scene-lighting and map-scenery probes pass. The camera probe also
-  verifies all split-frustum corners remain inside each cascade for vertical,
-  horizontal, and oblique sun directions, four supported shadow resolutions,
-  and both device NDC depth conventions. It also checks rejection of singular
-  or non-finite views, non-finite projections/camera parameters/sun directions,
-  degenerate projection scales, unsupported resolutions/depth conventions,
-  and non-finite cascade-blend inputs. The benchmark optionally collects
-  per-frame Diligent duration queries in a separate pass with
-  `OPENBUS_BENCHMARK_GPU_TIMING=1`; device support is reported explicitly, and
-  query completion waits occur outside CPU frame-time measurements. A
-  Berlin-Spandau/MAN_DL05 run at 1280x720, Medium shadows and VSync off collected
-  40 GPU samples per phase in one run with shadows on and one with them off.
-  Median GPU milliseconds (on/off) were baseline 1.93/1.80, camera cycle
-  2.88/2.61, third-person zoom 7.17/7.24, driving controls 7.16/7.20, and
-  dashboard interaction 3.34/3.14. These single-run differences are small
-  relative to observed tail variability (camera-cycle p95 was about 11.1 ms in
-  both runs), so they do not establish a reliable shadow GPU cost or benefit.
-  Dense-scene visual transitions and native parity remain unverified. A
-  controlled
-  Berlin-Spandau/MAN_DL05 benchmark used 360 measured frames per phase, medium
-  2048-shadow quality, and VSync off, with two runs each for shadows on/off.
-  The on-minus-off phase median deltas ranged from -0.07 to +0.53 ms, comparable
-  to same-setting run variation; this benchmark measures host wall-clock frame
-  time rather than GPU timestamp execution, so it does not establish shadow GPU
-  cost. Paired Berlin-Spandau captures with shadows on/off were mostly
-  byte-identical; the largest changed-pixel fraction was 0.0531% in the front
-  view and differences were localized. This does not demonstrate a clear
-  dense-scene shadow transition or native parity.
-- [~] Establish a validated shared weather snapshot with explicit units and
-  optional unknown observations. Precipitation, temperature and absolute
-  humidity are published to the existing system variables; the additional
-  observations are retained; visibility drives approximate GPU distance fog,
-  optional manual brightness drives surface lighting and nightmaps, and the
-  optional cloud style, base and wind drive a procedural GPU layer. Other
-  observations are not yet consumed by the renderer or physics. Runtime weather
-  can be edited in the pause menu. Numeric weather values blend over 30 seconds
-  of simulation time when changed through the pause menu, control API, or METAR
-  refresh; precipitation/cloud types and retained preset metadata switch at
-  completion, while optional observations blend only when both states provide
-  values. `OpenBusWeatherTransitionProbe` covers midpoint interpolation,
-  shortest-path wind direction, unknown optional observations, retargeting,
-  immediate assignment, invalid inputs, and deferred/cancelled preset surface
-  seeding. An earlier 167-case CTest run had one environment-dependent skip.
-  The transition probe also checks that previously
-  unknown observations and precipitation type remain unchanged until the
-  30-second boundary, including zero elapsed time. A Berlin-Spandau/MAN DL05
-  replay waited over 31 simulation seconds per weather request and captured
-  clear, fog, rain, and snow by day and night. All eight manifests report the
-  requested weather and no runtime error; inspected views show fog, rain, snow,
-  and a day/night lighting difference. Reflection-specific capture, cabin
-  behavior, accumulation, and native visual parity remain open. Details:
-  `captures/OB-C3-WEATHER-TRANSITION-20261216/runtime-report.md`.
-  Per-vehicle exposure remains incomplete.
-- [~] Add user-defined weather configuration and a METAR adapter. Specify
-  station selection, report age, refresh, timeouts, offline behavior, units,
-  missing/variable observations and error reporting; test parsing independently
-  of the network. Do not equate METAR cloud cover codes with OMSI cloud types
-  without a documented mapping. An offline METAR observation parser now retains
-  missing and bounded observations, cloud layers, altimeter settings, weather
-  groups and unparsed tokens; bounded dew-point, absolute-humidity and
-  relative-humidity conversions are tested and exposed in the custom editor.
-  These approximations are not validated against OMSI. Altimeter settings are
-  not station pressure.
-  `OPENBUS_METAR_STATION` fetches NOAA station reports at startup with bounded
-  requests and freshness checks, applying supported observations with explicit
-  precipitation approximations and rejecting incomplete or unsupported reports.
-  The pause menu can apply installed `.owt` presets, fetch a worldwide station
-  asynchronously from the bundled CSV catalogue or a directly entered ICAO code,
-  or apply a validated custom configuration, with explicit failure and
-  stale-request handling. Active METAR stations refresh every ten minutes of real
-  time, retaining current weather on failures and retrying. Several `.owt`
-  conversions are approximations; some accumulation fields remain unapplied.
-  The station picker uses NOAA's directory modification times to show stations
-  updated within the last hour, with background refresh and explicit fallback;
-  actual report freshness and supported observations are checked on fetch.
-  Preset fog height, optional precipitation parameters, ground-wetness values
-  and presence-only snow flags are retained in the weather snapshot so later
-  rendering and surface physics can consume them without reloading the file.
-  Native analysis: `FUN_00753658` reads the preset temperature pair and the
-  same offsets are populated from the METAR temperature/dew-point group in
-  `FUN_0063cef0`. `FUN_007d2500` normalizes the precipitation byte by 255
-  before a separate squared use. `FUN_007e0368` reads the first ground-wet
-  value divided by 79 and the third by 255 for certain surface flags; its
-  surface-update path also uses the second and third values under additional
-  surface-flag and temperature conditions. OpenBus currently maps only the
-  first value to classified-road water; the remaining effects are not
-  equivalent to its water/snow/ice model and remain retained but unapplied.
-  `OpenBusWeatherPresetProbe` and `OpenBusPhysicsContactProbe` pass for the
-  implemented approximation; they do not establish parity for the other fields.
-  Keep the additional ground-wetness effects blocked until a documented surface
-  mapping or controlled reference establishes their effect on water, snow, ice,
-  or friction. Keep preset fog height blocked until its units and rendered
-  effect are established; do not map it to a world-space layer by assumption.
-  `FUN_006ff0fc` publishes the preset precipitation type unchanged and the
-  intensity byte divided by 255 to the native script variables; OpenBus now
-  uses the same 0/1/2 clear/rain/snow convention rather than its earlier 1/2/3.
-  This includes preserving nonzero intensity for clear presets. `FUN_00753224`
-  limits visibility to 100000/intensity for rain and 20000/intensity for snow
-  when intensity is nonzero; rendering applies these limits, using a continuous
-  0–255 intensity for non-preset sources.
-  `FUN_0063cef0` stores the numeric part of METAR Q pressure directly in the
-  same field loaded by `[press]`, supporting hectopascal units. OpenBus stores
-  that value but does not yet model pressure effects.
-  The preset fog-height value feeds a cloud/fog color blend with snow-specific
-  handling. The traced path does not establish a conversion to an actual
-  vertical layer or enough inputs to reproduce its lighting behavior, so OpenBus
-  keeps the value unapplied rather than treating it as a world-space height.
-  NOAA station reports now cache only after parser, freshness, and supported-
-  observation validation. On network failure, a cached report is revalidated
-  against the existing two-hour age and five-minute future-skew bounds before
-  use; stale or malformed cache entries are rejected. Cache-write failures are
-  logged without blocking valid online weather. The cache uses the platform
-  user cache directory and accepts `OPENBUS_METAR_CACHE_DIR` as an override.
-  `OpenBusMetarNoaaCacheProbe` covers validated online caching, fresh offline
-  fallback, stale rejection, malformed-response non-caching, and cache-write
-  failure. Automatic station selection, cloud-type mapping, and broader
-  precipitation support remain open.
-- [~] Compute sun direction and altitude from the simulation date/time and
-  map geographic coordinates; determine the supported coordinate/time-zone
-  source and keep an explicit manual override. Feed the same lighting state
-  to vehicle, scenery and terrain passes and their reflections, with
-  daylight/twilight/night and nightmap transition tests. An approximate
-  local-solar-time model now updates sun direction, altitude, daylight and
-  vehicle/scenery nightmaps, with configurable latitude and a manual altitude
-  override. Daylight ambient fill now rises to 0.68 while directional diffuse
-  falls to 0.32, preserving their combined light budget and reducing shadow
-  contrast; focused probes cover twilight ordering and a Berlin winter 10:19
-  sun angle. Native captures also succeeded on Berlin-Spandau (1994) and
-  Cotterell (2016) at 10:19 in clear winter daylight; both reported ready
-  renderer state and no runtime error. Visual before/after comparison and
-  time-lapse validation remain open because low sun still produces long
-  shadows. Map-derived coordinates, time zones and native parity remain open.
-- [~] Implement GPU-driven sky, cloud layers, fog and precipitation using
-  visibility, cloud base/type, wind and precipitation intensity. Preserve
-  alpha, depth, camera, reflection and indoor behavior; use bounded particle
-  resources and avoid per-frame CPU vertex generation. Add image-based GPU
-  tests, representative captures and CPU/GPU timing. Model and multi-material
-  shaders now support visibility-based distance fog, with a fixed background
-  color and fogged reflection views. An opt-in procedural cloud plane uses
-  camera orientation, approximate base height, wind, brightness and visibility
-  in main and reflection views; GPU image probes cover its basic behavior.
-  GPU rain and snow now use a bounded periodic world-space field, wind and
-  scene-depth occlusion in exterior/free-camera views.   A user-configurable approximate GPU fog layer now integrates ray distance
-  below a height above the player's local ground, including surfaces, clouds and
-  precipitation; its mapping to preset fog height is unresolved.
-  Native OMSI cloud and
-  precipitation assets, multiple or volumetric layers, sky illumination,
-  sheltered/interior and mirror precipitation,
-  representative captures and timings remain open.
-- [~] Define weather accumulation, drying, freezing and thawing over time;
-  connect texture surface classifications to wheel contact friction and water/
-  ice effects, without reducing grip merely because air temperature is low.
-  Spline-road texture classifications now reach individual wheel contacts;
-  global water and snow accumulation, drying, melt, preset wetness, gradual
-  freezing/thawing and authored snow/slush reduce grip approximately. Dry cold and
-  unclassified contacts keep existing grip. Deterministic accumulation,
-  dry/wet/ice braking and dry/ice steering are covered. Moisture-enabled spline
-  textures have approximate water-dependent GPU darkening and specular highlights;
-  classified spline textures blend toward snow color with accumulated snow.
-  Terrain base and blended texture layers also receive approximate GPU snow
-  shading, and ground snow reduces wheel grip on terrain; `[snow]` and
-  `[snowOnRoad]` seed terrain and road separately.
-  The pause menu can independently clear accumulated road water, road snow, or
-  road and ground snow without changing the current weather.
-  Framebuffer probes cover dry, wet, partial snow, full snow and layered terrain
-  on both culling backends. Spatial accumulation,
-  physical ice depth, shelter, terrain/scenery classification, puddle reflections,
-  scenery snow visuals, wet/icy terrain classification and native tire-force
-  parity remain open.
-- [~] Model window wetness and wiper clearing for `Rain_Window_Norm_Wetness`
-  and related script variables. Both script backends run authored wetness and
-  wiper logic independently per vehicle, including zero-timegap behavior.
-  Vehicles without authored scripts now use a separate per-vehicle fallback
-  for bounded front/normal/wiped wetness, three wiper modes, intermittent
-  timing, washer input and animated wiper variables. The fallback follows the
-  `OpenBusScriptInputRuntimeProbe` verifies wetness bounds, clearing modes,
-  zero-timegap stability, and authored-script precedence on native OSC and Lua;
-  non-finite starting wetness is sanitized before clamping. The fallback follows the
-  installed MAN DL05 rain/wiper script's distinction between the normal and
-  wiped wetness layers; it is not claimed as universal native behavior.
-  `OpenBusScriptInputRuntimeProbe` verifies scriptless accumulation, wiper
-  clearing, mode limits, intermittent timing, washer input, zero-timegap
-  stability, and preservation of authored script behavior on both backends.
-  Rain-versus-snow parity, sheltered/indoor exposure, wind, vehicle motion,
-  washer visuals and representative visual verification remain open.
-- [~] Implement per-vehicle cabin thermal state with ambient exchange, heating/
-  ventilation inputs, doors/windows and passenger contribution, using authored
-  scripts where they already supply behavior. Both script backends can run
-  authored cabin updates with ambient initialization, bus isolation and
-  zero-timegap behavior. Vehicles without authored scripts now initialize a
-  cabin temperature from ambient weather and exchange toward ambient with a
-  bounded 30-minute fallback time constant. `OpenBusScriptInputRuntimeProbe`
-  verifies two-vehicle isolation, ambient convergence, authored-script
-  precedence without fallback double-application, and finite, unchanged
-  temperatures over 64 repeated zero-timegap updates. This is an OpenBus approximation,
-  not a universal OMSI rate; it deliberately omits HVAC, doors/windows,
-  passengers and cabin humidity. Authored scripts retain precedence. Detailed
-  thermal inputs and representative visual verification remain open; avoid
-  double-applying heat.
-- [~] Validate the combined system on real maps and buses across clear, fog,
-  rain, snow, ice, day/night and cabin heating. Record unsupported controls,
-  missing data and native OMSI comparisons separately from local regressions.
-  A native HTTP smoke capture now covers BRT Berlin with
-  `MB_C2_EN_BVG/MB_C2_E6_Gn_4T_main.bus` at noon in clear weather
-  (`capture_ready=true`, capture job succeeded). A further native HTTP run
-  loaded BRT Berlin with `MAN_DL05/MAN_DL05.bus` and captured clear, fog, rain
-  and snow at noon and 23:00 (eight successful capture jobs, six PNGs plus a
-  state manifest each). The manifests recorded the requested weather values,
-  `capture_ready=true`, and no runtime error; representative daytime and
-  nighttime images were inspected. The run exercises one map/bus pair only and
-  does not validate accumulated ice, cabin heating, or OMSI parity; additional
-  map/vehicle pairs and those remaining checks are still open.
-  A later Berlin-Spandau/MAN DL05 matrix also produced eight successful
-  day/night capture jobs and 48 PNGs with no runtime error, but API/manifests
-  reported precipitation type 0 for every requested condition; visibility,
-  brightness, cloud, fog-top and wind values were null, while precipitation
-  rate and temperature drifted. The standard view set had no reflection-
-  specific camera. This latest run is inconclusive for weather separation,
-  nightmap transitions, and cabin behavior. Details:
-  `captures/OB-C3-WEATHER-CAPTURE-MATRIX-20261216T0128Z/runtime-report.md`.
-  A native HTTP capture also loaded Bad Karlstein with
-  `Vehicles/MAN_DL05/MAN_DL05.bus`; the state had 20 passenger routes, two
-  traffic vehicles, 208 waiting passengers, no selected HOF, and no timetable
-  entries. A separate capture loaded `BotW 2.9` with
-  `Vehicles/Dennis_Enviro400/E400_NWFB_fictional.bus` and
-  `Vehicles/Dennis_Enviro400/BoTW.hof`; the API reported ready and
-  `capture_ready=true`, but zero timetable lines/courses/trips. These are
-  rendering/startup checks, not timetable validation. The E400 audit reports
-  the bus as valid but still warns that passenger-cabin
-  `[ticket_sale_money_point]` and `[ticket_sale_change_point]` are unhandled
-  and that `[viewpont]` is unknown in its model CFG; their intended semantics
-  are recorded in `Docs/INSTALLED_ASSET_SEMANTICS_UNVERIFIED.md`.
-  Bad Kinzau 3 also reached ready with MAN DL05 (37 passenger routes, 30
-  traffic vehicles, 460 waiting passengers) and completed a standard-view
-  capture. A further native HTTP run loaded Grundorf with MAN DL05; it reported
-  three passenger routes, 81 traffic vehicles in the capture manifest, and 52
-  waiting passengers, then produced all six standard-view PNGs with an empty
-  runtime error. Timetable line/course/trip counts were zero, so it was a
-  rendering/startup check only. In contrast, HTTP scenario attempts for
-  Baumgarten and Berlin-Gatow und Kladow did not reach ready within bounded
-  waits: both jobs
-  remained running while the API stayed at the menu with no selected map.
-  Baumgarten's runtime log reached scene loading for 111 tiles before
-  progress stopped; Berlin-Gatow emitted configuration diagnostics but no
-  ready state or capture. These maps remain blocked, not validated.
-  A native-backend HTTP capture also covers Cotterell with
-  `MAN_DL05/MAN_DL05.bus` (`capture_ready=true`); that map reports zero
-  timetable lines/courses/trips and two itinerary-inaccurate AI prefix
-  fallbacks. Those zero catalog counts predate explicit HOF selection in the
-  HTTP API and do not establish map/HOF incompatibility. The API now accepts a
-  root-relative `hof_configuration`, reports the selected HOF in state, and
-  refreshes the catalog before publishing its counts.
-  A subsequent Cotterell capture completed with five traffic vehicles and 196
-  waiting passengers and saved the standard exterior views plus driver view 7.
-  It again had no selected HOF, so timetable eligibility was not exercised.
-  The left view is obstructed by a nearby tree and the dashboard image is dark;
-  without a controlled camera/weather comparison these remain visual
-  observations, not confirmed defects. Logs also reported missing `Kennz.bmp`
-  textures for AI vehicles and one dropped 0.1167-second simulation interval
-  during capture; neither is attributed to the rendered player bus.
-  A native HTTP capture also covers Berlin-Spandau with
-  `MAN_DL05/MAN_DL05.bus`, `Vehicles/MAN_DL05/Spandau 94.hof`, and calendar
-  year 1994 (matching the raw `[years]` metadata endpoint). The API reported
-  `ready`, `capture_ready=true`, an empty `last_error`, 129 passenger routes,
-  and 4 timetable lines / 6 courses / 1,037 trips; the capture completed with
-  the standard views, driver view 7, and manifest. Logs confirmed native OSC
-  for 25 scripts and loaded 71 HOF routes / 172 stops. The catalog matched 36
-  map routes, with 84 having no matching sequence, 1 ambiguous, and 8 too
-  short; stop-pose matching also reported 62 missing stops on 25 routes,
-  including 14 routes with no located stops. A focused controller regression
-  confirms a trip remains selectable from the HOF-matched catalog when an AI
-  route is absent and one stop pose is missing; player eligibility does not
-  depend on AI route registration or complete stop geometry. Timetable service
-  is therefore
-  only partially validated, and this single pair does not close map or vehicle
-  coverage. A current-branch API replay of the same installed pair on
-  1994-06-15 again reached running with `capture_ready=true`, an empty
-  `last_error`, 129 passenger routes, and 4 lines / 6 courses / 1,037 trips;
-  AI traffic was explicitly disabled for this catalog check. This confirms
-  repeatability for this one pair, not broader timetable coverage.
-  A same-map capture attempt then ran the MAN DL05 and E400 on Berlin-Spandau,
-  using the same Spandau 94 HOF, 1994-06-15 at noon, default clear weather, and
-  disabled AI populations. Both scenarios reached ready with `capture_ready`
-  and empty `last_error`; each reported 129 passenger routes and 4 lines / 6
-  courses / 1,037 trips, and each produced the standard views plus driver view
-  7. The initial E400 run advanced one second during setup, and some side views
-  were dominated by close scenery. A repeat at `Betriebshof Spandau` paused
-  each simulation and reset the clock before capture; both manifests record
-  1994-06-15 at 12:00:00 with `paused=true`. Parked depot buses still obscure
-  the side views, and the MAN dashboard is much darker than the E400 view.
-  Without an OMSI baseline these are unresolved visual observations, not
-  confirmed defects, and the pair does not close the screenshot release gate.
-  Session evidence (manifests, PNGs, and logs) is in
-  `files/same-map-bus-comparison` and
-  `files/same-map-bus-depot-comparison`.
-  Capture provenance: source HEAD `27ae50efce41cd16edf8c609c2e042308b0116cc`
-  (dirty worktree); `OpenBus.exe` SHA-256
-  `30B849AA4018C3D24A624AE95AB3557C2289F249D807729FAF4D2AE19D711B`;
-  OMSI Steam build `26942573`. SHA-256 of selected inputs:
-  Berlin-Spandau `global.cfg`
-  `785FB4472EC6FB3D574750606814B1C548BC0517233F0E4EE89D9551E6ADC8FE`,
-  MAN DL05 `.bus`
-  `D3BC386D3AD77FA4764E6D2ADF04E0F177E0A3DD3B0705488D6E3503226A486C`,
-  E400 `.bus`
-  `F29B9A8EF1EA441F807DBEF8324C050A7823055B3A89550A1E8BA0EE3AF5DE73`,
-  and Spandau 94 `.hof`
-  `3DA477189B015DC2A48DD9377932F9DFCC252C329C507A7657CAEDA668B20A30`.
-  These hashes pin the scenario/config inputs, not the complete transitive
-  scenery and texture asset closure.
+- [~] Validate geographic sun and night lighting on representative maps and
+  dates. Map-derived coordinates and time-zone handling remain incomplete;
+  capture sunrise, twilight and night transitions and compare against OMSI,
+  especially for low-sun shadow length and dense-scene cascade transitions.
+  Measure directional-shadow cost with repeatable GPU timings.
+- [~] Resolve remaining weather input semantics before applying them. Cloud
+  cover-to-cloud-type mapping and broader precipitation support are open.
+  Preset fog height remains unapplied until its units and rendered effect are
+  established; additional ground-wetness fields remain unapplied until their
+  surface effects are documented. Pressure is retained but has no simulation
+  effect. Do not infer these behaviors from field names alone.
+- [~] Validate the GPU weather renderer beyond the current image probes and
+  Grundorf rain smoke test: add representative map/bus captures and reliable
+  CPU/GPU timings; compare cloud and precipitation appearance with OMSI.
+  Multiple cloud layers, precipitation sheltering, and precipitation in
+  interior and mirror views remain unsupported or incomplete.
+- [~] Extend surface-weather coverage where the current global approximation
+  is insufficient: spatial water/snow accumulation, physical ice depth,
+  shelter, terrain/scenery surface classification, puddle reflections,
+  scenery snow visuals, and wet/icy terrain. Validate tire-force effects
+  against representative references; local probes do not establish OMSI tire
+  parity.
+- [~] Finish windshield-weather edge cases: verify rain-versus-snow behavior,
+  sheltered exposure, washer visuals and in-game appearance. Rear glass shares
+  the windscreen droplet domain and side windows share one field; consider
+  independent glass domains where the vehicle geometry supports them. Compare
+  against OMSI without replacing script-controlled wetness behavior.
+- [~] Validate cabin comfort and condensation on representative buses. HVAC,
+  doors/windows, passenger moisture and script precedence have focused tests,
+  but model rates and visual fog/defrost behavior lack OMSI parity checks;
+  solar heat gain is not modelled.
+- [~] Complete an end-to-end weather matrix across additional map/bus pairs,
+  clear/fog/rain/snow, day/night, accumulated ice and cabin heating, including
+  reflection and sheltered views. Several native captures are startup/render
+  checks rather than feature validation; Baumgarten and Berlin-Gatow und
+  Kladow did not reach ready and remain unvalidated.
 
 ## 1. Lock down physics and wheel stability
 
@@ -2572,12 +2291,17 @@ the outstanding implementation and validation tasks:
   signed coordinates to tile-data chunk keys, and an archive-level reader
   validates the index and its referenced tile-chunk identities. The manifest
   fingerprints explicitly supplied source files with SHA-256 and compares
-  dependency/settings changes. The archive writer can append chunks and copy
-  stream payloads with bounded memory, then atomically publish a finished
-  archive. Dependency-key generation accepts case-variant Windows path aliases
-  and retains stable rooted keys; manifest validation also rejects dependency
-  keys that collide after Windows path/case normalization. The manifest probe
-  covers both contracts. The asset validator also exposes a
+  dependency/settings changes; sorted dependency lists are compared with a
+  linear merge instead of rebuilding temporary lookup maps. Manifest building
+  reserves its dependency storage and uses a reserved hash set for duplicate
+  source-key detection before hashing. The archive writer appends chunks,
+  copies stream payloads with bounded memory, and atomically publishes a
+  finished archive. Dependency-key generation accepts case-variant Windows
+  path aliases and retains stable rooted keys; manifest validation also rejects
+  dependency keys that collide after Windows path/case normalization, while
+  non-Windows validation relies on the strict sorted-key check without building
+  a redundant identity set. The manifest probe covers both contracts. The asset
+  validator also exposes a
   deduplicated but explicitly incomplete inventory of map inputs and resolved
   assets, and these paths can now be mapped to stable rooted manifest keys.
   Tile and Chrono source files remain in the inventory even when their
@@ -2837,12 +2561,19 @@ query mode remains.
   steady-state sample counts, compare VSync on/off, and retain image captures
   to quantify which lights disappear. Do not compare traced timings directly
   with uninstrumented frame baselines.
-- [ ] Instrument GPU work by pass (main opaque scenery, transparent scenery,
-  reflections, and composition) using nonblocking duration queries; separately
-  retain CPU preparation/submission and `present` wait measurements. The
-  supplied profile's roughly 124 ms average `endFrame.present` versus 10 ms
-  main composition does not by itself distinguish swapchain pacing from GPU
-  queue backpressure. Confirm the largest cost before changing render paths.
+- [~] The opt-in `OPENBUS_BENCHMARK_GPU_PASS_TIMING=1` mode collects asynchronous
+  duration-query samples for reflections, the main opaque and transparent scene
+  passes, and composition before presentation. It reports per-pass attempted,
+  collected, dropped, and pending counts plus p50/p95/p99; existing CPU trace
+  scopes retain preparation, submission, and `present` wait measurements. A
+  fresh Linux Release build compiles the query path. The benchmark runner's
+  `--gpu-pass-timing` option exports the markers to
+  `render_benchmark_gpu_passes.csv`. Runtime pass samples remain unvalidated
+  because this environment lacks the configured OMSI assets. The supplied
+  profile's roughly 124 ms average `endFrame.present` versus 10 ms main
+  composition does not by itself distinguish swapchain pacing from GPU queue
+  backpressure. Collect representative pass samples and confirm the largest
+  cost before changing render paths.
 - [ ] Investigate high p95/p99 frame spikes independently from median lighting
   cost. Correlate GPU queries with map/scenery texture uploads, streaming,
   simulation/scripts, reflections, and swapchain waits; compare cold-load and
@@ -2960,9 +2691,13 @@ query mode remains.
   route-distance index and inspect only plausible leaders in the braking and
   response horizon, while retaining the spatial candidates and full checks.
   Small groups and closed/loop routes retain the previous exhaustive route scan
-  to preserve seam behavior. The 1,000-actor shared-route benchmark completed
-  at 24.75 ms/update in one Linux release run; compare repeated baseline and
-  optimized captures before claiming a speedup, and profile loop-heavy traffic.
+  to preserve seam behavior. Five fresh-process Linux Release runs with trace
+  instrumentation disabled measured 21.08-21.37 ms/update for the 1,000-actor
+  shared-route benchmark across 30 updates each, with matching distance and
+  speed sums. These runs establish a repeatable current baseline but have no
+  matching pre-optimization binary, so they do not establish a speedup. Compare
+  baseline and optimized captures and profile loop-heavy traffic before making
+  that claim.
 - [~] Same-route traffic skips redundant priority pairs and crossing reservation
   candidates, and reuses exact junction-preview footprints where available.
   `--benchmark-queue` exercises 104 queued vehicles and hashes their state;
@@ -2999,10 +2734,13 @@ query mode remains.
   active first segments are reused for endpoint lookup and debug geometry.
   A traffic-runtime probe compares the pre-filtered results with the previous
   route-first selection, including ambiguous IDs and multiple tiles. The
-  behavior overlay reuses its per-frame current actor poses and shares each
-  predicted pose between its trajectory and reservation boxes. Other diagnostic
-  pose samples remain; measured overlay performance and visual parity remain
-  to be validated on representative maps.
+  behavior overlay keeps a reusable per-frame pose cache and shares active
+  actor poses between labels, the hot-vehicle summary, and blocker diagnostics;
+  inactive blockers retain on-demand sampling. It caches each actor's
+  junction-path classification for the label pass, avoiding a second query.
+  The overlay also shares each predicted pose between trajectory and
+  reservation boxes. Other route/claim samples remain; measured overlay
+  performance and visual parity remain to be validated on representative maps.
 - [~] `Vehicle::drawBatch.prepareAndSubmit` now separates CPU material
   preparation from draw submission for trace attribution. Measure both in a
   representative crowded scene; test same-view transmap depth-prepass reuse
@@ -3014,23 +2752,31 @@ query mode remains.
   framebuffer/context transitions before considering further caching.
 - [~] A supplied 429-frame profile attributes 358.8 ms across 243 reflection
   target draws (1.476 ms/draw, about 0.84 ms per main frame) and 274.8 ms across
-  428 `vehiclePlacementAndStuckCheck` calls (0.642 ms/call). Reflection refresh
-  can be capped independently with `OPENBUS_REFLECTION_MAX_FPS` or reduced with
-  `OPENBUS_REFLECTION_INTERVAL`; the AI worker can be capped independently of
-  rendering with `OPENBUS_MAX_FPS` or fixed with `OPENBUS_AI_HZ`. The placement
-  scope also performs per-frame render-pose interpolation and passenger/route
-  transitions, so split and measure the stuck/deadlock scan before reducing its
-  cadence. Keep fixed-step ODE and general vehicle/map script updates on their
-  existing schedules unless a separate correctness-preserving design is tested.
+  428 `vehiclePlacementAndStuckCheck` calls (0.642 ms/call). Placement and
+  stuck/deadlock detection now have separate traffic trace scopes, with stuck
+  scanning measured only for active traffic vehicles. Capture a longer profile
+  to establish the split costs before considering any cadence change. A clean
+  Linux Release build with performance tracing enabled linked `OpenBus` after
+  this split; an in-game profile is still needed to compare the scope costs.
+  Reflection refresh can be capped independently with
+  `OPENBUS_REFLECTION_MAX_FPS` or reduced with `OPENBUS_REFLECTION_INTERVAL`;
+  the AI worker can be capped independently of rendering with
+  `OPENBUS_MAX_FPS` or fixed with `OPENBUS_AI_HZ`. The placement scope still
+  performs per-frame render-pose interpolation and passenger/route transitions.
+  Keep fixed-step ODE and general vehicle/map script updates on their existing
+  schedules unless a separate correctness-preserving design is tested.
 - [~] The repeatable render benchmark measures frame time and now records
   reflection size/interval, texture scale, material batching, and CPU trace
-  scopes. The loading benchmark covers startup. Representative comparison runs
-  remain outstanding.
+  scopes. Trace summarization now sorts phase events once for indexed phase
+  slices, reuses that order for phase frames, and uses chronological child
+  intervals directly for self-time calculation. The loading benchmark covers
+  startup. Representative comparison runs remain outstanding.
 - [~] A fresh Windows Clang Release build with tracing configured and linked
-  `OpenBus` in a temporary build directory. The Linux profile helper passes
+  `OpenBus` in a temporary build directory. A fresh Linux Ninja Release build
+  with tracing enabled also linked `OpenBus`. The Linux profile helper passes
   Bash syntax and `--help` checks under Git Bash, and the Windows render
-  benchmark wrapper's `--help` smoke check passes. Native Linux clean-build and
-  in-game helper smoke validation remain outstanding.
+  benchmark wrapper's `--help` smoke check passes. In-game helper smoke
+  validation remains outstanding.
 - [~] Focused clang-format checks pass for changed ranges, and clang-tidy runs
   using the exported Windows compile database. The repository-wide checks still
   report existing formatting/lint warnings outside the touched ranges. Linux

@@ -498,6 +498,13 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
         view, sharedVariables.sunDirection(), weatherBrightness, false,
         cameraPosition[2] - groundHeight, sharedVariables.effectiveWeatherVisibilityMeters(),
         sharedVariables.weatherFogTopAboveGroundMeters());
+    const bool weatherSunScattering =
+        graphicsOptions.weatherQuality != openbus::rendering::DiligentWeatherQuality::Low;
+    openbus::rendering::applyDiligentWeatherAtmosphere(
+        environment, view, sharedVariables.sunDirection(), weatherBrightness,
+        sharedVariables.effectiveWeatherVisibilityMeters(),
+        sharedVariables.weatherFogTopAboveGroundMeters(), sharedVariables.weatherCloudType(),
+        weatherSunScattering);
     const auto worldSunDirection = sharedVariables.sunDirection();
     const auto lunarLighting = sharedVariables.moonLighting();
     const bool moonAboveHorizon = lunarLighting && lunarLighting->altitudeDegrees > 2.0 &&
@@ -830,8 +837,8 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 sharedVariables.weatherCloudType(),
                 sharedVariables.weatherCloudBaseAboveGroundMeters(),
                 sharedVariables.weatherWindDirectionDegrees(),
-                sharedVariables.weatherWindSpeedMetersPerSecond(), weatherBrightness,
-                cameraPosition[2] - groundHeight, simulation.simulationTime()));
+                sharedVariables.weatherWindSpeedMetersPerSecond(), weatherBrightness, groundHeight,
+                simulation.simulationTime()));
             if (mapRenderer_ != nullptr) {
                 openbus::app::uploadDiligentMapLightsForEnvironment(
                     renderer, *mapRenderer_, view, cameraPosition, mapLightBrightness,
@@ -2125,6 +2132,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
             }();
             openbus::rendering::TraceScope reflectionTrace(
                 "render", "RenderLoop::drawDiligentScene.reflections");
+            BenchmarkGpuPassTimingScope reflectionGpuTiming(*this, BenchmarkGpuPass::Reflections);
             std::size_t reflectionIndex = 0;
             for (std::size_t cameraIndex = 0; cameraIndex < vehicleCameras_.size(); ++cameraIndex) {
                 const VehicleCamera& reflectionCamera = vehicleCameras_[cameraIndex];
@@ -2203,7 +2211,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                                                 reflectionCameraPosition[1])
                                               .value_or(0.0)
                                         : 0.0;
-                                const auto reflectionEnvironment =
+                                auto reflectionEnvironment =
                                     openbus::rendering::buildDiligentSceneEnvironment(
                                         reflectionView, sharedVariables.sunDirection(),
                                         weatherBrightness, true,
@@ -2211,6 +2219,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         sharedVariables.effectiveWeatherVisibilityMeters(),
                                         sharedVariables.weatherFogTopAboveGroundMeters(),
                                         openbus::rendering::configuredReflectionAmbientFloor());
+                                openbus::rendering::applyDiligentWeatherAtmosphere(
+                                    reflectionEnvironment, reflectionView,
+                                    sharedVariables.sunDirection(), weatherBrightness,
+                                    sharedVariables.effectiveWeatherVisibilityMeters(),
+                                    sharedVariables.weatherFogTopAboveGroundMeters(),
+                                    sharedVariables.weatherCloudType(), weatherSunScattering);
                                 Diligent::IDeviceContext& reflectionContext =
                                     renderer.immediateContext();
                                 if (mapRenderer_ != nullptr) {
@@ -2237,13 +2251,12 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                                         sceneryUpdate.resolvedAssets, &reflectionProjection,
                                         dayOfWeek, false);
                                 static_cast<void>(renderer.drawWeatherCloudsInReflection(
-                                    reflectionView, reflectionProjection, reflectionEnvironment.fog,
+                                    reflectionView, reflectionProjection, reflectionEnvironment,
                                     sharedVariables.weatherCloudType(),
                                     sharedVariables.weatherCloudBaseAboveGroundMeters(),
                                     sharedVariables.weatherWindDirectionDegrees(),
                                     sharedVariables.weatherWindSpeedMetersPerSecond(),
-                                    weatherBrightness,
-                                    reflectionCameraPosition[2] - reflectionGroundHeight,
+                                    weatherBrightness, reflectionGroundHeight,
                                     simulation.simulationTime()));
                                 const auto drawMapTilePass =
                                     [&](openbus::app::DiligentMapTileViewPass pass) {
@@ -2410,6 +2423,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 ++reflectionIndex;
             }
             reflectionTrace.finish();
+            reflectionGpuTiming.finish();
             openbus::rendering::TraceScope compositionTrace(
                 "render", "RenderLoop::drawDiligentScene.mainComposition");
             openbus::rendering::TraceScope reflectionBindingTrace(
@@ -2453,6 +2467,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 sceneryUpdate.resolvedAssets, nullptr, dayOfWeek, false);
             const auto mainVehiclePlans = openbus::app::vehicle::prepareDiligentVehicleScenePasses(
                 vehicleDrawStates, renderer);
+            BenchmarkGpuPassTimingScope opaqueGpuTiming(*this, BenchmarkGpuPass::MainOpaque);
             openbus::rendering::TraceScope opaquePassTrace(
                 "render", "RenderLoop::drawDiligentScene.opaquePasses");
             openbus::rendering::TraceScope opaqueMapTilesTrace(
@@ -2495,6 +2510,9 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 true, environment.lighting, false));
             transmapDepthTrace.finish();
             opaquePassTrace.finish();
+            opaqueGpuTiming.finish();
+            BenchmarkGpuPassTimingScope transparentGpuTiming(*this,
+                                                             BenchmarkGpuPass::MainTransparent);
             openbus::rendering::TraceScope transparentPassTrace(
                 "render", "RenderLoop::drawDiligentScene.transparentPasses");
             openbus::rendering::TraceScope transparentMapTilesTrace(
@@ -2523,6 +2541,7 @@ void RenderLoop::drawDiligentScene(const BusSimulation& simulation, const World&
                 openbus::rendering::DiligentHumanRenderPass::Transparent));
             transparentHumansTrace.finish();
             transparentPassTrace.finish();
+            transparentGpuTiming.finish();
             openbus::rendering::TraceScope overlayTrace(
                 "render", "RenderLoop::drawDiligentScene.screenOverlaysAndUi");
             if (!diligentTicketVertices.empty()) {

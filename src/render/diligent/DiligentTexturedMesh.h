@@ -193,6 +193,10 @@ struct DiligentMaterialState {
     Diligent::Uint32 anisotropy = 1;
     TextureAddressMode addressU = TextureAddressMode::Repeat;
     TextureAddressMode addressV = TextureAddressMode::Repeat;
+    // Optional object-space planar mapping (u = row0 . (x,y,z,1), v = row1 . (x,y,z,1)) that
+    // replaces mesh UVs for the base texture; ignored by instanced draws.
+    bool surfaceProjectionEnabled = false;
+    std::array<std::array<float, 4>, 2> surfaceProjectionObject = {};
     float visibilityFade = 1.0F;
     DiligentDepthMode depthMode = DiligentDepthMode::Less;
     // Matches OpenBus's model draw default; disable for sorted transparent surfaces as needed.
@@ -246,6 +250,9 @@ struct DiligentWeatherFog {
     float layerHeight = -1.0F;
     float cameraHeight = 0.0F;
     std::array<float, 3> worldUpView = {0.0F, 0.0F, 1.0F};
+    // View-space sun direction scaled by the forward-scattering (Mie) glow strength; zero
+    // disables the sun lobe.
+    std::array<float, 3> sunInscatterView = {0.0F, 0.0F, 0.0F};
 };
 
 // View-space inputs for lighting, normal maps, and environment maps.

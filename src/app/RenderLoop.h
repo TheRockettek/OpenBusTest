@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/BenchmarkGpuPass.h"
 #include "core/BusTypes.h"
 #include "app/AdaptiveReflectionQuality.h"
 #include "app/FrameTiming.h"
@@ -38,6 +39,7 @@
 #include "core/Variables.h"
 #include "core/ActiveMetarStations.h"
 #include "core/GraphicsPreferences.h"
+#include "core/MapGeoAnchor.h"
 #include "core/WeatherSelection.h"
 #include "physics/BusSimulation.h"
 #include "physics/World.h"
@@ -196,6 +198,12 @@ class RenderLoop {
     void beginBenchmarkGpuFrameTiming();
     void endBenchmarkGpuFrameTiming();
     [[nodiscard]] double consumeBenchmarkGpuFrameTimeMilliseconds();
+    void setBenchmarkGpuPassTimingEnabled(bool enabled);
+    [[nodiscard]] bool tryBeginBenchmarkGpuPassTiming(std::size_t tag);
+    void endBenchmarkGpuPassTiming();
+    bool cancelBenchmarkGpuPassTiming() noexcept;
+    [[nodiscard]] openbus::app::BenchmarkGpuPassTimingCounts
+    benchmarkGpuPassTimingCounts(openbus::app::BenchmarkGpuPass pass) const;
     [[nodiscard]] bool tryBeginAsyncBenchmarkGpuFrameTiming(std::size_t tag);
     [[nodiscard]] bool finishAsyncBenchmarkGpuFrameTiming();
     [[nodiscard]] std::vector<std::pair<std::size_t, double>>
@@ -302,6 +310,7 @@ class RenderLoop {
                             const openbus::WeatherState& initialWeather);
     void SetAutoClutch(bool enabled);
     void ConfigureDayNight(double latitudeDegrees);
+    void SetMapGeoAnchor(const std::optional<openbus::MapGeoAnchor>& anchor);
     void SetSunAltitude(double altitudeDegrees);
     bool selectDriverViewForControl(int driverViewIndex);
     void setPausedForControl(bool paused);
@@ -469,6 +478,7 @@ class RenderLoop {
     openbus::app::SteamPresence& steamPresence_;
     GLFWwindow* window_;
     std::unique_ptr<openbus::rendering::RendererFramePresenter> framePresenter_;
+    bool benchmarkGpuPassTimingEnabled_ = false;
 #if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
     openbus::rendering::DiligentDebugView diligentDebugView_ =
         openbus::rendering::DiligentDebugView::None;
@@ -709,6 +719,8 @@ class RenderLoop {
     bool previousTrafficSplineDebugKeyState_ = false;
     bool trafficSplineDebugOverlay_ = false;
     bool previousTrafficSplineDebugOverlayState_ = false;
+    std::vector<std::optional<openbus::map::MapTrafficPose>> trafficDebugActorPoses_;
+    std::vector<std::uint8_t> trafficDebugActorOnJunction_;
     Vehicle* trafficDebugHotVehicle_ = nullptr;
     double trafficDebugHotHoldSeconds_ = 0.0;
     bool trafficSplineDebugBuilt_ = false;

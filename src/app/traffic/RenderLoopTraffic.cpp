@@ -1597,8 +1597,7 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
         }
     }
     {
-        TraceScope commitTrace("traffic",
-                               "RenderLoop::updateTrafficDriving.vehiclePlacementAndStuckCheck");
+        TraceScope commitTrace("traffic", "RenderLoop::updateTrafficDriving.vehiclePlacement");
         for (TrafficVehicleState& trafficVehicle : trafficFleet_.vehicles) {
             if (!trafficVehicle.populationEnabled) {
                 continue;
@@ -1789,6 +1788,8 @@ void RenderLoop::updateTrafficDriving(const BusSimulation& simulation, double el
                 trafficVehicle.stuckDiagnosticLogged = false;
                 continue;
             }
+            TraceScope stuckCheckTrace("traffic",
+                                       "RenderLoop::updateTrafficDriving.stuckDeadlockScan");
             const double distanceSinceProgress = std::abs(
                 trafficVehicle.actor.distanceMeters - trafficVehicle.lastProgressDistanceMeters);
             const bool progressed = distanceSinceProgress >= MAP_TRAFFIC_PROGRESS_THRESHOLD_METERS;

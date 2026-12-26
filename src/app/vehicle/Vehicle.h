@@ -99,7 +99,8 @@ using CompressedDds = openbus::rendering::CompressedDds;
 
 namespace openbus::app::vehicle {
 struct DiligentVehicleBatchSourceSet;
-}
+class VehicleWindshieldRain;
+} // namespace openbus::app::vehicle
 
 using openbus::rendering::buildViewFrustum;
 using openbus::rendering::identityMatrix;
@@ -504,6 +505,11 @@ struct Vehicle {
     bool loggedAllObjectsLoaded = false;
     int activeLod = -1;
     double animationTimeStep = 0.0;
+    // Player-only windshield water; analysed lazily once geometry has loaded.
+    std::shared_ptr<openbus::app::vehicle::VehicleWindshieldRain> windshieldRain;
+    std::size_t windshieldRainAnalysedParts = 0;
+    bool windshieldRainAnalysed = false;
+    bool windshieldRainStepPending = false;
     std::uint64_t animationGeneration = 1;
     bool wheelsFromOde = false;
     std::size_t odeWheelIndexOffset = 0;
@@ -517,6 +523,7 @@ struct Vehicle {
     float alphaScale(const Batch& batch) const;
 
     void updateAnimationStates();
+    void stepWindshieldRain(double timeStep);
 
     Matrix4 animationOriginMatrix(const ModelAnimation& animation) const;
 

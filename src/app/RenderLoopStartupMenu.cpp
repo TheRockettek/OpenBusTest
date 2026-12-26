@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/ImGuiScale.h"
 #include "app/CustomWeatherUi.h"
 #include "app/GameControlApi.h"
 #include "app/ScopedSwapInterval.h"
@@ -212,7 +213,8 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                         initialMapWaitTrace->finish();
                         initialMapWaitTrace.reset();
                     }
-                    ImGui::SetNextWindowSize(ImVec2(480.0F, 120.0F), ImGuiCond_Always);
+                    ImGui::SetNextWindowSize(openbus::ui::windowSize(480.0F, 120.0F),
+                                             ImGuiCond_Always);
                     ImGui::SetNextWindowPos(ImVec2(static_cast<float>(windowWidth) * 0.5F,
                                                    static_cast<float>(windowHeight) * 0.5F),
                                             ImGuiCond_Always, ImVec2(0.5F, 0.5F));
@@ -240,7 +242,7 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                 gameLog.Error("Initial map tile loading failed: " + mapLoadError);
             }
             if (waitingForInitialMapWindow) {
-                ImGui::SetNextWindowSize(ImVec2(480.0F, 120.0F), ImGuiCond_Always);
+                ImGui::SetNextWindowSize(openbus::ui::windowSize(480.0F, 120.0F), ImGuiCond_Always);
                 ImGui::SetNextWindowPos(ImVec2(static_cast<float>(windowWidth) * 0.5F,
                                                static_cast<float>(windowHeight) * 0.5F),
                                         ImGuiCond_Always, ImVec2(0.5F, 0.5F));
@@ -255,7 +257,7 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
             }
         }
 
-        ImGui::SetNextWindowSize(ImVec2(700.0F, 760.0F),
+        ImGui::SetNextWindowSize(openbus::ui::windowSize(700.0F, 760.0F),
                                  restoreSetupDialogSize ? ImGuiCond_Always : ImGuiCond_Once);
         restoreSetupDialogSize = false;
         ImGui::SetNextWindowPos(
@@ -284,7 +286,8 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
         }
         if (selectedDefinition && !selectedDefinition->metadata.description.empty()) {
             ImGui::TextUnformatted("Map description");
-            ImGui::BeginChild("Map description content", ImVec2(0.0F, 72.0F), true);
+            ImGui::BeginChild("Map description content", ImVec2(0.0F, openbus::ui::px(72.0F)),
+                              true);
             ImGui::TextWrapped("%s", selectedDefinition->metadata.description.c_str());
             ImGui::EndChild();
         }
@@ -320,19 +323,19 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
         }
         ImGui::EndDisabled();
         ImGui::TextUnformatted("Date");
-        ImGui::SetNextItemWidth(125.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(125.0F));
         ImGui::InputInt("Year", &year, 1, 1);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(105.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(105.0F));
         ImGui::InputInt("Month", &month, 1, 1);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(95.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(95.0F));
         ImGui::InputInt("Day", &day, 1, 1);
         ImGui::TextUnformatted("Time (24-hour)");
-        ImGui::SetNextItemWidth(105.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(105.0F));
         ImGui::InputInt("Hour", &hour, 1, 1);
         ImGui::SameLine();
-        ImGui::SetNextItemWidth(105.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(105.0F));
         ImGui::InputInt("Minute", &minute, 1, 1);
 
         if (!mapLoadError.empty()) {
@@ -495,18 +498,20 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
         if (controlApi != nullptr && !selection.controlJobId.empty()) {
             controlScenarioStarted = mapLoadError.empty();
         }
-        if (!controlScenarioStarted && ImGui::Button("Start map", ImVec2(-1.0F, 42.0F))) {
+        if (!controlScenarioStarted &&
+            ImGui::Button("Start map", ImVec2(-1.0F, openbus::ui::px(42.0F)))) {
             saveSelection();
             startSelectedMap();
         }
         ImGui::EndDisabled();
-        if (ImGui::Button("Graphics settings", ImVec2(-1.0F, 36.0F))) {
+        if (ImGui::Button("Graphics settings", ImVec2(-1.0F, openbus::ui::px(36.0F)))) {
             mainMenuGraphicsOpen_ = true;
         }
         ImGui::End();
 
         if (showAssetValidationWindow) {
-            ImGui::SetNextWindowSize(ImVec2(760.0F, 600.0F), ImGuiCond_FirstUseEver);
+            ImGui::SetNextWindowSize(openbus::ui::windowSize(760.0F, 600.0F),
+                                     ImGuiCond_FirstUseEver);
             if (ImGui::Begin("Map asset check", &showAssetValidationWindow)) {
                 ImGui::Text("Map: %s", pathToUtf8(assetValidationMap).c_str());
                 if (assetValidationRequest.valid()) {
@@ -572,7 +577,8 @@ bool RenderLoop::runStartupMenu(const std::filesystem::path& omsiRoot, StartupSe
                     const int findingCount = static_cast<int>(
                         std::min(report.findings.size(),
                                  static_cast<std::size_t>((std::numeric_limits<int>::max)())));
-                    ImGui::BeginChild("asset-check-findings", ImVec2(0.0F, -150.0F), true);
+                    ImGui::BeginChild("asset-check-findings",
+                                      ImVec2(0.0F, openbus::ui::px(-150.0F)), true);
                     ImGuiListClipper clipper;
                     clipper.Begin(findingCount);
                     while (clipper.Step()) {

@@ -1837,7 +1837,7 @@ void runProbe(GLFWwindow& window, ScrollCallbackState& scrollState) {
                     "Diligent reflection callback received an invalid target");
             require(renderer.drawWeatherCloudsInReflection(
                         diligentAdapterReflectionView.view, diligentAdapterReflectionView.projection,
-                        renderer.sceneEnvironment().fog, openbus::WeatherCloudType::Cumulus2,
+                        renderer.sceneEnvironment(), openbus::WeatherCloudType::Cumulus2,
                         1200.0, 45.0, 3.0, 0.6, 0.0, 2.0),
                     "Diligent reflection target did not submit its camera-specific cloud pass");
             const auto groupTransforms =

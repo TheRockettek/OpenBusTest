@@ -640,6 +640,12 @@ void configureVehicle(Variables& variables) {
         {"cabinair_temp", 20.0},
         {"cabinair_abshum", 10.0},
         {"cabinair_relhum", 0.0},
+        // OpenBus HVAC inputs; mode 0 = off, 1 = automatic climate. Defrost -1 = automatic,
+        // otherwise a manual 0..1 demister blower level. Window opening is a 0..1 fraction.
+        {"openbus_hvac_mode", 1.0},
+        {"openbus_hvac_setpoint", 20.0},
+        {"openbus_hvac_defrost", -1.0},
+        {"openbus_cabin_window_open", 0.0},
         {"preciptype", 0.0},
         {"preciprate", 0.0},
         {"dirt_norm", 0.0},

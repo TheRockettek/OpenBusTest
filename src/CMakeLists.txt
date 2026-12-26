@@ -62,6 +62,7 @@ openbus_add_module(openbus_core
         core/AtomicFile.cpp
         core/RegularFileReader.cpp
         core/GraphicsPreferences.cpp
+        core/UiScale.cpp
         core/Logger.cpp
         core/Metar.cpp
         core/MetarNoaa.cpp
@@ -69,6 +70,10 @@ openbus_add_module(openbus_core
         core/MetarNoaaHttp.cpp
         core/PersistentArtifactCache.cpp
         core/WeatherSelection.cpp
+        core/MapGeoAnchor.cpp
+        core/CabinClimate.cpp
+        core/WindshieldWater.cpp
+        core/WeatherOptics.cpp
         core/OmsiRoot.cpp
         core/PerfTrace.cpp
         core/SolarLighting.cpp
@@ -555,6 +560,7 @@ add_executable(OpenBus
     app/traffic/RenderLoopTraffic.cpp
     app/main.cpp
     app/vehicle/Vehicle.cpp
+    app/vehicle/VehicleWindshieldRain.cpp
     app/vehicle/VehicleAnimation.cpp
     app/vehicle/VehicleDefinition.cpp
     app/vehicle/VehicleInteraction.cpp

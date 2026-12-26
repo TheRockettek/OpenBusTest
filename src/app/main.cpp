@@ -3,6 +3,7 @@
 #include "app/CrashHandler.h"
 #include "core/Environment.h"
 #include "core/Logger.h"
+#include "core/MapGeoAnchor.h"
 #include "core/MetarNoaa.h"
 #include "core/WeatherEnvironment.h"
 #include "map/MapCollisionStreamer.h"
@@ -14,6 +15,7 @@
 #include "core/PerfTrace.h"
 #include "core/Utf8Path.h"
 #include "app/RenderLoop.h"
+#include "app/BenchmarkGpuPass.h"
 #include "app/GameControlApi.h"
 #include "app/RenderBenchmarkStats.h"
 #include "app/SteamPresence.h"
@@ -1122,8 +1124,21 @@ int main() {
                 const bool automaticClutchEnabled =
                     booleanEnvironmentValue("OPENBUS_AUTO_CLUTCH", false);
                 renderer.SetAutoClutch(automaticClutchEnabled);
-                renderer.ConfigureDayNight(
-                    openbus::finiteEnvironmentDouble("OPENBUS_SOLAR_LATITUDE", 52.52));
+                std::optional<openbus::MapGeoAnchor> mapGeoAnchor;
+                try {
+                    mapGeoAnchor = openbus::resolveMapGeoAnchor(mapDirectory);
+                } catch (const std::exception& error) {
+                    applicationLog.Error("Ignoring map geo anchor: " + std::string(error.what()));
+                }
+                if (mapGeoAnchor) {
+                    applicationLog.Log("Map geo anchor from " + mapGeoAnchor->source + ": " +
+                                       std::to_string(mapGeoAnchor->coordinate.latitude) + ", " +
+                                       std::to_string(mapGeoAnchor->coordinate.longitude));
+                }
+                renderer.SetMapGeoAnchor(mapGeoAnchor);
+                renderer.ConfigureDayNight(openbus::finiteEnvironmentDouble(
+                    "OPENBUS_SOLAR_LATITUDE",
+                    mapGeoAnchor ? mapGeoAnchor->coordinate.latitude : 52.52));
                 if (!environmentValue("OPENBUS_SUN_ALTITUDE").empty()) {
                     renderer.SetSunAltitude(
                         openbus::finiteEnvironmentDouble("OPENBUS_SUN_ALTITUDE", 60.0));
@@ -2482,17 +2497,30 @@ int main() {
                     const std::uint64_t benchmarkFirstFrame = renderer.benchmarkLastFrameId() + 1;
                     const bool asyncGpuRequested = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_BENCHMARK_ASYNC_GPU_TIMING"));
+                    const bool gpuPassTimingRequested = openbus::rendering::parseEnabledFlag(
+                        openbus::getEnvironment("OPENBUS_BENCHMARK_GPU_PASS_TIMING"));
+                    const bool gpuTimingSupported = renderer.benchmarkGpuTimingSupported();
+                    const bool gpuPassTimingEnabled = gpuPassTimingRequested && gpuTimingSupported;
                     const bool asyncGpuEnabled =
-                        asyncGpuRequested && renderer.benchmarkGpuTimingSupported();
+                        asyncGpuRequested && !gpuPassTimingEnabled && gpuTimingSupported;
                     if (asyncGpuRequested && !asyncGpuEnabled) {
                         applicationLog.Warning(
-                            "Asynchronous GPU benchmark timing was requested, but duration "
-                            "queries are unavailable on this device");
+                            gpuPassTimingEnabled
+                                ? "Asynchronous full-frame GPU timing is disabled while GPU pass "
+                                  "timing is enabled"
+                                : "Asynchronous GPU benchmark timing was requested, but duration "
+                                  "queries are unavailable on this device");
                     }
                     Logger::Marker(std::string("BENCHMARK_ASYNC_GPU_TIMING=") +
-                                   (asyncGpuEnabled     ? "duration_query"
-                                    : asyncGpuRequested ? "unsupported"
-                                                        : "disabled"));
+                                   (asyncGpuEnabled        ? "duration_query"
+                                    : gpuPassTimingEnabled ? "disabled_by_pass_timing"
+                                    : asyncGpuRequested    ? "unsupported"
+                                                           : "disabled"));
+                    Logger::Marker(std::string("BENCHMARK_GPU_PASS_TIMING=") +
+                                   (gpuPassTimingEnabled     ? "duration_query"
+                                    : gpuPassTimingRequested ? "unsupported"
+                                                             : "disabled"));
+                    renderer.setBenchmarkGpuPassTimingEnabled(gpuPassTimingEnabled);
                     const bool commandCountsEnabled = openbus::rendering::parseEnabledFlag(
                         openbus::getEnvironment("OPENBUS_BENCHMARK_COMMAND_COUNTS"));
                     Logger::Marker(std::string("BENCHMARK_COMMAND_COUNTS=") +
@@ -2504,6 +2532,8 @@ int main() {
                             phases.size());
                         std::vector<openbus::app::RenderBenchmarkStats> phaseGpuStats(
                             phases.size());
+                        std::vector<openbus::app::RenderBenchmarkStats> gpuPassStats(
+                            openbus::app::benchmarkGpuPassCount);
                         std::vector<std::size_t> gpuAttempts(phases.size(), 0);
                         std::vector<std::size_t> gpuDropped(phases.size(), 0);
                         struct CommandTotals {
@@ -2516,10 +2546,19 @@ int main() {
                         const auto collectGpuSamples = [&] {
                             for (const auto& [phaseIndex, milliseconds] :
                                  renderer.collectAsyncBenchmarkGpuFrameTimings()) {
-                                if (phaseIndex >= phaseGpuStats.size()) {
-                                    throw std::logic_error("Invalid asynchronous GPU timing phase");
+                                if (gpuPassTimingEnabled) {
+                                    if (phaseIndex >= gpuPassStats.size()) {
+                                        throw std::logic_error(
+                                            "Invalid asynchronous GPU pass timing tag");
+                                    }
+                                    gpuPassStats[phaseIndex].addFrame(milliseconds);
+                                } else {
+                                    if (phaseIndex >= phaseGpuStats.size()) {
+                                        throw std::logic_error(
+                                            "Invalid asynchronous GPU timing phase");
+                                    }
+                                    phaseGpuStats[phaseIndex].addFrame(milliseconds);
                                 }
-                                phaseGpuStats[phaseIndex].addFrame(milliseconds);
                             }
                         };
                         for (auto& stats : phaseFrameStats) {
@@ -2565,6 +2604,8 @@ int main() {
                                     if (asyncGpuEnabled) {
                                         asyncGpuPhase.reset();
                                         gpuDropped[phaseIndex] += asyncGpuSampleDropped ? 1 : 0;
+                                    }
+                                    if (asyncGpuEnabled || gpuPassTimingEnabled) {
                                         collectGpuSamples();
                                     }
                                     phaseFrameStats[phaseIndex].addFrame(
@@ -2574,7 +2615,7 @@ int main() {
                                 }
                             }
                         }
-                        if (asyncGpuEnabled) {
+                        if (asyncGpuEnabled || gpuPassTimingEnabled) {
                             const auto deadline =
                                 std::chrono::steady_clock::now() + std::chrono::milliseconds(250);
                             while (renderer.pendingAsyncBenchmarkGpuFrameTimings() != 0 &&
@@ -2628,7 +2669,33 @@ int main() {
                                 Logger::Marker(gpuMarker.str());
                             }
                         }
+                        if (gpuPassTimingEnabled) {
+                            for (std::size_t passIndex = 0;
+                                 passIndex < openbus::app::benchmarkGpuPassCount; ++passIndex) {
+                                const auto pass =
+                                    static_cast<openbus::app::BenchmarkGpuPass>(passIndex);
+                                const auto summary = gpuPassStats[passIndex].summary();
+                                const auto counts = renderer.benchmarkGpuPassTimingCounts(pass);
+                                std::ostringstream marker;
+                                marker << "BENCHMARK_ASYNC_GPU_PASS_STATS pass="
+                                       << openbus::app::benchmarkGpuPassName(pass)
+                                       << " attempted=" << counts.attempted
+                                       << " samples=" << summary.frameCount
+                                       << " dropped=" << counts.dropped
+                                       << " pending=" << counts.pending;
+                                if (summary.frameCount != 0) {
+                                    marker << " p50_ms=" << summary.p50Milliseconds
+                                           << " p95_ms=" << summary.p95Milliseconds
+                                           << " p99_ms=" << summary.p99Milliseconds;
+                                }
+                                Logger::Marker(marker.str());
+                            }
+                            Logger::Marker(
+                                "BENCHMARK_ASYNC_GPU_PASS_PENDING=" +
+                                std::to_string(renderer.pendingAsyncBenchmarkGpuFrameTimings()));
+                        }
                     }
+                    renderer.setBenchmarkGpuPassTimingEnabled(false);
                     Logger::Marker("BENCHMARK_MEASUREMENT_FRAMES first=" +
                                    std::to_string(benchmarkFirstFrame) +
                                    " last=" + std::to_string(renderer.benchmarkLastFrameId()));
@@ -2636,12 +2703,12 @@ int main() {
                         openbus::getEnvironment("OPENBUS_BENCHMARK_GPU_TIMING"));
                     if (!gpuTimingRequested) {
                         Logger::Marker("BENCHMARK_GPU_TIMING=disabled");
-                    } else if (asyncGpuEnabled &&
+                    } else if ((asyncGpuEnabled || gpuPassTimingEnabled) &&
                                renderer.pendingAsyncBenchmarkGpuFrameTimings() != 0) {
                         Logger::Marker("BENCHMARK_GPU_TIMING=skipped_pending_async_queries");
                         applicationLog.Warning(
-                            "Blocking GPU benchmark timing skipped because asynchronous samples "
-                            "are still pending");
+                            "Blocking GPU benchmark timing skipped because asynchronous frame "
+                            "or pass samples are still pending");
                     } else if (!renderer.benchmarkGpuTimingSupported()) {
                         Logger::Marker("BENCHMARK_GPU_TIMING=unsupported");
                         applicationLog.Warning(

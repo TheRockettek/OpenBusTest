@@ -1,5 +1,6 @@
 #include "app/RenderLoopInternal.h"
 #include "app/CustomWeatherUi.h"
+#include "app/ImGuiScale.h"
 #include "app/ScopedSwapInterval.h"
 #include "app/SteamPresence.h"
 #include "app/traffic/PlayerTimetableDiagnostics.h"
@@ -262,12 +263,12 @@ void RenderLoop::drawPauseMenuUi() {
 
     if (graphicsSettingsOnly) {
         ImGui::BeginDisabled(displayPreviewPending_);
-        if (ImGui::Button("Back to startup menu", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Back to startup menu", openbus::ui::px(260.0F, 36.0F))) {
             mainMenuGraphicsOpen_ = false;
         }
         ImGui::EndDisabled();
     } else {
-        if (ImGui::Button("Resume", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Resume", openbus::ui::px(260.0F, 36.0F))) {
             pauseMenuOpen_ = false;
             busOverridesEditorOpen_ = false;
             setPausedState(false);
@@ -295,14 +296,18 @@ void RenderLoop::drawPauseMenuUi() {
                 int sceneryLightLimit;
                 bool directionalShadows;
                 openbus::core::DirectionalShadowQuality directionalShadowQuality;
+                openbus::core::WeatherEffectsQuality weatherEffectsQuality;
             };
             constexpr std::array<QualityPreset, 3> qualityPresets = {{
                 {"Low", 256, 3, 30.0, 5.0, 0.5, 0.5, 0.5, 0.5, 128, false,
-                 openbus::core::DirectionalShadowQuality::Low},
+                 openbus::core::DirectionalShadowQuality::Low,
+                 openbus::core::WeatherEffectsQuality::Low},
                 {"Medium", 512, 2, 45.0, 3.0, 0.2, 0.75, 0.75, 0.75, 512, true,
-                 openbus::core::DirectionalShadowQuality::Medium},
+                 openbus::core::DirectionalShadowQuality::Medium,
+                 openbus::core::WeatherEffectsQuality::Medium},
                 {"High", 1024, 1, 0.0, 2.0, 0.0, 1.0, 1.0, 1.0, 0, true,
-                 openbus::core::DirectionalShadowQuality::High},
+                 openbus::core::DirectionalShadowQuality::High,
+                 openbus::core::WeatherEffectsQuality::High},
             }};
             const bool sceneryLightLimitOverridden = sceneryLightLimitOverride_.has_value();
             const auto matchesPreset = [&preferences,
@@ -317,6 +322,7 @@ void RenderLoop::drawPauseMenuUi() {
                        preferences.mapTextureScale == preset.mapTextureScale &&
                        preferences.directionalShadows == preset.directionalShadows &&
                        preferences.directionalShadowQuality == preset.directionalShadowQuality &&
+                       preferences.weatherEffectsQuality == preset.weatherEffectsQuality &&
                        (sceneryLightLimitOverridden ||
                         preferences.sceneryLightLimit == preset.sceneryLightLimit);
             };
@@ -351,13 +357,15 @@ void RenderLoop::drawPauseMenuUi() {
                             preferences.sceneryLightLimit = preset.sceneryLightLimit;
                         preferences.directionalShadows = preset.directionalShadows;
                         preferences.directionalShadowQuality = preset.directionalShadowQuality;
+                        preferences.weatherEffectsQuality = preset.weatherEffectsQuality;
                     }
                 }
                 ImGui::EndCombo();
             }
             ImGui::TextWrapped("Presets adjust implemented world render scale, map/vehicle "
                                "texture quality, reflection, visibility, scenery-light limits, "
-                               "directional shadow enablement and shadow quality. Edit individual "
+                               "directional shadow enablement, shadow quality and weather effects. "
+                               "Edit individual "
                                "values for a custom configuration.");
             const auto beginOverride = [](const char* name) {
                 const bool overridden = openbus::getEnvironment(name) != nullptr;
@@ -491,6 +499,52 @@ void RenderLoop::drawPauseMenuUi() {
                                    "resolution.");
             } else {
                 ImGui::TextDisabled("No display monitor is available for fullscreen modes.");
+            }
+            {
+                const bool uiScaleOverridden =
+                    openbus::getEnvironment("OPENBUS_UI_SCALE") != nullptr;
+                double appliedUiScale = openbus::ui::scale();
+#if defined(OPENBUS_DILIGENT_RENDERER_AVAILABLE)
+                if (const auto* diligentRenderer =
+                        dynamic_cast<const openbus::rendering::DiligentFrameRenderer*>(
+                            framePresenter_.get())) {
+                    appliedUiScale = diligentRenderer->uiScale();
+                }
+#endif
+                const auto percentLabel = [](double scale) {
+                    return std::to_string(static_cast<int>(std::lround(scale * 100.0))) + "%";
+                };
+                const std::string automaticLabel =
+                    preferences.uiScale.has_value() || uiScaleOverridden
+                        ? std::string("Automatic")
+                        : "Automatic (" + percentLabel(appliedUiScale) + ")";
+                const std::string currentLabel = preferences.uiScale.has_value()
+                                                     ? percentLabel(*preferences.uiScale)
+                                                     : automaticLabel;
+                const bool overridden = beginValidatedOverride(uiScaleOverridden);
+                if (ImGui::BeginCombo("Interface scale", currentLabel.c_str())) {
+                    if (ImGui::Selectable(automaticLabel.c_str(),
+                                          !preferences.uiScale.has_value())) {
+                        preferences.uiScale.reset();
+                    }
+                    constexpr std::array<double, 10> uiScales = {0.75, 1.0,  1.25, 1.5,  1.75,
+                                                                 2.0,  2.25, 2.5,  2.75, 3.0};
+                    for (const double scale : uiScales) {
+                        const bool selected = preferences.uiScale.has_value() &&
+                                              std::abs(*preferences.uiScale - scale) < 1.0e-6;
+                        if (ImGui::Selectable(percentLabel(scale).c_str(), selected)) {
+                            preferences.uiScale = scale;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+                endOverride(overridden, "OPENBUS_UI_SCALE");
+                if (!overridden) {
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("Live on save");
+                }
+                ImGui::TextWrapped("Automatic follows the desktop scaling factor, or grows the "
+                                   "menus with the window height on high-resolution displays.");
             }
             const bool displayPreferencesChanged =
                 preferences.windowMode != activeGraphicsPreferences_.windowMode ||
@@ -772,6 +826,29 @@ void RenderLoop::drawPauseMenuUi() {
                 "Cascaded shadows from the current sun direction affect map "
                 "geometry and scenery while the sun is above the horizon. Higher "
                 "quality uses sharper maps, a longer range, and smoother filtering.");
+            const auto weatherQualityIndex =
+                static_cast<std::size_t>(preferences.weatherEffectsQuality);
+            const char* weatherQualityLabel =
+                weatherQualityIndex < directionalShadowQualityLabels.size()
+                    ? directionalShadowQualityLabels[weatherQualityIndex]
+                    : "Invalid";
+            if (ImGui::BeginCombo("Weather effects quality", weatherQualityLabel)) {
+                for (std::size_t index = 0; index < directionalShadowQualityLabels.size();
+                     ++index) {
+                    if (ImGui::Selectable(directionalShadowQualityLabels[index],
+                                          weatherQualityIndex == index)) {
+                        preferences.weatherEffectsQuality =
+                            static_cast<openbus::core::WeatherEffectsQuality>(index);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("Live on save");
+            ImGui::TextWrapped(
+                "Low draws flat cloud layers and simple rain lines. Medium and High ray-march "
+                "sunlit cloud layers, add sun-scattered fog and motion-stretched precipitation; "
+                "High uses more samples.");
             overridden = beginValidatedOverride(sceneryLightLimitOverridden);
             constexpr std::array<const char*, 8> sceneryLightLimitOptions = {
                 "Unlimited", "64", "128", "256", "512", "1024", "2048", "4096"};
@@ -930,6 +1007,8 @@ void RenderLoop::drawPauseMenuUi() {
                             graphicsPreferencesBaseline_.vehicleFrustumCulling;
                     if (sceneryLightLimitOverridden)
                         edited.sceneryLightLimit = graphicsPreferencesBaseline_.sceneryLightLimit;
+                    if (openbus::getEnvironment("OPENBUS_UI_SCALE") != nullptr)
+                        edited.uiScale = graphicsPreferencesBaseline_.uiScale;
                     diskPreferences.values = openbus::core::mergeGraphicsPreferences(
                         graphicsPreferencesBaseline_, edited, diskPreferences.values);
                     openbus::core::saveGraphicsPreferences(graphicsPreferencesPath_,
@@ -1096,9 +1175,10 @@ void RenderLoop::drawPauseMenuUi() {
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5F,
                                        viewport->WorkPos.y + viewport->WorkSize.y * 0.5F),
                                 ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
-        ImGui::SetNextWindowSize(ImVec2(std::min(650.0F, viewport->WorkSize.x * 0.9F),
-                                        std::min(700.0F, viewport->WorkSize.y * 0.9F)),
-                                 ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(
+            ImVec2(std::min(openbus::ui::px(650.0F), viewport->WorkSize.x * 0.9F),
+                   std::min(openbus::ui::px(700.0F), viewport->WorkSize.y * 0.9F)),
+            ImGuiCond_Appearing);
         if (ImGui::BeginPopupModal("Custom weather", nullptr,
                                    ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoSavedSettings)) {
@@ -1127,9 +1207,10 @@ void RenderLoop::drawPauseMenuUi() {
         ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5F,
                                        viewport->WorkPos.y + viewport->WorkSize.y * 0.5F),
                                 ImGuiCond_Appearing, ImVec2(0.5F, 0.5F));
-        ImGui::SetNextWindowSize(ImVec2(std::min(550.0F, viewport->WorkSize.x * 0.9F),
-                                        std::min(350.0F, viewport->WorkSize.y * 0.9F)),
-                                 ImGuiCond_Appearing);
+        ImGui::SetNextWindowSize(
+            ImVec2(std::min(openbus::ui::px(550.0F), viewport->WorkSize.x * 0.9F),
+                   std::min(openbus::ui::px(350.0F), viewport->WorkSize.y * 0.9F)),
+            ImGuiCond_Appearing);
         if (ImGui::BeginPopupModal("Surface conditions", nullptr,
                                    ImGuiWindowFlags_NoCollapse |
                                        ImGuiWindowFlags_NoSavedSettings)) {
@@ -1264,34 +1345,34 @@ void RenderLoop::drawPauseMenuUi() {
     if (playerTimetable_.state) {
         if (playerTimetable_.state->stopAfterCurrentTrip) {
             ImGui::TextUnformatted("Driving will stop at this trip's terminus.");
-        } else if (ImGui::Button("Stop driving after this trip", ImVec2(260.0F, 0.0F))) {
+        } else if (ImGui::Button("Stop driving after this trip", openbus::ui::px(260.0F, 0.0F))) {
             playerTimetable_.state->stopAfterCurrentTrip = true;
         }
-        if (ImGui::Button("Stop driving immediately", ImVec2(260.0F, 0.0F))) {
+        if (ImGui::Button("Stop driving immediately", openbus::ui::px(260.0F, 0.0F))) {
             SetPlayerTimetableSelection(std::nullopt);
             selectedPlayerTimetableSelection_.reset();
         }
     } else if (playerVehicle_ != nullptr) {
-        if (ImGui::Button("Start scheduled trip", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Start scheduled trip", openbus::ui::px(260.0F, 36.0F))) {
             openPlayerTimetablePopup_ = true;
             pauseMenuOpen_ = false;
             busOverridesEditorOpen_ = false;
             setPausedState(false);
         }
-        if (ImGui::Button("Leave Bus", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Leave Bus", openbus::ui::px(260.0F, 36.0F))) {
             leaveMapBusRequestPending_ = true;
             pauseMenuOpen_ = false;
             busOverridesEditorOpen_ = false;
             setPausedState(false);
         }
-        if (ImGui::Button("Remove Bus", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Remove Bus", openbus::ui::px(260.0F, 36.0F))) {
             removePlayerBusRequestPending_ = true;
             pauseMenuOpen_ = false;
             busOverridesEditorOpen_ = false;
         }
     } else if (mapBusVehicle_ != nullptr) {
         if (mapBusIsNearby()) {
-            if (ImGui::Button("Enter Bus", ImVec2(260.0F, 36.0F))) {
+            if (ImGui::Button("Enter Bus", openbus::ui::px(260.0F, 36.0F))) {
                 enterMapBusRequestPending_ = true;
                 pauseMenuOpen_ = false;
                 busOverridesEditorOpen_ = false;
@@ -1300,12 +1381,12 @@ void RenderLoop::drawPauseMenuUi() {
         } else {
             ImGui::TextUnformatted("Walk closer to the parked bus to enter.");
         }
-        if (ImGui::Button("Remove Bus", ImVec2(260.0F, 36.0F))) {
+        if (ImGui::Button("Remove Bus", openbus::ui::px(260.0F, 36.0F))) {
             removePlayerBusRequestPending_ = true;
             pauseMenuOpen_ = false;
             busOverridesEditorOpen_ = false;
         }
-    } else if (ImGui::Button("Spawn Bus", ImVec2(260.0F, 36.0F))) {
+    } else if (ImGui::Button("Spawn Bus", openbus::ui::px(260.0F, 36.0F))) {
         openSpawnPopup_ = true;
         pauseMenuOpen_ = false;
         busOverridesEditorOpen_ = false;
@@ -1316,7 +1397,8 @@ void RenderLoop::drawPauseMenuUi() {
         ImGui::Separator();
         drawMapEntryPointCombo(mapEntryPoints_, selectedMapSpawnEntryPointIndex_, "Bus location");
         if (mapBusVehicle_ != nullptr) {
-            if (ImGui::Button("Teleport Bus to selected location", ImVec2(260.0F, 36.0F))) {
+            if (ImGui::Button("Teleport Bus to selected location",
+                              openbus::ui::px(260.0F, 36.0F))) {
                 if (selectedMapSpawnEntryPointIndex_ < mapEntryPoints_.size()) {
                     mapBusTeleportRequestPending_ =
                         mapEntryPoints_[selectedMapSpawnEntryPointIndex_].placement;
@@ -1328,23 +1410,23 @@ void RenderLoop::drawPauseMenuUi() {
     }
 
     ImGui::Separator();
-    if (ImGui::Button("Debug Menu", ImVec2(260.0F, 0.0F))) {
+    if (ImGui::Button("Debug Menu", openbus::ui::px(260.0F, 0.0F))) {
         debugMenuOpen_ = !debugMenuOpen_;
         debugCalendarInitialized_ = false;
     }
     if (playerVehicle_ != nullptr || mapBusVehicle_ != nullptr) {
-        if (ImGui::Button("Bus Overrides", ImVec2(260.0F, 0.0F))) {
+        if (ImGui::Button("Bus Overrides", openbus::ui::px(260.0F, 0.0F))) {
             openBusOverridesEditor();
             ImGui::End();
             return;
         }
     }
-    if (ImGui::Button("Quit to Menu", ImVec2(260.0F, 0.0F))) {
+    if (ImGui::Button("Quit to Menu", openbus::ui::px(260.0F, 0.0F))) {
         quitToMenuRequested_ = true;
         pauseMenuOpen_ = false;
         busOverridesEditorOpen_ = false;
     }
-    if (ImGui::Button("Quit Game", ImVec2(260.0F, 0.0F))) {
+    if (ImGui::Button("Quit Game", openbus::ui::px(260.0F, 0.0F))) {
         requestClose();
     }
     ImGui::TextUnformatted("Esc: resume or open/close this menu | P: pause/resume");
@@ -1365,9 +1447,10 @@ void RenderLoop::drawBusOverridesUi(const BusSimulation& simulation,
     }
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + 20.0F, viewport->WorkPos.y + 20.0F),
+    ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + openbus::ui::px(20.0F),
+                                   viewport->WorkPos.y + openbus::ui::px(20.0F)),
                             ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowSize(ImVec2(520.0F, 720.0F), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(openbus::ui::windowSize(520.0F, 720.0F), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin("Bus Overrides", &busOverridesEditorOpen_,
                       ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
@@ -1823,7 +1906,7 @@ void RenderLoop::drawBusOverridesUi(const BusSimulation& simulation,
             if (selected) {
                 ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18F, 0.38F, 0.62F, 1.0F));
             }
-            if (ImGui::Button(item.label.c_str(), ImVec2(260.0F, 0.0F))) {
+            if (ImGui::Button(item.label.c_str(), openbus::ui::px(260.0F, 0.0F))) {
                 busOverridesSelectedItem_ = item.id;
                 focusItem(item.id);
             }
@@ -2251,7 +2334,8 @@ void RenderLoop::drawDebugMenuUi() {
 
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(
-        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - 20.0F, viewport->WorkPos.y + 20.0F),
+        ImVec2(viewport->WorkPos.x + viewport->WorkSize.x - openbus::ui::px(20.0F),
+               viewport->WorkPos.y + openbus::ui::px(20.0F)),
         ImGuiCond_FirstUseEver, ImVec2(1.0F, 0.0F));
     ImGui::SetNextWindowBgAlpha(0.95F);
     if (!ImGui::Begin("OpenBus Debug Menu", &debugMenuOpen_,
@@ -2268,15 +2352,15 @@ void RenderLoop::drawDebugMenuUi() {
                 (currentTime % 3600) / 60);
     ImGui::Separator();
     ImGui::TextUnformatted("Set map date and time");
-    ImGui::SetNextItemWidth(100.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(100.0F));
     ImGui::InputInt("Year", &debugCalendarYear_, 1, 1);
-    ImGui::SetNextItemWidth(100.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(100.0F));
     ImGui::InputInt("Month", &debugCalendarMonth_, 1, 1);
-    ImGui::SetNextItemWidth(100.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(100.0F));
     ImGui::InputInt("Day", &debugCalendarDay_, 1, 1);
-    ImGui::SetNextItemWidth(100.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(100.0F));
     ImGui::InputInt("Hour", &debugCalendarHour_, 1, 1);
-    ImGui::SetNextItemWidth(100.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(100.0F));
     ImGui::InputInt("Minute", &debugCalendarMinute_, 1, 1);
 
     const std::chrono::year_month_day selectedDate{
@@ -2393,7 +2477,7 @@ void RenderLoop::drawMirrorDebugUi() {
     }
 
     bool showWindow = mirrorDebugView_;
-    ImGui::SetNextWindowSize(ImVec2(700.0F, 440.0F), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(openbus::ui::windowSize(700.0F, 440.0F), ImGuiCond_FirstUseEver);
     const bool contentsVisible =
         ImGui::Begin("Mirror render targets", &showWindow, ImGuiWindowFlags_NoCollapse);
     mirrorDebugView_ = showWindow;

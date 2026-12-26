@@ -1,5 +1,6 @@
 #pragma once
 
+#include "app/BenchmarkGpuPass.h"
 #include "app/DiligentGraphicsPreferences.h"
 #include "core/PerfTrace.h"
 #include "core/Variables.h"
@@ -124,6 +125,12 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     void beginGpuFrameTiming();
     void endGpuFrameTiming();
     [[nodiscard]] double consumeGpuFrameTimeMilliseconds();
+    void setAsyncGpuPassTimingEnabled(bool enabled);
+    [[nodiscard]] bool tryBeginAsyncGpuPassTiming(std::size_t tag);
+    void endAsyncGpuPassTiming();
+    bool cancelAsyncGpuPassTiming() noexcept;
+    [[nodiscard]] openbus::app::BenchmarkGpuPassTimingCounts
+    asyncGpuPassTimingCounts(openbus::app::BenchmarkGpuPass pass) const;
     // With endBeforePresent, endFrame closes the query before presenting; otherwise the caller
     // must close it. Collection never waits for GPU completion.
     [[nodiscard]] bool tryBeginAsyncGpuFrameTiming(std::size_t tag, bool endBeforePresent = false);
@@ -177,7 +184,7 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
                            std::optional<double> brightness, double groundHeightMeters,
                            double simulationSeconds);
     bool drawWeatherCloudsInReflection(
-        const Matrix4& view, const Matrix4& projection, const DiligentWeatherFog& fog,
+        const Matrix4& view, const Matrix4& projection, const DiligentSceneEnvironment& environment,
         std::optional<WeatherCloudType> type, std::optional<double> baseAboveGroundMeters,
         std::optional<double> windDirectionDegrees, std::optional<double> windSpeedMetersPerSecond,
         std::optional<double> brightness, double groundHeightMeters, double simulationSeconds);
@@ -410,6 +417,8 @@ class DiligentFrameRenderer final : public RendererFramePresenter {
     // Applies settings at a frame boundary. Texture resources are refreshed without discarding
     // the current assets before replacements are ready.
     void applyGraphicsOptions(const openbus::app::DiligentGraphicsOptions& options);
+    // Interface scale applied to the most recent ImGui frame.
+    [[nodiscard]] double uiScale() const noexcept;
     void setRenderingScale(double scale);
     void setTextureQuality(bool generateMipmaps, double mapTextureScale);
     void setMultisampling(DiligentMultisampling multisampling);

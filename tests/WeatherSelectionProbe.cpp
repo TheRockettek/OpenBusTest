@@ -1,7 +1,10 @@
 #include "core/Variables.h"
+#include "core/MapGeoAnchor.h"
 #include "core/WeatherSelection.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <cmath>
 #include <atomic>
 #include <chrono>
 #include <fstream>
@@ -96,6 +99,70 @@ int main(int argc, char** argv) {
             rejected = true;
         }
         check(rejected, "invalid station catalogue was not rejected");
+    }
+
+    {
+        const auto withCoordinates = openbus::parseMetarStations(
+            "code,name,country,latitude,longitude,metadata_status\n"
+            "EDDB,Berlin,Germany,52.380,13.523,ok\n"
+            "EDDT,Tegel,Germany,52.560,13.288,ok\n"
+            "EDDX,Bad,Germany,95.0,13.0,ok\n"
+            "EDDY,Blank,Germany,,,missing\n");
+        check(withCoordinates.size() == 4 && withCoordinates[0].latitude &&
+                  *withCoordinates[0].latitude == 52.380 && !withCoordinates[2].latitude &&
+                  !withCoordinates[3].longitude,
+              "station coordinates were not parsed or invalid coordinates were kept");
+        const auto nearest =
+            openbus::nearestMetarStation(withCoordinates, openbus::GeoCoordinate{52.52, 13.40});
+        check(nearest && withCoordinates[nearest->index].code == "EDDT" &&
+                  nearest->distanceKilometres > 5.0 && nearest->distanceKilometres < 12.0,
+              "nearest METAR station is wrong");
+        const double london = openbus::greatCircleDistanceKilometres({51.5074, -0.1278},
+                                                                     {48.8566, 2.3522});
+        check(std::abs(london - 343.5) < 2.0, "great-circle distance London-Paris is wrong");
+        const auto tie = openbus::parseMetarStations("code,name,country,latitude,longitude\n"
+                                                     "KBBB,B,US,10,10\nKAAA,A,US,10,10\n");
+        const auto tied = openbus::nearestMetarStation(tie, {10.0, 10.5});
+        check(tied && tie[tied->index].code == "KAAA", "nearest station tie-break is not ICAO");
+        check(!openbus::nearestMetarStation(
+                  openbus::parseMetarStations("code,name,country\nEGLL,H,UK\n"), {0.0, 0.0}),
+              "stations without coordinates produced a nearest station");
+        const auto embedded = openbus::metarStations();
+        const auto berlin = openbus::nearestMetarStation(embedded, {52.52, 13.40});
+        check(berlin && berlin->distanceKilometres < 30.0 &&
+                  embedded[berlin->index].code.rfind("ED", 0) == 0,
+              "embedded catalogue nearest station for Berlin is not a nearby German station");
+
+        const auto anchor = openbus::parseMapGeoAnchor(
+            "\xEF\xBB\xBF# Berlin\r\nlatitude = 52.52\r\nlongitude=13.40 ; centre\r\n");
+        check(anchor.latitude == 52.52 && anchor.longitude == 13.40,
+              "map geo anchor key/value form was not parsed");
+        const auto omsiStyle = openbus::parseMapGeoAnchor("[latitude]\n-33.9\n[longitude]\n151.2\n");
+        check(omsiStyle.latitude == -33.9 && omsiStyle.longitude == 151.2,
+              "map geo anchor OMSI form was not parsed");
+        for (const char* invalid : {"latitude = 52.5\n", "latitude=91\nlongitude=0\n",
+                                    "latitude=x\nlongitude=0\n", "garbage\n"}) {
+            bool rejected = false;
+            try {
+                static_cast<void>(openbus::parseMapGeoAnchor(invalid));
+            } catch (const std::invalid_argument&) {
+                rejected = true;
+            }
+            check(rejected, "invalid map geo anchor was accepted");
+        }
+        const auto directory = std::filesystem::temp_directory_path() / "openbus_geo_probe";
+        std::filesystem::create_directories(directory);
+        std::filesystem::remove(directory / openbus::mapGeoAnchorFileName);
+        check(!openbus::resolveMapGeoAnchor(directory), "missing sidecar produced an anchor");
+        {
+            std::ofstream file(directory / openbus::mapGeoAnchorFileName);
+            file << "latitude=48.137\nlongitude=11.575\n";
+        }
+        const auto resolved = openbus::resolveMapGeoAnchor(directory);
+        check(resolved && resolved->coordinate.latitude == 48.137 &&
+                  resolved->source == openbus::mapGeoAnchorFileName,
+              "map geo anchor sidecar was not resolved");
+        std::filesystem::remove_all(directory);
     }
 
     std::promise<void> release;

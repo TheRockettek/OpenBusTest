@@ -1,4 +1,4 @@
-"""Run a repeatable OpenBus rendering benchmark and summarize Chrome trace scopes."""
+"""Run OpenBus render benchmarks and summarize CPU trace and optional GPU pass timings."""
 
 from __future__ import annotations
 
@@ -25,6 +25,7 @@ EXECUTABLE = BUILD_DIR / "OpenBus.exe"
 CACHE_FILE = BUILD_DIR / "CMakeCache.txt"
 DEFAULT_RESOLUTIONS = ("1280x720", "1920x1080", "2560x1440", "3840x2160", "5120x1440")
 PHASES = ("baseline", "cameraCycle", "thirdPersonZoom", "drivingControls", "dashboardInteraction")
+GPU_PASSES = ("reflections", "main_opaque", "main_transparent", "composition")
 TRACE_MAX_EVENTS = 2_000_000
 FRAME_SCOPES = (
     "RenderLoop::draw",
@@ -171,7 +172,7 @@ def summarize_trace(
     for event in measured_events:
         covered_until = event.start_us
         child_duration = 0.0
-        for child_start, child_end in sorted(event.child_intervals):
+        for child_start, child_end in event.child_intervals:
             clipped_start = max(event.start_us, child_start)
             clipped_end = min(event.end_us, child_end)
             if clipped_end > covered_until:
@@ -234,6 +235,7 @@ def summarize_trace(
         for event in measured_events
         if event.category == "benchmark" and event.name.startswith("Benchmark.phase.")
     ]
+    phase_markers.sort(key=lambda event: event.start_us)
     actual_phases = {event.name.removeprefix("Benchmark.phase.") for event in phase_markers}
     missing_phases = [phase for phase in PHASES if phase not in actual_phases]
     if missing_phases:
@@ -248,25 +250,26 @@ def summarize_trace(
         for thread, thread_events in events_by_thread.items()
     }
     phase_repeat_counts: dict[str, int] = defaultdict(int)
-    for marker in sorted(phase_markers, key=lambda event: event.start_us):
+    phase_event_order = sorted(measured_events, key=lambda event: event.start_us)
+    phase_event_starts = [event.start_us for event in phase_event_order]
+    for marker in phase_markers:
         phase_name = marker.name.removeprefix("Benchmark.phase.")
         phase_repeat_counts[phase_name] += 1
         phase_repeat = phase_repeat_counts[phase_name]
+        first_phase_event = bisect_left(phase_event_starts, marker.start_us)
+        after_phase_event = bisect_left(phase_event_starts, marker.end_us)
         phase_events = [
             event
-            for event in measured_events
-            if event.start_us >= marker.start_us and event.end_us <= marker.end_us
+            for event in phase_event_order[first_phase_event:after_phase_event]
+            if event.end_us <= marker.end_us
         ]
         add_summary(phase_events, phase_name, phase_repeat)
 
-        phase_frames = sorted(
-            (
-                event
-                for event in phase_events
-                if event.category == "frame" and event.name == "main"
-            ),
-            key=lambda event: event.start_us,
-        )
+        phase_frames = [
+            event
+            for event in phase_events
+            if event.category == "frame" and event.name == "main"
+        ]
         for frame_index, frame in enumerate(phase_frames, start=1):
             frame_times_ms.append(frame.duration_us / 1000.0)
             frame_metadata = {
@@ -339,6 +342,29 @@ def summarize_trace(
 def parse_log_value(pattern: str, log_text: str, default: str = "") -> str:
     match = re.search(pattern, log_text)
     return match.group(1) if match else default
+
+
+def parse_gpu_pass_stats(log_text: str) -> list[dict[str, Any]]:
+    pattern = re.compile(
+        r"BENCHMARK_ASYNC_GPU_PASS_STATS pass=(\w+) attempted=(\d+) samples=(\d+) "
+        r"dropped=(\d+) pending=(\d+)(?: p50_ms=(\S+) p95_ms=(\S+) p99_ms=(\S+))?"
+    )
+    rows = []
+    for match in pattern.finditer(log_text):
+        pass_name, attempted, samples, dropped, pending, p50, p95, p99 = match.groups()
+        rows.append(
+            {
+                "Pass": pass_name,
+                "AttemptedSamples": int(attempted),
+                "CollectedSamples": int(samples),
+                "DroppedSamples": int(dropped),
+                "PendingSamples": int(pending),
+                "P50GpuMs": float(p50) if p50 is not None else "",
+                "P95GpuMs": float(p95) if p95 is not None else "",
+                "P99GpuMs": float(p99) if p99 is not None else "",
+            }
+        )
+    return rows
 
 
 def verify_reflection_settings(
@@ -431,7 +457,7 @@ def summarize_frame_times(values: list[float]) -> dict[str, float]:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        description="Run the OpenBus render-resolution sweep and export per-scope trace metrics."
+        description="Run the OpenBus render sweep and export CPU trace and GPU pass metrics."
     )
     parser.add_argument("--resolutions", nargs="+", default=list(DEFAULT_RESOLUTIONS))
     parser.add_argument("--runs", type=int, default=5, help="runs per resolution (1-20)")
@@ -531,6 +557,11 @@ def build_parser() -> argparse.ArgumentParser:
         help="omit trace scopes shorter than this duration to reduce trace size",
     )
     parser.add_argument(
+        "--gpu-pass-timing",
+        action="store_true",
+        help="collect asynchronous GPU timings for major passes and export a pass summary",
+    )
+    parser.add_argument(
         "--build-directory",
         default=None,
         help="CMake build directory containing OpenBus.exe (defaults to build-benchmark-ninja)",
@@ -575,6 +606,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "ReflectionTargetPublications": "",
         "ForceVehicleSpotlights": args.force_vehicle_spotlights,
         "TraceMinDurationUs": args.trace_min_duration_us,
+        "GpuPassTiming": args.gpu_pass_timing,
         "ConfiguredAiVehicleCount": configured_ai_count,
         "AiBusConfig": args.ai_bus_config or "",
         "AiModelConfig": args.ai_model_config or "",
@@ -616,6 +648,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
     summary_rows: list[dict[str, Any]] = []
     frame_rows: list[dict[str, Any]] = []
     frametime_rows: list[dict[str, Any]] = []
+    gpu_pass_rows: list[dict[str, Any]] = []
     run_rows: list[dict[str, Any]] = []
     run_cases = [
         (resolution, width, height, run_number)
@@ -651,6 +684,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 "OPENBUS_BENCHMARK_PHASE_REPEATS": str(args.phase_repeats),
                 "OPENBUS_BENCHMARK_READY_TIMEOUT": str(args.ready_timeout_seconds),
                 "OPENBUS_BENCHMARK_REQUIRE_EXACT_RESOLUTION": "1",
+                "OPENBUS_BENCHMARK_GPU_PASS_TIMING": "1" if args.gpu_pass_timing else "0",
                 "OPENBUS_SCRIPT_BACKEND": "native",
                 "OPENBUS_BUS_CONFIG": args.bus_config,
                 "OPENBUS_MODEL_CONFIG": args.model_config,
@@ -812,6 +846,28 @@ def run_benchmark(args: argparse.Namespace) -> int:
                     "TraceFile": str(trace_path),
                 }
             )
+            if args.gpu_pass_timing:
+                gpu_pass_rows.extend(
+                    {
+                        "RequestedResolution": resolution,
+                        "WindowResolution": window_resolution,
+                        "FramebufferResolution": actual_resolution,
+                        "RunOrder": run_order,
+                        "Run": run_number,
+                        "Status": "Skipped",
+                        "SkipReason": skip_note,
+                        "Pass": pass_name,
+                        "AttemptedSamples": "",
+                        "CollectedSamples": "",
+                        "DroppedSamples": "",
+                        "PendingSamples": "",
+                        "P50GpuMs": "",
+                        "P95GpuMs": "",
+                        "P99GpuMs": "",
+                        "LogFile": str(log_path),
+                    }
+                    for pass_name in GPU_PASSES
+                )
             continue
         if skipped_reason:
             raise RuntimeError(f"OpenBus skipped an exact-resolution run: {log_path}")
@@ -852,6 +908,52 @@ def run_benchmark(args: argparse.Namespace) -> int:
                 f"Trace contains {trace_summary.frame_count} measured frames, expected "
                 f"{expected_frame_count}: {trace_path}"
             )
+        if args.gpu_pass_timing:
+            pass_timing_status = parse_log_value(
+                r"BENCHMARK_GPU_PASS_TIMING=([^\r\n]+)", log_text
+            )
+            if pass_timing_status == "duration_query":
+                parsed_pass_stats = parse_gpu_pass_stats(log_text)
+                parsed_passes = [row["Pass"] for row in parsed_pass_stats]
+                if parsed_passes != list(GPU_PASSES):
+                    raise RuntimeError(
+                        f"GPU pass timing markers are incomplete or out of order: {log_path}"
+                    )
+                pass_status = "Completed"
+            elif pass_timing_status == "unsupported":
+                parsed_pass_stats = [
+                    {
+                        "Pass": pass_name,
+                        "AttemptedSamples": "",
+                        "CollectedSamples": "",
+                        "DroppedSamples": "",
+                        "PendingSamples": "",
+                        "P50GpuMs": "",
+                        "P95GpuMs": "",
+                        "P99GpuMs": "",
+                    }
+                    for pass_name in GPU_PASSES
+                ]
+                pass_status = "Unsupported"
+            else:
+                raise RuntimeError(
+                    f"GPU pass timing was requested but OpenBus reported "
+                    f"{pass_timing_status or 'no status'}: {log_path}"
+                )
+            for pass_stats in parsed_pass_stats:
+                gpu_pass_rows.append(
+                    {
+                        "RequestedResolution": resolution,
+                        "WindowResolution": window_resolution,
+                        "FramebufferResolution": actual_resolution,
+                        "RunOrder": run_order,
+                        "Run": run_number,
+                        "Status": pass_status,
+                        "SkipReason": "",
+                        **pass_stats,
+                        "LogFile": str(log_path),
+                    }
+                )
         benchmark_settings["ReflectionMeasurementFrames"] = measurement_frame_range(
             log_text, expected_frame_count
         )
@@ -956,6 +1058,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
+        "GpuPassTiming",
         "ConfiguredAiVehicleCount",
         "AiBusConfig",
         "AiModelConfig",
@@ -997,6 +1100,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
+        "GpuPassTiming",
         "ConfiguredAiVehicleCount",
         "AiBusConfig",
         "AiModelConfig",
@@ -1052,6 +1156,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
+        "GpuPassTiming",
         "ConfiguredAiVehicleCount",
         "AiBusConfig",
         "AiModelConfig",
@@ -1092,6 +1197,7 @@ def run_benchmark(args: argparse.Namespace) -> int:
         "SharedVehicleBuffers",
         "ForceVehicleSpotlights",
         "TraceMinDurationUs",
+        "GpuPassTiming",
         "ConfiguredAiVehicleCount",
         "AiBusConfig",
         "AiModelConfig",
@@ -1141,10 +1247,31 @@ def run_benchmark(args: argparse.Namespace) -> int:
     write_csv(output_path / "render_benchmark_frames.csv", frame_rows, frame_fields)
     frametime_rows.sort(key=lambda row: (row["RequestedResolution"], row["Run"]))
     write_csv(output_path / "render_benchmark_frametimes.csv", frametime_rows, frametime_fields)
+    gpu_pass_rows.sort(key=lambda row: (row["RequestedResolution"], row["Run"], row["Pass"]))
+    gpu_pass_fields = [
+        "RequestedResolution",
+        "WindowResolution",
+        "FramebufferResolution",
+        "RunOrder",
+        "Run",
+        "Status",
+        "SkipReason",
+        "Pass",
+        "AttemptedSamples",
+        "CollectedSamples",
+        "DroppedSamples",
+        "PendingSamples",
+        "P50GpuMs",
+        "P95GpuMs",
+        "P99GpuMs",
+        "LogFile",
+    ]
+    write_csv(output_path / "render_benchmark_gpu_passes.csv", gpu_pass_rows, gpu_pass_fields)
     print(f"Scope summary: {output_path / 'render_benchmark_scopes.csv'}")
     print(f"Run summary:   {output_path / 'render_benchmark_runs.csv'}")
     print(f"Frame timings: {output_path / 'render_benchmark_frames.csv'}")
     print(f"Run frame stats: {output_path / 'render_benchmark_frametimes.csv'}")
+    print(f"GPU pass stats:  {output_path / 'render_benchmark_gpu_passes.csv'}")
     for row in run_rows:
         print(
             f"{row['RequestedResolution']:>9} window {row['WindowResolution']:>9} "

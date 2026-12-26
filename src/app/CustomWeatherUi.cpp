@@ -1,4 +1,5 @@
 #include "app/CustomWeatherUi.h"
+#include "app/ImGuiScale.h"
 #include "core/Metar.h"
 
 #include <imgui.h>
@@ -25,20 +26,20 @@ CustomWeatherAction drawCustomWeatherEditor(WeatherState& draft, const std::stri
         ImGui::SameLine();
         ImGui::BeginDisabled(!enabled);
         double value = field.value_or(defaultValue);
-        ImGui::SetNextItemWidth(160.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
         if (ImGui::InputDouble(label, &value, 0.0, 0.0, "%.2f") && enabled)
             field = value;
         ImGui::EndDisabled();
         ImGui::PopID();
     };
-    ImGui::SetNextItemWidth(160.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
     const char* precipitationTypes[] = {"Clear", "Rain", "Snow"};
     ImGui::Combo("Precipitation", &draft.precipitationType, precipitationTypes, 3);
-    ImGui::SetNextItemWidth(160.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
     ImGui::InputDouble("Intensity (0 to 1)", &draft.precipitationRate, 0.0, 0.0, "%.2f");
-    ImGui::SetNextItemWidth(160.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
     ImGui::InputDouble("Temperature (C)", &draft.temperatureCelsius, 0.0, 0.0, "%.2f");
-    ImGui::SetNextItemWidth(160.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
     ImGui::InputDouble("Absolute humidity (g/m3)", &draft.absoluteHumidityGramsPerCubicMeter, 0.0,
                        0.0, "%.2f");
     optionalInput("Visibility (m)", draft.visibilityMeters, 10000.0);
@@ -50,7 +51,7 @@ CustomWeatherAction drawCustomWeatherEditor(WeatherState& draft, const std::stri
     optionalInput("Atmospheric pressure (hPa)", draft.atmosphericPressureHectopascals, 1013.25);
     const char* cloudTypes[] = {"None", "Cumulus 1", "Cumulus 2", "Cumulus 3", "Overcast 1"};
     int cloud = draft.cloudType ? static_cast<int>(*draft.cloudType) + 1 : 0;
-    ImGui::SetNextItemWidth(160.0F);
+    ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
     if (ImGui::Combo("Cloud type", &cloud, cloudTypes, 5)) {
         draft.cloudType =
             cloud == 0 ? std::nullopt : std::optional{static_cast<WeatherCloudType>(cloud - 1)};
@@ -64,7 +65,7 @@ CustomWeatherAction drawCustomWeatherEditor(WeatherState& draft, const std::stri
                                                        draft.absoluteHumidityGramsPerCubicMeter);
         const double minimum = 0.0;
         const double maximum = 100.0;
-        ImGui::SetNextItemWidth(160.0F);
+        ImGui::SetNextItemWidth(openbus::ui::px(160.0F));
         if (ImGui::SliderScalar("Relative humidity (%)", ImGuiDataType_Double, &relative, &minimum,
                                 &maximum, "%.1f", ImGuiSliderFlags_AlwaysClamp)) {
             draft.absoluteHumidityGramsPerCubicMeter =

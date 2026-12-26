@@ -102,6 +102,9 @@ openbus_add_probe(OpenBusGameControlApiProbe GameControlApiProbe.cpp
 openbus_add_probe(OpenBusSolarLightingProbe SolarLightingProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherEnvironmentProbe WeatherEnvironmentProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherTransitionProbe WeatherTransitionProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusCabinClimateProbe CabinClimateProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusWindshieldWaterProbe WindshieldWaterProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusWeatherOpticsProbe WeatherOpticsProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusWeatherSelectionProbe WeatherSelectionProbe.cpp LIBS openbus_core
     ARGS "${OPENBUS_SOURCE_ROOT}/metar/metar_station_details.csv")
 openbus_add_probe(OpenBusActiveMetarStationsProbe ActiveMetarStationsProbe.cpp LIBS openbus_core)
@@ -410,7 +413,7 @@ openbus_add_probe(OpenBusSurfaceWeatherUiProbe SurfaceWeatherUiProbe.cpp
     LIBS openbus_imgui_core openbus_core openbus_physics)
 target_sources(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/CustomWeatherUi.cpp")
 target_include_directories(OpenBusSurfaceWeatherUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
-openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbus_imgui_core)
+openbus_add_probe(OpenBusMetarStationUiProbe MetarStationUiProbe.cpp LIBS openbus_core openbus_imgui_core)
 target_sources(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}/app/MetarStationUi.cpp")
 target_include_directories(OpenBusMetarStationUiProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
 openbus_add_probe(OpenBusCameraMathProbe CameraMathProbe.cpp
@@ -429,6 +432,10 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
     openbus_add_probe(OpenBusDiligentMapSceneryPassProbe DiligentMapSceneryPassProbe.cpp
         LIBS openbus_diligent_render openbus_diligent_ui openbus_render)
     target_include_directories(OpenBusDiligentMapSceneryPassProbe PRIVATE "${OPENBUS_SOURCE_ROOT}")
+    openbus_add_probe(OpenBusVehicleWindshieldRainProbe VehicleWindshieldRainProbe.cpp
+        LIBS openbus_diligent_app)
+    target_sources(OpenBusVehicleWindshieldRainProbe PRIVATE
+        "${OPENBUS_SOURCE_ROOT}/app/vehicle/VehicleWindshieldRain.cpp")
     openbus_add_probe(OpenBusDiligentVehicleScriptTextureProbe
         DiligentVehicleScriptTextureProbe.cpp LIBS openbus_diligent_app)
     openbus_add_probe(OpenBusDiligentHumanPlacementProbe
@@ -447,8 +454,21 @@ if(OPENBUS_BUILD_DILIGENT_RENDERER)
         "${OPENBUS_SOURCE_ROOT}")
     set_tests_properties(OpenBusDiligentTextureDetailLodBiasProbe PROPERTIES
         SKIP_RETURN_CODE 77)
+    openbus_add_probe(OpenBusDiligentWeatherRenderingProbe
+        DiligentWeatherRenderingProbe.cpp LIBS openbus_diligent_app)
+    target_include_directories(OpenBusDiligentWeatherRenderingProbe PRIVATE
+        "${OPENBUS_SOURCE_ROOT}")
+    set_tests_properties(OpenBusDiligentWeatherRenderingProbe PROPERTIES
+        SKIP_RETURN_CODE 77)
+    openbus_add_probe(OpenBusDiligentImGuiScaleProbe
+        DiligentImGuiScaleProbe.cpp LIBS openbus_diligent_app)
+    target_include_directories(OpenBusDiligentImGuiScaleProbe PRIVATE
+        "${OPENBUS_SOURCE_ROOT}")
+    set_tests_properties(OpenBusDiligentImGuiScaleProbe PROPERTIES
+        SKIP_RETURN_CODE 77)
 endif()
 openbus_add_probe(OpenBusGraphicsPreferencesProbe GraphicsPreferencesProbe.cpp LIBS openbus_core)
+openbus_add_probe(OpenBusUiScaleProbe UiScaleProbe.cpp LIBS openbus_core)
 openbus_add_probe(OpenBusMotionDataProbe MotionDataProbe.cpp LIBS openbus_motion_data)
 openbus_add_probe(OpenBusTemporalUpscalingProbe TemporalUpscalingProbe.cpp
     LIBS openbus_motion_data openbus_camera)

@@ -8,11 +8,14 @@
 #include <bit>
 #include <fstream>
 #include <limits>
+#ifdef _WIN32
 #include <set>
+#endif
 #include <span>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <utility>
 
 namespace openbus::map {
@@ -257,7 +260,9 @@ void validateManifest(const MapBakeManifest& manifest) {
         }
     }
     std::string previousKey;
+#ifdef _WIN32
     std::set<std::string> dependencyKeyIdentities;
+#endif
     for (const MapBakeDependency& dependency : manifest.dependencies) {
         if (dependency.key.empty() || dependency.key.size() > kMaximumStringSize ||
             dependency.key.find('\0') != std::string::npos ||
@@ -265,13 +270,11 @@ void validateManifest(const MapBakeManifest& manifest) {
             throw std::invalid_argument(
                 "Map bake manifest dependencies must have unique sorted keys");
         }
-        if (!dependencyKeyIdentities.insert(dependencyKeyIdentity(dependency.key)).second) {
 #ifdef _WIN32
+        if (!dependencyKeyIdentities.insert(dependencyKeyIdentity(dependency.key)).second) {
             throw std::invalid_argument("Map bake manifest dependency keys collide on Windows");
-#endif
-            throw std::invalid_argument(
-                "Map bake manifest dependencies must have unique sorted keys");
         }
+#endif
         previousKey = dependency.key;
     }
 }
@@ -330,7 +333,9 @@ MapBakeManifest buildMapBakeManifest(std::string mapKey,
     MapBakeManifest manifest;
     manifest.mapKey = std::move(mapKey);
     manifest.settings = std::move(settings);
-    std::set<std::string> keys;
+    manifest.dependencies.reserve(sourceFiles.size());
+    std::unordered_set<std::string> keys;
+    keys.reserve(sourceFiles.size());
     for (const MapBakeSourceFile& source : sourceFiles) {
         if (source.key.empty() || source.key.size() > kMaximumStringSize ||
             source.key.find('\0') != std::string::npos ||
@@ -514,28 +519,37 @@ std::vector<std::string> compareMapBakeManifests(const MapBakeManifest& expected
         }
     }
 
-    std::map<std::string, const MapBakeDependency*> expectedDependencies;
-    std::map<std::string, const MapBakeDependency*> currentDependencies;
-    for (const MapBakeDependency& dependency : expected.dependencies) {
-        expectedDependencies.emplace(dependency.key, &dependency);
-    }
-    for (const MapBakeDependency& dependency : current.dependencies) {
-        currentDependencies.emplace(dependency.key, &dependency);
-    }
-    for (const auto& [key, expectedDependency] : expectedDependencies) {
-        const auto found = currentDependencies.find(key);
-        if (found == currentDependencies.end()) {
-            differences.push_back("Source removed: " + key);
-        } else if (found->second->size != expectedDependency->size ||
-                   found->second->sha256 != expectedDependency->sha256) {
-            differences.push_back("Source changed: " + key);
+    std::size_t expectedIndex = 0;
+    std::size_t currentIndex = 0;
+    while (expectedIndex < expected.dependencies.size() ||
+           currentIndex < current.dependencies.size()) {
+        if (expectedIndex == expected.dependencies.size()) {
+            differences.push_back("Source added: " + current.dependencies[currentIndex].key);
+            ++currentIndex;
+            continue;
         }
-    }
-    for (const auto& [key, dependency] : currentDependencies) {
-        if (!expectedDependencies.contains(key)) {
-            differences.push_back("Source added: " + key);
+        if (currentIndex == current.dependencies.size()) {
+            differences.push_back("Source removed: " + expected.dependencies[expectedIndex].key);
+            ++expectedIndex;
+            continue;
         }
-        (void)dependency;
+
+        const MapBakeDependency& expectedDependency = expected.dependencies[expectedIndex];
+        const MapBakeDependency& currentDependency = current.dependencies[currentIndex];
+        if (expectedDependency.key < currentDependency.key) {
+            differences.push_back("Source removed: " + expectedDependency.key);
+            ++expectedIndex;
+        } else if (currentDependency.key < expectedDependency.key) {
+            differences.push_back("Source added: " + currentDependency.key);
+            ++currentIndex;
+        } else {
+            if (expectedDependency.size != currentDependency.size ||
+                expectedDependency.sha256 != currentDependency.sha256) {
+                differences.push_back("Source changed: " + expectedDependency.key);
+            }
+            ++expectedIndex;
+            ++currentIndex;
+        }
     }
     return differences;
 }

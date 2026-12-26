@@ -1,4 +1,5 @@
 #include "app/RenderLoopInternal.h"
+#include "app/ImGuiScale.h"
 #include "app/CustomWeatherUi.h"
 #include "app/ScopedSwapInterval.h"
 #include "app/SteamPresence.h"
@@ -92,7 +93,7 @@ void RenderLoop::drawOnFootUi() {
         return;
     }
     if (mapBusVehicle_ != nullptr && !pauseMenuOpen_) {
-        ImGui::SetNextWindowPos(ImVec2(20.0F, 80.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(openbus::ui::px(20.0F, 80.0F), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.82F);
         ImGui::Begin("Parked bus", nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse |
@@ -107,7 +108,7 @@ void RenderLoop::drawOnFootUi() {
         ImGui::End();
     }
     if (playerTramVehicle_ != nullptr && !pauseMenuOpen_) {
-        ImGui::SetNextWindowPos(ImVec2(20.0F, 150.0F), ImGuiCond_Always);
+        ImGui::SetNextWindowPos(openbus::ui::px(20.0F, 150.0F), ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.82F);
         ImGui::Begin("Player tram", nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse |
@@ -140,9 +141,12 @@ void RenderLoop::drawOnFootUi() {
         openSpawnPopup_ = false;
     }
     const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    const float popupWidth = std::min(640.0F, std::max(1.0F, viewport->WorkSize.x - 32.0F));
-    const float popupHeight = std::min(560.0F, std::max(1.0F, viewport->WorkSize.y - 32.0F));
-    const float overrideInputWidth = std::min(360.0F, std::max(1.0F, popupWidth - 40.0F));
+    const float popupWidth =
+        std::min(openbus::ui::px(640.0F), std::max(1.0F, viewport->WorkSize.x - 32.0F));
+    const float popupHeight =
+        std::min(openbus::ui::px(560.0F), std::max(1.0F, viewport->WorkSize.y - 32.0F));
+    const float overrideInputWidth =
+        std::min(openbus::ui::px(360.0F), std::max(1.0F, popupWidth - openbus::ui::px(40.0F)));
     ImGui::SetNextWindowSize(ImVec2(popupWidth, popupHeight), ImGuiCond_Appearing);
     ImGui::SetNextWindowPos(ImVec2(viewport->WorkPos.x + viewport->WorkSize.x * 0.5F,
                                    viewport->WorkPos.y + viewport->WorkSize.y * 0.5F),
@@ -460,7 +464,7 @@ void RenderLoop::drawOnFootUi() {
                          mapBusVehicle_ != nullptr || playerTramVehicle_ != nullptr ||
                          mapEntryPoints_.empty());
     if (ImGui::Button(mapSpawnInBus_ ? "Spawn and enter bus" : "Spawn bus on foot",
-                      ImVec2(220.0F, 36.0F))) {
+                      openbus::ui::px(220.0F, 36.0F))) {
         spawnBusRequestPending_ = true;
     }
     ImGui::EndDisabled();

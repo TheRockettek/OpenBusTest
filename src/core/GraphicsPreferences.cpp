@@ -1,5 +1,6 @@
 #include "core/GraphicsPreferences.h"
 #include "core/AtomicFile.h"
+#include "core/UiScale.h"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +29,7 @@
 namespace openbus::core {
 namespace {
 
-constexpr std::array<std::string_view, 32> keys = {"display.mode",
+constexpr std::array<std::string_view, 34> keys = {"display.mode",
                                                    "display.width",
                                                    "display.height",
                                                    "display.refresh_rate",
@@ -59,7 +60,9 @@ constexpr std::array<std::string_view, 32> keys = {"display.mode",
                                                    "reflections.adaptive_quality",
                                                    "upscaling.provider",
                                                    "upscaling.quality",
-                                                   "upscaling.frame_generation"};
+                                                   "upscaling.frame_generation",
+                                                   "rendering.weather_quality",
+                                                   "ui.scale"};
 
 std::string_view trim(std::string_view value) {
     const auto first = value.find_first_not_of(" \t\r");
@@ -80,6 +83,22 @@ double parseNumber(std::string_view value) {
 }
 
 void assign(GraphicsPreferences& preferences, std::string_view key, std::string_view value) {
+    if (key == keys[33]) {
+        preferences.uiScale = parseUiScale(value);
+        return;
+    }
+    if (key == keys[32]) {
+        if (value == "low") {
+            preferences.weatherEffectsQuality = WeatherEffectsQuality::Low;
+        } else if (value == "medium") {
+            preferences.weatherEffectsQuality = WeatherEffectsQuality::Medium;
+        } else if (value == "high") {
+            preferences.weatherEffectsQuality = WeatherEffectsQuality::High;
+        } else {
+            throw std::invalid_argument("weather quality must be low, medium or high");
+        }
+        return;
+    }
     if (key == keys[25]) {
         if (value == "low") {
             preferences.directionalShadowQuality = DirectionalShadowQuality::Low;
@@ -308,6 +327,12 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         else
             stream << "all";
     }
+    if (key == keys[33]) {
+        if (preferences.uiScale.has_value())
+            stream << *preferences.uiScale;
+        else
+            stream << "auto";
+    }
     if (key == keys[29])
         stream << preferences.upscalingProvider;
     if (key == keys[30])
@@ -318,6 +343,19 @@ std::string valueFor(const GraphicsPreferences& preferences, std::string_view ke
         stream << (preferences.showHelpArrows ? "true" : "false");
     if (key == keys[24])
         stream << (preferences.directionalShadows ? "true" : "false");
+    if (key == keys[32]) {
+        switch (preferences.weatherEffectsQuality) {
+        case WeatherEffectsQuality::Low:
+            stream << "low";
+            break;
+        case WeatherEffectsQuality::Medium:
+            stream << "medium";
+            break;
+        case WeatherEffectsQuality::High:
+            stream << "high";
+            break;
+        }
+    }
     if (key == keys[25]) {
         switch (preferences.directionalShadowQuality) {
         case DirectionalShadowQuality::Low:
@@ -521,12 +559,16 @@ GraphicsPreferences mergeGraphicsPreferences(const GraphicsPreferences& baseline
         disk.directionalShadows = edited.directionalShadows;
     if (edited.directionalShadowQuality != baseline.directionalShadowQuality)
         disk.directionalShadowQuality = edited.directionalShadowQuality;
+    if (edited.weatherEffectsQuality != baseline.weatherEffectsQuality)
+        disk.weatherEffectsQuality = edited.weatherEffectsQuality;
     if (edited.upscalingProvider != baseline.upscalingProvider)
         disk.upscalingProvider = edited.upscalingProvider;
     if (edited.upscalingQuality != baseline.upscalingQuality)
         disk.upscalingQuality = edited.upscalingQuality;
     if (edited.frameGeneration != baseline.frameGeneration)
         disk.frameGeneration = edited.frameGeneration;
+    if (edited.uiScale != baseline.uiScale)
+        disk.uiScale = edited.uiScale;
     return disk;
 }
 

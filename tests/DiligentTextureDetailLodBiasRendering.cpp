@@ -112,17 +112,15 @@ void verifyDiligentTextureDetailLodBiasRendering(Diligent::IRenderDevice& device
     const Matrix4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
     const float clear[] = {0, 0, 0, 1};
 
-    const auto sampleCenter = [&](float lodBias) {
+    const auto samplePixel = [&](ITextureView& texture, const DiligentMaterialState& material,
+                                 Uint32 column) {
         context.SetRenderTargets(1, &targetView, nullptr,
                                  RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
         const Viewport viewport{
             0.0F, 0.0F, static_cast<float>(targetSize), static_cast<float>(targetSize), 0.0F, 1.0F};
         context.SetViewports(1, &viewport, targetSize, targetSize);
         context.ClearRenderTarget(targetView, clear, RESOURCE_STATE_TRANSITION_MODE_TRANSITION);
-        DiligentMaterialState material;
-        material.nearestBaseTexture = true;
-        material.textureDetailLodBias = lodBias;
-        renderer.draw(context, mesh, *mipTextureView, identity, material);
+        renderer.draw(context, mesh, texture, identity, material);
 
         CopyTextureAttribs copy;
         copy.pSrcTexture = target;
@@ -138,10 +136,16 @@ void verifyDiligentTextureDetailLodBiasRendering(Diligent::IRenderDevice& device
             throw std::runtime_error("Failed to map texture-detail readback");
         }
         const auto* const pixel = static_cast<const std::uint8_t*>(mapped.pData) +
-                                  (targetSize / 2) * mapped.Stride + (targetSize / 2) * 4;
+                                  (targetSize / 2) * mapped.Stride + column * 4;
         const std::array<std::uint8_t, 4> color = {pixel[0], pixel[1], pixel[2], pixel[3]};
         context.UnmapTextureSubresource(staging, 0, 0);
         return color;
+    };
+    const auto sampleCenter = [&](float lodBias) {
+        DiligentMaterialState material;
+        material.nearestBaseTexture = true;
+        material.textureDetailLodBias = lodBias;
+        return samplePixel(*mipTextureView, material, targetSize / 2);
     };
 
     const auto finerMip = sampleCenter(openbus::app::vehicle::vehicleTextureDetailLodBias(0.5));
@@ -155,5 +159,48 @@ void verifyDiligentTextureDetailLodBiasRendering(Diligent::IRenderDevice& device
         throw std::runtime_error(
             "Positive texture-detail bias sampled RGB " + std::to_string(coarserMip[0]) + "," +
             std::to_string(coarserMip[1]) + "," + std::to_string(coarserMip[2]));
+    }
+
+    // Planar surface projection replaces mesh UVs: a zero U scale pins the mesh UV to the left
+    // (red) texel, while u = 4x + 0.5 spans the quad from the red to the green texel.
+    const std::array<std::uint8_t, 8> splitPixels = {255, 0, 0, 255, 0, 255, 0, 255};
+    TextureDesc splitDesc;
+    splitDesc.Name = "Surface projection fixture";
+    splitDesc.Type = RESOURCE_DIM_TEX_2D;
+    splitDesc.Width = 2;
+    splitDesc.Height = 1;
+    splitDesc.MipLevels = 1;
+    splitDesc.Format = TEX_FORMAT_RGBA8_UNORM;
+    splitDesc.BindFlags = BIND_SHADER_RESOURCE;
+    splitDesc.Usage = USAGE_IMMUTABLE;
+    TextureSubResData splitSubresource;
+    splitSubresource.pData = splitPixels.data();
+    splitSubresource.Stride = 8;
+    TextureData splitData;
+    splitData.pSubResources = &splitSubresource;
+    splitData.NumSubresources = 1;
+    RefCntAutoPtr<ITexture> splitTexture;
+    device.CreateTexture(splitDesc, &splitData, &splitTexture);
+    if (!splitTexture) {
+        throw std::runtime_error("Failed to create surface projection fixture");
+    }
+    auto* const splitView = splitTexture->GetDefaultView(TEXTURE_VIEW_SHADER_RESOURCE);
+    DiligentMaterialState projected;
+    projected.nearestBaseTexture = true;
+    projected.addressU = TextureAddressMode::Clamp;
+    projected.addressV = TextureAddressMode::Clamp;
+    projected.textureScale = {0.0F, 1.0F};
+    const auto unprojectedRight = samplePixel(*splitView, projected, targetSize / 2 + 2);
+    projected.surfaceProjectionEnabled = true;
+    projected.surfaceProjectionObject = {{{4.0F, 0.0F, 0.0F, 0.5F}, {0.0F, 0.0F, 0.0F, 0.5F}}};
+    const auto left = samplePixel(*splitView, projected, targetSize / 2 - 3);
+    const auto right = samplePixel(*splitView, projected, targetSize / 2 + 2);
+    if (!(unprojectedRight[0] > unprojectedRight[1])) {
+        throw std::runtime_error("Surface projection fixture did not sample its mesh UV");
+    }
+    if (!(left[0] > left[1] && right[1] > right[0])) {
+        throw std::runtime_error("Surface projection sampled left RGB " + std::to_string(left[0]) +
+                                 "," + std::to_string(left[1]) + " and right RGB " +
+                                 std::to_string(right[0]) + "," + std::to_string(right[1]));
     }
 }
