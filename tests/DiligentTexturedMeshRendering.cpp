@@ -527,6 +527,9 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
             openbus::probe::removeProbeDirectory(path);
         }
     } cleanup{textureDirectory};
+    // Asset lookup caches directory contents. Create the spline directory before
+    // earlier texture tests populate that cache; its files are written below.
+    std::filesystem::create_directories(textureDirectory / "Splines");
     std::array<std::uint8_t, 34> tga = {};
     tga[2] = 2;
     tga[12] = 2;
@@ -6845,9 +6848,9 @@ void verifyDiligentTexturedMeshRendering(Diligent::IRenderDevice& device,
     {
         std::ofstream output(roadMapTextPath);
         output << "Diligent road tile\n[version]\n14\n[terrain]\n"
-                  "[spline]\n0\nSplines\\road.sli\n1\n0\n0\n0\n0\n0\n0\n"
+                  "[spline]\n0\nsPLINES\\ROAD.sli\n1\n0\n0\n0\n0\n0\n0\n"
                   "10\n0\n0\n0\n0\n0\n0\n0\n0\n"
-                  "[spline]\n0\nSplines\\road.sli\n2\n0\n0\n20\n0\n0\n0\n"
+                  "[spline]\n0\nsPLINES\\ROAD.sli\n2\n0\n0\n20\n0\n0\n0\n"
                   "10\n0\n0\n0\n0\n0\n0\n0\n0\n\n";
         require(static_cast<bool>(output), "Failed to write Diligent map spline fixture");
     }

@@ -20,5 +20,6 @@ screenshots
 
 OpenBus_odometer_preferences.txt
 
-**/bin/Release/
-**/bin/x86/Release/
+bin/Release/
+bin/x86/Release/
+obj

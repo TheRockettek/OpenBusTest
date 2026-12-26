@@ -75,6 +75,8 @@ void verifyScenarios(const std::filesystem::path& root,
           "[groundtex]\nTexture\\sky\\day.bmp\nTexture\\sky\\day.bmp\n0\n1\n60\n"
           "[groundtex]\nTexture\\sky\\day.bmp\nTexture\\sky\\day.bmp\n0\n1\n60\n");
     write(groundTextureSidecarMap / "tile_0_0.map", "[version]\n14\n");
+    write(groundTextureSidecarMap / "texture" / "map" / "tile_0_0.map.0.dds",
+          onePixelBmp());
     write(groundTextureSidecarMap / "texture" / "map" / "tile_0_0.map.1.dds",
           onePixelBmp());
     write(groundTextureSidecarMap / "texture" / "map" / "tile_0_0.map.2.dds",
@@ -89,7 +91,7 @@ void verifyScenarios(const std::filesystem::path& root,
         openbus::map::loadMapDefinition(groundTextureSidecarMap);
     require(groundTextureDefinition.groundTextures.size() == 2,
             "ground-texture sidecar fixture did not load both layers");
-    require(groundTextureDefinition.tiles.front().groundTextureSidecars.size() == 3,
+    require(groundTextureDefinition.tiles.front().groundTextureSidecars.size() == 4,
             "ground-texture sidecar fixture did not discover all files");
     const auto groundTextureSidecarReport =
         openbus::map::validateMapAssets(groundTextureSidecarMap, root);
@@ -100,6 +102,8 @@ void verifyScenarios(const std::filesystem::path& root,
                                 source, groundTextureSidecarMap / "texture" / "map" /
                                             "tile_0_0.map.1.dds");
                         }) &&
+                !hasFinding(groundTextureSidecarReport, "ground texture sidecar",
+                            "tile_0_0.map.0.dds") &&
                 !hasFinding(groundTextureSidecarReport, "ground texture sidecar",
                             "tile_0_0.map.1.dds") &&
                 hasFinding(groundTextureSidecarReport, "ground texture sidecar",

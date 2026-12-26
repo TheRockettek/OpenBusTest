@@ -1565,11 +1565,18 @@ void runFixtureProbe() {
                 openbus::map::resolveMapGroundTextureSidecarIndex("7", 8) == 7 &&
                 openbus::map::resolveMapGroundTextureSidecarIndex("8", 8) == 7 &&
                 openbus::map::resolveMapGroundTextureSidecarIndex("08", 8) == 7 &&
-                !openbus::map::resolveMapGroundTextureSidecarIndex("0", 8) &&
+                openbus::map::resolveMapGroundTextureSidecarIndex("0", 8) == 0 &&
+                openbus::map::resolveMapGroundTextureSidecarIndex("00", 8) == 0 &&
+                openbus::map::resolveMapGroundTextureSidecarIndex("0", 1) == 0 &&
+                !openbus::map::resolveMapGroundTextureSidecarIndex("0", 0) &&
+                !openbus::map::resolveMapGroundTextureSidecarIndex("1", 1) &&
+                !openbus::map::resolveMapGroundTextureSidecarIndex("", 8) &&
+                !openbus::map::resolveMapGroundTextureSidecarIndex("-1", 8) &&
+                !openbus::map::resolveMapGroundTextureSidecarIndex("9999999999999999999999", 8) &&
                 !openbus::map::resolveMapGroundTextureSidecarIndex("9", 8) &&
                 !openbus::map::resolveMapGroundTextureSidecarIndex("8", 1) &&
                 !openbus::map::resolveMapGroundTextureSidecarIndex("x", 8),
-            "ground-texture sidecar suffixes resolve direct indices and terminal layer ordinal");
+            "ground-texture sidecar suffixes resolve zero-based indices and terminal layer ordinal");
         require(definition.groundTextures[0].texturePath == "Texture\\grass.bmp",
                 "ground texture path preserved");
         require(definition.groundTextures[1].texturePath == "Texture\\asphalt.bmp" &&
@@ -2118,6 +2125,7 @@ void runInstalledMapProbe(const std::filesystem::path& root) {
     const openbus::map::MapDefinition definition = openbus::map::loadMapDefinition(root);
     std::size_t terrainCount = 0;
     std::size_t groundTextureSidecarCount = 0;
+    std::size_t orphanedGroundTextureSidecarCount = 0;
     std::size_t lightmapSidecarCount = 0;
     std::size_t terrainReadinessSidecarCount = 0;
     std::size_t splineCount = 0;
@@ -2129,6 +2137,12 @@ void runInstalledMapProbe(const std::filesystem::path& root) {
     }
     for (const openbus::map::MapTileReference& reference : definition.tiles) {
         groundTextureSidecarCount += reference.groundTextureSidecars.size();
+        for (const auto& sidecar : reference.groundTextureSidecars) {
+            if (!openbus::map::resolveMapGroundTextureSidecarIndex(
+                    sidecar.ordinalSuffix, definition.groundTextures.size())) {
+                ++orphanedGroundTextureSidecarCount;
+            }
+        }
         lightmapSidecarCount += reference.hasLightmapFile ? 1 : 0;
         terrainReadinessSidecarCount += reference.hasTerrainReadinessFile ? 1 : 0;
         const openbus::map::MapTileData tile = openbus::map::loadMapTile(reference);
@@ -2152,6 +2166,7 @@ void runInstalledMapProbe(const std::filesystem::path& root) {
               << " road_density=" << definition.metadata.roadTrafficDensity.size()
               << " passenger_density=" << definition.metadata.passengerTrafficDensity.size()
               << " groundtex_sidecars=" << groundTextureSidecarCount
+              << " orphaned_groundtex_sidecars=" << orphanedGroundTextureSidecarCount
               << " lightmaps=" << lightmapSidecarCount
               << " terrain_readiness=" << terrainReadinessSidecarCount
               << " terrain=" << terrainCount << " spline_records=" << splineCount

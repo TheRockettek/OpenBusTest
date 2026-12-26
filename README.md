@@ -660,13 +660,20 @@ chmod +x run.sh profile.sh screenshot.sh convert.sh
 ./run.sh
 ```
 
-`run.sh` uses `build-linux` and `profile.sh` uses `build-linux-profile-clang` by
+`run.sh` uses `build-linux-clang` and `profile.sh` uses `build-linux-profile-clang` by
 default, so running a profile build does not change the regular run build's
-configuration. The profiling helper uses `clang` and `clang++`; install Clang
+configuration. Both helpers use `clang` and `clang++`; install Clang
 or set `OPENBUS_CLANG` and `OPENBUS_CLANGXX` to their executable paths. Set
 `BUILD_DIR` to choose another build directory and `OPENBUS_BUILD_JOBS` to
 control profile build parallelism (default: 8). Set `OPENBUS_BUS_CONFIG` to the
 OMSI-relative bus configuration path to select a vehicle.
+
+Graphics preferences are stored beside each executable. When the regular
+build has no `OpenBus_graphics.ini`, `run.sh` initializes it from the default
+profile build's saved preferences, if available. Existing regular-build
+preferences are preserved. Compare runs with matching graphics settings;
+an unconfigured build uses full render scale and enables directional shadows,
+which can be substantially more expensive than saved profiling settings.
 
 ### Steam presence on Windows and Linux
 
@@ -909,6 +916,21 @@ The target builds probe dependencies before running tests, including probe
 variants registered with CTest. GPU probes may be reported as skipped when their
 required graphics context is unavailable. The former bgfx lighting preview was
 retired during the Diligent migration.
+
+Optional installed-map checks are enabled with the CMake cache setting
+`OPENBUS_TEST_OMSI_ROOT` pointing to an OMSI installation and
+`OPENBUS_BUILD_DILIGENT_VULKAN_PROBE=ON`. The `installed-maps` CTest label covers
+every installed map containing `global.cfg`: configuration, tile and terrain
+parsing, sidecar indices, and GPU terrain/texture loading for every terrain tile.
+The GPU checks require a working Vulkan display. They do not establish scenery,
+traffic, physics, or visual parity with OMSI. Ground-texture sidecar suffix `0`
+is supported as the first configured texture, including on single-texture maps;
+other numbered layers retain their existing blend order.
+When both the legacy terminal suffix and an explicit index name the same layer,
+the explicit mask wins. Orphaned masks without a configured ground texture are
+logged and skipped at runtime; asset validation continues to report them.
+Road-spline references also use case-insensitive lookup so Windows-authored map
+paths remain usable on Linux.
 
 For a map-wide scenery collision index diagnostic, build
 `OpenBusMapCollisionBuilderProbe` and run it with the map directory and OMSI

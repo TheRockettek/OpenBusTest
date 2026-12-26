@@ -1,5 +1,6 @@
 #include "render/diligent/DiligentVulkanFrame.h"
 
+#include "core/Logger.h"
 #include "render/diligent/DiligentTemporalUpscaler.h"
 
 #include <Common/interface/RefCntAutoPtr.hpp>
@@ -22,16 +23,15 @@ void require(bool condition, const char* message) {
     }
 }
 
-bool anyNvidiaAdapter(Diligent::IEngineFactoryVk& factory) {
-    constexpr Diligent::Uint32 nvidiaVendorId = 0x10DE;
+std::vector<Diligent::GraphicsAdapterInfo> enumerateAdapters(Diligent::IEngineFactoryVk& factory) {
     Diligent::Uint32 adapterCount = 0;
     factory.EnumerateAdapters(Diligent::Version{1, 0}, adapterCount, nullptr);
     std::vector<Diligent::GraphicsAdapterInfo> adapters(adapterCount);
     if (adapterCount > 0) {
         factory.EnumerateAdapters(Diligent::Version{1, 0}, adapterCount, adapters.data());
     }
-    return std::any_of(adapters.begin(), adapters.end(),
-                       [](const auto& adapter) { return adapter.VendorId == nvidiaVendorId; });
+    adapters.resize(adapterCount);
+    return adapters;
 }
 
 } // namespace
@@ -60,6 +60,23 @@ struct DiligentVulkanFrame::Impl {
         EngineVkCreateInfo engineInfo;
         engineInfo.pImmediateContextInfo = &contextInfo;
         engineInfo.NumImmediateContexts = 1;
+        const auto adapters = enumerateAdapters(*factory);
+        // Diligent's automatic Vulkan selection keeps the last suitable device
+        // when no discrete GPU exists. Mesa can enumerate llvmpipe after an
+        // integrated GPU, causing the entire scene to be rendered on the CPU.
+        for (const auto preferredType : {ADAPTER_TYPE_DISCRETE, ADAPTER_TYPE_INTEGRATED}) {
+            const auto preferred = std::find_if(
+                adapters.begin(), adapters.end(),
+                [preferredType](const auto& adapter) { return adapter.Type == preferredType; });
+            if (preferred != adapters.end()) {
+                engineInfo.AdapterId = static_cast<Uint32>(preferred - adapters.begin());
+                break;
+            }
+        }
+        require(engineInfo.AdapterId != DEFAULT_ADAPTER_ID,
+                "OpenBus requires a hardware Vulkan GPU. No discrete or integrated GPU was "
+                "found; CPU/software rendering (including llvmpipe) is not supported. "
+                "Check your Vulkan driver installation and device-selection settings.");
         // Scenery and ImGui dynamic buffers share this heap across in-flight frames.
         engineInfo.DynamicHeapSize = 256U << 20;
         // FSR2's luminance pyramid uses quad subgroup operations when the device offers them.
@@ -69,7 +86,9 @@ struct DiligentVulkanFrame::Impl {
         DlssVulkanExtensions dlssExtensions;
         std::vector<const char*> instanceExtensions;
         std::vector<const char*> deviceExtensions;
-        if (anyNvidiaAdapter(*factory)) {
+        constexpr Uint32 nvidiaVendorId = 0x10DE;
+        if (std::any_of(adapters.begin(), adapters.end(),
+                        [](const auto& adapter) { return adapter.VendorId == nvidiaVendorId; })) {
             dlssExtensions = dlssRequiredVulkanExtensions();
             for (const auto& name : dlssExtensions.instance) {
                 instanceExtensions.push_back(name.c_str());
@@ -94,6 +113,15 @@ struct DiligentVulkanFrame::Impl {
         immediateContext.Attach(rawContexts[0]);
         require(device && immediateContext,
                 "Diligent failed to create a Vulkan device and immediate context");
+        const auto& selectedAdapter = device->GetAdapterInfo();
+        gameLog.Info("Diligent Vulkan adapter: " + std::string(selectedAdapter.Description));
+        if (selectedAdapter.Type != ADAPTER_TYPE_DISCRETE &&
+            selectedAdapter.Type != ADAPTER_TYPE_INTEGRATED) {
+            throw std::runtime_error(
+                "OpenBus requires a hardware Vulkan GPU, but the driver selected '" +
+                std::string(selectedAdapter.Description) +
+                "'. CPU/software rendering is not supported.");
+        }
 
         ISwapChain* rawSwapChain = nullptr;
         factory->CreateSwapChainVk(device, immediateContext, requestedSwapChainDesc, nativeWindow,

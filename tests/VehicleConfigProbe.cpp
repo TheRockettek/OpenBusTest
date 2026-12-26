@@ -13,6 +13,27 @@
 #include <vector>
 
 int main(int argc, char** argv) {
+    if (argc >= 3 && std::string(argv[1]) == "--inspect-ticket-points") {
+        bool passed = true;
+        for (int index = 2; index < argc; ++index) {
+            VehicleConfig parsed;
+            parsed.passengerCabinConfigPath = argv[index];
+            loadPassengerCabinConfiguration(parsed);
+            for (const ConfigurationDiagnostic& diagnostic : parsed.diagnostics.entries) {
+                if (diagnostic.severity == ConfigurationDiagnostic::Severity::Error) {
+                    std::cerr << argv[index] << ':' << diagnostic.line << " [" << diagnostic.keyword
+                              << "] " << diagnostic.message << '\n';
+                    passed = false;
+                }
+            }
+            passed &= parsed.passengerCabinLoaded && parsed.passengerTicketMoneyPoint &&
+                      parsed.passengerTicketChangePoint;
+            std::cout << argv[index]
+                      << ": money_point=" << parsed.passengerTicketMoneyPoint.has_value()
+                      << " change_point=" << parsed.passengerTicketChangePoint.has_value() << '\n';
+        }
+        return passed ? 0 : 1;
+    }
     if (argc >= 3 && std::string(argv[1]) == "--inspect-view-markers") {
         bool passed = true;
         for (int index = 2; index < argc; ++index) {
@@ -23,6 +44,8 @@ int main(int argc, char** argv) {
                     (diagnostic.keyword == "view_schedule" ||
                      diagnostic.keyword == "view_ticketselling" ||
                      diagnostic.keyword == "ticket_sale" ||
+                     diagnostic.keyword == "ticket_sale_money_point" ||
+                     diagnostic.keyword == "ticket_sale_change_point" ||
                      diagnostic.keyword == "ticket_sale_money_point_2" ||
                      diagnostic.keyword == "ticket_sale_change_point_2")) {
                     std::cerr << argv[index] << ':' << diagnostic.line << " ["
@@ -82,6 +105,60 @@ int main(int argc, char** argv) {
     VehicleConfig cabinWithoutParent;
     cabinWithoutParent.passengerCabinConfigPath = cabinWithoutParentPath;
     loadPassengerCabinConfiguration(cabinWithoutParent);
+    // Five-field legacy records must not consume descriptive text or a following
+    // record as the optional animation parent supported by the _2 form.
+    const std::filesystem::path legacyCabinPath = root / "model/legacy-cabin.cfg";
+    {
+        std::ofstream legacyCabin(legacyCabinPath);
+        legacyCabin << "[ticket_sale_money_point]\n0.130\n4.732\n1.492\n0.06\n-0.1\n"
+                       "Driver seat follows\n"
+                       "[ticket_sale_change_point]\n0.195\n4.562\n1.285\n0.03\n0.03\n"
+                       "[drivpos]\n-0.7\n4.4\n1.2\n0.4\n0\n";
+    }
+    VehicleConfig legacyCabin;
+    legacyCabin.passengerCabinConfigPath = legacyCabinPath;
+    loadPassengerCabinConfiguration(legacyCabin);
+    if (legacyCabin.diagnostics.hasErrors() || !legacyCabin.passengerCabinLoaded ||
+        !legacyCabin.passengerTicketMoneyPoint || !legacyCabin.passengerTicketChangePoint ||
+        legacyCabin.passengerTicketMoneyPoint->position !=
+            std::array<double, 3>{0.130, 4.732, 1.492} ||
+        legacyCabin.passengerTicketMoneyPoint->variation != std::array<double, 2>{0.06, -0.1} ||
+        !legacyCabin.passengerTicketMoneyPoint->animationParent.empty() ||
+        legacyCabin.passengerTicketChangePoint->position !=
+            std::array<double, 3>{0.195, 4.562, 1.285} ||
+        legacyCabin.passengerTicketChangePoint->variation != std::array<double, 2>{0.03, 0.03} ||
+        !legacyCabin.passengerTicketChangePoint->animationParent.empty() ||
+        !legacyCabin.driverPosition) {
+        std::cerr << "Legacy ticket-sale points did not retain their five-field payloads\n";
+        return 1;
+    }
+    // Later valid records replace earlier forms in source order. Invalid records
+    // must preserve the last valid point and leave the following keyword unread.
+    const std::filesystem::path mixedCabinPath = root / "model/mixed-cabin.cfg";
+    {
+        std::ofstream mixedCabin(mixedCabinPath);
+        mixedCabin << "[ticket_sale_money_point_2]\n1\n2\n3\n0\n0\nCabDoor\n"
+                      "[ticket_sale_money_point]\n4\n5\n6\n-0.1\n0.2\n"
+                      "[ticket_sale_change_point]\n7\n8\n9\n0\n0\n"
+                      "[ticket_sale_change_point_2]\n10\n11\n12\n0\n0\nCabDoor\n"
+                      "[ticket_sale_money_point]\n1\n2\n3\nNaN\n0\n"
+                      "[ticket_sale_change_point]\n1\n2\n"
+                      "[entry]\n3\n";
+    }
+    VehicleConfig mixedCabin;
+    mixedCabin.passengerCabinConfigPath = mixedCabinPath;
+    loadPassengerCabinConfiguration(mixedCabin);
+    if (!mixedCabin.diagnostics.hasErrors() || !mixedCabin.passengerTicketMoneyPoint ||
+        mixedCabin.passengerTicketMoneyPoint->position != std::array<double, 3>{4, 5, 6} ||
+        !mixedCabin.passengerTicketMoneyPoint->animationParent.empty() ||
+        !mixedCabin.passengerTicketChangePoint ||
+        mixedCabin.passengerTicketChangePoint->position != std::array<double, 3>{10, 11, 12} ||
+        mixedCabin.passengerTicketChangePoint->animationParent != "CabDoor" ||
+        mixedCabin.passengerEntryPathPoints != std::vector<int>{3}) {
+        std::cerr << "Mixed or malformed legacy ticket-sale points lost valid state or following "
+                     "records\n";
+        return 1;
+    }
     std::ofstream paths(root / "model/paths.cfg");
     paths << "[stepsoundpack]\n2\nstep_a.wav\nstep_b.wav\n"
              "[stepsoundpack]\n1\nstep_c.wav\n"

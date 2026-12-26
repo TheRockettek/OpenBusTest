@@ -73,7 +73,9 @@ std::vector<MetarStation> matchMetarStations(const std::vector<MetarStation>& ca
     result.reserve(codes.size());
     for (const auto& code : codes) {
         const auto found = lookup.find(code);
-        result.push_back(found == lookup.end() ? MetarStation{code, {}, {}} : *found->second);
+        result.push_back(found == lookup.end()
+                             ? MetarStation{code, {}, {}, std::nullopt, std::nullopt}
+                             : *found->second);
     }
     return result;
 }

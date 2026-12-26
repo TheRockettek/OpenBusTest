@@ -122,6 +122,24 @@ add_test(NAME OpenBusModelLogRegressionProbe COMMAND OpenBusModelConfigProbe --l
 openbus_add_probe(OpenBusWavPcmProbe WavPcmProbe.cpp LIBS openbus_audio)
 openbus_add_probe(OpenBusVehicleConfigProbe VehicleConfigProbe.cpp
     LIBS openbus_config openbus_osc openbus_physics)
+if(OPENBUS_TEST_OMSI_ROOT)
+    foreach(cabin IN ITEMS
+        "MAN_SD200/Model/passengercabin.cfg"
+        "MAN_SD202/Model/passengercabin_D92.cfg"
+        "Dennis_Enviro400/model/passengercabin.cfg"
+        "HH109_Stadtbus_VHHPVG_AI/Model/passengercabin_solo_atron.cfg"
+        "London Citybus 400/model/passengercabin_Dual-Door.cfg")
+        if(EXISTS "${OPENBUS_TEST_OMSI_ROOT}/Vehicles/${cabin}")
+            get_filename_component(vehicle "${cabin}" DIRECTORY)
+            get_filename_component(vehicle "${vehicle}" DIRECTORY)
+            add_test(NAME "OpenBusInstalledCabin.${vehicle}.ticket-points"
+                COMMAND OpenBusVehicleConfigProbe --inspect-ticket-points
+                    "${OPENBUS_TEST_OMSI_ROOT}/Vehicles/${cabin}")
+            set_tests_properties("OpenBusInstalledCabin.${vehicle}.ticket-points"
+                PROPERTIES LABELS "installed-vehicles")
+        endif()
+    endforeach()
+endif()
 openbus_add_probe(OpenBusBusOverridesProbe BusOverridesProbe.cpp
     LIBS openbus_bus_overrides)
 openbus_add_probe(OpenBusVehicleControlCableProbe VehicleControlCableProbe.cpp

@@ -221,6 +221,8 @@ const std::unordered_set<std::string>& passengerCabinKeywords() {
         "noticketsale",
         "stamper",
         "ticket_sale",
+        "ticket_sale_money_point",
+        "ticket_sale_change_point",
         "ticket_sale_money_point_2",
         "ticket_sale_change_point_2",
         "end",
@@ -527,14 +529,19 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
             result.passengerCabinLoaded = true;
             continue;
         }
-        if (keyword == "ticket_sale_money_point_2" || keyword == "ticket_sale_change_point_2") {
+        if (keyword == "ticket_sale_money_point" || keyword == "ticket_sale_change_point" ||
+            keyword == "ticket_sale_money_point_2" || keyword == "ticket_sale_change_point_2") {
+            // The original records contain exactly xyz and signed x/y variation.
+            // Installed MAN cabin comments document these five fields; only the
+            // _2 form can add a mesh identifier for an animated parent.
+            const bool hasAnimationParent = keyword.ends_with("_2");
             std::vector<std::string> values;
             PassengerTicketSalePoint point;
             if (!readValues(reader, keyword, 5, values, result.diagnostics)) {
                 continue;
             }
             Line doorName;
-            if (reader.next(doorName)) {
+            if (hasAnimationParent && reader.next(doorName)) {
                 if (doorName.isKeyword()) {
                     reader.pushBack(std::move(doorName));
                 } else {
@@ -552,20 +559,24 @@ void loadPassengerCabin(const VehicleConfig& source, VehicleConfig& result) {
                 point.animationParent = trim(values.back());
             }
             if (valid) {
-                if (keyword == "ticket_sale_money_point_2") {
+                if (keyword == "ticket_sale_money_point" ||
+                    keyword == "ticket_sale_money_point_2") {
                     result.passengerTicketMoneyPoint = std::move(point);
                 } else {
                     result.passengerTicketChangePoint = std::move(point);
                 }
                 result.diagnostics.warning(
                     line.number, keyword,
-                    "location, coordinate variation, and optional animation-parent identifier "
-                    "retained; physical payment and coin output are not implemented");
+                    "location and coordinate variation retained, with animation-parent identifier "
+                    "for the _2 form; passenger transaction movement uses the location, but "
+                    "coordinate variation, animated parents, and physical payment are not "
+                    "implemented");
             } else {
-                result.diagnostics.error(
-                    line.number, keyword,
-                    "expected xyz, finite x/y coordinate variations, and optional animation-parent "
-                    "identifier");
+                result.diagnostics.error(line.number, keyword,
+                                         hasAnimationParent
+                                             ? "expected xyz, finite x/y coordinate variations, "
+                                               "and optional animation-parent identifier"
+                                             : "expected xyz and finite x/y coordinate variations");
             }
             result.passengerCabinLoaded = true;
             continue;

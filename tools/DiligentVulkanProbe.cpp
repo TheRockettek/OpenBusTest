@@ -293,10 +293,54 @@ void verifyDiligentMapTileWindowCache(Diligent::IRenderDevice& device) {
     }
     require(staleTileSet.terrainWindowReady() && staleWindowPublished == 1,
             "Diligent map tile cache probe did not publish only the superseding window");
+
+    // HK West Kowloon includes .map.0.dds masks. Exercise the actual async
+    // preparation/upload path with both a single layer and an ordered overlay.
+    auto maskedMap = map;
+    maskedMap.tiles.resize(1);
+    maskedMap.tiles[0].groundTextureSidecars = {{"0", root / "tile.tga"}};
+    for (std::size_t textureCount : {1U, 2U}) {
+        if (textureCount == 2) {
+            maskedMap.groundTextures.push_back({"tile.tga", "", {"0", "3", "1"}});
+            // Deliberately reverse discovery order; preparation must sort by index.
+            maskedMap.tiles[0].groundTextureSidecars.insert(
+                maskedMap.tiles[0].groundTextureSidecars.begin(), {"1", root / "tile.tga"});
+            // The terminal alias must lose to explicit index 1 even when seen first.
+            // Neither ignored file exists, so accidental uploads fail the probe.
+            maskedMap.tiles[0].groundTextureSidecars.insert(
+                maskedMap.tiles[0].groundTextureSidecars.begin(), {"2", root / "unused-alias.tga"});
+            maskedMap.tiles[0].groundTextureSidecars.push_back({"3", root / "orphaned-mask.tga"});
+        }
+        DiligentMapTileSet maskedTileSet(device, maskedMap.coordinates);
+        require(maskedTileSet.requestTerrainWindow(maskedMap, 2101.0, -599.0, 0, root,
+                                                    textureCount - 1) == 1,
+                "Zero-index terrain mask did not schedule");
+        const auto maskDeadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (!maskedTileSet.terrainWindowReady() &&
+               std::chrono::steady_clock::now() < maskDeadline) {
+            maskedTileSet.publishReadyTerrainTiles();
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        require(maskedTileSet.terrainWindowReady() && maskedTileSet.activeTiles().size() == 1,
+                "Zero-index terrain mask failed asynchronous publication");
+        const auto layers = maskedTileSet.activeTiles().front()->terrainLayers();
+        require(layers.size() == textureCount + 1 && layers[1].transMapTexture != nullptr &&
+                    layers[1].material.textureScale[0] == 1.0F &&
+                    layers[1].material.alphaMode == DiligentAlphaMode::Blend &&
+                    layers[1].material.flipTransmapY && !layers[1].material.depthWrite,
+                "Zero-index terrain mask did not retain its first ground texture and blend state");
+        if (textureCount == 2) {
+            require(layers[0].material.textureScale[0] == 3.0F &&
+                        layers[2].material.textureScale[0] == 3.0F &&
+                        layers[2].transMapTexture != nullptr,
+                    "Terrain masks lost index order or changed the selected base texture");
+        }
+    }
 }
 
 void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool mapTileCacheOnly,
-              bool vehicleRenderingOnly) {
+              bool vehicleRenderingOnly, const std::filesystem::path& mapDirectory = {},
+              const std::filesystem::path& omsiRoot = {}) {
     using namespace Diligent;
 
     IEngineFactoryVk* factory = GetEngineFactoryVk();
@@ -342,6 +386,28 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool ma
     require(!presenter.isSuspended(),
             "Diligent Vulkan frame did not resume after a nonzero resize");
 
+    if (!mapDirectory.empty()) {
+        const auto map = openbus::map::loadMapDefinition(mapDirectory);
+        openbus::rendering::DiligentMapTileSet tiles(device, map.coordinates);
+        std::size_t loaded = 0;
+        for (const auto& tile : map.tiles) {
+            if (!tile.hasTerrainFile) {
+                continue;
+            }
+            tiles.addTerrainTileFromFiles(map, tile, omsiRoot, 0);
+            tiles.removeTile(tile.x, tile.y);
+            ++loaded;
+            // Bound deferred GPU resource retirement during a whole-map scan.
+            if (loaded % 16 == 0) {
+                frame.waitForIdle();
+            }
+        }
+        require(loaded > 0, "Installed map has no terrain tiles to test");
+        frame.waitForIdle();
+        std::cout << "Installed map terrain loaded: " << mapDirectory.filename().string()
+                  << " tiles=" << loaded << '\n';
+        return;
+    }
     if (mapTileCacheOnly) {
         verifyDiligentMapTileWindowCache(device);
         frame.waitForIdle();
@@ -511,14 +577,16 @@ void runProbe(GLFWwindow* window, const std::filesystem::path* meshPath, bool ma
 
 int main(int argc, char** argv) {
     const std::string_view argument = argc == 2 ? std::string_view(argv[1]) : std::string_view{};
+    const bool installedMapTerrain = argc == 4 && std::string_view(argv[1]) == "--map-terrain";
     const bool mapTileCacheOnly = argument == "--tile-cache-only";
     const bool vehicleRenderingOnly = argument == "--vehicle-rendering-only";
     const bool hasMeshFixture = argc == 2 && !mapTileCacheOnly && !vehicleRenderingOnly;
     const bool unrecognizedOption = argc == 2 && argument.starts_with("--") &&
                                     !mapTileCacheOnly && !vehicleRenderingOnly;
-    if (argc > 2 || unrecognizedOption) {
+    if ((argc > 2 && !installedMapTerrain) || unrecognizedOption) {
         std::cerr << "Usage: OpenBusDiligentVulkanProbe "
-                     "[O3D fixture path | --tile-cache-only | --vehicle-rendering-only]\n";
+                     "[O3D fixture path | --tile-cache-only | --vehicle-rendering-only | "
+                     "--map-terrain <map-directory> <omsi-root>]\n";
         return 1;
     }
     const std::filesystem::path meshPath = hasMeshFixture ? std::filesystem::path(argv[1])
@@ -544,7 +612,9 @@ int main(int argc, char** argv) {
     int result = 0;
     try {
         runProbe(window, hasMeshFixture ? &meshPath : nullptr, mapTileCacheOnly,
-                 vehicleRenderingOnly);
+                 vehicleRenderingOnly,
+                 installedMapTerrain ? std::filesystem::path(argv[2]) : std::filesystem::path{},
+                 installedMapTerrain ? std::filesystem::path(argv[3]) : std::filesystem::path{});
         if (diligentErrors.load() != 0) {
             std::cerr << "Diligent Vulkan probe reported engine errors.\n";
             result = 1;

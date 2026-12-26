@@ -103,6 +103,28 @@ if(OPENBUS_BUILD_DILIGENT_VULKAN_PROBE)
     add_test(NAME OpenBusDiligentMapTileCacheProbe COMMAND OpenBusDiligentVulkanProbe
         --tile-cache-only)
     set_tests_properties(OpenBusDiligentMapTileCacheProbe PROPERTIES SKIP_RETURN_CODE 77)
+    # Optional real-map regression checks. Never require proprietary map data in CI.
+    set(OPENBUS_TEST_OMSI_ROOT "" CACHE PATH "OMSI installation for installed-map regression tests")
+    if(OPENBUS_TEST_OMSI_ROOT)
+        set(installedMapsDirectory "${OPENBUS_TEST_OMSI_ROOT}/maps")
+        if(NOT IS_DIRECTORY "${installedMapsDirectory}")
+            set(installedMapsDirectory "${OPENBUS_TEST_OMSI_ROOT}/Maps")
+        endif()
+        file(GLOB installedMapConfigs LIST_DIRECTORIES false
+            "${installedMapsDirectory}/*/global.cfg")
+        foreach(mapConfig IN LISTS installedMapConfigs)
+            get_filename_component(mapDirectory "${mapConfig}" DIRECTORY)
+            get_filename_component(mapName "${mapDirectory}" NAME)
+            add_test(NAME "OpenBusInstalledMap.${mapName}.config"
+                COMMAND OpenBusMapConfigProbe "${mapDirectory}")
+            add_test(NAME "OpenBusInstalledMap.${mapName}.terrain"
+                COMMAND OpenBusDiligentVulkanProbe --map-terrain
+                    "${mapDirectory}" "${OPENBUS_TEST_OMSI_ROOT}")
+            set_tests_properties("OpenBusInstalledMap.${mapName}.config"
+                "OpenBusInstalledMap.${mapName}.terrain"
+                PROPERTIES LABELS "installed-maps" TIMEOUT 600 RUN_SERIAL TRUE)
+        endforeach()
+    endif()
     add_test(NAME OpenBusDiligentVulkanProbe.invalid-arguments
         COMMAND OpenBusDiligentVulkanProbe ignored extra)
     set_tests_properties(OpenBusDiligentVulkanProbe.invalid-arguments PROPERTIES WILL_FAIL TRUE)

@@ -152,17 +152,18 @@ std::size_t selectMapGroundTextureIndex(const MapDefinition& map, std::string_vi
 std::optional<std::size_t>
 resolveMapGroundTextureSidecarIndex(std::string_view ordinalSuffix,
                                     std::size_t groundTextureCount) noexcept {
-    if (ordinalSuffix.empty() || groundTextureCount < 2) {
+    if (ordinalSuffix.empty() || groundTextureCount == 0) {
         return std::nullopt;
     }
     std::size_t index = 0;
     const auto parsed =
         std::from_chars(ordinalSuffix.data(), ordinalSuffix.data() + ordinalSuffix.size(), index);
     if (parsed.ec != std::errc{} || parsed.ptr != ordinalSuffix.data() + ordinalSuffix.size() ||
-        index == 0 || index > groundTextureCount) {
+        index > groundTextureCount || (index == groundTextureCount && groundTextureCount < 2)) {
         return std::nullopt;
     }
-    // Existing maps use the suffix directly for non-base records (1..N-1).
+    // Suffixes are zero-based [groundtex] indices, including a base-layer mask
+    // (e.g. HK West Kowloon). Keep that layer in the normal ordered blend stack.
     // Some maps also emit the terminal suffix N for their final record N-1.
     return index == groundTextureCount ? groundTextureCount - 1 : index;
 }

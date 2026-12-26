@@ -33,6 +33,8 @@ struct MapGroundTextureTiling {
 MapGroundTextureTiling
 mapGroundTextureTiling(const GroundTextureDefinition& groundTexture) noexcept;
 
+// Numeric sidecars use zero-based [groundtex] indices, including index 0.
+// The legacy terminal suffix N also resolves to N-1 for multi-texture maps.
 std::optional<std::size_t>
 resolveMapGroundTextureSidecarIndex(std::string_view ordinalSuffix,
                                     std::size_t groundTextureCount) noexcept;

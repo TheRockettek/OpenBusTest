@@ -76,6 +76,8 @@ sharedVehicleDefinition(const std::filesystem::path& busConfigPath,
             diagnostic.keyword != "couple_back" && diagnostic.keyword != "linktonextveh" &&
             diagnostic.keyword != "linktoprevveh" && diagnostic.keyword != "noticketsale" &&
             diagnostic.keyword != "ticket_sale" && diagnostic.keyword != "stamper" &&
+            diagnostic.keyword != "ticket_sale_money_point" &&
+            diagnostic.keyword != "ticket_sale_change_point" &&
             diagnostic.keyword != "ticket_sale_money_point_2" &&
             diagnostic.keyword != "ticket_sale_change_point_2") {
             continue;

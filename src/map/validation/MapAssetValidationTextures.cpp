@@ -99,7 +99,7 @@ void checkGroundTextureSidecars(MapAssetValidationReport& report,
         if (!resolveMapGroundTextureSidecarIndex(sidecar.ordinalSuffix, groundTextureCount)) {
             report.findings.push_back(
                 {"ground texture sidecar", tilePath, pathToUtf8(sidecar.path),
-                 "Sidecar suffix does not resolve to a configured non-base ground-texture layer"});
+                 "Sidecar suffix does not resolve to a configured ground-texture layer"});
             continue;
         }
         try {

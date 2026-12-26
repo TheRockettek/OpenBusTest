@@ -10,6 +10,10 @@ through the menu so the existing file is not overwritten.
 The production application uses Diligent Vulkan with a GLFW no-API window.
 OpenGL renderer code, dependencies, and probes have been removed; Diligent
 Vulkan is the game's only graphics backend.
+OpenBus requires a discrete or integrated Vulkan GPU and refuses to start with
+a CPU/software renderer such as llvmpipe. Hardware adapters are selected
+explicitly, preferring discrete over integrated GPUs; there is no software
+fallback. The selected adapter is written to `game.log` at initialization.
 OpenGL mentions in the implementation notes below are historical comparisons
 or describe matrix/texture conventions, not active code or runtime dependencies.
 

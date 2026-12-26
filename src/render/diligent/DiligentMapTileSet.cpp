@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <charconv>
 #include <cmath>
 #include <exception>
 #include <limits>
@@ -167,8 +168,9 @@ std::filesystem::path resolveSplineProfilePath(const std::filesystem::path& mapR
     const std::array<std::filesystem::path, 2> candidates = {omsiRoot / relative,
                                                              mapRoot / relative};
     for (const std::filesystem::path& candidate : candidates) {
-        if (std::filesystem::is_regular_file(candidate)) {
-            return candidate;
+        const auto resolved = openbus::assets::resolveCaseInsensitivePath(candidate);
+        if (std::filesystem::is_regular_file(resolved)) {
+            return resolved;
         }
     }
     return {};
@@ -387,13 +389,35 @@ DiligentMapTileSet::PreparedTerrainTile DiligentMapTileSet::prepareTerrainTile(
             openbus::map::resolveMapGroundTextureSidecarIndex(sidecar.ordinalSuffix,
                                                               groundTextures.size());
         if (!textureIndex) {
-            throw std::invalid_argument("Diligent map terrain has an invalid ground-texture "
-                                        "sidecar index: " +
-                                        sidecar.ordinalSuffix);
+            textureLog.Warning("Ignoring ground-texture mask with no configured layer: " +
+                               openbus::pathToUtf8(sidecar.path) + " (index " +
+                               sidecar.ordinalSuffix + ")");
+            continue;
         }
-        if (!sidecarsByIndex.emplace(*textureIndex, &sidecar).second) {
-            throw std::invalid_argument("Diligent map terrain has duplicate ground-texture "
-                                        "sidecar indices");
+        const auto [entry, inserted] = sidecarsByIndex.emplace(*textureIndex, &sidecar);
+        if (!inserted) {
+            const auto isTerminalAlias = [&](const auto& candidate) {
+                std::size_t ordinal = 0;
+                std::from_chars(candidate.ordinalSuffix.data(),
+                                candidate.ordinalSuffix.data() + candidate.ordinalSuffix.size(),
+                                ordinal);
+                return ordinal == groundTextures.size();
+            };
+            const bool existingAlias = isTerminalAlias(*entry->second);
+            const bool incomingAlias = isTerminalAlias(sidecar);
+            if (existingAlias == incomingAlias) {
+                throw std::invalid_argument("Diligent map terrain has duplicate ground-texture "
+                                            "sidecar indices");
+            }
+            // A legacy terminal suffix is a fallback only. An explicit zero-based
+            // layer takes precedence regardless of filesystem enumeration order.
+            const auto* ignored = incomingAlias ? &sidecar : entry->second;
+            textureLog.Warning("Ignoring terminal ground-texture alias because its layer has "
+                               "an explicit mask: " +
+                               openbus::pathToUtf8(ignored->path));
+            if (existingAlias) {
+                entry->second = &sidecar;
+            }
         }
     }
     for (const auto& [textureIndex, sidecar] : sidecarsByIndex) {
